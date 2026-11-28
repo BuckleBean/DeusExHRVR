@@ -1,8 +1,8 @@
-// Hand punches, included by EngineCamera.cpp before UpdateHandPush. The game updates every
-// character's health each frame (0x6694E0); that call is where a character is compared with
-// the hands, so every character touched is one the game itself is updating, and no
-// character pointer is kept to be used later. A hit sends the game's own damage message,
-// so its resistances, knockout, credit and statistics apply.
+// Hands and weapons touching people, included by EngineCamera.cpp before UpdateHandPush.
+// The game updates every character's health each frame (0x6694E0); that call is where a
+// character is compared with the hands, so every character touched is one the game itself
+// is updating, and no character pointer is kept to be used later. A hit sends the game's
+// own damage message, so its resistances, knockout, credit and statistics apply.
 // [VR] HandPunchLog=1 writes DeusExHRVR-hand-punch.log, replaced each launch, at most
 // 3000 lines. HandPunchLog=0 (the default) turns it off.
 void HandPunchLine(const char* format,...) {
@@ -15,73 +15,160 @@ void HandPunchLine(const char* format,...) {
     if(handPunchLines>=3000)fputs(" [log full]",f);
     fputc('\n',f);fclose(f);
 }
-struct PunchHand{bool valid{};float from[3]{},to[3]{},speed{};};
-struct PunchSample{uint64_t tick{};void* player{};float scale{},head[3]{};PunchHand hand[2];};
+// What can touch: the two hands, then points along a held weapon from grip to muzzle.
+constexpr int PunchGunPoints=4,PunchStrikers=2+PunchGunPoints;
+const char* const punchStrikerName[PunchStrikers]={"right","left","weaponGrip","weaponLow","weaponHigh","weaponMuzzle"};
+struct PunchHand{bool valid{},weapon{};float from[3]{},to[3]{},velocity[3]{},speed{};};
+struct PunchSample{uint64_t tick{};void* player{};float scale{},head[3]{};PunchHand hand[PunchStrikers];};
 std::mutex punchMutex;
 PunchSample punchSample; // newest hands, written by the interaction update
 void PunchPublish(const PunchSample& s){std::lock_guard lock(punchMutex);punchSample=s;}
 void PunchClear(){std::lock_guard lock(punchMutex);punchSample={};}
 enum PunchWhy:int{PunchOk=0,PunchNotNpc,PunchDown,PunchExcluded,PunchNotEnemy,PunchProtected,PunchWall,PunchFault};
 const char* const punchWhyName[]={"sent","notNpc","alreadyDown","excludedKind","notEnemy","protected","wallBetween","fault"};
-struct PunchTarget{unsigned tags{};uint8_t invulnerable{},immortal{};float pool{},health{};};
+struct PunchTarget{unsigned tags{};uint8_t invulnerable{},immortal{};float pool{},health{};int type{};};
 bool PunchTag(void* actor,int tag){return reinterpret_cast<bool(__thiscall*)(void*,int)>(VA(0x77fa20))(actor,tag);}
+// The character's actor if it is an NPC with this health object, else null.
+unsigned char* PunchActor(unsigned char* health,unsigned char* instance) {
+    auto* actor=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x786450))(instance);
+    return actor&&*reinterpret_cast<unsigned char**>(actor+0x64)==health?actor:nullptr;
+}
+bool PunchIsDown(void* actor) {
+    return reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea20))(actor)||
+        reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea50))(actor);
+}
+// Anything solid from a to b, ignoring the player, this character and the player's weapon?
+bool PunchBlocked(void* player,void* instance,const float* a,const float* b,float* at=nullptr) {
+    void* ignored[3]={player,instance,nullptr};
+    auto inventory=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x66af40))(player);
+    auto weapon=inventory?*reinterpret_cast<unsigned char**>(inventory+0x14):nullptr;
+    if(weapon&&*reinterpret_cast<uintptr_t*>(weapon)==VA(0xab1944)) {
+        const auto handle=*reinterpret_cast<uint32_t*>(weapon+0x6c);
+        if(handle!=0x7fffffff)ignored[2]=reinterpret_cast<void*(__cdecl*)(uint32_t)>(VA(0x6082a0))(handle);
+    }
+    auto world=*reinterpret_cast<void**>(VA(0x1c7bf64));
+    if(!world)return true;
+    using Query=bool(__thiscall*)(void*,uint32_t,const float*,const float*,void*,void**,unsigned);
+    auto query=reinterpret_cast<Query>((*reinterpret_cast<uintptr_t**>(world))[0x54/4]);
+    alignas(16) unsigned char hit[0x200]{};
+    alignas(16) float start[4]{a[0],a[1],a[2],1};
+    alignas(16) float end[4]{b[0],b[1],b[2],0};
+    const bool blocked=query(world,0xc72c1ba3,start,end,hit,ignored,ignored[2]?3u:2u);
+    if(blocked&&at)memcpy(at,hit+0x10,12);
+    return blocked;
+}
 // health: the character's health object. Fills what it is; sends the hit only if allowed.
 // No C++ objects with destructors in here.
-int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,bool send,PunchTarget& out) {
+int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,bool weapon,bool send,PunchTarget& out) {
     __try {
         auto* instance=*reinterpret_cast<unsigned char**>(health+8);
         if(!instance||instance==s.player)return PunchNotNpc;
-        auto* actor=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x786450))(instance);
-        if(!actor||*reinterpret_cast<unsigned char**>(actor+0x64)!=health)return PunchNotNpc;
+        auto* actor=PunchActor(health,instance);
+        if(!actor)return PunchNotNpc;
         for(int t=0;t<16;t++)if(PunchTag(actor,t))out.tags|=1u<<t;
         out.invulnerable=health[0x88];out.immortal=health[0x89];
         out.pool=*reinterpret_cast<float*>(health+0x58);out.health=*reinterpret_cast<float*>(health+0x5c);
-        if(reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea20))(actor)||
-           reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea50))(actor))return PunchDown;
+        out.type=HandPunch::TypeFor(weapon,weaponHitLethal,out.tags);
+        if(PunchIsDown(actor))return PunchDown;
         const int kind=HandPunch::KindOf(out.tags,handPunchCivilians);
         if(kind!=HandPunch::KindAllowed)return kind==HandPunch::KindExcluded?PunchExcluded:PunchNotEnemy;
         if(out.invulnerable||out.immortal)return PunchProtected;
         // Nothing solid between the player's head and where the hand met the person.
-        void* ignored[3]={s.player,instance,nullptr};
-        auto inventory=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x66af40))(s.player);
-        auto weapon=inventory?*reinterpret_cast<unsigned char**>(inventory+0x14):nullptr;
-        if(weapon&&*reinterpret_cast<uintptr_t*>(weapon)==VA(0xab1944)) {
-            const auto handle=*reinterpret_cast<uint32_t*>(weapon+0x6c);
-            if(handle!=0x7fffffff)ignored[2]=reinterpret_cast<void*(__cdecl*)(uint32_t)>(VA(0x6082a0))(handle);
-        }
-        auto world=*reinterpret_cast<void**>(VA(0x1c7bf64));
-        if(!world)return PunchFault;
-        using Query=bool(__thiscall*)(void*,uint32_t,const float*,const float*,void*,void**,unsigned);
-        auto query=reinterpret_cast<Query>((*reinterpret_cast<uintptr_t**>(world))[0x54/4]);
-        alignas(16) unsigned char wall[0x200]{};
-        alignas(16) float start[4]{s.head[0],s.head[1],s.head[2],1};
-        alignas(16) float end[4]{contact[0],contact[1],contact[2],0};
-        if(query(world,0xc72c1ba3,start,end,wall,ignored,ignored[2]?3u:2u))return PunchWall;
+        if(PunchBlocked(s.player,instance,s.head,contact))return PunchWall;
         if(!send)return PunchOk;
         alignas(16) unsigned char event[HandPunch::EventSize]{};
+        alignas(16) float source[4]{s.head[0],s.head[1],s.head[2],1};
         reinterpret_cast<void*(__thiscall*)(void*,void*,int,int,float,const float*)>(VA(0x62ec80))(
-            event,s.player,HandPunch::TypeKnockout,HandPunch::Severity,HandPunch::Amount,start);
+            event,s.player,out.type,HandPunch::Severity,HandPunch::Amount,source);
         *reinterpret_cast<int*>(event+0x60)=HandPunch::CausePhysical;
-        *reinterpret_cast<int*>(event+0x64)=HandPunch::TypeKnockout;
+        *reinterpret_cast<int*>(event+0x64)=out.type;
         reinterpret_cast<void(__cdecl*)(uint32_t,const void*,uint32_t,void*)>(VA(0x8207a0))(
             HandPunch::EventDamage,event,HandPunch::EventSize,instance);
         return PunchOk;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return PunchFault;}
 }
+// The person's bones in the world: instance +0xB0 is an array of 64-byte matrices, and the
+// model says how many. Returns how many are near the character; 0 when unavailable.
+int PunchBones(uintptr_t instance,const float* foot,float scale,float* out,float& highest) {
+    static unsigned char raw[HandPunch::MaxBones*64];
+    uintptr_t model{},list{},matrices{};uint32_t header[2]{};
+    highest=0;
+    __try {model=reinterpret_cast<uintptr_t>(reinterpret_cast<void*(__thiscall*)(uintptr_t)>(VA(0x60af10))(instance+0x218));}
+    __except(EXCEPTION_EXECUTE_HANDLER){return 0;}
+    if(!model||!ReadSprintMemory(model+0x68,&list,4)||!list||!ReadSprintMemory(list,header,sizeof(header))||
+       !header[0]||header[0]>unsigned(HandPunch::MaxBones)||!ReadSprintMemory(instance+0xb0,&matrices,4)||!matrices||
+       !ReadSprintMemory(matrices,raw,size_t(header[0])*64))return 0;
+    int count=0;
+    for(uint32_t i=0;i<header[0];i++) {
+        float p[3]{};memcpy(p,raw+i*64+0x30,12);
+        if(!HandPunch::Finite(p))continue;
+        float d=0;for(int j=0;j<3;j++)d+=(p[j]-foot[j])*(p[j]-foot[j]);
+        const float limit=(HandPunch::BodyMetres+.6f)*scale; // head of a tall person above the feet
+        if(d>limit*limit)continue;
+        memcpy(out+3*count++,p,12);
+        highest=std::max(highest,(p[2]-foot[2])/scale);
+    }
+    return count;
+}
+// Moves a person by d (world units) the way the game carries a character on a moving
+// platform (0x783156 onward). Refused when something solid or a drop is in the way.
+enum PushWhy:int{PushMoved=0,PushNotNpc,PushDown,PushExcluded,PushRagdoll,PushWall,PushDrop,PushFault};
+const char* const pushWhyName[]={"moved","notNpc","alreadyDown","excludedKind","ragdoll","wall","drop","fault"};
+int PushPersonRaw(unsigned char* health,void* player,const float* d,float scale) {
+    __try {
+        auto* instance=*reinterpret_cast<unsigned char**>(health+8);
+        if(!instance||instance==player)return PushNotNpc;
+        auto* actor=PunchActor(health,instance);
+        if(!actor)return PushNotNpc;
+        if(PunchIsDown(actor))return PushDown;
+        for(int t:HandPunch::ExcludedTags)if(PunchTag(actor,t))return PushExcluded;
+        if(*reinterpret_cast<uintptr_t*>(instance+0x294))return PushRagdoll;
+        auto* position=reinterpret_cast<float*>(instance+0x20);
+        const float length=std::sqrt(d[0]*d[0]+d[1]*d[1]);
+        if(!std::isfinite(length)||length<=0||length>.25f*scale)return PushNotNpc;
+        // Below the knee and at the waist (a carried rifle is higher), a person's width past
+        // where they would end up.
+        const float beyond=(length+HandPunch::PersonRadiusMetres*scale)/length;
+        for(float h:{.35f,.8f}) {
+            const float a[3]{position[0],position[1],position[2]+h*scale};
+            const float b[3]{a[0]+d[0]*beyond,a[1]+d[1]*beyond,a[2]};
+            if(PunchBlocked(player,instance,a,b))return PushWall;
+        }
+        const float above[3]{position[0]+d[0],position[1]+d[1],position[2]+.4f*scale};
+        const float below[3]{above[0],above[1],position[2]-.35f*scale};
+        if(!PunchBlocked(player,instance,above,below))return PushDrop;
+        alignas(16) float move[4]{d[0],d[1],0,0};
+        for(int i=0;i<2;i++)position[i]+=move[i];
+        reinterpret_cast<void(__cdecl*)(void*,const float*)>(VA(0x81f550))(instance,move);
+        if(auto* mover=*reinterpret_cast<void**>(actor+0x50))reinterpret_cast<void(__thiscall*)(void*,const float*)>(VA(0x681930))(mover,move);
+        auto* stored=reinterpret_cast<float*>(actor+0x110);
+        for(int i=0;i<2;i++)stored[i]+=move[i];
+        if(auto* proxy=*reinterpret_cast<void**>(instance+0x290))reinterpret_cast<void(__thiscall*)(void*,const float*)>(VA(0x4c50f0))(proxy,move);
+        return PushMoved;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {return PushFault;}
+}
 using HealthUpdateCall=void(__thiscall*)(void*,float);
 HealthUpdateCall originalHealthUpdate{};
 // A character recently hit: no second hit within AgainMs, and the log reports how it went.
-// The address is only compared with the character being updated, never followed.
+// Addresses here are only compared with the character being updated, never followed.
 struct PunchRecent{uintptr_t instance{};uint64_t tick{};int reports{2};};
 PunchRecent punchRecent[8]{};
 unsigned punchRecentNext{};
-void PunchCharacter(uintptr_t health) {
+// A swing that has not connected yet: its closest approach is logged when it ends.
+struct PunchMiss{uintptr_t instance{};uint64_t tick{};int striker{},why{};float distance{},height{},speed{};bool body{};};
+PunchMiss punchMiss;
+// A person being pushed: keeps moving for PushHoldMs after a contact.
+struct PushPerson{uintptr_t instance{};uint64_t contact{},logged{};float velocity[2]{},start[3]{};int striker{},lastWhy{},reports{2};float moved{};};
+PushPerson pushPeople[8]{};
+unsigned pushPeopleNext{};
+void PunchCharacter(uintptr_t health,float dt) {
     PunchSample s;
     {std::lock_guard lock(punchMutex);s=punchSample;}
     const auto now=GetTickCount64();
+    auto* raw=reinterpret_cast<unsigned char*>(health);
     uintptr_t instance{};float foot[3]{};
     if(!ReadSprintMemory(health+8,&instance,sizeof(instance))||!instance||instance==reinterpret_cast<uintptr_t>(s.player)||
-       !ReadSprintMemory(instance+0x20,foot,sizeof(foot)))return;
+       !ReadSprintMemory(instance+0x20,foot,sizeof(foot))||!HandPunch::Finite(foot))return;
     PunchRecent* recent=nullptr;
     for(auto& r:punchRecent)if(r.instance==instance)recent=&r;
     if(recent&&recent->reports<2&&now>=recent->tick+(recent->reports?1500u:300u)) {
@@ -91,46 +178,116 @@ void PunchCharacter(uintptr_t health) {
             HandPunchLine("after %llu ms: person=%08X knockoutPool=%.1f health=%.1f state=%s pending=%d",now-recent->tick,
                 unsigned(instance),pool,left,left<=0?"DEAD":pool<=0?"OUT":"stillUp",pending);
     }
-    if(!s.tick||now<s.tick||now-s.tick>HandPunch::SampleAgeMs||!s.player)return;
-    static uint64_t handLast[2]{},missLast{};
-    for(int hand=0;hand<2;hand++) {
-        const auto& h=s.hand[hand];
+    if(punchMiss.instance==instance&&now>=punchMiss.tick+150) {
+        const auto m=punchMiss;punchMiss={};
+        PunchTarget t;
+        const int why=handPunchLog?PunchRaw(raw,s,s.head,false,false,t):0;
+        HandPunchLine("miss with=%s reason=%s fastestMS=%.2f closestCm=%.0f to=%s heightCm=%.0f person=%08X would=%s kindBits=%04X",
+            punchStrikerName[m.striker],m.why==HandPunch::Hit?"tooSlow":HandPunch::HitName(m.why),m.speed,m.distance*100,
+            m.body?"body":"position",m.height*100,unsigned(instance),punchWhyName[why],t.tags);
+    }
+    PushPerson* pushing=nullptr;
+    for(auto& p:pushPeople)if(p.instance==instance)pushing=&p;
+    if(pushing&&pushing->reports<2&&now>=pushing->contact+(pushing->reports?3000u:1000u)) {
+        ++pushing->reports;
+        const float x=foot[0]-pushing->start[0],y=foot[1]-pushing->start[1];
+        HandPunchLine("pushed %llu ms ago: person=%08X pushedCm=%.0f nowFromStartCm=%.0f last=%s",now-pushing->contact,unsigned(instance),
+            s.scale>0?pushing->moved*100/s.scale:0.f,s.scale>0?std::sqrt(x*x+y*y)*100/s.scale:0.f,pushWhyName[pushing->lastWhy]);
+    }
+    if(!s.tick||now<s.tick||now-s.tick>HandPunch::SampleAgeMs||!s.player||s.scale<=0)return;
+    // Is any striker near enough for the bones to matter?
+    bool close{};
+    for(const auto& h:s.hand)if(h.valid) {
+        const float x=h.to[0]-foot[0],y=h.to[1]-foot[1],r=(HandPunch::BodyMetres)*s.scale;
+        if(x*x+y*y<r*r)close=true;
+    }
+    if(!close)return;
+    static float bones[HandPunch::MaxBones*3];
+    float highest{};
+    const int count=handPunchBody||handPushPeople?PunchBones(instance,foot,s.scale,bones,highest):0;
+    static uint64_t handLast[PunchStrikers]{};
+    bool struck=false;
+    for(int i=0;i<PunchStrikers&&!struck;i++) {
+        const auto& h=s.hand[i];
+        if(!h.valid||!(h.weapon?weaponHit:handPunch)||h.speed<handPunchSpeed*.6f)continue;
+        float contact[3]{},distance{},height{},bodyContact[3]{},bodyDistance{};
+        int hit=HandPunch::Reaches(h.from,h.to,foot,s.scale,handPunchReach,contact,&distance,&height);
+        if(hit==HandPunch::BadInput)continue;
+        bool body=false;
+        if(hit!=HandPunch::Hit&&handPunchBody&&count>0) {
+            const int b=HandPunch::ReachesBones(h.from,h.to,bones,count,s.scale,HandPunch::BoneReachMetres,bodyContact,&bodyDistance);
+            if(b!=HandPunch::BadInput) {
+                body=true;hit=b;distance=bodyDistance;height=(bodyContact[2]-foot[2])/s.scale;
+                memcpy(contact,bodyContact,sizeof(contact));
+            }
+        }
         const bool fast=h.speed>=handPunchSpeed;
-        if(!h.valid||h.speed<handPunchSpeed*.6f)continue;
-        float contact[3]{},distance{},height{};
-        const int hit=HandPunch::Reaches(h.from,h.to,foot,s.scale,handPunchReach,contact,&distance,&height);
-        if(hit==HandPunch::BadInput||distance>HandPunch::NearMetres)continue;
-        const char* side=hand?"left":"right";
         if(hit!=HandPunch::Hit||!fast) {
-            if(handPunchLog&&now>=missLast+200) {
-                missLast=now;PunchTarget t;
-                const int why=PunchRaw(reinterpret_cast<unsigned char*>(health),s,contact,false,t);
-                HandPunchLine("near-miss hand=%s reason=%s speedMS=%.2f distanceCm=%.0f heightCm=%.0f person=%08X would=%s kindBits=%04X pool=%.1f health=%.1f",
-                    side,hit!=HandPunch::Hit?HandPunch::HitName(hit):"tooSlow",h.speed,distance*100,height*100,unsigned(instance),
-                    punchWhyName[why],t.tags,t.pool,t.health);
+            if(handPunchLog&&distance<HandPunch::NearMetres&&!(recent&&now<recent->tick+HandPunch::AgainMs)) {
+                if(punchMiss.instance==0||punchMiss.instance==instance||now>punchMiss.tick+500) {
+                    if(punchMiss.instance!=instance||distance<punchMiss.distance) {
+                        const float fastest=punchMiss.instance==instance?punchMiss.speed:0.f;
+                        punchMiss={instance,now,i,hit,distance,height,fastest,body};
+                    }
+                    punchMiss.tick=now;punchMiss.speed=std::max(punchMiss.speed,h.speed);
+                }
             }
             continue;
         }
-        if(now<handLast[hand]+HandPunch::HandAgainMs||(recent&&now<recent->tick+HandPunch::AgainMs))continue;
+        if(now<handLast[i]+HandPunch::HandAgainMs||(recent&&now<recent->tick+HandPunch::AgainMs))continue;
         PunchTarget t;
-        const int why=PunchRaw(reinterpret_cast<unsigned char*>(health),s,contact,true,t);
-        handLast[hand]=now;
+        const int why=PunchRaw(raw,s,contact,h.weapon,true,t);
+        // Every point of the weapon is one weapon.
+        for(int k=h.weapon?2:i;k<(h.weapon?PunchStrikers:i+1);k++)handLast[k]=now;
+        struck=true;
         if(why==PunchOk) {
             if(!recent)recent=&punchRecent[punchRecentNext++%8];
             recent->instance=instance;recent->tick=now;recent->reports=0;
+            if(punchMiss.instance==instance)punchMiss={};
         }
-        HandPunchLine("punch hand=%s result=%s speedMS=%.2f distanceCm=%.0f heightCm=%.0f person=%08X kindBits=%04X invulnerable=%d immortal=%d pool=%.1f health=%.1f",
-            side,punchWhyName[why],h.speed,distance*100,height*100,unsigned(instance),t.tags,int(t.invulnerable),int(t.immortal),t.pool,t.health);
+        HandPunchLine("hit with=%s result=%s type=%s speedMS=%.2f distanceCm=%.0f to=%s heightCm=%.0f person=%08X kindBits=%04X invulnerable=%d immortal=%d pool=%.1f health=%.1f topBoneCm=%.0f",
+            punchStrikerName[i],punchWhyName[why],t.type==HandPunch::TypeLethal?"lethal":"knockout",h.speed,distance*100,body?"body":"position",
+            height*100,unsigned(instance),t.tags,int(t.invulnerable),int(t.immortal),t.pool,t.health,highest*100);
         if(why==PunchFault){
             handPunchReady=false;PunchClear();
-            HandPunchLine("fault: punching turned off for this launch");
+            HandPunchLine("fault: touching people turned off for this launch");
             return;
         }
+    }
+    if(!handPushPeople||struck||(recent&&now<recent->tick+HandPunch::AgainMs))return;
+    // Gentle contact: a touching hand slower than a swing moves a standing person aside.
+    if(count>0&&highest>=HandPunch::StandingMetres)for(int i=0;i<PunchStrikers;i++) {
+        const auto& h=s.hand[i];
+        if(!h.valid||h.speed>=handPunchSpeed)continue;
+        float contact[3]{},distance{},velocity[3]{};
+        const int hit=HandPunch::ReachesBones(h.from,h.to,bones,count,s.scale,HandPunch::PushReachMetres,contact,&distance);
+        if(hit!=HandPunch::Hit&&hit!=HandPunch::NotToward)continue;
+        if(!HandPunch::PushVelocity(h.from,h.velocity,foot,s.scale,handPushPeopleSpeed,velocity))continue;
+        if(!pushing||now>pushing->contact+4000) {
+            if(!pushing)pushing=&pushPeople[pushPeopleNext++%8];
+            *pushing={};pushing->instance=instance;memcpy(pushing->start,foot,sizeof(foot));
+        }
+        pushing->contact=now;pushing->reports=0;pushing->striker=i;
+        for(int j=0;j<2;j++)pushing->velocity[j]=velocity[j];
+        break;
+    }
+    if(!pushing||pushing->instance!=instance||now>pushing->contact+HandPunch::PushHoldMs||dt>.1f)return;
+    const float move[3]{pushing->velocity[0]*dt,pushing->velocity[1]*dt,0};
+    pushing->lastWhy=PushPersonRaw(raw,s.player,move,s.scale);
+    if(pushing->lastWhy==PushMoved)pushing->moved+=std::sqrt(move[0]*move[0]+move[1]*move[1]);
+    if(handPunchLog&&now>=pushing->logged+300) {
+        pushing->logged=now;
+        HandPunchLine("push with=%s result=%s speedMS=%.2f person=%08X topBoneCm=%.0f bones=%d",punchStrikerName[pushing->striker],pushWhyName[pushing->lastWhy],
+            std::sqrt(pushing->velocity[0]*pushing->velocity[0]+pushing->velocity[1]*pushing->velocity[1])/s.scale,unsigned(instance),highest*100,count);
+    }
+    if(pushing->lastWhy==PushFault){
+        handPushPeople=false;
+        HandPunchLine("fault: pushing people turned off for this launch");
     }
 }
 void __fastcall HealthUpdateHook(void* self,void*,float dt) {
     originalHealthUpdate(self,dt);
-    if(handPunchReady&&self&&dt>0)PunchCharacter(reinterpret_cast<uintptr_t>(self));
+    if(handPunchReady&&self&&dt>0)PunchCharacter(reinterpret_cast<uintptr_t>(self),dt);
 }
 bool InstallHandPunch() {
     const char* result="on";
@@ -138,17 +295,19 @@ bool InstallHandPunch() {
     if(!HandPunch::Matches(base))result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}
-    HandPunchLine("startup punching=%s civilians=%d speedMS=%.2f reachCm=%.0f type=%02X amount=%.0f",result,int(handPunchCivilians),handPunchSpeed,handPunchReach*100,
-        HandPunch::TypeKnockout,HandPunch::Amount);
+    HandPunchLine("startup touching=%s punch=%d civilians=%d body=%d weaponHit=%d lethal=%d weaponPush=%d pushPeople=%d speedMS=%.2f reachCm=%.0f pushMS=%.2f",
+        result,int(handPunch),int(handPunchCivilians),int(handPunchBody),int(weaponHit),int(weaponHitLethal),int(weaponPush),int(handPushPeople),
+        handPunchSpeed,handPunchReach*100,handPushPeopleSpeed);
     return !strcmp(result,"on");
 }
-// Every 5 s in the log: whether the hands could punch at all, and how fast they moved.
-void PunchSummary(uint64_t now,const char* blockedBy,float right,float left) {
-    static uint64_t start{};static unsigned updates{},usable{};static float top[2]{};static const char* lastBlock="nothing";
+// Every 5 s in the log: whether the hands could touch at all, and how fast they moved.
+void PunchSummary(uint64_t now,const char* blockedBy,float right,float left,float muzzle) {
+    static uint64_t start{};static unsigned updates{},usable{};static float top[3]{};static const char* lastBlock="nothing";
     ++updates;if(blockedBy)lastBlock=blockedBy;else ++usable;
-    top[0]=std::max(top[0],right);top[1]=std::max(top[1],left);
+    const float now3[3]{right,left,muzzle};
+    for(int i=0;i<3;i++)top[i]=std::max(top[i],now3[i]);
     if(!start)start=now;
     if(now<start+5000)return;
-    HandPunchLine("summary updates=%u usable=%u lastBlockedBy=%s topSpeedMS right=%.2f left=%.2f",updates,usable,lastBlock,top[0],top[1]);
-    start=now;updates=usable=0;top[0]=top[1]=0;lastBlock="nothing";
+    HandPunchLine("summary updates=%u usable=%u lastBlockedBy=%s topSpeedMS right=%.2f left=%.2f muzzle=%.2f",updates,usable,lastBlock,top[0],top[1],top[2]);
+    start=now;updates=usable=0;for(auto& t:top)t=0;lastBlock="nothing";
 }

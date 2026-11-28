@@ -2043,10 +2043,15 @@ std::atomic<uint64_t> interactionNextSample{};
 std::atomic<unsigned> interactionSampleCount{};
 bool interactionProbesReady{};
 bool handPush{},handPushLog{},handPushReady{},bodyPushLog{},bodyPushReady{};
-// [VR] HandPunch=1 (default 0): a fast empty hand reaching an enemy knocks them out.
+// Touching people and things, all on by default and each with its own switch in [VR].
 // See HandPunch.h and HandPunchRuntime.inl.
-bool handPunch{},handPunchLog{},handPunchReady{};
-bool handPunchCivilians{}; // [VR] HandPunchCivilians=1 (default 0): not only enemies
+bool handPunch{},handPunchLog{},handPunchReady{}; // HandPunch: a fast empty hand knocks out
+bool handPunchCivilians{}; // HandPunchCivilians: not only enemies
+bool handPunchBody{};      // HandPunchBody: measure to the body, not only where they stand
+bool weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
+bool weaponPush{};         // WeaponPush: a held weapon pushes objects, like an empty hand
+bool handPushPeople{};     // HandPushPeople: gentle contact moves a person aside
+float handPushPeopleSpeed=HandPunch::DefaultPushMetres;
 float handPunchSpeed=HandPunch::DefaultSpeedMetres,handPunchReach=HandPunch::DefaultReachMetres;
 unsigned handPunchLines{};
 bool InstallHandPunch();
@@ -2752,7 +2757,8 @@ void InstallInteractionProbes(){
     handContact=GetPrivateProfileIntW(L"VR",L"HandContactInteract",1,diagConfig)!=0;
     handPush=GetPrivateProfileIntW(L"VR",L"HandPush",1,diagConfig)!=0; // on by default from v0.8.1
     handPushLog=GetPrivateProfileIntW(L"VR",L"HandPushLog",0,diagConfig)!=0;
-    handPushReady=handPush&&HandPushNative::Matches(base);
+    weaponPush=GetPrivateProfileIntW(L"VR",L"WeaponPush",1,diagConfig)!=0;
+    handPushReady=(handPush||weaponPush)&&HandPushNative::Matches(base);
     {
         wchar_t pushText[32]{};GetPrivateProfileStringW(L"VR",L"HandPushCm",L"8",pushText,32,diagConfig);
         const float cm=float(_wtof(pushText));
@@ -2762,10 +2768,18 @@ void InstallInteractionProbes(){
         if(std::isfinite(strength)&&strength>=.25f&&strength<=4.f)handPushStrength=strength;
         handPushShove=GetPrivateProfileIntW(L"VR",L"HandPushShove",1,diagConfig)!=0;
     }
-    handPunch=GetPrivateProfileIntW(L"VR",L"HandPunch",0,diagConfig)!=0;
-    handPunchCivilians=GetPrivateProfileIntW(L"VR",L"HandPunchCivilians",0,diagConfig)!=0;
-    handPunchLog=handPunch&&GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
+    handPunch=GetPrivateProfileIntW(L"VR",L"HandPunch",1,diagConfig)!=0;
+    handPunchCivilians=GetPrivateProfileIntW(L"VR",L"HandPunchCivilians",1,diagConfig)!=0;
+    handPunchBody=GetPrivateProfileIntW(L"VR",L"HandPunchBody",1,diagConfig)!=0;
+    weaponHit=GetPrivateProfileIntW(L"VR",L"WeaponHit",1,diagConfig)!=0;
+    weaponHitLethal=GetPrivateProfileIntW(L"VR",L"WeaponHitLethal",1,diagConfig)!=0;
+    handPushPeople=GetPrivateProfileIntW(L"VR",L"HandPushPeople",1,diagConfig)!=0;
+    const bool people=handPunch||weaponHit||handPushPeople;
+    handPunchLog=people&&GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
     {
+        wchar_t moveText[32]{};GetPrivateProfileStringW(L"VR",L"HandPushPeopleSpeed",L"1.5",moveText,32,diagConfig);
+        const float move=float(_wtof(moveText));
+        if(std::isfinite(move)&&move>=.2f&&move<=4.f)handPushPeopleSpeed=move;
         wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"3",punchText,32,diagConfig);
         const float speed=float(_wtof(punchText));
         if(std::isfinite(speed)&&speed>=1.f&&speed<=8.f)handPunchSpeed=speed;
@@ -2773,7 +2787,7 @@ void InstallInteractionProbes(){
         const float reach=float(_wtof(reachText));
         if(std::isfinite(reach)&&reach>=20.f&&reach<=60.f)handPunchReach=reach*.01f;
     }
-    if(handPunch)handPunchReady=InstallHandPunch();
+    if(people)handPunchReady=InstallHandPunch();
     bodyPushLog=GetPrivateProfileIntW(L"VR",L"BodyPushLog",0,diagConfig)!=0;
     if(bodyPushLog&&HandPushNative::Matches(base)) {
         // Observation only: the game's own walk-into-object search and push.
@@ -3220,8 +3234,9 @@ bool ShoveNewContact(uintptr_t body,uint64_t now) {
 // from: the hand's previous sample, or null. With it, the search is a capsule along the
 // path from there to palm, and each contact is judged where the path came nearest the
 // object, along the direction the hand was moving.
+// ignoreOwner: the held weapon, when its own points are what touches.
 int HandPushRaw(void* player,const float* palm,const float* from,const float* velocity,bool moving,float scale,float dt,
-                uintptr_t* pushed,unsigned& pushedCount,PushStats& st) {
+                uintptr_t* pushed,unsigned& pushedCount,PushStats& st,void* ignoreOwner=nullptr) {
     uintptr_t world{},savedFilter{};void* shape{};bool filterSet{};
     alignas(16) unsigned char hits[0x80*32]{};
     alignas(16) float position[4]{palm[0],palm[1],palm[2],1};
@@ -3273,7 +3288,7 @@ int HandPushRaw(void* player,const float* palm,const float* from,const float* ve
             for(unsigned j=0;j<pushedCount;j++)if(pushed[j]==reinterpret_cast<uintptr_t>(body))duplicate=true;
             if(duplicate){++st.reject[RejDuplicate];continue;}
             void* bodyOwner=reinterpret_cast<void*(__thiscall*)(void*)>(VA(0x4f8880))(body);
-            if(!bodyOwner||bodyOwner==player){++st.reject[RejNoOwner];continue;}
+            if(!bodyOwner||bodyOwner==player||bodyOwner==ignoreOwner){++st.reject[RejNoOwner];continue;}
             const int kind=reinterpret_cast<int(__cdecl*)(void*)>(VA(0x6f42d0))(bodyOwner);
             st.lastKind=kind;st.lastOwner=reinterpret_cast<uintptr_t>(bodyOwner);
             if(kind==1)++st.kind1;else if(kind==2)++st.kind2;else ++st.kindOther;
@@ -3348,9 +3363,20 @@ struct PushSecond {
     PushStats hands[2];
 };
 #include "HandPunchRuntime.inl"
+WeaponPose PunchWeaponPose(); // where the held weapon is; defined after ReadWeaponPose
 void UpdateHandPush(float dt) {
-    static HandPunch::Speed punchSpeed[2];
+    static HandPunch::Speed punchSpeed[PunchStrikers];
+    static HandPush::Motion gunMotion[PunchGunPoints];static void* gunHeld{};
     PunchSample punch;
+    float gunPoints[PunchGunPoints][3]{};bool gunValid{};
+    // The muzzle is read before the state lock, as the crosshair does.
+    WeaponPose gunPose;
+    if(weaponPush||weaponHit||handPushPeople)gunPose=PunchWeaponPose();
+    if(!gunPose.active||gunPose.nativeCover||!gunPose.weapon||gunPose.weapon!=gunHeld) {
+        for(auto& m:gunMotion)m.Reset();
+        for(int i=2;i<PunchStrikers;i++)punchSpeed[i].Reset();
+    }
+    gunHeld=gunPose.active&&!gunPose.nativeCover?gunPose.weapon:nullptr;
     static HandPush::Motion motion[2];
     static CameraMath::Matrix oldBase{};static Transport::Pose oldReference{};
     static bool haveBase{};static uint64_t lastTick{};
@@ -3375,7 +3401,7 @@ void UpdateHandPush(float dt) {
             bool discontinuity=!haveBase||memcmp(&reference,&oldReference,sizeof(reference))!=0||
                 HandPush::Dot(baseDelta,baseDelta)>.05f*.05f*scale*scale;
             if(haveBase)for(int j=0;j<12;j++)if(std::abs(frame.m[j]-oldBase.m[j])>.03f)discontinuity=true;
-            if(discontinuity)for(auto& m:motion)m.Reset();
+            if(discontinuity){for(auto& m:motion)m.Reset();for(auto& m:gunMotion)m.Reset();}
             oldBase=frame;oldReference=reference;haveBase=true;
             for(int hand=0;hand<2;hand++) {
                 const auto& grip=hand?current.tracking.leftGrip:current.tracking.rightGrip;
@@ -3396,7 +3422,21 @@ void UpdateHandPush(float dt) {
                     }
                     else punchSpeed[hand].Reset();
                 }
+                // A held weapon touches with points from the grip to the muzzle.
+                if(gunHand&&grip.valid&&!valid[hand]&&gunHeld) {
+                    auto world=CameraMath::HeadWorld(frame,reference,grip.pose,scale);
+                    float length=0;for(int j=0;j<3;j++){const float d=gunPose.muzzle.m[12+j]-world.m[12+j];length+=d*d;}
+                    length=std::sqrt(length)/scale;
+                    gunValid=std::isfinite(length)&&length<1.8f;
+                    for(int i=0;gunValid&&i<PunchGunPoints;i++) {
+                        const float t=float(i)/float(PunchGunPoints-1);
+                        for(int j=0;j<3;j++)gunPoints[i][j]=world.m[12+j]+(gunPose.muzzle.m[12+j]-world.m[12+j])*t;
+                        float local[3]{};HandPunch::Local(gunPoints[i],frame.m,scale,local);
+                        punch.hand[2+i].speed=punchSpeed[2+i].Step(local,tick);
+                    }
+                }
             }
+            if(!gunValid){for(auto& m:gunMotion)m.Reset();for(int i=2;i<PunchStrikers;i++)punchSpeed[i].Reset();}
             if(handPunchReady) {
                 const auto headWorld=CameraMath::HeadWorld(frame,reference,current.tracking.head,scale);
                 for(int j=0;j<3;j++)punch.head[j]=headWorld.m[12+j];
@@ -3426,7 +3466,7 @@ void UpdateHandPush(float dt) {
     }
     const bool gameTime=std::isfinite(dt)&&dt>=.001f&&dt<=.1f;
     if(handPunchReady) {
-        if(handPunchLog)PunchSummary(now,!eligible?pushGateName[gate]:!gameTime?pushGateName[GateDt]:nullptr,punch.hand[0].speed,punch.hand[1].speed);
+        if(handPunchLog)PunchSummary(now,!eligible?pushGateName[gate]:!gameTime?pushGateName[GateDt]:nullptr,punch.hand[0].speed,punch.hand[1].speed,punch.hand[PunchStrikers-1].speed);
         if(!eligible||!gameTime){PunchClear();for(auto& p:punchSpeed)p.Reset();}
     }
     if(eligible&&!gameTime&&handPushLog)++second.gate[GateDt];
@@ -3450,7 +3490,7 @@ void UpdateHandPush(float dt) {
     };
     if(handPushLog&&!second.start)second.start=now;
     if(!eligible||!gameTime) {
-        for(auto& m:motion)m.Reset();haveBase=false;lastTick=0;flush();return;
+        for(auto& m:motion)m.Reset();for(auto& m:gunMotion)m.Reset();haveBase=false;lastTick=0;flush();return;
     }
     if(tick==lastTick){flush();return;}
     lastTick=tick;
@@ -3466,9 +3506,9 @@ void UpdateHandPush(float dt) {
         }
         if(handPunchReady&&moving) {
             auto& p=punch.hand[hand];p.valid=true;
-            for(int j=0;j<3;j++){p.from[j]=motion[hand].pathStart[j];p.to[j]=points[hand][j];}
+            for(int j=0;j<3;j++){p.from[j]=motion[hand].pathStart[j];p.to[j]=points[hand][j];p.velocity[j]=velocity[j];}
         }
-        if(!handPushReady)continue;
+        if(!handPushReady||!handPush)continue;
         PushStats st{};
         // Detection uses the real path; pushing uses the speed capped as accepted.
         float pushVelocity[3]{};HandPush::PushVelocity(velocity,scale,pushVelocity);
@@ -3489,6 +3529,23 @@ void UpdateHandPush(float dt) {
                     st.lastForce>=0?pushForceName[st.lastForce]:"-",st.lastMagnitude,st.shoves?st.lastShoveCmS:0.f,a);
             }
         }
+    }
+    for(int i=0;gunValid&&i<PunchGunPoints;i++) {
+        float velocity[3]{};
+        if(!gunMotion[i].Step(gunPoints[i],scale,tick,velocity))continue;
+        auto& p=punch.hand[2+i];p.valid=p.weapon=true;
+        for(int j=0;j<3;j++){p.from[j]=gunMotion[i].pathStart[j];p.to[j]=gunPoints[i][j];p.velocity[j]=velocity[j];}
+        if(!handPushReady||!weaponPush)continue;
+        PushStats st{};
+        float pushVelocity[3]{};HandPush::PushVelocity(velocity,scale,pushVelocity);
+        if(HandPushRaw(player,gunPoints[i],gunMotion[i].pathStart,pushVelocity,true,scale,dt,pushed,count,st,gunPose.instance)<0) {
+            handPushReady=false;
+            if(handPushLog)HandPushLine("fault: hand pushing turned off for this launch");
+            break;
+        }
+        if(handPushLog&&st.pushed)
+            HandPushLine("weapon point=%d speedCmS=%.0f object=%p kind=%d mass=%.2f shoves=%u",i,
+                std::sqrt(HandPush::Dot(velocity,velocity))*100.f/scale,reinterpret_cast<void*>(st.lastOwner),st.lastKind,st.lastMass,st.shoves);
     }
     if(handPunchReady){punch.tick=now;PunchPublish(punch);}
     flush();
@@ -3522,7 +3579,7 @@ void __fastcall SenseUpdateHook(void* self,void*,float dt) {
     }
     const bool pushUpdate=!previous&&senseQueries;
     // Hand nudges search before the game's update, like the pickup search.
-    if(pushUpdate&&(handPush||handPunchReady))UpdateHandPush(dt);
+    if(pushUpdate&&(handPushReady||handPunchReady))UpdateHandPush(dt);
     originalSenseUpdate(self,dt);senseQueries=previous;
     if(forgivingDrive&&interactionTimingLog)timingAfterGame=TimingNow();
     if(forgivingDrive)ForgivingEnd();
@@ -3808,6 +3865,7 @@ WeaponPose ReadWeaponPose(bool resolve=true,MuzzleQueryDiagnostic::Site site=Muz
     }
     return pose;
 }
+WeaponPose PunchWeaponPose(){return ReadWeaponPose(true,MuzzleQueryDiagnostic::Aim);}
 
 uint32_t RigidFault(const CameraMath::Matrix& m) {
     for(float v:m.m)if(!std::isfinite(v))return 1;

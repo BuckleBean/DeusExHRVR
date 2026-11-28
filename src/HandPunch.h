@@ -4,9 +4,10 @@
 #include <cstdint>
 #include <cstring>
 
-// Hand punches on people ([VR] HandPunch=1). Pure math and the executable signatures;
-// the native calls are in HandPunchRuntime.inl. A person is an upright cylinder at the
-// character's own position, so no collision search is needed.
+// Hands and weapons touching people ([VR] HandPunch, WeaponHit, HandPushPeople). Pure math
+// and the executable signatures; the native calls are in HandPunchRuntime.inl. A person is
+// an upright cylinder at the character's own position, and also the bones of their body,
+// which follow them when they sit, lean or crouch away from that position.
 namespace HandPunch {
 constexpr float DefaultSpeedMetres=3.f,DefaultReachMetres=.35f;
 // Where on the body a hand can land, above the character's position.
@@ -14,6 +15,14 @@ constexpr float LowMetres=.2f,HighMetres=2.05f;
 constexpr float MinInward=.3f;         // share of the hand's speed aimed at the body
 constexpr float NearMetres=1.f;        // a fast hand this close is logged as a near miss
 constexpr uint64_t SampleAgeMs=60,AgainMs=1000,HandAgainMs=400;
+constexpr float BoneReachMetres=.22f;  // hand to a bone: a fist plus flesh around the bone
+constexpr float BodyMetres=1.6f;       // bones farther than this from the character are ignored
+constexpr int MaxBones=320;
+// Gentle contact moves a person aside ([VR] HandPushPeople=1).
+constexpr float PushReachMetres=.2f,PushFallbackMetres=.25f,PushMinMetres=.1f,DefaultPushMetres=1.5f;
+constexpr uint64_t PushHoldMs=120;     // how long one contact keeps moving them
+constexpr float StandingMetres=1.4f;   // highest bone lower than this: sitting or lying, not pushed
+constexpr float PersonRadiusMetres=.35f;
 inline bool Finite(const float* p){return std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2]);}
 // Hand speed in metres per second over the last few tracking samples, in tracking space,
 // so walking, sprinting and turning do not count. The sample clock is coarse (about
@@ -70,12 +79,53 @@ inline int Reaches(const float* a,const float* b,const float* foot,float scale,f
     if(length<=0||away<=0)return NotToward;
     return (d[0]*f[0]+d[1]*f[1])/(length*away)>=MinInward?Hit:NotToward;
 }
+// The same against the person's bones (world positions, three floats each).
+inline int ReachesBones(const float* a,const float* b,const float* bones,int count,float scale,float reachMetres,
+                        float* contact,float* distance) {
+    if(!Finite(a)||!Finite(b)||!bones||count<=0||!std::isfinite(scale)||scale<=0)return BadInput;
+    float d[3]{},best=-1;int at=-1;
+    float length=0;for(int i=0;i<3;i++){d[i]=b[i]-a[i];length+=d[i]*d[i];}
+    for(int k=0;k<count;k++) {
+        const float* p=bones+3*k;
+        if(!Finite(p))continue;
+        float t=0;for(int i=0;i<3;i++)t+=(p[i]-a[i])*d[i];
+        t=length>0?std::clamp(t/length,0.f,1.f):1.f;
+        float q[3]{},e=0;for(int i=0;i<3;i++){q[i]=a[i]+d[i]*t;e+=(q[i]-p[i])*(q[i]-p[i]);}
+        if(at<0||e<best){best=e;at=k;for(int i=0;i<3;i++)contact[i]=q[i];}
+    }
+    if(at<0)return BadInput;
+    *distance=std::sqrt(best)/scale;
+    if(*distance>reachMetres)return TooFar;
+    float to=0,dot=0;for(int i=0;i<3;i++){const float f=bones[3*at+i]-a[i];to+=f*f;dot+=f*d[i];}
+    if(length<=0||to<=0)return NotToward;
+    return dot/std::sqrt(length*to)>=MinInward?Hit:NotToward;
+}
+// How a touching hand moves a person: its sideways velocity (world units per second),
+// only while it moves toward them, at most limitMetres. False when it should not.
+inline bool PushVelocity(const float* a,const float* velocity,const float* foot,float scale,float limitMetres,float* out) {
+    if(!Finite(a)||!Finite(velocity)||!Finite(foot)||!std::isfinite(scale)||scale<=0||!(limitMetres>0))return false;
+    const float f[2]{foot[0]-a[0],foot[1]-a[1]};
+    const float speed=std::sqrt(velocity[0]*velocity[0]+velocity[1]*velocity[1]),away=std::sqrt(f[0]*f[0]+f[1]*f[1]);
+    if(!std::isfinite(speed)||speed<PushMinMetres*scale||away<=0)return false;
+    if((velocity[0]*f[0]+velocity[1]*f[1])/(speed*away)<MinInward)return false;
+    const float k=std::min(1.f,limitMetres*scale/speed);
+    out[0]=velocity[0]*k;out[1]=velocity[1]*k;out[2]=0;
+    return true;
+}
+// A point in the player's own frame, in metres, so the body's movement is taken out.
+inline void Local(const float* world,const float* frame,float scale,float* out) {
+    for(int r=0;r<3;r++) {
+        float s=0;for(int i=0;i<3;i++)s+=(world[i]-frame[12+i])*frame[4*r+i];
+        out[r]=s/scale;
+    }
+}
 // The game's damage message (event 0x4C), as its own builder 0x62EC80 lays it out.
 constexpr uint32_t EventDamage=0x4c,EventSize=0x70;
 // Type 0x12 is one of the four the game treats as a knockout (0x665B00), and one its
 // takedown uses. Cause 4 is what it records for a thrown object ("Physical").
-constexpr int TypeKnockout=0x12,CausePhysical=4,Severity=2;
-constexpr float Amount=100000.f;       // empties any knockout pool the game lets it reach
+// Type 0xC is what it uses for an object striking a person: ordinary damage, which kills.
+constexpr int TypeKnockout=0x12,TypeLethal=0xc,CausePhysical=4,Severity=2;
+constexpr float Amount=100000.f;       // empties any pool the game lets it reach
 constexpr int TagCivilian=2,TagEnemy=3;
 // Never punched: 4, 5 and 0xB are the game's own knockout exclusions; 0xD is grouped with
 // them by its takedown check.
@@ -88,6 +138,10 @@ inline int KindOf(unsigned bits,bool civilians) {
     if(civilians)return KindAllowed;
     if(bits&(1u<<TagCivilian))return KindExcluded;
     return bits&(1u<<TagEnemy)?KindAllowed:KindNotEnemy;
+}
+// A weapon kills an enemy and knocks out anyone else; a hand always knocks out.
+inline int TypeFor(bool weapon,bool lethal,unsigned bits) {
+    return weapon&&lethal&&(bits&(1u<<TagEnemy))&&!(bits&(1u<<TagCivilian))?TypeLethal:TypeKnockout;
 }
 #if defined(_M_IX86)
 // Pinned to DXHRDC.exe SHA256 8266B6B4...BA510A1; read-only signature gate.
@@ -104,6 +158,14 @@ inline bool Matches(uintptr_t base) {
         {0x668890,{0x83,0xec,0x08,0x8b,0x44,0x24,0x18,0xd9,0x44,0x24,0x0c,0x56,0x57}},
         {0x6668c0,{0xd9,0xee,0x83,0xec,0x1c,0x55,0x56,0x8b,0xf1,0xd8,0x56,0x60,0x57}},
         {0x8207a0,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x81,0xec,0xa0,0x00,0x00,0x00,0xa1}},
+        // A character's model, and how the game carries a character on a moving platform.
+        {0x60af10,{0x56,0x8b,0xf1,0x8b,0x4e,0x04,0xe8,0x65,0xc5,0xff,0xff,0x0f,0xbe}},
+        {0x81f550,{0x56,0x8b,0x74,0x24,0x08,0x57,0x8b,0x7c,0x24,0x10,0x57,0x56,0xe8}},
+        {0x681930,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x83,0xec,0x0c,0x56,0x8b,0xf1,0x8b}},
+        {0x4c50f0,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x8b,0x55,0x08,0x0f,0x28,0x0a,0x0f}},
+        {0x783156,{0x8b,0x43,0x40,0x0f,0x28,0x40,0x20,0x83,0xc0,0x20,0x0f,0x58,0xc8}},
+        {0x78317e,{0x8d,0x54,0x24,0x20,0x52,0xe8,0xa8,0xe7,0xef,0xff,0x0f,0x28,0x83}},
+        {0x7831a7,{0x85,0xc9,0x74,0x0a,0x8d,0x54,0x24,0x20,0x52,0xe8,0x3b,0x1f,0xd4}},
     };
     for(const auto& s:signatures)if(std::memcmp(reinterpret_cast<const void*>(base+s.address-0x400000),s.bytes,sizeof(s.bytes)))return false;
     return true;

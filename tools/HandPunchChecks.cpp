@@ -44,5 +44,26 @@ int main(){
     check(KindOf(1u<<TagCivilian,true)==KindAllowed&&KindOf(0,true)==KindAllowed,"the civilians setting allows them");
     bool kept=true;for(int t:ExcludedTags)if(KindOf((1u<<t)|(1u<<TagEnemy)|(1u<<TagCivilian),true)!=KindExcluded)kept=false;
     check(kept,"the game's own knockout exclusions stay excluded with the civilians setting");
+    // Seated: the body is 60 cm behind where the game places the character.
+    float bones[9]{180,0,200, 180,0,300, 180,10,400},seatA[3]{60,0,390},seatB[3]{140,0,390};
+    check(Reaches(seatA,seatB,foot,scale,.35f,c,&dist,&height)!=Hit,"seated body is out of the standing reach");
+    check(ReachesBones(seatA,seatB,bones,3,scale,BoneReachMetres,c,&dist)==Hit&&dist<BoneReachMetres,"a punch to the seated body hits its bones");
+    check(ReachesBones(seatB,seatA,bones,3,scale,BoneReachMetres,c,&dist)==NotToward,"pulling away from the body does not hit");
+    float farB[3]{80,0,390};check(ReachesBones(seatA,farB,bones,3,scale,BoneReachMetres,c,&dist)==TooFar,"falling short of the body does not hit");
+    check(ReachesBones(seatA,seatB,bones,0,scale,BoneReachMetres,c,&dist)==BadInput,"no bones, no body hit");
+    float broken[3]{0,0,std::numeric_limits<float>::quiet_NaN()};check(ReachesBones(seatA,seatB,broken,1,scale,BoneReachMetres,c,&dist)==BadInput,"invalid bones are ignored");
+    check(TypeFor(true,true,1u<<TagEnemy)==TypeLethal,"a weapon kills an enemy");
+    check(TypeFor(true,true,1u<<TagCivilian)==TypeKnockout&&TypeFor(true,true,0)==TypeKnockout,"a weapon only knocks out a civilian");
+    check(TypeFor(true,true,(1u<<TagEnemy)|(1u<<TagCivilian))==TypeKnockout,"someone marked both ways is only knocked out");
+    check(TypeFor(false,true,1u<<TagEnemy)==TypeKnockout,"a hand never kills");
+    check(TypeFor(true,false,1u<<TagEnemy)==TypeKnockout,"WeaponHitLethal=0 never kills");
+    float from[3]{-100,0,400},gentle[3]{150,0,-60},out[3]{9,9,9};
+    check(PushVelocity(from,gentle,foot,scale,1.5f,out)&&std::abs(out[0]-150)<.01f&&out[1]==0&&out[2]==0,"gentle contact moves a person sideways only");
+    float quick[3]{1200,0,0};check(PushVelocity(from,quick,foot,scale,1.5f,out)&&std::abs(out[0]-450)<.01f,"a quick hand moves them no faster than the limit");
+    float backHand[3]{-150,0,0};check(!PushVelocity(from,backHand,foot,scale,1.5f,out),"a hand moving away does not pull them");
+    float along[3]{0,150,0};check(!PushVelocity(from,along,foot,scale,1.5f,out),"a hand sliding past does not move them");
+    float resting[3]{10,0,0};check(!PushVelocity(from,resting,foot,scale,1.5f,out),"a resting hand does not move them");
+    float frame[16]{0,1,0,0, 0,0,-1,0, 1,0,0,0, 50,60,70,1},worldP[3]{50,360,70},loc[3];
+    Local(worldP,frame,300,loc);check(std::abs(loc[0]-1)<.001f&&std::abs(loc[1])<.001f&&std::abs(loc[2])<.001f,"a point is measured in the player's own frame");
     return fail;
 }
