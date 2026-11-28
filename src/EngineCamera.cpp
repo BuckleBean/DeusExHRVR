@@ -2067,6 +2067,12 @@ bool scopeKeepsAim=true,scopeKeepsAimLog{};
 // all, where its aim pose is relative to the head and which raise-to-eye limit it misses,
 // plus whether the scope may start (to find why the gesture never starts on a headset).
 bool scopeGestureLog{};
+// [VR] ScopeGestureBarrel=1 (default): raise-to-eye tests where the gun's barrel points,
+// which two-handed steering turns away from the right controller's own direction.
+// 0 tests the controller's own direction, as before.
+bool scopeGestureBarrel=true;
+// The barrel in the gun controller's aim axes, from the latest weapon pose (same thread).
+CameraMath::Vector gestureBarrel{0,0,-1};uint64_t gestureBarrelTick{};
 // [VR] ScopeLevelWithHead=1 (default 1): the immersive scope picture is turned to the
 // head's roll, so tilting the head no longer tilts the world in the scope (it is shown
 // fixed to the headset). 0 keeps the gun's own roll.
@@ -2782,6 +2788,7 @@ void InstallInteractionProbes(){
     scopeKeepsAim=GetPrivateProfileIntW(L"VR",L"ScopeKeepsAim",1,diagConfig)!=0;
     scopeKeepsAimLog=GetPrivateProfileIntW(L"VR",L"ScopeKeepsAimLog",0,diagConfig)!=0;
     scopeGestureLog=GetPrivateProfileIntW(L"VR",L"ScopeGestureLog",0,diagConfig)!=0;
+    scopeGestureBarrel=GetPrivateProfileIntW(L"VR",L"ScopeGestureBarrel",1,diagConfig)!=0;
     scopeLevelWithHead=GetPrivateProfileIntW(L"VR",L"ScopeLevelWithHead",1,diagConfig)!=0;
     if(leftHanded) {
         ModelHandAlignment::swapHands=true; // two-handed weapons work in its mirror world
@@ -5896,18 +5903,22 @@ void __fastcall UpdateHook(void* self,void*) {
         const bool calibrating=scopeTracking.controllerButtons==3 || calibration.Busy();
         if(calibrating)scopePulseUntil=0;
         const bool wasEngaged=scopeGesture.Engaged();
-        const bool nearEye=scopeGesture.Update(scopeTracking,scopeAllowed&&!calibrating,now);
+        const bool barrelKnown=scopeGestureBarrel&&gestureBarrelTick&&now>=gestureBarrelTick&&now-gestureBarrelTick<250;
+        const CameraMath::Vector* barrel=barrelKnown?&gestureBarrel:nullptr;
+        const bool nearEye=scopeGesture.Update(scopeTracking,scopeAllowed&&!calibrating,now,barrel);
         if(scopeGestureLog && scopeRead && scopeTracking.valid && scopeTracking.rightController.valid) {
             static unsigned lines{};static uint64_t last{};
-            const auto m=ImmersiveScope::Measured(scopeTracking,wasEngaged);
+            const auto m=ImmersiveScope::Measured(scopeTracking,wasEngaged,barrel);
+            const auto own=ImmersiveScope::Measured(scopeTracking,wasEngaged);
             if(lines<600 && m.distance<.6f && now>=last+200) {
                 FILE* f{};
                 if(!fopen_s(&f,"DeusExHRVR-scope-gesture.log",lines?"a":"w")&&f) {
-                    if(!lines)fprintf(f,"# head space, metres: x right, y up, z back (in front is negative). Limits to enter: distance<0.28, z<0.08, |x|<0.22, |y|<0.25, forwardZ<-0.65 (pointing within about 49 deg of where the head looks). missed bits: 1 distance 2 notInFront 4 side 8 height 16 pointing 32 nan\n");
+                    if(!lines)fprintf(f,"# head space, metres: x right, y up, z back (in front is negative). Limits to enter: distance<0.28, z<0.08, |x|<0.22, |y|<0.25, forwardZ<-0.65 (pointing within about 49 deg of where the head looks). missed bits: 1 distance 2 notInFront 4 side 8 height 16 pointing 32 nan. barrel=1: pointing is the gun barrel's (ScopeGestureBarrel), controllerDeg the controller's own\n");
                     const float pointingDeg=std::acos(std::clamp(-m.f.z,-1.f,1.f))*57.29578f;
-                    fprintf(f,"%llu distance=%.3f x=%.3f y=%.3f z=%.3f forwardZ=%.3f pointingDeg=%.1f missed=%u engaged=%d nearEye=%d"
+                    const float controllerDeg=std::acos(std::clamp(-own.f.z,-1.f,1.f))*57.29578f;
+                    fprintf(f,"%llu distance=%.3f x=%.3f y=%.3f z=%.3f forwardZ=%.3f pointingDeg=%.1f barrel=%d controllerDeg=%.1f missed=%u engaged=%d nearEye=%d"
                         " allowed=%d immersive=%d motion=%d weaponMotion=%d fullVR=%d scopedWeapon=%d screens=%u menu=%d calibrating=%d nativeScope=%d leftHanded=%d\n",
-                        now,m.distance,m.d.x,m.d.y,m.d.z,m.f.z,pointingDeg,m.missed,int(wasEngaged),int(nearEye),
+                        now,m.distance,m.d.x,m.d.y,m.d.z,m.f.z,pointingDeg,int(barrel!=nullptr),controllerDeg,m.missed,int(wasEngaged),int(nearEye),
                         int(scopeAllowed),int(immersiveScope.load()),int(motionControls),int(experimentalMotionControls),int(requested),
                         int(scopeWeapon),screenReasons,int(gameMenuOpen.load()),int(calibrating),int(nativeScope),int(leftHanded));
                     fclose(f);++lines;last=now;
@@ -6415,6 +6426,7 @@ void __fastcall UpdateHook(void* self,void*) {
                         // Read on its own, so it is there while scoped too (hands aside).
                         CameraMath::Matrix mirrorTarget=modelTarget;
                         if(leftHanded&&leftHandedScopeMirror)ModelHandAlignment::GripTarget(t,now,renderBase,reference,worldScale,mirrorTarget);
+                        const auto unsteeredController=rawController;
                         if(twoHandedAim) {
                             // The hand, barrel, shots and crosshair all derive from these.
                             static TwoHandSteer::Steer steer;
@@ -6447,6 +6459,8 @@ void __fastcall UpdateHook(void* self,void*) {
                             }
                             if(!turned)PublishTwoHandHud(1,nullptr);
                         }
+                        // Raise-to-eye tests this barrel (ScopeGestureBarrel), not the controller alone.
+                        if(ImmersiveScope::BarrelInAim(unsteeredController,rawController,gestureBarrel))gestureBarrelTick=now;
                         const CameraMath::Matrix* grip=
                             (controllerHandsWeapon && controllerHands)?FindHandGrip(key):nullptr;
                         if(nativeRequested){

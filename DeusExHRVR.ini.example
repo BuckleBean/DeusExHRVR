@@ -70,6 +70,9 @@ ScopeKeepsAimLog=0
 ; lines). For headsets where raising the gun to the eye does not start the scope.
 ; 0 (default) turns it off.
 ScopeGestureLog=0
+; Raising the gun to your eye tests where the gun's barrel points, which your second hand
+; steers in a two-handed hold. 0 tests the gun controller's own direction. Default 1.
+ScopeGestureBarrel=1
 ; The scope picture follows your head's roll, so tilting your head does not tilt the world
 ; in the scope. 0 keeps the gun's own roll. Default 1.
 ScopeLevelWithHead=1

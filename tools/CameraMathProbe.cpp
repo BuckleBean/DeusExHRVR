@@ -93,6 +93,32 @@ int main(int argc,char** argv) {
             g.rightController.aim.position={.06f,-.08f,-.18f};
             g.rightController.aim.orientation={-.5f,0,0,.8660254f}; // pointing 60 degrees down
             Check(ImmersiveScope::Measured(g,false).missed==16,"gesture measurement: pointing too far down");
+            {   // ScopeGestureBarrel: a barrel steered level passes although the controller points down.
+                const CameraMath::Vector up60{0,.8660254f,-.5f};
+                Check(ImmersiveScope::Measured(g,false,&up60).Aligned(),"gesture measurement: the barrel's direction is tested when given");
+                ImmersiveScope::Gesture held;g.tick=1000;
+                held.Update(g,true,1000,&up60);g.tick=1200;
+                Check(held.Update(g,true,1200,&up60),"scope enters on the barrel's direction with the controller pointing down");
+                // The barrel taken from muzzle matrices, as the weapon code builds them.
+                const CameraMath::Matrix game{{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}};
+                Transport::Pose reference{};reference.orientation.w=1;
+                Transport::Pose level{};level.orientation.w=1;
+                const Transport::Quaternion turns[]{{-.5f,0,0,.8660254f},{0,.5f,0,.8660254f},{0,0,.3826834f,.9238795f},{.2f,-.3f,.1f,.9273618f}};
+                for(const auto& q:turns) {
+                    Transport::Pose aim{};aim.orientation=q;
+                    const auto controller=CameraMath::ControllerMuzzle(game,reference,aim,1.f,0.f);
+                    const auto barrelMuzzle=CameraMath::ControllerMuzzle(game,reference,level,1.f,0.f);
+                    CameraMath::Vector local{};
+                    Check(ImmersiveScope::BarrelInAim(controller,barrelMuzzle,local),"barrel in aim axes: computed");
+                    const auto world=CameraMath::Rotate(q,local);
+                    Check(std::abs(world.x)<1e-4f&&std::abs(world.y)<1e-4f&&std::abs(world.z+1)<1e-4f,"barrel in aim axes: turns the controller back to the level barrel");
+                }
+                Transport::Pose aim{};aim.orientation={.2f,-.3f,.1f,.9273618f};
+                const auto same=CameraMath::ControllerMuzzle(game,reference,aim,1.f,0.f);
+                CameraMath::Vector local{};
+                Check(ImmersiveScope::BarrelInAim(same,same,local)&&std::abs(local.x)<1e-5f&&std::abs(local.y)<1e-5f&&std::abs(local.z+1)<1e-5f,
+                    "barrel in aim axes: an unturned barrel is the controller's own forward");
+            }
         }
         for(auto& eye:t.eyes){eye.pose.orientation.w=1;eye.left=-.7f;eye.right=.8f;eye.up=.75f;eye.down=-.65f;}
         t.head.position={1,2,3};t.eyes[0].pose.position={.968f,2,3};t.eyes[1].pose.position={1.032f,2,3};
