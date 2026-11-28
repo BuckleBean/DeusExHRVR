@@ -1,0 +1,103 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+
+// Hand punches on people ([VR] HandPunch=1). Pure math and the executable signatures;
+// the native calls are in HandPunchRuntime.inl. A person is an upright cylinder at the
+// character's own position, so no collision search is needed.
+namespace HandPunch {
+constexpr float DefaultSpeedMetres=3.f,DefaultReachMetres=.35f;
+// Where on the body a hand can land, above the character's position.
+constexpr float LowMetres=.2f,HighMetres=2.05f;
+constexpr float MinInward=.3f;         // share of the hand's speed aimed at the body
+constexpr float NearMetres=1.f;        // a fast hand this close is logged as a near miss
+constexpr uint64_t SampleAgeMs=60,AgainMs=1000,HandAgainMs=400;
+inline bool Finite(const float* p){return std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2]);}
+// Hand speed in metres per second over the last few tracking samples, in tracking space,
+// so walking, sprinting and turning do not count. The sample clock is coarse (about
+// 16 ms), so one interval alone is too noisy: it needs at least MinSpanMs of history.
+struct Speed {
+    static constexpr int Size=4;
+    static constexpr uint64_t MinSpanMs=28,MaxGapMs=80;
+    float p[Size][3]{};uint64_t t[Size]{};int count{};
+    void Reset(){count=0;}
+    float Step(const float* point,uint64_t time) {
+        if(!Finite(point)){Reset();return 0;}
+        if(count&&time==t[count-1])return Now();
+        if(count&&(time<t[count-1]||time-t[count-1]>MaxGapMs))Reset();
+        if(count) {
+            float d=0;for(int i=0;i<3;i++){const float e=point[i]-p[count-1][i];d+=e*e;}
+            if(d>.6f*.6f)Reset(); // tracking jump
+        }
+        if(count==Size){for(int i=1;i<Size;i++){memcpy(p[i-1],p[i],sizeof(p[0]));t[i-1]=t[i];}--count;}
+        memcpy(p[count],point,sizeof(p[0]));t[count]=time;++count;
+        return Now();
+    }
+    float Now() const {
+        // Shortest stretch long enough to trust, so a fast short jab is not averaged away.
+        for(int i=count-2;i>=0;i--) {
+            const uint64_t span=t[count-1]-t[i];
+            if(span<MinSpanMs)continue;
+            float d=0;for(int j=0;j<3;j++){const float e=p[count-1][j]-p[i][j];d+=e*e;}
+            return std::sqrt(d)*1000.f/float(span);
+        }
+        return 0;
+    }
+};
+enum HitWhy:int{Hit=0,BadInput,TooFar,TooLow,TooHigh,NotToward,HitWhyCount};
+inline const char* HitName(int w){
+    static const char* const n[]{"hit","badInput","tooFar","tooLow","tooHigh","notToward"};
+    return w>=0&&w<HitWhyCount?n[w]:"?";
+}
+// Did the hand's path from a to b reach the person standing at foot? World units; scale is
+// units per metre. contact: where the path came nearest. distance and height in metres.
+inline int Reaches(const float* a,const float* b,const float* foot,float scale,float reachMetres,
+                   float* contact,float* distance,float* height) {
+    if(!Finite(a)||!Finite(b)||!Finite(foot)||!std::isfinite(scale)||scale<=0||!std::isfinite(reachMetres))return BadInput;
+    const float d[2]{b[0]-a[0],b[1]-a[1]},f[2]{foot[0]-a[0],foot[1]-a[1]};
+    const float flat=d[0]*d[0]+d[1]*d[1];
+    float t=flat>0?(f[0]*d[0]+f[1]*d[1])/flat:1.f;
+    t=std::clamp(t,0.f,1.f);
+    for(int i=0;i<3;i++)contact[i]=a[i]+(b[i]-a[i])*t;
+    const float x=contact[0]-foot[0],y=contact[1]-foot[1];
+    *distance=std::sqrt(x*x+y*y)/scale;*height=(contact[2]-foot[2])/scale;
+    if(*distance>reachMetres)return TooFar;
+    if(*height<LowMetres)return TooLow;
+    if(*height>HighMetres)return TooHigh;
+    const float length=std::sqrt(flat+(b[2]-a[2])*(b[2]-a[2])),away=std::sqrt(f[0]*f[0]+f[1]*f[1]);
+    if(length<=0||away<=0)return NotToward;
+    return (d[0]*f[0]+d[1]*f[1])/(length*away)>=MinInward?Hit:NotToward;
+}
+// The game's damage message (event 0x4C), as its own builder 0x62EC80 lays it out.
+constexpr uint32_t EventDamage=0x4c,EventSize=0x70;
+// Type 0x12 is one of the four the game treats as a knockout (0x665B00), and one its
+// takedown uses. Cause 4 is what it records for a thrown object ("Physical").
+constexpr int TypeKnockout=0x12,CausePhysical=4,Severity=2;
+constexpr float Amount=100000.f;       // empties any knockout pool the game lets it reach
+constexpr int TagEnemy=3;
+// Never punched: 4, 5 and 0xB are the game's own knockout exclusions; 0xD is grouped with
+// them by its takedown check; 2 (civilians) are left out of this build.
+constexpr int ExcludedTags[]{2,4,5,0xb,0xd};
+#if defined(_M_IX86)
+// Pinned to DXHRDC.exe SHA256 8266B6B4...BA510A1; read-only signature gate.
+inline bool Matches(uintptr_t base) {
+    struct Signature {uintptr_t address;unsigned char bytes[13];};
+    static constexpr Signature signatures[]{
+        {0x6694e0,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x81,0xec,0xc4,0x00,0x00,0x00,0x53}},
+        {0x62ec80,{0x8b,0xc1,0xd9,0x44,0x24,0x10,0x8b,0x4c,0x24,0x14,0x33,0xd2,0xc7}},
+        {0x786450,{0x56,0x8b,0x74,0x24,0x08,0x85,0xf6,0x74,0x36,0x83,0x7e,0x58,0x00}},
+        {0x77ea20,{0x8b,0x49,0x64,0x85,0xc9,0x74,0x18,0xe8,0x54,0x72,0xee,0xff,0xd8}},
+        {0x77ea50,{0x56,0x8b,0x71,0x64,0x85,0xf6,0x74,0x24,0x8b,0xce,0xe8,0x21,0x72}},
+        {0x77fa20,{0x8b,0x49,0x40,0x56,0x51,0xe8,0x76,0xaa,0xeb,0xff,0x8b,0x50,0x04}},
+        {0x669f30,{0x8b,0x44,0x24,0x08,0x85,0xc0,0x74,0x18,0x57,0x8b,0x7c,0x24,0x0c}},
+        {0x668890,{0x83,0xec,0x08,0x8b,0x44,0x24,0x18,0xd9,0x44,0x24,0x0c,0x56,0x57}},
+        {0x6668c0,{0xd9,0xee,0x83,0xec,0x1c,0x55,0x56,0x8b,0xf1,0xd8,0x56,0x60,0x57}},
+        {0x8207a0,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x81,0xec,0xa0,0x00,0x00,0x00,0xa1}},
+    };
+    for(const auto& s:signatures)if(std::memcmp(reinterpret_cast<const void*>(base+s.address-0x400000),s.bytes,sizeof(s.bytes)))return false;
+    return true;
+}
+#endif
+}

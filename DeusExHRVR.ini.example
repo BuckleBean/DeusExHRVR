@@ -204,6 +204,17 @@ HandPushShove=1
 ; hand lines while touching something pushable, and whether pushed objects moved).
 ; 0 (default) turns it off. Restart after editing.
 HandPushLog=0
+; Punches (experimental): swing an empty hand fast at an enemy to knock them out, without
+; the takedown animation. Only characters the game marks as enemies, allows to be knocked
+; out and does not protect; no civilians. Walls block it. Uses no energy. 0 (default) off, 1 on; restart after editing.
+HandPunch=0
+; How fast the hand must move, in metres per second (1 to 8). Higher means a harder swing.
+HandPunchSpeed=3
+; How close the hand must come to the middle of the body, in cm (20 to 60).
+HandPunchReachCm=35
+; Diagnostic log DeusExHRVR-hand-punch.log (at most 3000 lines): punches, why one was
+; refused, near misses, and whether the person went down. 0 (default) turns it off.
+HandPunchLog=0
 ; Observation only: what the game's own walk-into-object push does (what it finds and
 ; how hard it pushes, and each walked-into object's speed frame by frame for 0.6 s).
 ; Writes DeusExHRVR-body-push.log (at most 4000 lines). Never pushes.

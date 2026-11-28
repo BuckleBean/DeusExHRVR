@@ -4,6 +4,7 @@
 #include "HandPointer.h"
 #include "HandPush.h"
 #include "HandPushNative.h"
+#include "HandPunch.h"
 #include <cstdarg>
 #include "CeilingGuard.h"
 #include "TwoHandAttach.h"
@@ -2042,6 +2043,12 @@ std::atomic<uint64_t> interactionNextSample{};
 std::atomic<unsigned> interactionSampleCount{};
 bool interactionProbesReady{};
 bool handPush{},handPushLog{},handPushReady{},bodyPushLog{},bodyPushReady{};
+// [VR] HandPunch=1 (default 0): a fast empty hand reaching an enemy knocks them out.
+// See HandPunch.h and HandPunchRuntime.inl.
+bool handPunch{},handPunchLog{},handPunchReady{};
+float handPunchSpeed=HandPunch::DefaultSpeedMetres,handPunchReach=HandPunch::DefaultReachMetres;
+unsigned handPunchLines{};
+bool InstallHandPunch();
 // [VR] LeftHanded=1 (default 0): left-handed mirror mode, stage 1 (hands). See
 // ModelHandAlignment::swapHands and MirrorPose.
 std::atomic<unsigned> leftHandedMirrored{},leftHandedMirrorFailed{};
@@ -2754,6 +2761,17 @@ void InstallInteractionProbes(){
         if(std::isfinite(strength)&&strength>=.25f&&strength<=4.f)handPushStrength=strength;
         handPushShove=GetPrivateProfileIntW(L"VR",L"HandPushShove",1,diagConfig)!=0;
     }
+    handPunch=GetPrivateProfileIntW(L"VR",L"HandPunch",0,diagConfig)!=0;
+    handPunchLog=handPunch&&GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
+    {
+        wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"3",punchText,32,diagConfig);
+        const float speed=float(_wtof(punchText));
+        if(std::isfinite(speed)&&speed>=1.f&&speed<=8.f)handPunchSpeed=speed;
+        wchar_t reachText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchReachCm",L"35",reachText,32,diagConfig);
+        const float reach=float(_wtof(reachText));
+        if(std::isfinite(reach)&&reach>=20.f&&reach<=60.f)handPunchReach=reach*.01f;
+    }
+    if(handPunch)handPunchReady=InstallHandPunch();
     bodyPushLog=GetPrivateProfileIntW(L"VR",L"BodyPushLog",0,diagConfig)!=0;
     if(bodyPushLog&&HandPushNative::Matches(base)) {
         // Observation only: the game's own walk-into-object search and push.
@@ -3327,7 +3345,10 @@ struct PushSecond {
     unsigned handInvalid[2]{},step[2][HandPush::StepWhyCount]{};float maxSpeedCmS[2]{};
     PushStats hands[2];
 };
+#include "HandPunchRuntime.inl"
 void UpdateHandPush(float dt) {
+    static HandPunch::Speed punchSpeed[2];
+    PunchSample punch;
     static HandPush::Motion motion[2];
     static CameraMath::Matrix oldBase{};static Transport::Pose oldReference{};
     static bool haveBase{};static uint64_t lastTick{};
@@ -3337,7 +3358,7 @@ void UpdateHandPush(float dt) {
     const auto now=GetTickCount64();
     {
         std::lock_guard lock(stateMutex);
-        gate=!handPushReady?GateReady:!requested?GateRequested:!motionControls?GateMotion:!controllerHands?GateHands:
+        gate=!(handPushReady||handPunchReady)?GateReady:!requested?GateRequested:!motionControls?GateMotion:!controllerHands?GateHands:
             !current.active?GateActive:!referenceValid?GateReference:screenReasons?GateScreen:
             (gameMenuOpen||wheelOpen)?GateMenu:(immersiveScopeActive||scopeScreen||handsAsideForScope.load())?GateScope:
             handsSuspendedByMode.load()?GateSuspended:grabActive.load()?GateCarrying:recenterRequested?GateRecenter:
@@ -3365,6 +3386,19 @@ void UpdateHandPush(float dt) {
                     auto world=CameraMath::HeadWorld(frame,reference,grip.pose,scale);
                     for(int j=0;j<3;j++)points[hand][j]=world.m[12+j];
                 }
+                // Tracking space, so the body's own movement is not a punch.
+                if(handPunchReady) {
+                    if(valid[hand]) {
+                        const float local[3]{grip.pose.position.x,grip.pose.position.y,grip.pose.position.z};
+                        punch.hand[hand].speed=punchSpeed[hand].Step(local,tick);
+                    }
+                    else punchSpeed[hand].Reset();
+                }
+            }
+            if(handPunchReady) {
+                const auto headWorld=CameraMath::HeadWorld(frame,reference,current.tracking.head,scale);
+                for(int j=0;j<3;j++)punch.head[j]=headWorld.m[12+j];
+                punch.player=player;punch.scale=scale;
             }
         }
     }
@@ -3389,6 +3423,10 @@ void UpdateHandPush(float dt) {
         if(!eligible)++second.gate[gate];
     }
     const bool gameTime=std::isfinite(dt)&&dt>=.001f&&dt<=.1f;
+    if(handPunchReady) {
+        if(handPunchLog)PunchSummary(now,!eligible?pushGateName[gate]:!gameTime?pushGateName[GateDt]:nullptr,punch.hand[0].speed,punch.hand[1].speed);
+        if(!eligible||!gameTime){PunchClear();for(auto& p:punchSpeed)p.Reset();}
+    }
     if(eligible&&!gameTime&&handPushLog)++second.gate[GateDt];
     auto flush=[&]() {
         if(!handPushLog||!second.start)return;
@@ -3424,6 +3462,11 @@ void UpdateHandPush(float dt) {
             ++second.step[hand][motion[hand].why];
             if(moving)second.maxSpeedCmS[hand]=std::max(second.maxSpeedCmS[hand],std::sqrt(HandPush::Dot(velocity,velocity))*100.f/scale);
         }
+        if(handPunchReady&&moving) {
+            auto& p=punch.hand[hand];p.valid=true;
+            for(int j=0;j<3;j++){p.from[j]=motion[hand].pathStart[j];p.to[j]=points[hand][j];}
+        }
+        if(!handPushReady)continue;
         PushStats st{};
         // Detection uses the real path; pushing uses the speed capped as accepted.
         float pushVelocity[3]{};HandPush::PushVelocity(velocity,scale,pushVelocity);
@@ -3431,7 +3474,7 @@ void UpdateHandPush(float dt) {
         if(result<0){
             handPushReady=false;for(auto& m:motion)m.Reset();
             if(handPushLog)HandPushLine("fault: hand pushing turned off for this launch");
-            break;
+            continue;
         }
         if(handPushLog) {
             second.hands[hand].Add(st);
@@ -3445,6 +3488,7 @@ void UpdateHandPush(float dt) {
             }
         }
     }
+    if(handPunchReady){punch.tick=now;PunchPublish(punch);}
     flush();
 }
 void __fastcall SenseUpdateHook(void* self,void*,float dt) {
@@ -3476,7 +3520,7 @@ void __fastcall SenseUpdateHook(void* self,void*,float dt) {
     }
     const bool pushUpdate=!previous&&senseQueries;
     // Hand nudges search before the game's update, like the pickup search.
-    if(pushUpdate&&handPush)UpdateHandPush(dt);
+    if(pushUpdate&&(handPush||handPunchReady))UpdateHandPush(dt);
     originalSenseUpdate(self,dt);senseQueries=previous;
     if(forgivingDrive&&interactionTimingLog)timingAfterGame=TimingNow();
     if(forgivingDrive)ForgivingEnd();
