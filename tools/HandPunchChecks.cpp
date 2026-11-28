@@ -39,7 +39,10 @@ int main(){
     float bad[3]{0,0,std::numeric_limits<float>::infinity()};check(Reaches(a,b,bad,scale,.35f,c,&dist,&height)==BadInput,"invalid position rejected");
     check(Reaches(a,b,foot,0,.35f,c,&dist,&height)==BadInput,"invalid scale rejected");
     float bigA[3]{-400,0,800},bigB[3]{-180,0,800};check(Reaches(bigA,bigB,foot,600,.35f,c,&dist,&height)==Hit,"reach follows world scale");
-    bool enemyExcluded=false;for(int t:ExcludedTags)if(t==TagEnemy)enemyExcluded=true;
-    check(!enemyExcluded,"enemies are not on the excluded list");
+    check(KindOf(1u<<TagEnemy,false)==KindAllowed,"enemies allowed");
+    check(KindOf(1u<<TagCivilian,false)==KindExcluded&&KindOf(0,false)==KindNotEnemy,"civilians and unmarked people refused by default");
+    check(KindOf(1u<<TagCivilian,true)==KindAllowed&&KindOf(0,true)==KindAllowed,"the civilians setting allows them");
+    bool kept=true;for(int t:ExcludedTags)if(KindOf((1u<<t)|(1u<<TagEnemy)|(1u<<TagCivilian),true)!=KindExcluded)kept=false;
+    check(kept,"the game's own knockout exclusions stay excluded with the civilians setting");
     return fail;
 }

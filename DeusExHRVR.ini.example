@@ -208,6 +208,9 @@ HandPushLog=0
 ; the takedown animation. Only characters the game marks as enemies, allows to be knocked
 ; out and does not protect; no civilians. Walls block it. Uses no energy. 0 (default) off, 1 on; restart after editing.
 HandPunch=0
+; 1 lets punches work on civilians too, not only enemies. 0 (default) enemies only.
+; Restart after editing.
+HandPunchCivilians=0
 ; How fast the hand must move, in metres per second (1 to 8). Higher means a harder swing.
 HandPunchSpeed=3
 ; How close the hand must come to the middle of the body, in cm (20 to 60).

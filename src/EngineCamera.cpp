@@ -2046,6 +2046,7 @@ bool handPush{},handPushLog{},handPushReady{},bodyPushLog{},bodyPushReady{};
 // [VR] HandPunch=1 (default 0): a fast empty hand reaching an enemy knocks them out.
 // See HandPunch.h and HandPunchRuntime.inl.
 bool handPunch{},handPunchLog{},handPunchReady{};
+bool handPunchCivilians{}; // [VR] HandPunchCivilians=1 (default 0): not only enemies
 float handPunchSpeed=HandPunch::DefaultSpeedMetres,handPunchReach=HandPunch::DefaultReachMetres;
 unsigned handPunchLines{};
 bool InstallHandPunch();
@@ -2762,6 +2763,7 @@ void InstallInteractionProbes(){
         handPushShove=GetPrivateProfileIntW(L"VR",L"HandPushShove",1,diagConfig)!=0;
     }
     handPunch=GetPrivateProfileIntW(L"VR",L"HandPunch",0,diagConfig)!=0;
+    handPunchCivilians=GetPrivateProfileIntW(L"VR",L"HandPunchCivilians",0,diagConfig)!=0;
     handPunchLog=handPunch&&GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
     {
         wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"3",punchText,32,diagConfig);

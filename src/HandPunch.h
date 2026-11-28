@@ -76,10 +76,19 @@ constexpr uint32_t EventDamage=0x4c,EventSize=0x70;
 // takedown uses. Cause 4 is what it records for a thrown object ("Physical").
 constexpr int TypeKnockout=0x12,CausePhysical=4,Severity=2;
 constexpr float Amount=100000.f;       // empties any knockout pool the game lets it reach
-constexpr int TagEnemy=3;
+constexpr int TagCivilian=2,TagEnemy=3;
 // Never punched: 4, 5 and 0xB are the game's own knockout exclusions; 0xD is grouped with
-// them by its takedown check; 2 (civilians) are left out of this build.
-constexpr int ExcludedTags[]{2,4,5,0xb,0xd};
+// them by its takedown check.
+constexpr int ExcludedTags[]{4,5,0xb,0xd};
+enum Kind:int{KindAllowed=0,KindExcluded,KindNotEnemy};
+// bits: one bit per tag the character has. civilians ([VR] HandPunchCivilians=1) allows
+// anyone not on the list above, enemy or not.
+inline int KindOf(unsigned bits,bool civilians) {
+    for(int t:ExcludedTags)if(bits&(1u<<t))return KindExcluded;
+    if(civilians)return KindAllowed;
+    if(bits&(1u<<TagCivilian))return KindExcluded;
+    return bits&(1u<<TagEnemy)?KindAllowed:KindNotEnemy;
+}
 #if defined(_M_IX86)
 // Pinned to DXHRDC.exe SHA256 8266B6B4...BA510A1; read-only signature gate.
 inline bool Matches(uintptr_t base) {

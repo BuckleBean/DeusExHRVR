@@ -38,8 +38,8 @@ int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,boo
         out.pool=*reinterpret_cast<float*>(health+0x58);out.health=*reinterpret_cast<float*>(health+0x5c);
         if(reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea20))(actor)||
            reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea50))(actor))return PunchDown;
-        for(int t:HandPunch::ExcludedTags)if(out.tags&(1u<<t))return PunchExcluded;
-        if(!(out.tags&(1u<<HandPunch::TagEnemy)))return PunchNotEnemy;
+        const int kind=HandPunch::KindOf(out.tags,handPunchCivilians);
+        if(kind!=HandPunch::KindAllowed)return kind==HandPunch::KindExcluded?PunchExcluded:PunchNotEnemy;
         if(out.invulnerable||out.immortal)return PunchProtected;
         // Nothing solid between the player's head and where the hand met the person.
         void* ignored[3]={s.player,instance,nullptr};
@@ -138,7 +138,7 @@ bool InstallHandPunch() {
     if(!HandPunch::Matches(base))result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}
-    HandPunchLine("startup punching=%s speedMS=%.2f reachCm=%.0f type=%02X amount=%.0f",result,handPunchSpeed,handPunchReach*100,
+    HandPunchLine("startup punching=%s civilians=%d speedMS=%.2f reachCm=%.0f type=%02X amount=%.0f",result,int(handPunchCivilians),handPunchSpeed,handPunchReach*100,
         HandPunch::TypeKnockout,HandPunch::Amount);
     return !strcmp(result,"on");
 }
