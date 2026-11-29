@@ -82,7 +82,7 @@ int main(){
     check(!ReactionScore("HitMelee")&&!ReactionScore("BigHit")&&!ReactionScore("Hit_EMP")&&!ReactionScore("KnockDown")&&!ReactionScore("hit")&&!ReactionScore("")&&!ReactionScore(nullptr),"no other reaction is ever used, HitMelee included");
     check(CanStagger(1u<<TagEnemy,70)&&!CanStagger(1u<<TagCivilian,70)&&!CanStagger((1u<<TagEnemy)|(1u<<TagCivilian),70)&&!CanStagger(1u<<TagEnemy,1)&&!CanStagger(0,70),"only an enemy who could survive a shot staggers");
     check(std::abs(StepDistance(.8f)-1.5f)<.001f&&StepDistance(.1f)==1.2f&&StepDistance(5)==2.2f,"a pushed person walks a short way off");
-    check(IsKnockDown("KnockDown")&&!IsKnockDown("KnockDown_GetUp")&&!IsKnockDown("HitMelee")&&!IsKnockDown("Takedown_Knockdown")&&!IsKnockDown("")&&!IsKnockDown(nullptr),"a shove uses KnockDown and nothing else");
+    check(MayShove(1)&&MayShove(70)&&!MayShove(.4f)&&!MayShove(0)&&!MayShove(NAN)&&ShoveAmount>.001f&&ShoveAmount<ShoveLeastHealth,"a shove never takes the last of anyone's health");
     {
         Contact c;c.Touch(9000);
         check(!Shoves(c,3,DefaultShoveMetres,0,9000),"a hand only just arriving may still be a punch");
@@ -92,12 +92,6 @@ int main(){
         check(!Notices(c)&&!Shoves(Contact{},9,DefaultShoveMetres,0,9031)&&!Notices(Contact{}),"a moment's contact is not yet noticed, and no contact is nothing");
         c.Touch(9160);check(Notices(c),"a hand left on someone is noticed");
         check(DefaultShoveMetres<DefaultSpeedMetres,"a shove is slower than a punch");
-        check(Stands(1.f,1.05f)&&!Stands(.6f,1.05f)&&!Stands(1,0),"someone standing is told from someone on the floor");
-        check(!GetUpOver(0,1000,2000,false)&&!GetUpOver(1900,1000,2000,false)&&GetUpOver(1700,1000,2000,false)&&!GetUpOver(1000,1000,1500,false)&&GetUpOver(0,1000,1000+GetUpMs,false)&&GetUpOver(0,1000,1001,true),
-            "a get-up is over once they have stood a moment, or in the end");
-        check(LostPose(94,96)&&!LostPose(96,96)&&!LostPose(0,0),"a body without a pose is noticed");
-        float tall[60]{};for(int i=0;i<20;i++)tall[3*i+2]=100.f+float(i);
-        check(std::abs(MeanHeight(tall,20,100,10)-.95f)<.001f&&MeanHeight(tall,5,100,10)==0&&MeanHeight(tall,20,100,0)==0,"how high the body is");
     }
     check(DefaultSpeedMetres>=5.f,"a knockout needs a real swing");
     // The shove that knocked someone out on bc3abb6: touching at 4.25 m/s, 109 ms later 4.68.
