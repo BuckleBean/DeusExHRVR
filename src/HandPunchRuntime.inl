@@ -458,12 +458,14 @@ void __fastcall HealthUpdateHook(void* self,void*,float dt) {
 bool InstallHandPunch() {
     const char* result="on";
     auto target=reinterpret_cast<void*>(VA(0x6694e0));
-    if(!HandPunch::Matches(base))result="off:gameCodeDiffers";
+    const auto differs=HandPunch::Differs(base),reactDiffers=HandPunch::ReactDiffers(base);
+    if(reactDiffers)handPushReact=handPushStep=false;
+    if(differs)result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}
-    HandPunchLine("startup touching=%s punch=%d civilians=%d body=%d weaponHit=%d lethal=%d weaponPush=%d pushPeople=%d react=%d step=%d speedMS=%.2f reachCm=%.0f pushMS=%.2f",
+    HandPunchLine("startup touching=%s punch=%d civilians=%d body=%d weaponHit=%d lethal=%d weaponPush=%d pushPeople=%d react=%d step=%d speedMS=%.2f reachCm=%.0f pushMS=%.2f base=%08X differs=%06X reactDiffers=%06X",
         result,int(handPunch),int(handPunchCivilians),int(handPunchBody),int(weaponHit),int(weaponHitLethal),int(weaponPush),int(handPushPeople),int(handPushReact),int(handPushStep),
-        handPunchSpeed,handPunchReach*100,handPushPeopleSpeed);
+        handPunchSpeed,handPunchReach*100,handPushPeopleSpeed,unsigned(base),unsigned(differs),unsigned(reactDiffers));
     return !strcmp(result,"on");
 }
 // Every 5 s in the log: whether the hands could touch at all, and how fast they moved.
