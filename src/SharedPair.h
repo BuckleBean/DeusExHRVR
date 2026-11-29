@@ -5,7 +5,7 @@
 #include <cstddef>
 #include "ButtonBindings.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=32;
+inline constexpr uint32_t Magic=0x52485844, Version=33;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;
@@ -50,8 +50,11 @@ struct alignas(8) MenuState {
     uint8_t hudSize,requestedHudSize;
     // Transport 32: sprint direction (DirectionConfig::SprintValue). 0 unavailable or keep.
     uint8_t sprint,requestedSprint;
+    // Transport 33: hits. 0 unavailable, or in a request keep. handHit: 1 off, 2 on. weaponHit:
+    // 1 off, 2 knock out, 3 kill enemies. hitSpeed: tenths of a metre per second, 10-80.
+    uint8_t handHit,requestedHandHit,weaponHit,requestedWeaponHit,hitSpeed,requestedHitSpeed,reserved33[2];
 };
-static_assert(sizeof(MenuState)==512 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
+static_assert(sizeof(MenuState)==520 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};
 struct Vector {float x,y,z;};
 struct Pose {Quaternion orientation;Vector position;};
@@ -105,7 +108,7 @@ struct alignas(8) Header {
     uint32_t menuPadding;
     MenuState menu;
 };
-static_assert(sizeof(Header)==1256);
+static_assert(sizeof(Header)==1264);
 static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==360);
 inline bool Compatible(const Header* h,DWORD pid) {
     return h && h->magic==Magic && h->version==Version && h->pid==pid;

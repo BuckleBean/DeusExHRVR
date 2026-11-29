@@ -223,15 +223,24 @@ public:
                 Button(SettingsMenu::Remap,L"BUTTON REMAPPING",!s.saving&&hovered(SettingsMenu::Remap));
             }else if(s.tab==SettingsMenu::TabHands){
                 label(0,L"Left-handed");
-                label(1,L"Swap sticks");
+                label(1,L"Swap move and turn sticks");
                 label(2,L"Hold delays");
+                label(3,L"Hand hits");
+                label(4,L"Weapon hits");
+                label(5,s.HitsOn()?L"Swing speed needed":L"Swing speed needed (inactive)");
+                row(SettingsMenu::HandHitRow,s.originalHandHit!=0,s.draftHandHit==2?L"ON":L"OFF");
+                row(SettingsMenu::WeaponHitRow,s.originalWeaponHit!=0,SettingsMenu::WeaponHitLabel(s.draftWeaponHit));
+                if(s.originalHitSpeed){
+                    wchar_t speed[24];swprintf_s(speed,L"%u.%u m/s",s.draftHitSpeed/10,s.draftHitSpeed%10);Text(speed,870,MainRowY(5),310,52,true);
+                    Button(SettingsMenu::HitSpeedMinus,L"-",!s.saving&&s.HitsOn()&&s.draftHitSpeed>SettingsMenu::HitSpeedMin&&hovered(SettingsMenu::HitSpeedMinus));
+                    Button(SettingsMenu::HitSpeedPlus,L"+",!s.saving&&s.HitsOn()&&s.draftHitSpeed<SettingsMenu::HitSpeedMax&&hovered(SettingsMenu::HitSpeedPlus));
+                }else Text(L"UNAVAILABLE",870,MainRowY(5),310,52,true);
                 row(SettingsMenu::LeftHandedRow,s.leftHandedAvailable,s.draftLeftHanded?L"ON":L"OFF");
                 row(SettingsMenu::SwapSticksRow,s.swapSticksAvailable,s.draftSwapSticks?L"ON":L"OFF");
                 Button(SettingsMenu::HoldDelaysRow,L"ADJUST",!s.saving&&hovered(SettingsMenu::HoldDelaysRow));
                 Text(s.draftBindings[9]==SettingsMenu::TriggerLT&&s.draftBindings[8]==SettingsMenu::TriggerRT?L"Fire: left trigger. Aim: right trigger.":
                      s.draftBindings[8]==SettingsMenu::TriggerLT&&s.draftBindings[9]==SettingsMenu::TriggerRT?L"Fire: right trigger. Aim: left trigger.":L"Triggers: as set in Button Remapping.",
-                     240,MainRowY(3),1120,52);
-                Text(L"Swap sticks: move with the right stick, turn with the left.",240,MainRowY(4),1120,52);
+                     240,MainRowY(6),1120,52);
             }else if(s.tab==SettingsMenu::TabImage){
                 label(0,L"Brightness");
                 label(1,L"Contrast");

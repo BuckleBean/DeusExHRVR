@@ -10,6 +10,9 @@
 // which follow them when they sit, lean or crouch away from that position.
 namespace HandPunch {
 constexpr float DefaultSpeedMetres=5.f,DefaultReachMetres=.35f;
+// Speed as the menu sends it: tenths of a metre per second, 1 to 8 m/s.
+inline constexpr bool ValidTenths(unsigned v){return v>=10&&v<=80;}
+inline unsigned SpeedTenths(float metres){return unsigned(std::lround(std::clamp(metres,1.f,8.f)*10.f));}
 // Where on the body a hand can land, above the character's position.
 constexpr float LowMetres=.2f,HighMetres=2.05f;
 constexpr float MinInward=.3f;         // share of the hand's speed aimed at the body

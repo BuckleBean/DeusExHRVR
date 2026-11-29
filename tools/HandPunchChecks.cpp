@@ -2,6 +2,8 @@
 #include <cstdio>
 #include <limits>
 int main(){
+    if(HandPunch::SpeedTenths(5.f)!=50||HandPunch::SpeedTenths(4.5f)!=45||HandPunch::SpeedTenths(0)!=10||HandPunch::SpeedTenths(20)!=80||HandPunch::ValidTenths(9)||HandPunch::ValidTenths(81)||!HandPunch::ValidTenths(10)||!HandPunch::ValidTenths(80)){puts("FAIL swing speed for the menu");return 1;}
+    puts("PASS swing speed for the menu");
     using namespace HandPunch;
     int fail=0;auto check=[&](bool ok,const char* label){printf("%s %s\n",ok?"PASS":"FAIL",label);if(!ok)++fail;};
     Speed s;float p[3]{};

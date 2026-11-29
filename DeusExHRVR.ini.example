@@ -215,13 +215,14 @@ HandPushShove=1
 ; hand lines while touching something pushable, and whether pushed objects moved).
 ; 0 (default) turns it off. Restart after editing.
 HandPushLog=0
-; Touching people. Everything here is on (1) unless set to 0; restart after editing.
-; HandPunch: a fast swing of an empty hand knocks a person out, without the takedown
-; animation. WeaponHit: the same with a held weapon; WeaponHitLethal=1 makes a weapon kill
+; Hitting people, off unless turned on. Also at VR Settings > Hands, where it applies without
+; a restart; restart after editing here.
+; HandPunch=1: a fast swing of an empty hand knocks a person out, without the takedown
+; animation. WeaponHit=1: the same with a held weapon; WeaponHitLethal=1 makes a weapon kill
 ; enemies (anyone else is still knocked out), 0 always knocks out. Characters the game
 ; protects, or does not allow to be knocked out, are left alone, and walls block hits.
-HandPunch=1
-WeaponHit=1
+HandPunch=0
+WeaponHit=0
 WeaponHitLethal=1
 ; 0 limits hits to enemies.
 HandPunchCivilians=1
@@ -229,7 +230,8 @@ HandPunchCivilians=1
 HandPunchBody=1
 ; A held weapon pushes boxes, barrels and other loose objects, as an empty hand does.
 WeaponPush=1
-; How fast the hand must move, in metres per second (1 to 8). Higher means a harder swing.
+; How fast the hand or weapon must move, in metres per second (1 to 8). Higher means a harder
+; swing, so fewer accidents. Also at VR Settings > Hands (Swing speed needed).
 HandPunchSpeed=5
 ; How close the hand must come to the middle of the body, in cm (20 to 60).
 HandPunchReachCm=35

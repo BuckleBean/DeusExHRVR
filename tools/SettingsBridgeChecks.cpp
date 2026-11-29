@@ -35,6 +35,10 @@ bool SetHudSize(unsigned value){if(value<50||value>100)return false;hudSize=valu
 unsigned sprintMode=5;
 unsigned SprintMode(){return sprintMode;}
 void SetSprintMode(unsigned value){sprintMode=value;}
+unsigned handHit=1,weaponHit=1,hitSpeed=50;
+unsigned HandHitSetting(){return handHit;}void SetHandHit(unsigned value){handHit=value;}
+unsigned WeaponHitSetting(){return weaponHit;}void SetWeaponHit(unsigned value){weaponHit=value;}
+unsigned HitSpeed(){return hitSpeed;}void SetHitSpeed(unsigned value){hitSpeed=value;}
 unsigned interaction{};
 unsigned InteractionAim(){return interaction;}
 void SetInteractionAim(unsigned value){interaction=value;}
@@ -452,6 +456,25 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedSprint=6;request(146,30);assert(h.menu.result==2&&EngineCamera::sprintMode==5);
             EngineCamera::sprintMode=0;GamepadBridge::MenuTick(2);h.menu.requestedSprint=2;request(147,30);assert(h.menu.result==2&&EngineCamera::sprintMode==0);
             EngineCamera::sprintMode=5;h.menu.requestedSprint=0;GamepadBridge::MenuTick(2);
+            // Hits (transport 33).
+            auto ini=[&](const wchar_t* key){wchar_t v[32]{};GetPrivateProfileStringW(L"VR",key,L"none",v,32,path.c_str());return std::wstring(v);};
+            auto saved=[&](unsigned n){for(int i=0;i<200&&h.menu.saved!=n;++i){Sleep(10);GamepadBridge::MenuTick(2);}return h.menu.saved==n;};
+            assert(h.menu.handHit==1&&h.menu.weaponHit==1&&h.menu.hitSpeed==50&&ini(L"HandPunch")==L"none"&&ini(L"WeaponHit")==L"none"&&ini(L"WeaponHitLethal")==L"none"&&ini(L"HandPunchSpeed")==L"none");
+            h.menu.requestedHandHit=2;request(148,30);assert(EngineCamera::handHit==2&&EngineCamera::weaponHit==1&&EngineCamera::hitSpeed==50);
+            assert(saved(148)&&ini(L"HandPunch")==L"1"&&ini(L"WeaponHit")==L"none"&&ini(L"HandPunchSpeed")==L"none");
+            h.menu.requestedHandHit=0;h.menu.requestedWeaponHit=3;request(149,30);assert(saved(149)&&EngineCamera::weaponHit==3&&ini(L"WeaponHit")==L"1"&&ini(L"WeaponHitLethal")==L"1");
+            h.menu.requestedWeaponHit=2;request(150,30);assert(saved(150)&&EngineCamera::weaponHit==2&&ini(L"WeaponHit")==L"1"&&ini(L"WeaponHitLethal")==L"0");
+            h.menu.requestedWeaponHit=1;request(151,30);assert(saved(151)&&EngineCamera::weaponHit==1&&ini(L"WeaponHit")==L"0"&&ini(L"WeaponHitLethal")==L"0");
+            h.menu.requestedWeaponHit=0;h.menu.requestedHitSpeed=65;request(152,30);assert(saved(152)&&EngineCamera::hitSpeed==65&&ini(L"HandPunchSpeed")==L"6.5"&&EngineCamera::handHit==2);
+            h.menu.requestedHitSpeed=0;h.menu.requestedHandHit=1;request(153,30);assert(saved(153)&&EngineCamera::handHit==1&&ini(L"HandPunch")==L"0");
+            h.menu.requestedHandHit=3;request(154,30);assert(h.menu.result==2);
+            h.menu.requestedHandHit=0;h.menu.requestedWeaponHit=4;request(155,30);assert(h.menu.result==2);
+            h.menu.requestedWeaponHit=0;h.menu.requestedHitSpeed=9;request(156,30);assert(h.menu.result==2);
+            h.menu.requestedHitSpeed=81;request(157,30);assert(h.menu.result==2&&EngineCamera::hitSpeed==65);
+            EngineCamera::handHit=EngineCamera::weaponHit=EngineCamera::hitSpeed=0;GamepadBridge::MenuTick(2);
+            h.menu.requestedHitSpeed=0;h.menu.requestedHandHit=2;request(158,30);assert(h.menu.result==2&&!EngineCamera::handHit);
+            h.menu.requestedHandHit=0;EngineCamera::handHit=EngineCamera::weaponHit=1;EngineCamera::hitSpeed=50;GamepadBridge::MenuTick(2);
+            printf("PASS %zu-bit hits: hand, weapon and swing speed applied and saved one at a time, others and unavailable refused\n",sizeof(void*)*8);
             printf("PASS %zu-bit sprint direction: five choices applied and saved, others and unavailable refused\n",sizeof(void*)*8);
             printf("PASS %zu-bit HUD size: reported, applied and saved as HudSize=85, below 50 or above 100 refused\n",sizeof(void*)*8);
         }

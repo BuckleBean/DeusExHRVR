@@ -323,6 +323,28 @@ int wmain(int argc,wchar_t** argv) {
      click(SettingsMenu::ImageReset);assert(ui.draftBrightness==0&&ui.draftContrast==0);
      click(SettingsMenu::BrightnessPlus);click(SettingsMenu::Save);assert(ui.saving&&ui.requestedBrightness==ImageAdjust::Encode(5)&&ui.requestedContrast==0&&ui.requestedHudSize==0);
     }
+    // Hits on the Hands tab (transport 33).
+    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.handHit=1;gm.weaponHit=1;gm.hitSpeed=50;gm.leftHanded=gm.swapSticks=1;
+     GamepadMapping::Input input{};input.active=true;
+     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
+     click(SettingsMenu::Entry);click(SettingsMenu::HandHitRow);assert(ui.draftHandHit==1&&ui.draftWeaponHit==1); // another tab is shown
+     ui.tab=SettingsMenu::TabHands;
+     click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==50); // inert while both are off
+     click(SettingsMenu::HandHitRow);assert(ui.draftHandHit==2&&ui.Dirty()&&!ui.draftLeftHanded&&!ui.draftSwapSticks);
+     click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==55);
+     for(int i=0;i<12;++i)click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==80);
+     for(int i=0;i<20;++i)click(SettingsMenu::HitSpeedMinus);assert(ui.draftHitSpeed==20);
+     for(uint32_t want:{2u,3u,1u,2u}){click(SettingsMenu::WeaponHitRow);assert(ui.draftWeaponHit==want);}
+     click(SettingsMenu::Discard);assert(!ui.open);
+     click(SettingsMenu::Entry);assert(ui.draftHandHit==1&&ui.draftWeaponHit==1&&ui.draftHitSpeed==50&&!ui.Dirty());
+     click(SettingsMenu::WeaponHitRow);click(SettingsMenu::HitSpeedMinus);click(SettingsMenu::Save);
+     assert(ui.saving&&ui.requestedHandHit==0&&ui.requestedWeaponHit==2&&ui.requestedHitSpeed==45);
+     ui={};ui.tab=SettingsMenu::TabHands;gm.handHit=2;gm.hitSpeed=10;click(SettingsMenu::Entry);
+     click(SettingsMenu::HitSpeedMinus);assert(ui.draftHitSpeed==10);click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==20);
+     ui={};ui.tab=SettingsMenu::TabHands;gm.handHit=gm.weaponHit=gm.hitSpeed=0;click(SettingsMenu::Entry);
+     click(SettingsMenu::HandHitRow);click(SettingsMenu::WeaponHitRow);click(SettingsMenu::HitSpeedPlus);assert(!ui.Dirty()); // unavailable
+     printf("PASS hits on the Hands tab: off by default, weapon off/knock out/kill, swing speed 2-8 and inert while off\n");
+    }
     // HUD size on the Image tab: 5% steps, 50-100, one Save; nothing sent when unchanged; inert from an older game side.
     {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.sprint=5;gm.movement=3;
      GamepadMapping::Input input{};input.active=true;
@@ -677,7 +699,7 @@ int wmain(int argc,wchar_t** argv) {
     s.tab=SettingsMenu::TabImage;s.imageAvailable=true;s.draftBrightness=s.originalBrightness=15;s.draftContrast=s.originalContrast=-10;s.draftHudSize=s.originalHudSize=85;
     assert(draw.Save((out/L"menu-tab-image.bmp").c_str(),s,game));
     s.imageAvailable=false;s.draftBrightness=s.originalBrightness=0;s.draftContrast=s.originalContrast=0;s.draftHudSize=s.originalHudSize=0;
-    s.tab=SettingsMenu::TabHands;s.leftHandedAvailable=s.swapSticksAvailable=true;s.draftLeftHanded=true;s.draftBindings=ButtonBindings::Defaults;SettingsMenu::MoveFire(s.draftBindings,true);
+    s.tab=SettingsMenu::TabHands;s.leftHandedAvailable=s.swapSticksAvailable=true;s.draftLeftHanded=true;s.draftBindings=ButtonBindings::Defaults;SettingsMenu::MoveFire(s.draftBindings,true);s.draftHandHit=s.originalHandHit=2;s.draftWeaponHit=s.originalWeaponHit=3;s.draftHitSpeed=s.originalHitSpeed=50;
     assert(draw.Save((out/L"menu-tab-hands.bmp").c_str(),s,game));
     s.holdPage=true;s.draftHold={300,0,0,0,150,0,0,0};assert(draw.Save((out/L"menu-hold-delays.bmp").c_str(),s,game));
     s.holdPage=false;s.draftHold={};s.draftLeftHanded=false;s.leftHandedAvailable=s.swapSticksAvailable=false;s.draftBindings=s.originalBindings;
@@ -692,7 +714,7 @@ int wmain(int argc,wchar_t** argv) {
     assert(bright({240,SettingsMenu::StatusY,1120,40})>100&&SettingsMenu::StatusY+40<SettingsMenu::ListBack.y); // restart note above the buttons
     // Previews of the three tabs with the new rows (Nov 17), as the headset would show them.
     game.handHud=game.activeHandHud=2;s.handHudAvailable=true;s.draftHandHud=s.originalHandHud=true;
-    game.throwAim=3;game.throwMarker=2;game.coverFollow=2;game.immersiveScope=2;game.dialogueAvailable=1;game.sprint=5;
+    game.throwAim=3;game.throwMarker=2;game.coverFollow=2;game.immersiveScope=2;game.dialogueAvailable=1;game.sprint=5;game.handHit=2;game.weaponHit=1;game.hitSpeed=50;
     s.LoadTabDrafts(game);s.x=80;s.y=450;
     s.tab=SettingsMenu::TabMovement;assert(draw.Save((out/L"menu-tab-movement.bmp").c_str(),s,game));
     s.tab=SettingsMenu::TabControls;s.draftQuickBar=s.originalQuickBar=2;assert(draw.Save((out/L"menu-tab-controls.bmp").c_str(),s,game));pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);

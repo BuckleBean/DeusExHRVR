@@ -160,7 +160,7 @@ void PunchCharacter(uintptr_t health,float dt) {
     bool struck=false;
     for(int i=0;i<PunchStrikers&&!struck;i++) {
         const auto& h=s.hand[i];
-        if(!h.valid||!(h.weapon?weaponHit:handPunch)||h.speed<handPunchSpeed*.6f)continue;
+        if(!h.valid||!(h.weapon?weaponHit:handPunch)||h.speed<handPunchSpeed.load()*.6f)continue;
         float contact[3]{},distance{},height{},bodyContact[3]{},bodyDistance{};
         int hit=HandPunch::Reaches(h.from,h.to,foot,s.scale,handPunchReach,contact,&distance,&height);
         if(hit==HandPunch::BadInput)continue;
@@ -172,7 +172,7 @@ void PunchCharacter(uintptr_t health,float dt) {
                 memcpy(contact,bodyContact,sizeof(contact));
             }
         }
-        const bool fast=h.speed>=handPunchSpeed;
+        const bool fast=h.speed>=handPunchSpeed.load();
         if(hit!=HandPunch::Hit||!fast) {
             if(handPunchLog&&distance<HandPunch::NearMetres&&!(recent&&now<recent->tick+HandPunch::AgainMs)) {
                 if(punchMiss.instance==0||punchMiss.instance==instance||now>punchMiss.tick+500) {
@@ -208,7 +208,7 @@ void PunchCharacter(uintptr_t health,float dt) {
 }
 void __fastcall HealthUpdateHook(void* self,void*,float dt) {
     originalHealthUpdate(self,dt);
-    if(handPunchReady&&self&&dt>0)PunchCharacter(reinterpret_cast<uintptr_t>(self),dt);
+    if(self&&dt>0&&PunchOn())PunchCharacter(reinterpret_cast<uintptr_t>(self),dt);
 }
 bool InstallHandPunch() {
     const char* result="on";
@@ -219,7 +219,7 @@ bool InstallHandPunch() {
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}
     HandPunchLine("startup touching=%s punch=%d civilians=%d body=%d weaponHit=%d lethal=%d weaponPush=%d speedMS=%.2f reachCm=%.0f base=%08X differs=%06X",
         result,int(handPunch),int(handPunchCivilians),int(handPunchBody),int(weaponHit),int(weaponHitLethal),int(weaponPush),
-        handPunchSpeed,handPunchReach*100,unsigned(base),unsigned(differs));
+        handPunchSpeed.load(),handPunchReach*100,unsigned(base),unsigned(differs));
     return !strcmp(result,"on");
 }
 // Every 5 s in the log: whether the hands could touch at all, and how fast they moved.

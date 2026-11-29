@@ -2051,14 +2051,18 @@ std::atomic<uint64_t> interactionNextSample{};
 std::atomic<unsigned> interactionSampleCount{};
 bool interactionProbesReady{};
 bool handPush{},handPushLog{},handPushReady{},bodyPushLog{},bodyPushReady{};
-// Touching people and things, all on by default and each with its own switch in [VR].
+// Touching people and things, each with its own switch in [VR]. Hits on people are off unless
+// turned on, there or in VR Settings > Hands (transport 33).
 // See HandPunch.h and HandPunchRuntime.inl.
-bool handPunch{},handPunchLog{},handPunchReady{}; // HandPunch: a fast empty hand knocks out
+std::atomic<bool> handPunch{},handPunchReady{};bool handPunchLog{}; // HandPunch: a fast empty hand knocks out
 bool handPunchCivilians{}; // HandPunchCivilians: not only enemies
 bool handPunchBody{};      // HandPunchBody: measure to the body, not only where they stand
-bool weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
+std::atomic<bool> weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
 bool weaponPush{};         // WeaponPush: a held weapon pushes objects, like an empty hand
-float handPunchSpeed=HandPunch::DefaultSpeedMetres,handPunchReach=HandPunch::DefaultReachMetres;
+std::atomic<float> handPunchSpeed{HandPunch::DefaultSpeedMetres};
+float handPunchReach=HandPunch::DefaultReachMetres;
+// Hooked, and something that hits is turned on.
+bool PunchOn(){return handPunchReady&&(handPunch||weaponHit);}
 unsigned handPunchLines{};
 bool InstallHandPunch();
 // [VR] LeftHanded=1 (default 0): left-handed mirror mode, stage 1 (hands). See
@@ -2774,13 +2778,12 @@ void InstallInteractionProbes(){
         if(std::isfinite(strength)&&strength>=.25f&&strength<=4.f)handPushStrength=strength;
         handPushShove=GetPrivateProfileIntW(L"VR",L"HandPushShove",1,diagConfig)!=0;
     }
-    handPunch=GetPrivateProfileIntW(L"VR",L"HandPunch",1,diagConfig)!=0;
+    handPunch=GetPrivateProfileIntW(L"VR",L"HandPunch",0,diagConfig)!=0;
     handPunchCivilians=GetPrivateProfileIntW(L"VR",L"HandPunchCivilians",1,diagConfig)!=0;
     handPunchBody=GetPrivateProfileIntW(L"VR",L"HandPunchBody",1,diagConfig)!=0;
-    weaponHit=GetPrivateProfileIntW(L"VR",L"WeaponHit",1,diagConfig)!=0;
+    weaponHit=GetPrivateProfileIntW(L"VR",L"WeaponHit",0,diagConfig)!=0;
     weaponHitLethal=GetPrivateProfileIntW(L"VR",L"WeaponHitLethal",1,diagConfig)!=0;
-    const bool people=handPunch||weaponHit;
-    handPunchLog=people&&GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
+    handPunchLog=GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
     {
         wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"5",punchText,32,diagConfig);
         const float speed=float(_wtof(punchText));
@@ -2789,7 +2792,8 @@ void InstallInteractionProbes(){
         const float reach=float(_wtof(reachText));
         if(std::isfinite(reach)&&reach>=20.f&&reach<=60.f)handPunchReach=reach*.01f;
     }
-    if(people)handPunchReady=InstallHandPunch();
+    // Hooked when off too, doing nothing, so the VR menu can turn it on while playing.
+    handPunchReady=InstallHandPunch();
     bodyPushLog=GetPrivateProfileIntW(L"VR",L"BodyPushLog",0,diagConfig)!=0;
     if(bodyPushLog&&HandPushNative::Matches(base)) {
         // Observation only: the game's own walk-into-object search and push.
@@ -3373,7 +3377,8 @@ void UpdateHandPush(float dt) {
     float gunPoints[PunchGunPoints][3]{};bool gunValid{};
     // The muzzle is read before the state lock, as the crosshair does.
     WeaponPose gunPose;
-    if(weaponPush||weaponHit)gunPose=PunchWeaponPose();
+    const bool punching=PunchOn();
+    if(weaponPush||(punching&&weaponHit))gunPose=PunchWeaponPose();
     if(!gunPose.active||gunPose.nativeCover||!gunPose.weapon||gunPose.weapon!=gunHeld) {
         for(auto& m:gunMotion)m.Reset();
         for(int i=2;i<PunchStrikers;i++)punchSpeed[i].Reset();
@@ -3388,7 +3393,7 @@ void UpdateHandPush(float dt) {
     const auto now=GetTickCount64();
     {
         std::lock_guard lock(stateMutex);
-        gate=!(handPushReady||handPunchReady)?GateReady:!requested?GateRequested:!motionControls?GateMotion:!controllerHands?GateHands:
+        gate=!(handPushReady||punching)?GateReady:!requested?GateRequested:!motionControls?GateMotion:!controllerHands?GateHands:
             !current.active?GateActive:!referenceValid?GateReference:screenReasons?GateScreen:
             (gameMenuOpen||wheelOpen)?GateMenu:(immersiveScopeActive||scopeScreen||handsAsideForScope.load())?GateScope:
             handsSuspendedByMode.load()?GateSuspended:grabActive.load()?GateCarrying:recenterRequested?GateRecenter:
@@ -3417,7 +3422,7 @@ void UpdateHandPush(float dt) {
                     for(int j=0;j<3;j++)points[hand][j]=world.m[12+j];
                 }
                 // Tracking space, so the body's own movement is not a punch.
-                if(handPunchReady) {
+                if(punching) {
                     if(valid[hand]) {
                         const float local[3]{grip.pose.position.x,grip.pose.position.y,grip.pose.position.z};
                         punch.hand[hand].speed=punchSpeed[hand].Step(local,tick);
@@ -3439,7 +3444,7 @@ void UpdateHandPush(float dt) {
                 }
             }
             if(!gunValid){for(auto& m:gunMotion)m.Reset();for(int i=2;i<PunchStrikers;i++)punchSpeed[i].Reset();}
-            if(handPunchReady) {
+            if(punching) {
                 const auto headWorld=CameraMath::HeadWorld(frame,reference,current.tracking.head,scale);
                 for(int j=0;j<3;j++)punch.head[j]=headWorld.m[12+j];
                 punch.player=player;punch.scale=scale;
@@ -3467,7 +3472,7 @@ void UpdateHandPush(float dt) {
         if(!eligible)++second.gate[gate];
     }
     const bool gameTime=std::isfinite(dt)&&dt>=.001f&&dt<=.1f;
-    if(handPunchReady) {
+    if(punching) {
         if(handPunchLog)PunchSummary(now,!eligible?pushGateName[gate]:!gameTime?pushGateName[GateDt]:nullptr,punch.hand[0].speed,punch.hand[1].speed,punch.hand[PunchStrikers-1].speed);
         if(!eligible||!gameTime){PunchClear();for(auto& p:punchSpeed)p.Reset();}
     }
@@ -3506,7 +3511,7 @@ void UpdateHandPush(float dt) {
             ++second.step[hand][motion[hand].why];
             if(moving)second.maxSpeedCmS[hand]=std::max(second.maxSpeedCmS[hand],std::sqrt(HandPush::Dot(velocity,velocity))*100.f/scale);
         }
-        if(handPunchReady&&moving) {
+        if(punching&&moving) {
             auto& p=punch.hand[hand];p.valid=true;
             for(int j=0;j<3;j++){p.from[j]=motion[hand].pathStart[j];p.to[j]=points[hand][j];p.velocity[j]=velocity[j];}
         }
@@ -3549,7 +3554,7 @@ void UpdateHandPush(float dt) {
             HandPushLine("weapon point=%d speedCmS=%.0f object=%p kind=%d mass=%.2f shoves=%u",i,
                 std::sqrt(HandPush::Dot(velocity,velocity))*100.f/scale,reinterpret_cast<void*>(st.lastOwner),st.lastKind,st.lastMass,st.shoves);
     }
-    if(handPunchReady){punch.tick=now;PunchPublish(punch);}
+    if(punching){punch.tick=now;PunchPublish(punch);}
     flush();
 }
 void __fastcall SenseUpdateHook(void* self,void*,float dt) {
@@ -3581,7 +3586,7 @@ void __fastcall SenseUpdateHook(void* self,void*,float dt) {
     }
     const bool pushUpdate=!previous&&senseQueries;
     // Hand nudges search before the game's update, like the pickup search.
-    if(pushUpdate&&(handPushReady||handPunchReady))UpdateHandPush(dt);
+    if(pushUpdate&&(handPushReady||PunchOn()))UpdateHandPush(dt);
     originalSenseUpdate(self,dt);senseQueries=previous;
     if(forgivingDrive&&interactionTimingLog)timingAfterGame=TimingNow();
     if(forgivingDrive)ForgivingEnd();
@@ -7848,6 +7853,16 @@ bool SetScopeMagnification(float value){if(!std::isfinite(value)||value<1||value
 unsigned HudSize(){return hudSizePercent.load();}
 unsigned SprintMode(){return sprintDirectionReady?sprintMode.load():0;}
 void SetSprintMode(unsigned mode){if(sprintDirectionReady&&mode>=1&&mode<=DirectionConfig::SprintWalking)sprintMode=mode;}
+unsigned HandHitSetting(){return handPunchReady?handPunch?2u:1u:0u;}
+void SetHandHit(unsigned value){if(handPunchReady&&(value==1||value==2))handPunch=value==2;}
+unsigned WeaponHitSetting(){return handPunchReady?weaponHit?weaponHitLethal?3u:2u:1u:0u;}
+void SetWeaponHit(unsigned value) {
+    if(!handPunchReady||value<1||value>3)return;
+    if(value>1)weaponHitLethal=value==3;
+    weaponHit=value>1;
+}
+unsigned HitSpeed(){return handPunchReady?HandPunch::SpeedTenths(handPunchSpeed):0u;}
+void SetHitSpeed(unsigned tenths){if(handPunchReady&&HandPunch::ValidTenths(tenths))handPunchSpeed=float(tenths)*.1f;}
 bool SetHudSize(unsigned percent){if(percent<50||percent>100)return false;hudSizePercent.store(percent);return true;}
 float ActiveWorldScale(){return liveWorldScale.Active();}
 void SetConfiguredWorldScale(float value){liveWorldScale.Request(value);}
