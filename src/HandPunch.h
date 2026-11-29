@@ -39,14 +39,16 @@ constexpr uint64_t ReactHeldMs=50,ReactAgainMs=1500,StepAgainMs=600,NoticeHeldMs
 constexpr uint64_t ShoveHeldMs=30,ShoveAgainMs=6000;
 constexpr float DefaultShoveMetres=2.f;
 // Someone getting up is handed back to their own behaviour once their body is nearly as high
-// as it was before the shove and has stayed so, or after GetUpMs, at most GetUpTries times.
-constexpr uint64_t GetUpMs=4000,GetUpLeastMs=800,GetUpStandingMs=250,GetUpAgainMs=700,GetUpForgetMs=20000;
+// as it was before the shove and has stayed so, or when the
+// body has lost its pose (fewer points near them), or after GetUpMs; at most GetUpTries times.
+constexpr uint64_t GetUpMs=7000,GetUpLeastMs=800,GetUpStandingMs=250,GetUpAgainMs=700,GetUpForgetMs=20000;
 constexpr int GetUpTries=5;
 constexpr float GetUpShare=.9f;
 inline bool Stands(float height,float before){return before>.2f&&std::isfinite(height)&&height>=before*GetUpShare;}
+inline bool LostPose(int points,int before){return before>=20&&points<before;}
 // standing: since when they have been standing, 0 for not.
-inline bool GetUpOver(uint64_t standing,uint64_t rising,uint64_t now) {
-    return now>=rising+GetUpMs||(standing&&now>=standing+GetUpStandingMs&&now>=rising+GetUpLeastMs);
+inline bool GetUpOver(uint64_t standing,uint64_t rising,uint64_t now,bool lost) {
+    return lost||now>=rising+GetUpMs||(standing&&now>=standing+GetUpStandingMs&&now>=rising+GetUpLeastMs);
 }
 // Mean height of the body's points above the feet, in metres; 0 without enough of them.
 inline float MeanHeight(const float* points,int count,float foot,float scale) {
@@ -256,8 +258,8 @@ inline uintptr_t ReactDiffers(uintptr_t base) {
         {0x607150,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x83,0xec,0x4c,0x83,0xc1,0x30,0x56}},
         {0x4cecb0,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x83,0xec,0x5c,0x8b,0x45,0x0c,0xd9}},
         {0x668b5c,{0x8d,0x44,0x24,0x30,0x50,0x51,0x0f,0x14,0xd9,0x8d,0x8c,0x24,0x88}},
-        // Ending one action by its name.
-        {0x655e70,{0x55,0x56,0x8b,0xe9,0x57,0x8d,0x75,0x0c,0xbf,0x05,0x00,0x00,0x00}},
+        // Letting go of everything, which ends by asking for Idle.
+        {0x6559f0,{0x83,0xec,0x3c,0x53,0x55,0x56,0x57,0x8b,0xf9,0x33,0xed,0xc6,0x44}},
         // Walking away from someone, and what the game sends when the player bumps into them.
         {0x67c6cb,{0xc7,0x06,0x13,0x00,0x00,0x00,0xc7,0x46,0x04,0x00,0x00,0x00,0x00}},
         {0x78c1d0,{0x8b,0x54,0x24,0x04,0x8b,0x42,0x10,0x56,0x8b,0x70,0x20,0x83,0xc0}},

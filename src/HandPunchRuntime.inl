@@ -229,7 +229,7 @@ int ReactRaw(unsigned char* health,void* player,const float* direction,ReactInfo
     } __except(EXCEPTION_EXECUTE_HANDLER) {return ReactFault;}
 }
 // How a knockdown is going, for the log.
-struct KnockState{bool falling{},rising{},dead{},out{},ragdoll{};float elapsed{},length{};};
+struct KnockState{bool falling{},rising{},dead{},out{},ragdoll{},idle{},occupied{};float elapsed{},length{};};
 bool KnockRaw(unsigned char* health,KnockState& out) {
     __try {
         auto* instance=*reinterpret_cast<unsigned char**>(health+8);
@@ -241,6 +241,11 @@ bool KnockRaw(unsigned char* health,KnockState& out) {
         out.falling=isPlaying(actor,hash);
         reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(hash,"KnockDown_GetUp");
         out.rising=isPlaying(actor,hash);
+        uint32_t other[2]{};
+        reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(other,"Idle");
+        out.idle=isPlaying(actor,other);
+        reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(other,"Occupation");
+        out.occupied=isPlaying(actor,other);
         out.dead=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea20))(actor);
         out.out=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea50))(actor);
         out.ragdoll=*reinterpret_cast<uintptr_t*>(instance+0x294)!=0;
@@ -254,21 +259,20 @@ bool KnockRaw(unsigned char* health,KnockState& out) {
         return true;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
 }
-// Hands someone who has got up back to their own behaviour: ends the get-up by name, as the
-// game ends any action (0x655E70), then has them choose what to do at once, even if it is
-// what they were doing before (AI +0x252). With no damage behind it the get-up was never
-// ended (still playing after 8 s on 3e8d187), and they sank into the floor.
+// Hands someone who has got up back to their own behaviour: let go of everything, which the
+// game ends by asking for Idle (0x655B16), then choose what to do at once, even if it is what
+// they were doing before (AI +0x252). Ending the get-up alone (c28f1ed) left them doing
+// nothing at all, and with nothing playing a body has no pose.
 bool GetUpDoneRaw(unsigned char* health) {
     __try {
         auto* instance=*reinterpret_cast<unsigned char**>(health+8);
         auto* actor=instance?PunchActor(health,instance):nullptr;
         if(!actor||PunchIsDown(actor)||*reinterpret_cast<uintptr_t*>(instance+0x294))return false;
         auto* ai=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
-        auto* doing=*reinterpret_cast<unsigned char**>(actor+0x48);
-        if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor||!doing)return false;
-        uint32_t hash[2]{};
-        reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(hash,"KnockDown_GetUp");
-        reinterpret_cast<void(__thiscall*)(void*,uint32_t,uint32_t)>(VA(0x655e70))(doing,hash[0],hash[1]);
+        if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor)return false;
+        auto* table=*reinterpret_cast<uintptr_t**>(ai);
+        if(table[0x58/4]!=VA(0x7aee60))return false;
+        reinterpret_cast<void(__thiscall*)(void*)>(VA(0x7aee60))(ai);
         reinterpret_cast<void(__thiscall*)(void*,int,int)>(VA(0x78cd20))(ai,1,1);
         return true;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
@@ -340,7 +344,7 @@ struct PushPerson{uintptr_t instance{};uint64_t contact{},logged{};float velocit
 PushPerson pushPeople[8]{};
 unsigned pushPeopleNext{};
 // Someone knocked down, until they are up again. Addresses are only compared, as above.
-struct KnockPerson{uintptr_t instance{};uint64_t shoved{},rising{},standing{},tried{},up{};int tries{};float before{};};
+struct KnockPerson{uintptr_t instance{};uint64_t shoved{},rising{},standing{},tried{},up{};int tries{},points{};float before{};};
 KnockPerson knockPeople[8]{};
 unsigned knockPeopleNext{};
 void FollowKnockDown(unsigned char* health,uintptr_t instance,const float* foot,float scale,uint64_t now) {
@@ -358,22 +362,32 @@ void FollowKnockDown(unsigned char* health,uintptr_t instance,const float* foot,
         }
         static float points[HandPunch::MaxBones*3];
         float top{};
-        const auto height=scale>0?HandPunch::MeanHeight(points,PunchBones(instance,foot,scale,points,top),foot[2],scale):0.f;
+        const int found=scale>0?PunchBones(instance,foot,scale,points,top):0;
+        const bool lost=scale>0&&HandPunch::LostPose(found,k.points);
+        const auto height=scale>0?HandPunch::MeanHeight(points,found,foot[2],scale):0.f;
         const int percent=k.before>0?int(height*100/k.before):0;
         if(k.up) {
+            if(lost&&k.tries<HandPunch::GetUpTries&&now>=k.tried+HandPunch::GetUpAgainMs) {
+                k.tried=k.up=now;++k.tries;
+                const bool asked=GetUpDoneRaw(health);
+                HandPunchLine("getUp person=%08X again: points=%d of %d idle=%d occupied=%d handBack=%s try=%d",unsigned(instance),
+                    found,k.points,int(state.idle),int(state.occupied),asked?"asked":"refused",k.tries);
+                return;
+            }
             if(now<k.up+3000)return;
-            HandPunchLine("getUp person=%08X result=after3s heightPercent=%d",unsigned(instance),percent);
+            HandPunchLine("getUp person=%08X result=after3s heightPercent=%d points=%d of %d idle=%d occupied=%d",unsigned(instance),percent,
+                found,k.points,int(state.idle),int(state.occupied));
             k={};return;
         }
         if(state.rising) {
             if(!k.rising)k.rising=now;
             if(!HandPunch::Stands(height,k.before))k.standing=0;
             else if(!k.standing)k.standing=now;
-            if(k.tries<HandPunch::GetUpTries&&now>=k.tried+HandPunch::GetUpAgainMs&&HandPunch::GetUpOver(k.standing,k.rising,now)) {
+            if(k.tries<HandPunch::GetUpTries&&now>=k.tried+HandPunch::GetUpAgainMs&&HandPunch::GetUpOver(k.standing,k.rising,now,lost)) {
                 k.tried=now;++k.tries;
                 const bool asked=GetUpDoneRaw(health);
-                HandPunchLine("getUp person=%08X risingMs=%llu heightPercent=%d beforeCm=%.0f standing=%d gameSeconds=%.2f limit=%.2f handBack=%s try=%d",
-                    unsigned(instance),now-k.rising,percent,k.before*100,int(k.standing!=0),state.elapsed,state.length,asked?"asked":"refused",k.tries);
+                HandPunchLine("getUp person=%08X risingMs=%llu heightPercent=%d beforeCm=%.0f standing=%d points=%d of %d gameSeconds=%.2f limit=%.2f handBack=%s try=%d",
+                    unsigned(instance),now-k.rising,percent,k.before*100,int(k.standing!=0),found,k.points,state.elapsed,state.length,asked?"asked":"refused",k.tries);
             }
         }
         else if(k.rising&&!state.falling) {
@@ -538,6 +552,8 @@ void PunchCharacter(uintptr_t health,float dt) {
     if(handPushKnock&&HandPunch::Shoves(pushing->touch[touchSide],pushing->peak[touchSide],handShoveSpeed,pushing->shoved,now)) {
         pushing->shoved=now;pushing->reacted=now+HandPunch::ShoveAgainMs;
         ReactInfo r;
+        KnockState was;
+        if(handPunchLog)KnockRaw(raw,was);
         const int why=ReactRaw(raw,s.player,move,r,true,s.head,pushing->contactAt);
         pushing->knockReports=why==ReactAsked?0:8;
         if(why==ReactAsked) {
@@ -546,14 +562,14 @@ void PunchCharacter(uintptr_t health,float dt) {
             if(!k)for(auto& p:knockPeople)if(!p.instance)k=&p;
             if(!k)k=&knockPeople[knockPeopleNext++%8];
             *k={};k->instance=instance;k->shoved=now;
-            k->before=HandPunch::MeanHeight(bones,count,foot[2],s.scale);
+            k->before=HandPunch::MeanHeight(bones,count,foot[2],s.scale);k->points=count;
         }
         if(why!=ReactAsked)pushing->reacted=0;
         const float peak=pushing->peak[touchSide];
         pushing->peak[touchSide]=0; // a hand left there has to shove again
-        HandPunchLine("shove with=%s result=%s reaction=%s letsGo=%d playing=%d angle=%.0f person=%08X peakMS=%.2f contactMs=%llu topBoneCm=%.0f",
+        HandPunchLine("shove with=%s result=%s reaction=%s letsGo=%d playing=%d angle=%.0f person=%08X peakMS=%.2f contactMs=%llu wasIdle=%d wasOccupied=%d",
             punchStrikerName[pushing->striker],reactWhyName[why],r.name,int(r.interrupt),int(r.playing),r.angle,unsigned(instance),
-            peak,pushing->touch[touchSide].Held(),highest*100);
+            peak,pushing->touch[touchSide].Held(),int(was.idle),int(was.occupied));
         if(why==ReactFault){handPushKnock=false;HandPunchLine("fault: knocking down turned off for this launch");}
         if(why==ReactAsked)return;
     }
