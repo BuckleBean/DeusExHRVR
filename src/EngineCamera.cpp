@@ -1281,11 +1281,8 @@ std::atomic<DirectionConfig::Source> interactionAim{};
 std::atomic<DirectionConfig::Source> movementDirection{DirectionConfig::Source::Mouse};
 // SprintDirection: which way sprinting goes. Not set in the INI = as MovementDirection.
 DirectionConfig::Source sprintDirectionSetting{DirectionConfig::Source::Mouse};
-bool sprintDirectionSet{},sprintDirectionLog{};
+bool sprintDirectionSet{},sprintDirectionLog{},sprintDirectionReady{};
 DirectionConfig::Source SprintSource(){return sprintDirectionSet?sprintDirectionSetting:movementDirection.load();}
-// How far the game's look is turned from the view, while sprinting. 0 the rest of the time.
-std::atomic<float> sprintYaw{};
-std::atomic<uint64_t> sprintYawTick{}; // when it was last not 0
 std::atomic<bool> nativeSprintActive{};
 std::atomic<uint64_t> nativeSprintActiveTick{};
 thread_local bool senseQueries{};
@@ -1580,11 +1577,7 @@ double PreciseMs() {
 CameraMath::Matrix RenderBase(const CameraMath::Matrix& game) {
     // HorizontalDirection keeps only heading and position in PlayerCamera's
     // right/down/forward Z-up basis; the headset supplies all pitch and roll.
-    if(yawOnlyCamera) {
-        auto level=CameraMath::HorizontalDirection(game,game);
-        if(const float turned=sprintYaw.load();turned!=0)SprintDirection::Turn(level.m,-turned);
-        return level;
-    }
+    if(yawOnlyCamera)return CameraMath::HorizontalDirection(game,game);
     return lockVerticalCamera?CameraMath::WithoutLookPitch(game):game;
 }
 struct Snapshot {
@@ -1899,53 +1892,6 @@ bool NativeLookOwner(void* self,void* context,void* instance,uintptr_t manager) 
     return NativeLookPlayer(self,context,instance,manager) && NativeCombatCamera(instance,manager);
 }
 bool CoverPointingFrame(CameraMath::Matrix& frame);
-bool DirectionWorld(DirectionConfig::Source source,CameraMath::Matrix& result,CameraMath::Matrix* native=nullptr,uintptr_t manager=0);
-bool GameSprintHeldNow();
-bool ReadSprintMemory(uintptr_t address,void* destination,size_t size);
-// [VR] SprintDirectionLog=1 writes DeusExHRVR-sprint.log, replaced each launch, at most 1500 lines.
-void SprintDirectionLine(void* instance,bool active,bool held,float stick,float viewYaw,float gameYaw,float target,float offset) {
-    static unsigned lines{};static uint64_t last{};static float from[2]{};static uint64_t fromTick{};
-    const auto now=GetTickCount64();
-    if(!sprintDirectionLog||lines>=1500||now<last+100)return;
-    last=now;
-    float at[2]{},moved=-1,heading=0;
-    if(ReadSprintMemory(reinterpret_cast<uintptr_t>(instance)+0x20,at,sizeof(at))) {
-        if(fromTick&&now>fromTick&&now-fromTick<300){const float x=at[0]-from[0],y=at[1]-from[1];moved=std::hypot(x,y)*1000.f/float(now-fromTick);heading=std::atan2(-x,y)*57.29578f;}
-        from[0]=at[0];from[1]=at[1];fromTick=now;
-    }
-    FILE* f{};if(fopen_s(&f,"DeusExHRVR-sprint.log",lines?"a":"w"))return;
-    if(!lines)fprintf(f,"# degrees as the game's look yaw; moving = the way he actually went, speed in game units a second\n");
-    ++lines;
-    fprintf(f,"%llu source=%s sprinting=%d button=%d stick=%.2f view=%.1f body=%.1f wanted=%.1f offset=%.1f moving=%.1f speed=%.0f\n",now,
-        DirectionConfig::Name(SprintSource()),int(active),int(held),stick,viewYaw*57.29578f,gameYaw*57.29578f,target*57.29578f,offset*57.29578f,heading,moved);
-    fclose(f);
-}
-// The next offset of the body from the view. yaw: the game's look yaw, offset included.
-float SprintTurn(void* instance,uintptr_t manager,float yaw) {
-    static double lastMs{};
-    const double ms=PreciseMs();double dt=(ms-lastMs)/1000.;lastMs=ms;
-    if(!(dt>0)||dt>.1)dt=.1;
-    const float was=sprintYaw.load();
-    const auto source=SprintSource();
-    const bool on=nativeLookHeading&&yawOnlyCamera&&motionControls&&source!=DirectionConfig::Source::Mouse;
-    if(!on&&was==0)return 0;
-    const auto now=GetTickCount64(),tick=nativeSprintActiveTick.load();
-    const bool active=nativeSprintActive.load()&&tick&&now>=tick&&now-tick<250,held=GameSprintHeldNow();
-    float stick=0;
-    {std::lock_guard lock(stateMutex);const auto& g=current.tracking.gamepad;if(g.valid)stick=std::hypot(float(g.leftX),float(g.leftY))/32767.f;}
-    const bool wanted=on&&SprintDirection::Wanted(active,held,stick);
-    const float view=SprintDirection::Wrap(yaw-was);
-    float target=0,facing=view;
-    if(wanted) {
-        CameraMath::Matrix direction;
-        // Pointing straight up or down, or not tracked: keep going the way he is.
-        if(DirectionWorld(source,direction,nullptr,manager)&&CoverFollow::YawFromForward(direction.m+8,facing))target=SprintDirection::Wrap(facing-view);
-        else {target=was;facing=SprintDirection::Wrap(view+was);}
-    }
-    const float next=SprintDirection::Step(was,target,float(SprintDirection::RateDegrees/57.29578*dt));
-    if(wanted||next!=0)SprintDirectionLine(instance,active,held,stick,view,SprintDirection::Wrap(view+next),facing,next);
-    return next;
-}
 // In cover (view base held), turn the player's look yaw toward the controller's
 // aim with a 15 degree leash and a 180 degree/second cap. Pitch untouched.
 void CoverLookFollow(void* self,float* result) {
@@ -2035,11 +1981,7 @@ float* __fastcall NativeLookInputHook(void* self,void*,float* out,void* context)
     alignas(16) float angles[4];memcpy(angles,result,sizeof(angles));
     if(nativeLookPitchLock){nativeLookBefore=angles[0];nativeLookYaw=angles[2];angles[0]=0;}
     if(snapDegrees!=0)angles[2]=DirectSnap::Turn(angles[2],snapDegrees);
-    const float turned=sprintYaw.load(),turn=SprintTurn(instance,manager,angles[2]);
-    if(turn!=turned)angles[2]=SprintDirection::Wrap(angles[2]-turned+turn);
-    sprintYaw=turn;
-    if(turn!=0||turned!=0)sprintYawTick=GetTickCount64();
-    if(nativeLookPitchLock || snapDegrees!=0 || turn!=turned){
+    if(nativeLookPitchLock || snapDegrees!=0){
         reinterpret_cast<NativeLookSet>(base+0x7a90a0-0x400000)(self,angles);
         memcpy(result,angles,sizeof(angles));
     }
@@ -2055,11 +1997,11 @@ float* __fastcall NativeLookInputHook(void* self,void*,float* out,void* context)
     if(nativeLookHeading) {
         std::lock_guard lock(stateMutex);
         nativeHeadingSample={manager,reinterpret_cast<uintptr_t>(instance),
-            *reinterpret_cast<const uint32_t*>(base+0x1c7bfc8-0x400000),angles[2]-turn,true};
+            *reinterpret_cast<const uint32_t*>(base+0x1c7bfc8-0x400000),angles[2],true};
     }
     return result;
 }
-bool DirectionWorld(DirectionConfig::Source source,CameraMath::Matrix& result,CameraMath::Matrix* native,uintptr_t manager) {
+bool DirectionWorld(DirectionConfig::Source source,CameraMath::Matrix& result,CameraMath::Matrix* native=nullptr,uintptr_t manager=0) {
     std::lock_guard lock(stateMutex);
     auto now=GetTickCount64();
     if(source==DirectionConfig::Source::Mouse || !requested || !current.active || !current.playerInstance || screenReasons ||
@@ -2244,7 +2186,6 @@ std::atomic<bool> leftOnWeapon{},gameSprintHeld{};
 std::atomic<bool> nativeSprintBlocked{true};
 std::atomic<uint64_t> nativeSprintTick{},twoHandCancelGeneration{};
 std::atomic<uint64_t> leftNearWeaponTick{};
-bool GameSprintHeldNow(){return gameSprintHeld.load();}
 bool SprintBlocksTwoHand() {
     const auto tick=nativeSprintTick.load();const auto now=GetTickCount64();
     return gameSprintHeld.load()||nativeSprintBlocked.load()||!tick||now<tick||now-tick>=250;
@@ -3866,8 +3807,102 @@ uintptr_t __fastcall ThrowHook(void* self,void*,void* a,void* b,void* c,void* d)
     WriteThrowLine(throwSample);
     return result;
 }
+// SprintDirection.h. The direction to sprint in, taken where the game reads the stick for movement.
+// raw: that read was given as it is, so the velocity has to be turned.
+struct SprintFrame {uintptr_t instance{};float to[2]{};uint64_t tick{};bool raw{};};
+std::mutex sprintFrameMutex;
+SprintFrame sprintFrame;
+bool NativeSprinting() {
+    const auto tick=nativeSprintActiveTick.load(),now=GetTickCount64();
+    return nativeSprintActive.load()&&tick&&now>=tick&&now-tick<250;
+}
+void TakeSprintFrame() {
+    SprintFrame next;
+    const auto source=SprintSource();
+    CameraMath::Matrix direction;
+    if(source!=DirectionConfig::Source::Mouse&&!NativeCoverActive()&&!CoverScopedFromCover()&&DirectionWorld(source,direction)) {
+        {std::lock_guard lock(stateMutex);next.instance=reinterpret_cast<uintptr_t>(current.playerInstance);}
+        next.tick=GetTickCount64();
+        std::lock_guard lock(sprintFrameMutex);
+        // Pointing straight up or down: keep going the way he is.
+        if(!SprintDirection::Heading(direction.m+8,next.to)) {
+            if(!sprintFrame.raw||sprintFrame.instance!=next.instance)next.tick=0;
+            else memcpy(next.to,sprintFrame.to,sizeof(next.to));
+        }
+        next.raw=next.tick&&next.instance&&NativeSprinting();
+    }
+    std::lock_guard lock(sprintFrameMutex);
+    sprintFrame=next;
+}
+// The angle from the way this instance faces to the direction. raw: whether the stick was given as it is.
+bool SprintAngle(uintptr_t instance,float& angle,bool& raw) {
+    SprintFrame f;
+    {std::lock_guard lock(sprintFrameMutex);f=sprintFrame;}
+    const auto now=GetTickCount64();float yaw{};
+    if(!instance||f.instance!=instance||!f.tick||now<f.tick||now-f.tick>=250)return false;
+    raw=f.raw;
+    return ReadSprintMemory(instance+0x38,&yaw,4)&&SprintDirection::Angle(yaw,f.to,angle);
+}
+// [VR] SprintDirectionLog=1 writes DeusExHRVR-sprint.log, replaced each launch, at most 1500 lines.
+void SprintDirectionLine(uintptr_t instance,float angle,const float* before,const float* after) {
+    static unsigned lines{};static uint64_t last{};static float from[2]{};static uint64_t fromTick{};
+    const auto now=GetTickCount64();
+    if(!sprintDirectionLog||lines>=1500||(lines&&now<last+100))return;
+    last=now;
+    float at[2]{},yaw{},moved=-1,heading=0;
+    ReadSprintMemory(instance+0x38,&yaw,4);
+    if(ReadSprintMemory(instance+0x20,at,sizeof(at))) {
+        if(fromTick&&now>fromTick&&now-fromTick<300){const float x=at[0]-from[0],y=at[1]-from[1];moved=std::hypot(x,y)*1000.f/float(now-fromTick);heading=std::atan2(y,x)*57.29578f;}
+        from[0]=at[0];from[1]=at[1];fromTick=now;
+    }
+    FILE* f{};if(fopen_s(&f,"DeusExHRVR-sprint.log",lines?"a":"w"))return;
+    if(!lines)fprintf(f,"# degrees on the ground; faces = Jensen, game = what the game made, sent = what it was given (units a second), moved = how he really went\n");
+    ++lines;
+    fprintf(f,"%llu source=%s faces=%.1f turn=%.1f game=%.1f/%.0f sent=%.1f/%.0f moved=%.1f/%.0f\n",now,DirectionConfig::Name(SprintSource()),
+        std::atan2(-std::cos(yaw),std::sin(yaw))*57.29578f,angle*57.29578f,std::atan2(before[1],before[0])*57.29578f,std::hypot(before[0],before[1]),
+        std::atan2(after[1],after[0])*57.29578f,std::hypot(after[0],after[1]),heading,moved);
+    fclose(f);
+}
+using PlayerVelocity=float*(__thiscall*)(void*,float*);
+using PlayerLocalVelocity=float*(__cdecl*)(float*,void*,int);
+PlayerVelocity originalPlayerVelocity{};
+PlayerLocalVelocity originalPlayerLocalVelocity{};
+// 0x7B89C0: the player's velocity in the world. Only his controller has this function.
+float* __fastcall PlayerVelocityHook(void* self,void*,float* out) {
+    auto* result=originalPlayerVelocity(self,out);
+    uintptr_t instance{};
+    {std::lock_guard lock(sprintFrameMutex);if(sprintFrame.raw)instance=sprintFrame.instance;}
+    float angle{};bool raw{};
+    if(result&&SprintAngle(instance,angle,raw)&&raw&&std::isfinite(result[0])&&std::isfinite(result[1])) {
+        const float before[2]{result[0],result[1]};
+        SprintDirection::Turn(result,angle);
+        SprintDirectionLine(instance,angle,before,result);
+    }
+    return result;
+}
+// 0x7B6E80: his present speed along his own axes (x sideways, y ahead).
+float* __cdecl PlayerLocalVelocityHook(float* out,void* who,int matrix) {
+    const auto caller=reinterpret_cast<uintptr_t>(_ReturnAddress())-base+0x400000;
+    auto* result=originalPlayerLocalVelocity(out,who,matrix);
+    if(!result||matrix||(caller!=SprintDirection::StartRead&&caller!=SprintDirection::StopRead&&caller!=SprintDirection::SpeedRead))return result;
+    uint32_t instance{};float angle{};bool raw{};
+    if(!ReadSprintMemory(reinterpret_cast<uintptr_t>(who)+0x20,&instance,4)||!SprintAngle(instance,angle,raw))return result;
+    if(caller==SprintDirection::SpeedRead&&!raw)return result;
+    if(std::isfinite(result[0])&&std::isfinite(result[1]))SprintDirection::Turn(result,-angle);
+    return result;
+}
 float __fastcall InputAxisHook(void* self,void*,uint32_t index,bool requireActive) {
+    const auto caller=reinterpret_cast<uintptr_t>(_ReturnAddress())-base+0x400000;
     float value=originalInputAxis(self,index,requireActive);
+    // The game reads strafe first, then walk, once each for movement.
+    bool raw=false;
+    if(sprintDirectionReady&&(caller==SprintDirection::StrafeRead||caller==SprintDirection::WalkRead)) {
+        bool mine;{std::lock_guard lock(stateMutex);mine=index==current.inputIndex;}
+        if(mine) {
+            if(caller==SprintDirection::StrafeRead)TakeSprintFrame();
+            std::lock_guard lock(sprintFrameMutex);raw=sprintFrame.raw;
+        }
+    }
     if(NativeCoverActive()||CoverScopedFromCover())return value; // native cover movement/peeking axes, also scoped from cover
     auto walk=walkAction.load(),strafe=strafeAction.load();
     const auto source=movementDirection.load();
@@ -3883,7 +3918,7 @@ float __fastcall InputAxisHook(void* self,void*,uint32_t index,bool requireActiv
     float y=self==walk?value:originalInputAxis(walk,index,requireActive);
     if(!std::isfinite(x) || !std::isfinite(y))return value;
     auto shaped=CameraMath::MovementResponse(x,y,response);
-    auto axes=source==DirectionConfig::Source::Mouse?shaped:CameraMath::ReorientMovement(shaped.strafe,shaped.walk,native,target);
+    auto axes=raw||source==DirectionConfig::Source::Mouse?shaped:CameraMath::ReorientMovement(shaped.strafe,shaped.walk,native,target);
     if(DiagnosticOptions::runtime)++movementAxes;
     if(DiagnosticOptions::runtime && std::abs(x)+std::abs(y)>.01f) {
         std::lock_guard lock(stateMutex);
@@ -6032,7 +6067,7 @@ void __fastcall UpdateHook(void* self,void*) {
         const bool nativeScope=ScreenMode::Scope(base,manager);
         Transport::Tracking scopeTracking{};
         const auto now=GetTickCount64();
-        if(twoHandedWeapons||SprintSource()!=DirectionConfig::Source::Mouse) {
+        if(twoHandedWeapons||sprintDirectionReady) {
             static const bool sprintLayout=
                 !memcmp(reinterpret_cast<void*>(base+0x788070-0x400000),"\x56\x8b\x74\x24\x08\x85\xf6",7)&&
                 !memcmp(reinterpret_cast<void*>(base+0x7804e0-0x400000),"\x8b\x49\x44\x85\xc9",5)&&
@@ -6206,9 +6241,6 @@ void __fastcall UpdateHook(void* self,void*) {
             current.originalWorld=CameraMath::Load(originalWorld(self));
             // Keep native aiming/input intact. Level only the VR rendering
             // base, then add the headset's complete orientation and position.
-            // Another camera (cover, a scene): its heading is its own, so nothing is taken out.
-            if(sprintYaw.load()!=0&&(active!=manager+0x6f0||dialogue||
-               !NativeCombatCamera(*reinterpret_cast<void**>(active+0xaa0),reinterpret_cast<uintptr_t>(manager))))sprintYaw=0;
             auto renderBase=RenderBase(current.originalWorld);
             if(nativeLookHeading && yawOnlyCamera && motionControls && t.rightController.valid &&
                !gameMenuOpen && !wheelOpen && !dialogue && !immersiveScopeActive &&
@@ -6221,10 +6253,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     auto clean=NativeHeading::Base(nativeHeadingSample.yaw,renderBase);
                     const float delta=std::abs(CameraMath::HeadingDelta(renderBase,clean))*57.2957795f;
                     bool reject=false;
-                    // A sprint turn explains the difference, and the game's camera may follow it late.
-                    const auto turnedTick=sprintYawTick.load();
-                    const bool sprintTurning=turnedTick&&now>=turnedTick&&now-turnedTick<500;
-                    if(nativeHeadingMaxDeg>0.f && !sprintTurning) {
+                    if(nativeHeadingMaxDeg>0.f) {
                         if(!std::isfinite(delta))reject=true;
                         else if(nativeHeadingLatched) {
                             // Hold out through the camera's return sweep.
@@ -7553,6 +7582,21 @@ void Install() {
         sprintDirectionSet=sprintText[0]!=0;
         sprintDirectionSetting=DirectionConfig::Read(config,L"SprintDirection");
         sprintDirectionLog=GetPrivateProfileIntW(L"VR",L"SprintDirectionLog",0,config)!=0;
+        // Hooked on their own: a mismatch or failure only leaves sprinting the game's way. Not hooked
+        // at all for Mouse; otherwise the VR menu can change MovementDirection while playing.
+        if(enabled&&!(sprintDirectionSet&&sprintDirectionSetting==DirectionConfig::Source::Mouse)) {
+            const Hook sprint[]={
+                {0x7b89c0,(void*)&PlayerVelocityHook,(void**)&originalPlayerVelocity,"\x55\x8b\xec\x83\xe4\xf0\x83\xec\x74",9},
+                {0x7b6e80,(void*)&PlayerLocalVelocityHook,(void**)&originalPlayerLocalVelocity,"\x55\x8b\xec\x83\xe4\xf0\x83\xec\x1c",9}};
+            const auto differs=SprintDirection::Differs(base);
+            bool ok=!differs;int created=0;
+            for(auto& h:sprint)if(memcmp((void*)VA(h.address),h.bytes,h.length))ok=false;
+            if(ok)for(auto& h:sprint){if(MH_CreateHook((void*)VA(h.address),h.hook,h.original)!=MH_OK){ok=false;break;}++created;}
+            if(ok)for(auto& h:sprint)if(MH_EnableHook((void*)VA(h.address))!=MH_OK)ok=false;
+            if(!ok)for(int i=0;i<created;i++){MH_DisableHook((void*)VA(sprint[i].address));MH_RemoveHook((void*)VA(sprint[i].address));}
+            sprintDirectionReady=ok;
+            FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"sprint direction: %s source=%s differs=%06X\n",ok?"hooked":"off",DirectionConfig::Name(SprintSource()),unsigned(differs));fclose(f);}
+        }
     }
     // Grenades follow the right hand unless ThrowAim says otherwise. The hook
     // is installed whatever ThrowAim says so the VR settings menu can change it

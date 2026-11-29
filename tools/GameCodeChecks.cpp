@@ -4,6 +4,7 @@
 // the running game fails here, before anything is installed. Nothing in the game is run.
 #include "HandPunch.h"
 #include "HandPushNative.h"
+#include "SprintDirection.h"
 #include "CarryAttachmentNative.h"
 #include <windows.h>
 #include <cstdio>
@@ -65,6 +66,8 @@ int main() {
         check(!punch,"hits turn on",delta,punch);
         check(HandPushNative::Matches(base),"hands pushing objects turns on",delta,0);
         check(CarryAttachmentNative::Matches(base),"carrying turns on",delta,0);
+        const auto sprint=SprintDirection::Differs(base);
+        check(!sprint,"sprint direction turns on",delta,sprint);
         // The test must be able to fail: one wrong byte in the running game is noticed.
         image[0x6694e0-0x400000]^=1;
         check(HandPunch::Differs(base)==0x6694e0,"a wrong byte is noticed",delta,0);

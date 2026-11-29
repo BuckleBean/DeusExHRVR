@@ -118,7 +118,7 @@ ProjectileAim=1
 MovementDirection=Mouse
 ; SprintDirection: which way sprinting goes: Headset, LeftController, RightController, or Mouse
 ; for the game's own way (where Jensen's body faces). Leave the line out to sprint the way
-; MovementDirection walks. Needs NativeLookHeading=1 and YawOnlyCamera=1. Restart after editing.
+; MovementDirection walks. Restart after editing.
 ;SprintDirection=Headset
 ; SprintDirectionLog=1 writes DeusExHRVR-sprint.log.
 SprintDirectionLog=0
