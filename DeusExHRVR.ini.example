@@ -122,6 +122,11 @@ MovementDirection=Mouse
 ;SprintDirection=Headset
 ; SprintDirectionLog=1 writes DeusExHRVR-sprint.log.
 SprintDirectionLog=0
+; When the game window loses focus and gets it back (Alt+Tab), the game makes a new
+; display. 1 keeps the headset picture on it. 0 is the old behaviour (restart to apply).
+DisplayFollow=1
+; A few lines in DeusExHRVR-transport.log and HD3D_atidxx.log each time that happens.
+DisplayFollowLog=1
 ; Screen modes and missing tracking fall back to Mouse. Controller choices
 ; also work with ExperimentalMotionControls=0 and with the gun holstered,
 ; provided MotionControls=1. MotionControls=0 makes Controller use Mouse.

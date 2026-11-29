@@ -3,6 +3,7 @@
 #include "PairCapture.h"
 #include "EngineCamera.h"
 #include "GamepadBridge.h"
+#include "DisplayFollow.h"
 #include <wrl/client.h>
 #include <mutex>
 #include <cstdio>
@@ -142,6 +143,21 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
         p.rateTick=now;p.rateFrame=p.frame;p.rateSent=p.sent;
     }
 }
+void DisplayReplaced(IDXGISwapChain* oldChain,IDXGISwapChain* newChain) {
+    std::lock_guard lock(guard);
+    auto* owner=DisplayFollow::Owner(p.owner,oldChain,newChain);
+    if(DisplayFollow::Log())Log("Display follow: game replaced its display %p -> %p, pairs %s, sentPairs=%llu",oldChain,newChain,
+        owner!=p.owner?"follow":p.owner?"stay with another display":"not started",p.sent);
+    p.owner=owner;
+}
 void Shutdown(){std::lock_guard lock(guard);p.Reset();}
 uint64_t SubmittedPairs(){std::lock_guard lock(guard);return p.sent;}
+}
+namespace DisplayFollow {
+static bool Setting(const wchar_t* name) {
+    wchar_t config[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
+    return GetPrivateProfileIntW(L"VR",name,1,config)!=0;
+}
+bool Enabled(){static const bool on=Setting(L"DisplayFollow");return on;}
+bool Log(){static const bool on=Setting(L"DisplayFollowLog");return on;}
 }

@@ -54,6 +54,7 @@
 // DelayLoadDLLs entries that pair with it.
 #include "NativeBridge.h"
 #include "HudIsolationCheck.h"
+#include "DisplayFollow.h"
 
 // ============================================================
 // Diagnostic log
@@ -298,6 +299,7 @@ struct ShadowData {
     UINT                      origH;    // original (non-doubled) height
     UINT                      gameW;    // game's intended width (non-zero in full SBS mode only)
     bool virtualFullscreen{};
+    HWND window{};
     void Release() {
         if (pSRV) { pSRV->Release(); pSRV = nullptr; }
         if (pTex) { pTex->Release(); pTex = nullptr; }
@@ -306,6 +308,8 @@ struct ShadowData {
     }
 };
 static std::unordered_map<IDXGISwapChain*, ShadowData> g_scShadow;
+static IDXGISwapChain* g_followed{};   // newest replacement display, for DisplayFollowLog
+static unsigned g_followedPresents{};
 static HRESULT STDMETHODCALLTYPE HookSetFullscreen(IDXGISwapChain* sc,BOOL fullscreen,IDXGIOutput* output) {
     auto it=g_scShadow.find(sc);
     if(HeadsetDisplay::Active() && it!=g_scShadow.end()){it->second.virtualFullscreen=fullscreen!=FALSE;return S_OK;}
@@ -474,10 +478,24 @@ static HRESULT STDMETHODCALLTYPE HookedCreateSwapChain(
         {
             DXGI_SWAP_CHAIN_DESC desc = {};
             pSC->GetDesc(&desc);
+            // The game's earlier display for this window is gone: let its picture go too.
+            IDXGISwapChain* replaced=nullptr;
+            if(DisplayFollow::Enabled()) {
+                for(auto it=g_scShadow.begin();it!=g_scShadow.end();) {
+                    if(DisplayFollow::Replaces(it->first,it->second.window,pSC,desc.OutputWindow)) {
+                        replaced=it->first;it->second.Release();it=g_scShadow.erase(it);
+                    } else ++it;
+                }
+            }
             if (CreateShadow(pSC, pDev, desc.BufferDesc.Width, origH,
                              desc.BufferDesc.Format, gameW))
             {
                 g_scShadow[pSC].virtualFullscreen=pDesc && !pDesc->Windowed;
+                g_scShadow[pSC].window=desc.OutputWindow;
+                if(replaced) {
+                    NativeBridge::DisplayReplaced(replaced,pSC);
+                    g_followed=pSC;g_followedPresents=0;
+                }
                 // NOTE: Do NOT modify pDesc->BufferDesc.Height here.
                 // On real AMD hardware the driver doubles the BB internally
                 // but leaves the caller's DXGI_SWAP_CHAIN_DESC struct
@@ -688,6 +706,7 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT sync, UI
         DXGI_SWAP_CHAIN_DESC desc{};
         if(SUCCEEDED(sc->GetDesc(&desc)))HudIsolationCheck::DesktopFrame(desc.OutputWindow);
     }
+    bool mirrored=false;
     if (!(flags & DXGI_PRESENT_TEST) && g_bStereoActive) {
         auto it = g_scShadow.find(sc);
         if (it != g_scShadow.end() && it->second.pTex && it->second.origH) {
@@ -706,7 +725,7 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT sync, UI
                 if (mirrorContext && d.Width == src.Width && d.Height == it->second.origH &&
                     d.Format == src.Format && d.SampleDesc.Count == 1) {
                     D3D11_BOX box{0,0,0,d.Width,d.Height,1};
-                    mirrorContext->CopySubresourceRegion(bb,0,0,0,0,it->second.pTex,0,&box);
+                    mirrorContext->CopySubresourceRegion(bb,0,0,0,0,it->second.pTex,0,&box);mirrored=true;
                 }
                 mirrorContext->Release(); mirrorDevice->Release();
                 bb->Release();
@@ -715,6 +734,15 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT sync, UI
     }
     if(!(flags & DXGI_PRESENT_TEST) && g_bStereoActive && g_scShadow.count(sc)) {
         HRESULT hr=g_pfnOrigPresent(sc,0,flags|DXGI_PRESENT_DO_NOT_WAIT);
+        if(sc==g_followed && DisplayFollow::Log() && (++g_followedPresents==1 || g_followedPresents==120)) {
+            const HWND window=g_scShadow[sc].window;
+            RECT client{};GetClientRect(window,&client);
+            char buf[220];
+            wsprintfA(buf,"[DeusExHRVR] Display follow: frame %u on the new display: desktop copy=%d present=%08X minimised=%d visible=%d foreground=%d client=%dx%d\n",
+                      g_followedPresents,int(mirrored),unsigned(hr),int(IsIconic(window)!=FALSE),int(IsWindowVisible(window)!=FALSE),
+                      int(GetForegroundWindow()==window),int(client.right),int(client.bottom));
+            WriteLog(buf);
+        }
         return hr==DXGI_ERROR_WAS_STILL_DRAWING?S_OK:hr;
     }
     return g_pfnOrigPresent(sc, sync, flags);
