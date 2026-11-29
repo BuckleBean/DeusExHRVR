@@ -92,6 +92,11 @@ int main(){
         check(!Notices(c)&&!Shoves(Contact{},9,DefaultShoveMetres,0,9031)&&!Notices(Contact{}),"a moment's contact is not yet noticed, and no contact is nothing");
         c.Touch(9160);check(Notices(c),"a hand left on someone is noticed");
         check(DefaultShoveMetres<DefaultSpeedMetres,"a shove is slower than a punch");
+        check(Stands(1.f,1.05f)&&!Stands(.6f,1.05f)&&!Stands(1,0),"someone standing is told from someone on the floor");
+        check(!GetUpOver(0,1000,2000)&&!GetUpOver(1900,1000,2000)&&GetUpOver(1700,1000,2000)&&!GetUpOver(1000,1000,1500)&&GetUpOver(0,1000,1000+GetUpMs),
+            "a get-up is over once they have stood a moment, or in the end");
+        float tall[60]{};for(int i=0;i<20;i++)tall[3*i+2]=100.f+float(i);
+        check(std::abs(MeanHeight(tall,20,100,10)-.95f)<.001f&&MeanHeight(tall,5,100,10)==0&&MeanHeight(tall,20,100,0)==0,"how high the body is");
     }
     check(DefaultSpeedMetres>=5.f,"a knockout needs a real swing");
     // The shove that knocked someone out on bc3abb6: touching at 4.25 m/s, 109 ms later 4.68.
