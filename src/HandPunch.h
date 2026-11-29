@@ -38,7 +38,13 @@ constexpr float DefaultShoveMetres=3.5f;
 // as it was before the shove and has stayed so, or when the
 // body has lost its pose (fewer points near them), or after GetUpMs; at most GetUpTries times.
 constexpr uint64_t GetUpMs=7000,GetUpLeastMs=800,GetUpStandingMs=250,GetUpAgainMs=700,GetUpForgetMs=20000;
-constexpr int GetUpTries=5;
+constexpr int GetUpTries=8;
+// A fixed bystander's get-up runs 4.25 s and they have no idle to fall back on: they are told
+// to choose again just before it ends, and from its end on are let go of as well.
+constexpr uint64_t FixedMs=3800,FixedAgainMs=400,FixedUpAgainMs=1200;
+constexpr float FixedEndSeconds=4.2f;
+inline bool FixedOver(uint64_t rising,uint64_t now,bool lost){return lost||now>=rising+FixedMs;}
+inline bool FixedLetGo(bool lost,float seconds){return lost||seconds>=FixedEndSeconds;}
 constexpr float GetUpShare=.9f;
 inline bool Stands(float height,float before){return before>.2f&&std::isfinite(height)&&height>=before*GetUpShare;}
 inline bool LostPose(int points,int before){return before>=20&&points<before;}
@@ -256,6 +262,10 @@ inline uintptr_t ReactDiffers(uintptr_t base) {
         {0x668b5c,{0x8d,0x44,0x24,0x30,0x50,0x51,0x0f,0x14,0xd9,0x8d,0x8c,0x24,0x88}},
         // Letting go of everything, which ends by asking for Idle.
         {0x6559f0,{0x83,0xec,0x3c,0x53,0x55,0x56,0x57,0x8b,0xf9,0x33,0xed,0xc6,0x44}},
+        // Dropping the goal and plan, stopping a standing pose, and the mark of a fixed bystander.
+        {0x79b4a0,{0x83,0xec,0x08,0x56,0x8b,0xf1,0x8b,0x86,0xd4,0x00,0x00,0x00,0x85}},
+        {0x651fb0,{0x51,0x56,0x8b,0xf1,0x80,0x7e,0x57,0x00,0x74,0x15,0x8b,0x46,0x04}},
+        {0x785640,{0x8a,0x81,0x44,0x01,0x00,0x00,0xc3,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc}},
         // Walking away from someone, and what the game sends when the player bumps into them.
         {0x67c6cb,{0xc7,0x06,0x13,0x00,0x00,0x00,0xc7,0x46,0x04,0x00,0x00,0x00,0x00}},
         {0x78c1d0,{0x8b,0x54,0x24,0x04,0x8b,0x42,0x10,0x56,0x8b,0x70,0x20,0x83,0xc0}},

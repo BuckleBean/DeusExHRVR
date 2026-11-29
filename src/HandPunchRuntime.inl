@@ -228,8 +228,13 @@ int ReactRaw(unsigned char* health,void* player,const float* direction,ReactInfo
         return ReactAsked;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return ReactFault;}
 }
+// A bystander the game fixes in place: it gives them no walking and no idle, only the pose
+// their own spot has them in. Actor +0x144, read by virtual +0x40 (0x785640).
+bool FixedBystander(unsigned char* actor) {
+    return (*reinterpret_cast<uintptr_t**>(actor))[0x40/4]==VA(0x785640)&&actor[0x144]!=0;
+}
 // How a knockdown is going, for the log.
-struct KnockState{bool falling{},rising{},dead{},out{},ragdoll{},idle{},occupied{};float elapsed{},length{};};
+struct KnockState{bool falling{},rising{},dead{},out{},ragdoll{},idle{},occupied{},fixed{},plan{},poseOn{},posePaused{};int poses{-1};char goal[40]{};float elapsed{},length{};};
 bool KnockRaw(unsigned char* health,KnockState& out) {
     __try {
         auto* instance=*reinterpret_cast<unsigned char**>(health+8);
@@ -249,6 +254,18 @@ bool KnockRaw(unsigned char* health,KnockState& out) {
         out.dead=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea20))(actor);
         out.out=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea50))(actor);
         out.ragdoll=*reinterpret_cast<uintptr_t*>(instance+0x294)!=0;
+        out.fixed=FixedBystander(actor);
+        auto* ai=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
+        if(ai&&*reinterpret_cast<unsigned char**>(ai+0x88)==actor) {
+            // Their goal, whether there is a plan for it, and the standing pose's own state.
+            if(auto* goal=*reinterpret_cast<const char***>(ai+0xd4))if(const char* name=*goal)
+                for(int i=0;i<39&&name[i]>=32&&name[i]<127;i++)out.goal[i]=name[i];
+            out.plan=*reinterpret_cast<uintptr_t*>(ai+0xdc)!=0;
+            if(auto* pose=*reinterpret_cast<unsigned char**>(ai+0x2b8)) {
+                out.poseOn=pose[0x54]!=0;out.posePaused=pose[0x56]!=0;
+                if(auto* list=*reinterpret_cast<unsigned char**>(pose+0x10))out.poses=*reinterpret_cast<int*>(list+0x1c);
+            }
+        }
         // How far through: the game's own timer and limit for the action (0x655DB4).
         if(out.rising)if(auto* doing=*reinterpret_cast<unsigned char**>(actor+0x48))
             for(int i=0;i<5;i++) {
@@ -262,8 +279,11 @@ bool KnockRaw(unsigned char* health,KnockState& out) {
 // Hands someone who has got up back to their own behaviour: let go of everything, which the
 // game ends by asking for Idle (0x655B16), then choose what to do at once, even if it is what
 // they were doing before (AI +0x252). Ending the get-up alone (c28f1ed) left them doing
-// nothing at all, and with nothing playing a body has no pose.
-bool GetUpDoneRaw(unsigned char* health) {
+// nothing at all, and with nothing playing a body has no pose. A fixed bystander gets no Idle
+// (0x655B10) and keeps a goal the AI will not restart (0x78CD70), so the goal is dropped as
+// the game drops one (0x79B4A0) and their pose stopped if it counts as on, and the AI sets
+// both up again as it did to begin with.
+bool GetUpDoneRaw(unsigned char* health,bool letGo) {
     __try {
         auto* instance=*reinterpret_cast<unsigned char**>(health+8);
         auto* actor=instance?PunchActor(health,instance):nullptr;
@@ -272,7 +292,13 @@ bool GetUpDoneRaw(unsigned char* health) {
         if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor)return false;
         auto* table=*reinterpret_cast<uintptr_t**>(ai);
         if(table[0x58/4]!=VA(0x7aee60))return false;
-        reinterpret_cast<void(__thiscall*)(void*)>(VA(0x7aee60))(ai);
+        if(FixedBystander(actor)) {
+            reinterpret_cast<void(__thiscall*)(void*,int)>(VA(0x79b4a0))(ai,2);
+            auto* pose=*reinterpret_cast<unsigned char**>(ai+0x2b8);
+            if(pose&&(pose[0x54]||pose[0x56]))reinterpret_cast<void(__thiscall*)(void*)>(VA(0x651fb0))(pose);
+        }
+        else letGo=true;
+        if(letGo)reinterpret_cast<void(__thiscall*)(void*)>(VA(0x7aee60))(ai);
         reinterpret_cast<void(__thiscall*)(void*,int,int)>(VA(0x78cd20))(ai,1,1);
         return true;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
@@ -367,32 +393,37 @@ void FollowKnockDown(unsigned char* health,uintptr_t instance,const float* foot,
         const auto height=scale>0?HandPunch::MeanHeight(points,found,foot[2],scale):0.f;
         const int percent=k.before>0?int(height*100/k.before):0;
         if(k.up) {
-            if(lost&&k.tries<HandPunch::GetUpTries&&now>=k.tried+HandPunch::GetUpAgainMs) {
+            const bool again=state.fixed?!state.occupied&&!state.idle:lost;
+            if(again&&k.tries<HandPunch::GetUpTries&&now>=k.tried+(state.fixed?HandPunch::FixedUpAgainMs:HandPunch::GetUpAgainMs)) {
                 k.tried=k.up=now;++k.tries;
-                const bool asked=GetUpDoneRaw(health);
-                HandPunchLine("getUp person=%08X again: points=%d of %d idle=%d occupied=%d handBack=%s try=%d",unsigned(instance),
-                    found,k.points,int(state.idle),int(state.occupied),asked?"asked":"refused",k.tries);
+                const bool asked=GetUpDoneRaw(health,false);
+                HandPunchLine("getUp person=%08X again: heightPercent=%d points=%d of %d idle=%d occupied=%d goal=%s plan=%d poseOn=%d paused=%d poses=%d handBack=%s try=%d",
+                    unsigned(instance),percent,found,k.points,int(state.idle),int(state.occupied),state.goal,int(state.plan),int(state.poseOn),
+                    int(state.posePaused),state.poses,asked?"asked":"refused",k.tries);
                 return;
             }
             if(now<k.up+3000)return;
-            HandPunchLine("getUp person=%08X result=after3s heightPercent=%d points=%d of %d idle=%d occupied=%d",unsigned(instance),percent,
-                found,k.points,int(state.idle),int(state.occupied));
+            HandPunchLine("getUp person=%08X result=after3s heightPercent=%d points=%d of %d idle=%d occupied=%d goal=%s plan=%d poseOn=%d paused=%d poses=%d",
+                unsigned(instance),percent,found,k.points,int(state.idle),int(state.occupied),state.goal,int(state.plan),int(state.poseOn),
+                int(state.posePaused),state.poses);
             k={};return;
         }
         if(state.rising) {
             if(!k.rising)k.rising=now;
             if(!HandPunch::Stands(height,k.before))k.standing=0;
             else if(!k.standing)k.standing=now;
-            if(k.tries<HandPunch::GetUpTries&&now>=k.tried+HandPunch::GetUpAgainMs&&HandPunch::GetUpOver(k.standing,k.rising,now,lost)) {
+            const bool over=state.fixed?HandPunch::FixedOver(k.rising,now,lost):HandPunch::GetUpOver(k.standing,k.rising,now,lost);
+            if(k.tries<HandPunch::GetUpTries&&over&&now>=k.tried+(state.fixed?HandPunch::FixedAgainMs:HandPunch::GetUpAgainMs)) {
                 k.tried=now;++k.tries;
-                const bool asked=GetUpDoneRaw(health);
-                HandPunchLine("getUp person=%08X risingMs=%llu heightPercent=%d beforeCm=%.0f standing=%d points=%d of %d gameSeconds=%.2f limit=%.2f handBack=%s try=%d",
-                    unsigned(instance),now-k.rising,percent,k.before*100,int(k.standing!=0),found,k.points,state.elapsed,state.length,asked?"asked":"refused",k.tries);
+                const bool asked=GetUpDoneRaw(health,HandPunch::FixedLetGo(lost,state.elapsed));
+                HandPunchLine("getUp person=%08X risingMs=%llu heightPercent=%d beforeCm=%.0f standing=%d points=%d of %d gameSeconds=%.2f fixed=%d goal=%s plan=%d poseOn=%d paused=%d poses=%d handBack=%s try=%d",
+                    unsigned(instance),now-k.rising,percent,k.before*100,int(k.standing!=0),found,k.points,state.elapsed,int(state.fixed),state.goal,int(state.plan),
+                    int(state.poseOn),int(state.posePaused),state.poses,asked?"asked":"refused",k.tries);
             }
         }
         else if(k.rising&&!state.falling) {
-            HandPunchLine("getUp person=%08X result=up shovedMs=%llu risingMs=%llu heightPercent=%d tries=%d",unsigned(instance),
-                now-k.shoved,now-k.rising,percent,k.tries);
+            HandPunchLine("getUp person=%08X result=up shovedMs=%llu risingMs=%llu heightPercent=%d idle=%d occupied=%d goal=%s plan=%d poseOn=%d poses=%d tries=%d",unsigned(instance),
+                now-k.shoved,now-k.rising,percent,int(state.idle),int(state.occupied),state.goal,int(state.plan),int(state.poseOn),state.poses,k.tries);
             k.up=now;
         }
         return;
@@ -566,9 +597,10 @@ void PunchCharacter(uintptr_t health,float dt) {
         if(why!=ReactAsked)pushing->reacted=0;
         const float peak=pushing->peak[touchSide];
         pushing->peak[touchSide]=0; // a hand left there has to shove again
-        HandPunchLine("shove with=%s result=%s reaction=%s letsGo=%d playing=%d angle=%.0f person=%08X peakMS=%.2f contactMs=%llu wasIdle=%d wasOccupied=%d",
+        HandPunchLine("shove with=%s result=%s reaction=%s letsGo=%d playing=%d angle=%.0f person=%08X peakMS=%.2f contactMs=%llu wasIdle=%d wasOccupied=%d fixed=%d goal=%s plan=%d poseOn=%d poses=%d",
             punchStrikerName[pushing->striker],reactWhyName[why],r.name,int(r.interrupt),int(r.playing),r.angle,unsigned(instance),
-            peak,pushing->touch[touchSide].Held(),int(was.idle),int(was.occupied));
+            peak,pushing->touch[touchSide].Held(),int(was.idle),int(was.occupied),
+            int(was.fixed),was.goal,int(was.plan),int(was.poseOn),was.poses);
         if(why==ReactFault){handPushKnock=false;HandPunchLine("fault: knocking down turned off for this launch");}
         if(why==ReactAsked)return;
     }

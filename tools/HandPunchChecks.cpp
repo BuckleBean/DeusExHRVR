@@ -95,6 +95,7 @@ int main(){
         check(Stands(1.f,1.05f)&&!Stands(.6f,1.05f)&&!Stands(1,0),"someone standing is told from someone on the floor");
         check(!GetUpOver(0,1000,2000,false)&&!GetUpOver(1900,1000,2000,false)&&GetUpOver(1700,1000,2000,false)&&!GetUpOver(1000,1000,1500,false)&&GetUpOver(0,1000,1000+GetUpMs,false)&&GetUpOver(0,1000,1001,true),
             "a get-up is over once they have stood a moment, or in the end");
+        check(!FixedOver(1000,2000,false)&&FixedOver(1000,1000+FixedMs,false)&&FixedOver(1000,1100,true)&&!FixedLetGo(false,3.8f)&&FixedLetGo(false,4.3f)&&FixedLetGo(true,1),"a fixed bystander is told to choose again before the get-up ends");
         check(LostPose(94,96)&&!LostPose(96,96)&&!LostPose(0,0),"a body without a pose is noticed");
         float tall[60]{};for(int i=0;i<20;i++)tall[3*i+2]=100.f+float(i);
         check(std::abs(MeanHeight(tall,20,100,10)-.95f)<.001f&&MeanHeight(tall,5,100,10)==0&&MeanHeight(tall,20,100,0)==0,"how high the body is");
