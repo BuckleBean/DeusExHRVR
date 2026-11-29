@@ -1285,6 +1285,7 @@ bool sprintDirectionSet{},sprintDirectionLog{};
 DirectionConfig::Source SprintSource(){return sprintDirectionSet?sprintDirectionSetting:movementDirection.load();}
 // How far the game's look is turned from the view, while sprinting. 0 the rest of the time.
 std::atomic<float> sprintYaw{};
+std::atomic<uint64_t> sprintYawTick{}; // when it was last not 0
 std::atomic<bool> nativeSprintActive{};
 std::atomic<uint64_t> nativeSprintActiveTick{};
 thread_local bool senseQueries{};
@@ -2037,6 +2038,7 @@ float* __fastcall NativeLookInputHook(void* self,void*,float* out,void* context)
     const float turned=sprintYaw.load(),turn=SprintTurn(instance,manager,angles[2]);
     if(turn!=turned)angles[2]=SprintDirection::Wrap(angles[2]-turned+turn);
     sprintYaw=turn;
+    if(turn!=0||turned!=0)sprintYawTick=GetTickCount64();
     if(nativeLookPitchLock || snapDegrees!=0 || turn!=turned){
         reinterpret_cast<NativeLookSet>(base+0x7a90a0-0x400000)(self,angles);
         memcpy(result,angles,sizeof(angles));
@@ -6219,7 +6221,10 @@ void __fastcall UpdateHook(void* self,void*) {
                     auto clean=NativeHeading::Base(nativeHeadingSample.yaw,renderBase);
                     const float delta=std::abs(CameraMath::HeadingDelta(renderBase,clean))*57.2957795f;
                     bool reject=false;
-                    if(nativeHeadingMaxDeg>0.f) {
+                    // A sprint turn explains the difference, and the game's camera may follow it late.
+                    const auto turnedTick=sprintYawTick.load();
+                    const bool sprintTurning=turnedTick&&now>=turnedTick&&now-turnedTick<500;
+                    if(nativeHeadingMaxDeg>0.f && !sprintTurning) {
                         if(!std::isfinite(delta))reject=true;
                         else if(nativeHeadingLatched) {
                             // Hold out through the camera's return sweep.
