@@ -112,8 +112,8 @@ int PunchBones(uintptr_t instance,const float* foot,float scale,float* out,float
 }
 // Moves a person by d (world units) the way the game carries a character on a moving
 // platform (0x783156 onward). Refused when something solid or a drop is in the way.
-enum PushWhy:int{PushMoved=0,PushNotNpc,PushDown,PushExcluded,PushRagdoll,PushWall,PushDrop,PushFault};
-const char* const pushWhyName[]={"moved","notNpc","alreadyDown","excludedKind","ragdoll","wall","drop","fault"};
+enum PushWhy:int{PushMoved=0,PushNotNpc,PushDown,PushExcluded,PushRagdoll,PushWall,PushDrop,PushFault,PushTouch};
+const char* const pushWhyName[]={"moved","notNpc","alreadyDown","excludedKind","ragdoll","wall","drop","fault","touching"};
 int PushPersonRaw(unsigned char* health,void* player,const float* d,float scale) {
     __try {
         auto* instance=*reinterpret_cast<unsigned char**>(health+8);
@@ -151,12 +151,14 @@ int PushPersonRaw(unsigned char* health,void* player,const float* d,float scale)
 // character has a table of them (0x7AFEC0 picks from it when a shot lands); this takes the
 // entry it would play for a medium shot and makes the same requests, with no damage message, so
 // nothing is taken from their health and nobody is told they were attacked.
-// direction: the way they are pushed.
-enum ReactWhy:int{ReactAsked=0,ReactNoAi,ReactProtected,ReactOtherKind,ReactNoTable,ReactNone,ReactBusy,ReactFault};
-const char* const reactWhyName[]={"asked","noAi","protected","otherKind","noTable","noSuitableReaction","alreadyReacting","fault"};
+// direction: the way they are pushed. knock: the table's KnockDown instead, on anyone who may be
+// hit. It is asked for by name and not sent as damage, because the game can turn damage of
+// that kind (0x10) into a lasting knockout (0x6690D9..0x6691E1).
+enum ReactWhy:int{ReactAsked=0,ReactNoAi,ReactProtected,ReactOtherKind,ReactNoTable,ReactNone,ReactBusy,ReactFault,ReactWall};
+const char* const reactWhyName[]={"asked","noAi","protected","otherKind","noTable","noSuitableReaction","alreadyReacting","fault","wallBetween"};
 struct ReactInfo{char name[48]{};int type{},severity{};bool interrupt{},playing{};float angle{};unsigned entries{};};
 char reactList[1400]{}; // names in the last table read, for the log only
-int ReactRaw(unsigned char* health,void* player,const float* direction,ReactInfo& out) {
+int ReactRaw(unsigned char* health,void* player,const float* direction,ReactInfo& out,bool knock,const float* head,const float* contact) {
     __try {
         reactList[0]=0;
         auto* instance=*reinterpret_cast<unsigned char**>(health+8);
@@ -167,8 +169,10 @@ int ReactRaw(unsigned char* health,void* player,const float* direction,ReactInfo
         unsigned bits=0;
         if(PunchTag(actor,HandPunch::TagCivilian))bits|=1u<<HandPunch::TagCivilian;
         if(PunchTag(actor,HandPunch::TagEnemy))bits|=1u<<HandPunch::TagEnemy;
-        if(!HandPunch::CanStagger(bits,*reinterpret_cast<float*>(health+0x5c)))return ReactOtherKind;
+        if(knock?HandPunch::KindOf(bits,handPunchCivilians)!=HandPunch::KindAllowed:
+            !HandPunch::CanStagger(bits,*reinterpret_cast<float*>(health+0x5c)))return ReactOtherKind;
         if(health[0x88]||health[0x89])return ReactProtected; // the story may be using them
+        if(knock&&PunchBlocked(player,instance,head,contact))return ReactWall;
         auto* ai=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
         if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor)return ReactNoAi;
         auto* table=*reinterpret_cast<uintptr_t**>(ai);
@@ -189,16 +193,18 @@ int ReactRaw(unsigned char* health,void* player,const float* direction,ReactInfo
             if(!length||name[length])continue;
             if(handPunchLog&&used+length+48<sizeof(reactList)) {
                 const int wrote=sprintf_s(reactList+used,sizeof(reactList)-used," %s(%d/%d%s%s%s)",name,*reinterpret_cast<const int*>(entry),
-                    *reinterpret_cast<const int*>(entry+4),entry[0x10]?" anyType":"",entry[0x11]?" anySev":"",entry[0x12]?" soft":"");
+                    *reinterpret_cast<const int*>(entry+4),entry[0x10]?" anyType":"",entry[0x11]?" anySev":"",entry[0x12]?" lets go":"");
                 if(wrote>0)used+=size_t(wrote);
             }
-            const int score=HandPunch::ReactionScore(name);
+            const int score=knock?int(HandPunch::IsKnockDown(name)):HandPunch::ReactionScore(name);
             if(score>best){best=score;pick=entry;pickName=name;}
         }
         if(!pick)return ReactNone;
         strcpy_s(out.name,pickName);
         out.type=*reinterpret_cast<const int*>(pick);out.severity=*reinterpret_cast<const int*>(pick+4);
-        out.interrupt=!pick[0x12];
+        // Byte 0x12 set: the game has them let go of what they are doing first (0x7AFF56). It is not
+        // set for the stagger, but letting go there too is how that was tried and liked.
+        out.interrupt=!knock||pick[0x12];
         uint32_t hash[2]{};
         reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(hash,pickName);
         auto isPlaying=reinterpret_cast<bool(__thiscall*)(void*,void*)>(VA(0x780520));
@@ -221,6 +227,25 @@ int ReactRaw(unsigned char* health,void* player,const float* direction,ReactInfo
         out.playing=isPlaying(actor,hash);
         return ReactAsked;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return ReactFault;}
+}
+// How a knockdown is going, for the log.
+struct KnockState{bool falling{},rising{},dead{},out{},ragdoll{};};
+bool KnockRaw(unsigned char* health,KnockState& out) {
+    __try {
+        auto* instance=*reinterpret_cast<unsigned char**>(health+8);
+        auto* actor=instance?PunchActor(health,instance):nullptr;
+        if(!actor)return false;
+        auto isPlaying=reinterpret_cast<bool(__thiscall*)(void*,void*)>(VA(0x780520));
+        uint32_t hash[2]{};
+        reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(hash,"KnockDown");
+        out.falling=isPlaying(actor,hash);
+        reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(hash,"KnockDown_GetUp");
+        out.rising=isPlaying(actor,hash);
+        out.dead=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea20))(actor);
+        out.out=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea50))(actor);
+        out.ragdoll=*reinterpret_cast<uintptr_t*>(instance+0x294)!=0;
+        return true;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
 }
 // Tells the person they were touched, exactly as when the player's body bumps into them
 // (0x689C74): the game decides what they make of it.
@@ -285,7 +310,7 @@ unsigned punchRecentNext{};
 struct PunchMiss{uintptr_t instance{};uint64_t tick{};int striker{},why{};float distance{},height{},speed{};bool body{};};
 PunchMiss punchMiss;
 // A person being pushed: keeps moving for PushHoldMs after a contact.
-struct PushPerson{uintptr_t instance{};uint64_t contact{},logged{};float velocity[2]{},start[3]{};int striker{},lastWhy{},reports{2};float moved{},hand{};HandPunch::Contact touch[2];uint64_t reacted{},refused{},stepped{},steppedReport{},pushedAt{};bool stepping{};};
+struct PushPerson{uintptr_t instance{};uint64_t contact{},logged{};float velocity[2]{},start[3]{};int striker{},lastWhy{},reports{2};float moved{},hand{};HandPunch::Contact touch[2];uint64_t reacted{},refused{},stepped{},steppedReport{},pushedAt{},shoved{};bool stepping{};int knockReports{8};float peak[2]{},contactAt[3]{};};
 PushPerson pushPeople[8]{};
 unsigned pushPeopleNext{};
 void PunchCharacter(uintptr_t health,float dt) {
@@ -320,6 +345,17 @@ void PunchCharacter(uintptr_t health,float dt) {
         const float x=foot[0]-pushing->start[0],y=foot[1]-pushing->start[1];
         HandPunchLine("pushed %llu ms ago: person=%08X pushedCm=%.0f nowFromStartCm=%.0f last=%s",now-pushing->contact,unsigned(instance),
             s.scale>0?pushing->moved*100/s.scale:0.f,s.scale>0?std::sqrt(x*x+y*y)*100/s.scale:0.f,pushWhyName[pushing->lastWhy]);
+    }
+    static constexpr uint64_t knockTimes[]{250,750,1500,3000,5000,8000};
+    if(handPunchLog&&handPushKnock&&pushing&&pushing->knockReports<6&&pushing->shoved&&s.scale>0&&now>=pushing->shoved+knockTimes[pushing->knockReports]) {
+        ++pushing->knockReports;
+        static float bonesNow[HandPunch::MaxBones*3];
+        float top{};const int found=PunchBones(instance,foot,s.scale,bonesNow,top);
+        KnockState k;const bool known=KnockRaw(raw,k);
+        const float x=foot[0]-pushing->start[0],y=foot[1]-pushing->start[1];
+        HandPunchLine("shoved %llu ms ago: person=%08X known=%d playing=%s topBoneCm=%.0f bones=%d state=%s ragdoll=%d nowFromStartCm=%.0f",
+            now-pushing->shoved,unsigned(instance),int(known),k.falling?"KnockDown":k.rising?"KnockDown_GetUp":"neither",top*100,found,
+            k.dead?"DEAD":k.out?"OUT":"awake",int(k.ragdoll),std::sqrt(x*x+y*y)*100/s.scale);
     }
     if(pushing&&pushing->steppedReport&&now>=pushing->steppedReport) {
         pushing->steppedReport=0;
@@ -407,10 +443,17 @@ void PunchCharacter(uintptr_t health,float dt) {
         if(hit!=HandPunch::Hit&&hit!=HandPunch::NotToward)continue;
         if(!HandPunch::PushVelocity(h.from,h.velocity,foot,s.scale,handPushPeopleSpeed,velocity))continue;
         if(!pushing||now>pushing->contact+4000) {
+            // Someone shoved is remembered, so the next one waits its turn.
+            const uint64_t shoved=pushing?pushing->shoved:0;const int reports=pushing?pushing->knockReports:8;
             if(!pushing)pushing=&pushPeople[pushPeopleNext++%8];
             *pushing={};pushing->instance=instance;memcpy(pushing->start,foot,sizeof(foot));
+            pushing->shoved=shoved;pushing->knockReports=reports;
         }
-        pushing->touch[HandPunch::SideOf(i)].Touch(now);pushing->hand=h.speed;
+        const int side=HandPunch::SideOf(i);
+        pushing->touch[side].Touch(now);pushing->hand=h.speed;
+        if(pushing->touch[side].start==now)pushing->peak[side]=0;
+        pushing->peak[side]=std::max(pushing->peak[side],h.speed);
+        memcpy(pushing->contactAt,contact,sizeof(contact));
         if(pushing->touch[HandPunch::SideOf(i)].Held()>=HandPunch::PushHeldMs)pushing->pushedAt=now;
         pushing->contact=now;pushing->reports=0;pushing->striker=i;
         for(int j=0;j<2;j++)pushing->velocity[j]=velocity[j];
@@ -418,7 +461,26 @@ void PunchCharacter(uintptr_t health,float dt) {
     }
     if(!pushing||pushing->instance!=instance||now>pushing->contact+HandPunch::PushHoldMs||dt>.1f)return;
     const float move[3]{pushing->velocity[0]*dt,pushing->velocity[1]*dt,0};
-    const bool real=HandPunch::Stumbles(pushing->touch[HandPunch::SideOf(pushing->striker)],pushing->hand,pushing->moved/s.scale);
+    const int touchSide=HandPunch::SideOf(pushing->striker);
+    // A firm shove, once for each contact; nothing else is asked of them along with it.
+    if(handPushKnock&&HandPunch::Shoves(pushing->touch[touchSide],pushing->peak[touchSide],handShoveSpeed,pushing->shoved,now)) {
+        pushing->shoved=now;pushing->reacted=now+HandPunch::ShoveAgainMs;
+        ReactInfo r;
+        const int why=ReactRaw(raw,s.player,move,r,true,s.head,pushing->contactAt);
+        pushing->knockReports=why==ReactAsked?0:8;
+        if(why!=ReactAsked)pushing->reacted=0;
+        const float peak=pushing->peak[touchSide];
+        pushing->peak[touchSide]=0; // a hand left there has to shove again
+        HandPunchLine("shove with=%s result=%s reaction=%s letsGo=%d playing=%d angle=%.0f person=%08X peakMS=%.2f contactMs=%llu topBoneCm=%.0f",
+            punchStrikerName[pushing->striker],reactWhyName[why],r.name,int(r.interrupt),int(r.playing),r.angle,unsigned(instance),
+            peak,pushing->touch[touchSide].Held(),highest*100);
+        if(why==ReactFault){handPushKnock=false;HandPunchLine("fault: knocking down turned off for this launch");}
+        if(why==ReactAsked)return;
+    }
+    // Nothing more until a knockdown has had time to play.
+    if(pushing->shoved&&now<pushing->shoved+HandPunch::ShoveAgainMs&&pushing->knockReports<8)return;
+    const bool real=HandPunch::Notices(pushing->touch[touchSide])||
+        HandPunch::Stumbles(pushing->touch[touchSide],handPushSlide?pushing->hand:0.f,pushing->moved/s.scale);
     if(handPushStep) {
         const bool ask=real&&now>=pushing->stepped+HandPunch::StepAgainMs;
         const int why=StepRaw(raw,s.player,s.scale,ask,pushing->stepping);
@@ -430,14 +492,14 @@ void PunchCharacter(uintptr_t health,float dt) {
         if(why==StepFault){handPushStep=false;pushing->stepping=false;HandPunchLine("fault: walking away turned off for this launch");}
     }
     // Feet that are walking them out of the way do not also need sliding.
-    if(!pushing->stepping)pushing->lastWhy=PushPersonRaw(raw,s.player,move,s.scale);
+    if(!pushing->stepping)pushing->lastWhy=handPushSlide?PushPersonRaw(raw,s.player,move,s.scale):PushTouch;
     if(!pushing->stepping&&pushing->lastWhy==PushMoved)pushing->moved+=std::sqrt(move[0]*move[0]+move[1]*move[1]);
     if(handPushReact&&pushing->lastWhy!=PushFault&&now>=pushing->reacted+HandPunch::ReactAgainMs&&real) {
         pushing->reacted=now;
         const bool told=TouchRaw(s.player,reinterpret_cast<void*>(instance));
         if(!told){handPushReact=false;HandPunchLine("fault: noticing a push turned off for this launch");}
         ReactInfo r;
-        const int why=ReactRaw(raw,s.player,move,r);
+        const int why=ReactRaw(raw,s.player,move,r,false,nullptr,nullptr);
         HandPunchLine("react result=%s reaction=%s type=%d severity=%d interrupt=%d playing=%d angle=%.0f person=%08X handMS=%.2f pushedCm=%.0f",
             reactWhyName[why],r.name,r.type,r.severity,int(r.interrupt),int(r.playing),r.angle,unsigned(instance),pushing->hand,pushing->moved*100/s.scale);
         static unsigned listed{};
@@ -466,12 +528,12 @@ bool InstallHandPunch() {
     const char* result="on";
     auto target=reinterpret_cast<void*>(VA(0x6694e0));
     const auto differs=HandPunch::Differs(base),reactDiffers=HandPunch::ReactDiffers(base);
-    if(reactDiffers)handPushReact=handPushStep=false;
+    if(reactDiffers)handPushReact=handPushStep=handPushKnock=false;
     if(differs)result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}
-    HandPunchLine("startup touching=%s punch=%d civilians=%d body=%d weaponHit=%d lethal=%d weaponPush=%d pushPeople=%d react=%d step=%d speedMS=%.2f reachCm=%.0f pushMS=%.2f base=%08X differs=%06X reactDiffers=%06X",
-        result,int(handPunch),int(handPunchCivilians),int(handPunchBody),int(weaponHit),int(weaponHitLethal),int(weaponPush),int(handPushPeople),int(handPushReact),int(handPushStep),
+    HandPunchLine("startup touching=%s punch=%d civilians=%d body=%d weaponHit=%d lethal=%d weaponPush=%d pushPeople=%d react=%d step=%d slide=%d knockDown=%d shoveMS=%.2f speedMS=%.2f reachCm=%.0f pushMS=%.2f base=%08X differs=%06X reactDiffers=%06X",
+        result,int(handPunch),int(handPunchCivilians),int(handPunchBody),int(weaponHit),int(weaponHitLethal),int(weaponPush),int(handPushPeople),int(handPushReact),int(handPushStep),int(handPushSlide),int(handPushKnock),handShoveSpeed,
         handPunchSpeed,handPunchReach*100,handPushPeopleSpeed,unsigned(base),unsigned(differs),unsigned(reactDiffers));
     return !strcmp(result,"on");
 }

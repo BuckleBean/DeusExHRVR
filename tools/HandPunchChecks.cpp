@@ -82,6 +82,17 @@ int main(){
     check(!ReactionScore("HitMelee")&&!ReactionScore("BigHit")&&!ReactionScore("Hit_EMP")&&!ReactionScore("KnockDown")&&!ReactionScore("hit")&&!ReactionScore("")&&!ReactionScore(nullptr),"no other reaction is ever used, HitMelee included");
     check(CanStagger(1u<<TagEnemy,70)&&!CanStagger(1u<<TagCivilian,70)&&!CanStagger((1u<<TagEnemy)|(1u<<TagCivilian),70)&&!CanStagger(1u<<TagEnemy,1)&&!CanStagger(0,70),"only an enemy who could survive a shot staggers");
     check(std::abs(StepDistance(.8f)-1.5f)<.001f&&StepDistance(.1f)==1.2f&&StepDistance(5)==2.2f,"a pushed person walks a short way off");
+    check(IsKnockDown("KnockDown")&&!IsKnockDown("KnockDown_GetUp")&&!IsKnockDown("HitMelee")&&!IsKnockDown("Takedown_Knockdown")&&!IsKnockDown("")&&!IsKnockDown(nullptr),"a shove uses KnockDown and nothing else");
+    {
+        Contact c;c.Touch(9000);
+        check(!Shoves(c,3,DefaultShoveMetres,0,9000),"a hand only just arriving may still be a punch");
+        c.Touch(9031);
+        check(Shoves(c,3,DefaultShoveMetres,0,9031)&&!Shoves(c,1.5f,DefaultShoveMetres,0,9031),"a firm shove knocks down, a gentle touch does not");
+        check(!Shoves(c,3,DefaultShoveMetres,8000,9031)&&Shoves(c,3,DefaultShoveMetres,3000,9031),"not again until they have had time to get up");
+        check(!Notices(c)&&!Shoves(Contact{},9,DefaultShoveMetres,0,9031)&&!Notices(Contact{}),"a moment's contact is not yet noticed, and no contact is nothing");
+        c.Touch(9160);check(Notices(c),"a hand left on someone is noticed");
+        check(DefaultShoveMetres<DefaultSpeedMetres,"a shove is slower than a punch");
+    }
     check(DefaultSpeedMetres>=5.f,"a knockout needs a real swing");
     // The shove that knocked someone out on bc3abb6: touching at 4.25 m/s, 109 ms later 4.68.
     Contact shove;for(uint64_t t=41895062;t<=41895171;t+=15)shove.Touch(t);

@@ -32,8 +32,12 @@ constexpr float PushIntentFactor=1.3f;
 inline float NeededSpeed(float base,uint64_t pushedAt,uint64_t now) {
     return pushedAt&&now>=pushedAt&&now-pushedAt<PushIntentMs?base*PushIntentFactor:base;
 }
-// A push makes them stumble ([VR] HandPushReact=1) once it is a real push, not a brush.
-constexpr uint64_t ReactHeldMs=50,ReactAgainMs=1500,StepAgainMs=600;
+// A hand resting on them is noticed ([VR] HandPushReact=1). A firm shove knocks them down
+// ([VR] HandPushKnockDown=1): slower than a punch, and touching long enough that a punch would
+// already have landed.
+constexpr uint64_t ReactHeldMs=50,ReactAgainMs=1500,StepAgainMs=600,NoticeHeldMs=150;
+constexpr uint64_t ShoveHeldMs=30,ShoveAgainMs=6000;
+constexpr float DefaultShoveMetres=2.f;
 constexpr float ReactSpeedMetres=1.f,ReactMovedMetres=.1f;
 // One side's contact with a person; Touch is called on each update it is touching.
 struct Contact {
@@ -44,6 +48,11 @@ struct Contact {
 };
 inline bool Stumbles(const Contact& c,float handMetres,float movedMetres) {
     return c.last&&c.Held()>=ReactHeldMs&&(handMetres>=ReactSpeedMetres||movedMetres>=ReactMovedMetres);
+}
+inline bool Notices(const Contact& c){return c.last&&c.Held()>=NoticeHeldMs;}
+// shoved: when they were last shoved, 0 for never.
+inline bool Shoves(const Contact& c,float peakMetres,float needMetres,uint64_t shoved,uint64_t now) {
+    return c.last&&c.Held()>=ShoveHeldMs&&peakMetres>=needMetres&&!(shoved&&now<shoved+ShoveAgainMs);
 }
 // The right hand and the weapon in it are one side; the left hand is the other.
 inline int SideOf(int striker){return striker==1?1:0;}
@@ -174,6 +183,8 @@ inline int ReactionScore(const char* name) {
     if(!name)return 0;
     return !strcmp(name,"MediumHit")?2:!strcmp(name,"Hit")?1:0;
 }
+// The one a firm shove uses, exactly.
+inline bool IsKnockDown(const char* name){return name&&!strcmp(name,"KnockDown");}
 // Only characters who can be shot and survive are expected to have those animations.
 inline bool CanStagger(unsigned bits,float health) {
     return (bits&(1u<<TagEnemy))&&!(bits&(1u<<TagCivilian))&&health>=10;
