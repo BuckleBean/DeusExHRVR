@@ -220,7 +220,9 @@ HandPunchBody=1
 ; most HandPushPeopleSpeed metres per second (0.2 to 4).
 HandPushPeople=1
 HandPushPeopleSpeed=1.5
-; A push also makes them stumble, with one of the game's own hit reactions and no damage.
+; HandPushStep: a pushed person walks out of the way, when the game lets them.
+HandPushStep=1
+; HandPushReact: they notice a push, as when you bump into them, and an enemy staggers (no damage).
 HandPushReact=1
 ; A held weapon pushes boxes, barrels and other loose objects, as an empty hand does.
 WeaponPush=1

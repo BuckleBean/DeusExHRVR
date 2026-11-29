@@ -2051,7 +2051,8 @@ bool handPunchBody{};      // HandPunchBody: measure to the body, not only where
 bool weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
 bool weaponPush{};         // WeaponPush: a held weapon pushes objects, like an empty hand
 bool handPushPeople{};     // HandPushPeople: gentle contact moves a person aside
-bool handPushReact{};      // HandPushReact: a push makes them stumble, as a hit would
+bool handPushReact{};      // HandPushReact: they notice a push, and an enemy staggers
+bool handPushStep{};       // HandPushStep: a push makes them walk out of the way
 float handPushPeopleSpeed=HandPunch::DefaultPushMetres;
 float handPunchSpeed=HandPunch::DefaultSpeedMetres,handPunchReach=HandPunch::DefaultReachMetres;
 unsigned handPunchLines{};
@@ -2776,6 +2777,7 @@ void InstallInteractionProbes(){
     weaponHitLethal=GetPrivateProfileIntW(L"VR",L"WeaponHitLethal",1,diagConfig)!=0;
     handPushPeople=GetPrivateProfileIntW(L"VR",L"HandPushPeople",1,diagConfig)!=0;
     handPushReact=GetPrivateProfileIntW(L"VR",L"HandPushReact",1,diagConfig)!=0;
+    handPushStep=GetPrivateProfileIntW(L"VR",L"HandPushStep",1,diagConfig)!=0;
     const bool people=handPunch||weaponHit||handPushPeople;
     handPunchLog=people&&GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
     {

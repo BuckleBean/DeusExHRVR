@@ -27,7 +27,7 @@ constexpr float PersonRadiusMetres=.35f;
 // has been off them for PushClearMs. A swing only touches for a moment before it lands.
 constexpr uint64_t PushHeldMs=150,PushClearMs=500,PushGapMs=200;
 // A push makes them stumble ([VR] HandPushReact=1) once it is a real push, not a brush.
-constexpr uint64_t ReactHeldMs=50,ReactAgainMs=1500;
+constexpr uint64_t ReactHeldMs=50,ReactAgainMs=1500,StepAgainMs=600;
 constexpr float ReactSpeedMetres=1.f,ReactMovedMetres=.1f;
 // One side's contact with a person; Touch is called on each update it is touching.
 struct Contact {
@@ -41,18 +41,6 @@ inline bool Stumbles(const Contact& c,float handMetres,float movedMetres) {
 }
 // The right hand and the weapon in it are one side; the left hand is the other.
 inline int SideOf(int striker){return striker==1?1:0;}
-// How well one of the game's own hit reactions suits a shove, by its name; 0 is never used.
-inline int ReactionScore(const char* name) {
-    if(!name||!*name)return 0;
-    char low[64]{};
-    for(int i=0;i<63&&name[i];i++)low[i]=name[i]>='A'&&name[i]<='Z'?char(name[i]+32):name[i];
-    static const char* const never[]{"death","die","knock","ragdoll","stun","gas","emp","fall","fire","burn","concuss","takedown","elect"};
-    for(const char* bad:never)if(strstr(low,bad))return 0;
-    if(!strcmp(low,"hit_fullbody"))return 100;
-    if(strstr(low,"stagger")||strstr(low,"stumble"))return 95;
-    if(strstr(low,"hit")&&strstr(low,"fullbody"))return 90;
-    return !strncmp(low,"hit",3)?50:0;
-}
 inline bool Finite(const float* p){return std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2]);}
 // Hand speed in metres per second over the last few tracking samples, in tracking space,
 // so walking, sprinting and turning do not count. The sample clock is coarse (about
@@ -173,6 +161,19 @@ inline int KindOf(unsigned bits,bool civilians) {
 inline int TypeFor(bool weapon,bool lethal,unsigned bits) {
     return weapon&&lethal&&(bits&(1u<<TagEnemy))&&!(bits&(1u<<TagCivilian))?TypeLethal:TypeKnockout;
 }
+// Which of a character's own hit reactions suits a shove: the stagger it plays for a
+// medium shot, else the flinch for a light one. Exact names only. Choosing by resemblance
+// picked HitMelee, which has no animation, and left people in a T-pose.
+inline int ReactionScore(const char* name) {
+    if(!name)return 0;
+    return !strcmp(name,"MediumHit")?2:!strcmp(name,"Hit")?1:0;
+}
+// Only characters who can be shot and survive are expected to have those animations.
+inline bool CanStagger(unsigned bits,float health) {
+    return (bits&(1u<<TagEnemy))&&!(bits&(1u<<TagCivilian))&&health>=10;
+}
+// How far from the player someone being pushed walks off to, in metres.
+inline float StepDistance(float nowMetres){return std::clamp(nowMetres+.7f,1.2f,2.2f);}
 #if defined(_M_IX86)
 // Pinned to DXHRDC.exe SHA256 8266B6B4...BA510A1; read-only signature gate.
 inline bool Matches(uintptr_t base) {
@@ -204,6 +205,12 @@ inline bool Matches(uintptr_t base) {
         {0x607150,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x83,0xec,0x4c,0x83,0xc1,0x30,0x56}},
         {0x4cecb0,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x83,0xec,0x5c,0x8b,0x45,0x0c,0xd9}},
         {0x668b5c,{0x8d,0x44,0x24,0x30,0x50,0x51,0x0f,0x14,0xd9,0x8d,0x8c,0x24,0x88}},
+        // Walking away from someone, and what the game sends when the player bumps into them.
+        {0x67c6c0,{0x56,0x8b,0xf1,0x68,0xa8,0x67,0xaa,0x00,0x8d,0x4e,0x08,0xc7,0x06}},
+        {0x78c1d0,{0x8b,0x54,0x24,0x04,0x8b,0x42,0x10,0x56,0x8b,0x70,0x20,0x83,0xc0}},
+        {0x67cb10,{0x8b,0x44,0x24,0x08,0x83,0xec,0x30,0x85,0xc0,0x74,0x43,0x53,0x8b}},
+        {0x689c8e,{0x08,0x56,0x8d,0x94,0x24,0x94,0x00,0x00,0x00,0x52,0x68,0xa6,0x00}},
+        {0x7a1d30,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x83,0xec,0x74,0x53,0x8b,0x5d,0x0c}},
         {0x783156,{0x8b,0x43,0x40,0x0f,0x28,0x40,0x20,0x83,0xc0,0x20,0x0f,0x58,0xc8}},
         {0x78317e,{0x8d,0x54,0x24,0x20,0x52,0xe8,0xa8,0xe7,0xef,0xff,0x0f,0x28,0x83}},
         {0x7831a7,{0x85,0xc9,0x74,0x0a,0x8d,0x54,0x24,0x20,0x52,0xe8,0x3b,0x1f,0xd4}},

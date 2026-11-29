@@ -149,7 +149,7 @@ int PushPersonRaw(unsigned char* health,void* player,const float* d,float scale)
 }
 // Asks the game to play one of its own hit reactions on a person being pushed. Every
 // character has a table of them (0x7AFEC0 picks from it when a shot lands); this takes the
-// entry whose name suits a shove and makes the same requests, with no damage message, so
+// entry it would play for a medium shot and makes the same requests, with no damage message, so
 // nothing is taken from their health and nobody is told they were attacked.
 // direction: the way they are pushed.
 enum ReactWhy:int{ReactAsked=0,ReactNoAi,ReactProtected,ReactOtherKind,ReactNoTable,ReactNone,ReactBusy,ReactFault};
@@ -164,6 +164,10 @@ int ReactRaw(unsigned char* health,void* player,const float* direction,ReactInfo
         auto* actor=PunchActor(health,instance);
         if(!actor||PunchIsDown(actor)||*reinterpret_cast<uintptr_t*>(instance+0x294))return ReactNoAi;
         for(int t:HandPunch::ExcludedTags)if(PunchTag(actor,t))return ReactProtected;
+        unsigned bits=0;
+        if(PunchTag(actor,HandPunch::TagCivilian))bits|=1u<<HandPunch::TagCivilian;
+        if(PunchTag(actor,HandPunch::TagEnemy))bits|=1u<<HandPunch::TagEnemy;
+        if(!HandPunch::CanStagger(bits,*reinterpret_cast<float*>(health+0x5c)))return ReactOtherKind;
         if(health[0x88]||health[0x89])return ReactProtected; // the story may be using them
         auto* ai=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
         if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor)return ReactNoAi;
@@ -188,9 +192,8 @@ int ReactRaw(unsigned char* health,void* player,const float* direction,ReactInfo
                     *reinterpret_cast<const int*>(entry+4),entry[0x10]?" anyType":"",entry[0x11]?" anySev":"",entry[0x12]?" soft":"");
                 if(wrote>0)used+=size_t(wrote);
             }
-            // Among equals, the one for the lightest hit.
             const int score=HandPunch::ReactionScore(name);
-            if(score>best||(score&&score==best&&*reinterpret_cast<const int*>(entry+4)<*reinterpret_cast<const int*>(pick+4))){best=score;pick=entry;pickName=name;}
+            if(score>best){best=score;pick=entry;pickName=name;}
         }
         if(!pick)return ReactNone;
         strcpy_s(out.name,pickName);
@@ -219,6 +222,52 @@ int ReactRaw(unsigned char* health,void* player,const float* direction,ReactInfo
         return ReactAsked;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return ReactFault;}
 }
+// Tells the person they were touched, exactly as when the player's body bumps into them
+// (0x689C74): the game decides what they make of it.
+struct TouchEvent{int kind,zero;unsigned char hidden,pad[3];void* who;};
+bool TouchRaw(void* player,void* instance) {
+    __try {
+        auto* actor=reinterpret_cast<uintptr_t**(__cdecl*)(void*)>(VA(0x77f9c0))(player);
+        TouchEvent event{0x2b,0,0,{},player};
+        if(actor)event.hidden=reinterpret_cast<unsigned char(__thiscall*)(void*)>((*actor)[0xa8/4])(actor);
+        reinterpret_cast<void(__cdecl*)(uint32_t,const void*,void*)>(VA(0x820600))(0xa6,&event,instance);
+        return true;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
+}
+// Asks them to walk away from the player, the way their own AI does (0x7976E0). The game
+// refuses when they are doing something it does not let go of. stepping: they are doing it.
+enum StepWhy:int{StepAsked=0,StepNoAi,StepProtected,StepAlready,StepFault};
+const char* const stepWhyName[]={"asked","noAi","protected","already","fault"};
+int StepRaw(unsigned char* health,void* player,float scale,bool ask,bool& stepping) {
+    stepping=false;
+    __try {
+        auto* instance=*reinterpret_cast<unsigned char**>(health+8);
+        if(!instance||instance==player||!player)return StepNoAi;
+        auto* actor=PunchActor(health,instance);
+        if(!actor||PunchIsDown(actor)||*reinterpret_cast<uintptr_t*>(instance+0x294))return StepNoAi;
+        auto* ai=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
+        if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor||!*reinterpret_cast<void**>(actor+0x50))return StepNoAi;
+        alignas(16) unsigned char message[0x30]{};
+        reinterpret_cast<void*(__thiscall*)(void*)>(VA(0x67c6c0))(message);
+        auto isPlaying=reinterpret_cast<bool(__thiscall*)(void*,void*)>(VA(0x780520));
+        stepping=isPlaying(actor,message+8);
+        if(stepping)return StepAlready;
+        if(!ask)return StepNoAi;
+        for(int t:HandPunch::ExcludedTags)if(PunchTag(actor,t))return StepProtected;
+        if(health[0x88]||health[0x89])return StepProtected; // the story may be using them
+        auto* at=reinterpret_cast<const float*>(instance+0x20);
+        auto* me=reinterpret_cast<const float*>(static_cast<unsigned char*>(player)+0x20);
+        const float x=at[0]-me[0],y=at[1]-me[1];
+        const float away=HandPunch::StepDistance(std::sqrt(x*x+y*y)/scale)*scale;
+        if(!std::isfinite(away))return StepNoAi;
+        *reinterpret_cast<void**>(message+0x10)=player;
+        *reinterpret_cast<float*>(message+0x1c)=away;
+        *reinterpret_cast<float*>(message+0x20)=away+2.f*scale;
+        reinterpret_cast<void(__thiscall*)(void*,void*)>(VA(0x78c1d0))(ai,message);
+        stepping=isPlaying(actor,message+8);
+        return StepAsked;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {return StepFault;}
+}
 using HealthUpdateCall=void(__thiscall*)(void*,float);
 HealthUpdateCall originalHealthUpdate{};
 // A character recently hit: no second hit within AgainMs, and the log reports how it went.
@@ -230,7 +279,7 @@ unsigned punchRecentNext{};
 struct PunchMiss{uintptr_t instance{};uint64_t tick{};int striker{},why{};float distance{},height{},speed{};bool body{};};
 PunchMiss punchMiss;
 // A person being pushed: keeps moving for PushHoldMs after a contact.
-struct PushPerson{uintptr_t instance{};uint64_t contact{},logged{};float velocity[2]{},start[3]{};int striker{},lastWhy{},reports{2};float moved{},hand{};HandPunch::Contact touch[2];uint64_t reacted{},refused{};};
+struct PushPerson{uintptr_t instance{};uint64_t contact{},logged{};float velocity[2]{},start[3]{};int striker{},lastWhy{},reports{2};float moved{},hand{};HandPunch::Contact touch[2];uint64_t reacted{},refused{},stepped{},steppedReport{};bool stepping{};};
 PushPerson pushPeople[8]{};
 unsigned pushPeopleNext{};
 void PunchCharacter(uintptr_t health,float dt) {
@@ -265,6 +314,14 @@ void PunchCharacter(uintptr_t health,float dt) {
         const float x=foot[0]-pushing->start[0],y=foot[1]-pushing->start[1];
         HandPunchLine("pushed %llu ms ago: person=%08X pushedCm=%.0f nowFromStartCm=%.0f last=%s",now-pushing->contact,unsigned(instance),
             s.scale>0?pushing->moved*100/s.scale:0.f,s.scale>0?std::sqrt(x*x+y*y)*100/s.scale:0.f,pushWhyName[pushing->lastWhy]);
+    }
+    if(pushing&&pushing->steppedReport&&now>=pushing->steppedReport) {
+        pushing->steppedReport=0;
+        bool walking=false;
+        if(handPushStep&&s.scale>0)StepRaw(raw,s.player,s.scale,false,walking);
+        const float x=foot[0]-pushing->start[0],y=foot[1]-pushing->start[1];
+        HandPunchLine("step after 300 ms: person=%08X walking=%d nowFromStartCm=%.0f",unsigned(instance),int(walking),
+            s.scale>0?std::sqrt(x*x+y*y)*100/s.scale:0.f);
     }
     if(!s.tick||now<s.tick||now-s.tick>HandPunch::SampleAgeMs||!s.player||s.scale<=0)return;
     // Is any striker near enough for the bones to matter?
@@ -354,11 +411,24 @@ void PunchCharacter(uintptr_t health,float dt) {
     }
     if(!pushing||pushing->instance!=instance||now>pushing->contact+HandPunch::PushHoldMs||dt>.1f)return;
     const float move[3]{pushing->velocity[0]*dt,pushing->velocity[1]*dt,0};
-    pushing->lastWhy=PushPersonRaw(raw,s.player,move,s.scale);
-    if(pushing->lastWhy==PushMoved)pushing->moved+=std::sqrt(move[0]*move[0]+move[1]*move[1]);
-    if(handPushReact&&pushing->lastWhy!=PushFault&&now>=pushing->reacted+HandPunch::ReactAgainMs&&
-       HandPunch::Stumbles(pushing->touch[HandPunch::SideOf(pushing->striker)],pushing->hand,pushing->moved/s.scale)) {
+    const bool real=HandPunch::Stumbles(pushing->touch[HandPunch::SideOf(pushing->striker)],pushing->hand,pushing->moved/s.scale);
+    if(handPushStep) {
+        const bool ask=real&&now>=pushing->stepped+HandPunch::StepAgainMs;
+        const int why=StepRaw(raw,s.player,s.scale,ask,pushing->stepping);
+        if(ask) {
+            pushing->stepped=now;pushing->steppedReport=now+300;
+            HandPunchLine("step result=%s stepping=%d person=%08X handMS=%.2f pushedCm=%.0f",stepWhyName[why],int(pushing->stepping),
+                unsigned(instance),pushing->hand,pushing->moved*100/s.scale);
+        }
+        if(why==StepFault){handPushStep=false;pushing->stepping=false;HandPunchLine("fault: walking away turned off for this launch");}
+    }
+    // Feet that are walking them out of the way do not also need sliding.
+    if(!pushing->stepping)pushing->lastWhy=PushPersonRaw(raw,s.player,move,s.scale);
+    if(!pushing->stepping&&pushing->lastWhy==PushMoved)pushing->moved+=std::sqrt(move[0]*move[0]+move[1]*move[1]);
+    if(handPushReact&&pushing->lastWhy!=PushFault&&now>=pushing->reacted+HandPunch::ReactAgainMs&&real) {
         pushing->reacted=now;
+        const bool told=TouchRaw(s.player,reinterpret_cast<void*>(instance));
+        if(!told){handPushReact=false;HandPunchLine("fault: noticing a push turned off for this launch");}
         ReactInfo r;
         const int why=ReactRaw(raw,s.player,move,r);
         HandPunchLine("react result=%s reaction=%s type=%d severity=%d interrupt=%d playing=%d angle=%.0f person=%08X handMS=%.2f pushedCm=%.0f",
@@ -391,8 +461,8 @@ bool InstallHandPunch() {
     if(!HandPunch::Matches(base))result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}
-    HandPunchLine("startup touching=%s punch=%d civilians=%d body=%d weaponHit=%d lethal=%d weaponPush=%d pushPeople=%d react=%d speedMS=%.2f reachCm=%.0f pushMS=%.2f",
-        result,int(handPunch),int(handPunchCivilians),int(handPunchBody),int(weaponHit),int(weaponHitLethal),int(weaponPush),int(handPushPeople),int(handPushReact),
+    HandPunchLine("startup touching=%s punch=%d civilians=%d body=%d weaponHit=%d lethal=%d weaponPush=%d pushPeople=%d react=%d step=%d speedMS=%.2f reachCm=%.0f pushMS=%.2f",
+        result,int(handPunch),int(handPunchCivilians),int(handPunchBody),int(weaponHit),int(weaponHitLethal),int(weaponPush),int(handPushPeople),int(handPushReact),int(handPushStep),
         handPunchSpeed,handPunchReach*100,handPushPeopleSpeed);
     return !strcmp(result,"on");
 }

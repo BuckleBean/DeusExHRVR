@@ -78,8 +78,10 @@ int main(){
     check(!Stumbles(push,.3f,.04f),"a brush does not");
     Contact brief;brief.Touch(1000);check(!Stumbles(brief,3,0),"one instant of contact does not");
     check(SideOf(0)==0&&SideOf(1)==1&&SideOf(2)==0&&SideOf(5)==0,"the weapon belongs to the right hand");
-    check(ReactionScore("Hit_FullBody")>ReactionScore("Hit_UpperBody")&&ReactionScore("Hit_UpperBody")>0,"the full-body hit reaction is preferred");
-    check(!ReactionScore("KnockDown_GetUp")&&!ReactionScore("Death_SimpleRagdoll")&&!ReactionScore("Hit_Stunned")&&!ReactionScore("Idle")&&!ReactionScore("")&&!ReactionScore(nullptr),"knockdowns, deaths and the rest are never used");
+    check(ReactionScore("MediumHit")>ReactionScore("Hit")&&ReactionScore("Hit")>0,"the stagger for a medium shot is preferred, then the flinch");
+    check(!ReactionScore("HitMelee")&&!ReactionScore("BigHit")&&!ReactionScore("Hit_EMP")&&!ReactionScore("KnockDown")&&!ReactionScore("hit")&&!ReactionScore("")&&!ReactionScore(nullptr),"no other reaction is ever used, HitMelee included");
+    check(CanStagger(1u<<TagEnemy,70)&&!CanStagger(1u<<TagCivilian,70)&&!CanStagger((1u<<TagEnemy)|(1u<<TagCivilian),70)&&!CanStagger(1u<<TagEnemy,1)&&!CanStagger(0,70),"only an enemy who could survive a shot staggers");
+    check(std::abs(StepDistance(.8f)-1.5f)<.001f&&StepDistance(.1f)==1.2f&&StepDistance(5)==2.2f,"a pushed person walks a short way off");
     check(DefaultSpeedMetres>4.f,"a knockout needs a real swing");
     return fail;
 }
