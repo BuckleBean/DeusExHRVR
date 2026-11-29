@@ -2784,7 +2784,7 @@ void InstallInteractionProbes(){
         wchar_t moveText[32]{};GetPrivateProfileStringW(L"VR",L"HandPushPeopleSpeed",L"1.5",moveText,32,diagConfig);
         const float move=float(_wtof(moveText));
         if(std::isfinite(move)&&move>=.2f&&move<=4.f)handPushPeopleSpeed=move;
-        wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"4.5",punchText,32,diagConfig);
+        wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"5",punchText,32,diagConfig);
         const float speed=float(_wtof(punchText));
         if(std::isfinite(speed)&&speed>=1.f&&speed<=8.f)handPunchSpeed=speed;
         wchar_t reachText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchReachCm",L"35",reachText,32,diagConfig);

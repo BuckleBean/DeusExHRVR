@@ -236,8 +236,8 @@ bool TouchRaw(void* player,void* instance) {
 }
 // Asks them to walk away from the player, the way their own AI does (0x7976E0). The game
 // refuses when they are doing something it does not let go of. stepping: they are doing it.
-enum StepWhy:int{StepAsked=0,StepNoAi,StepProtected,StepAlready,StepFault};
-const char* const stepWhyName[]={"asked","noAi","protected","already","fault"};
+enum StepWhy:int{StepAsked=0,StepNoAi,StepProtected,StepAlready,StepFault,StepNoLegs};
+const char* const stepWhyName[]={"asked","noAi","protected","already","fault","cannotWalk"};
 int StepRaw(unsigned char* health,void* player,float scale,bool ask,bool& stepping) {
     stepping=false;
     __try {
@@ -246,7 +246,9 @@ int StepRaw(unsigned char* health,void* player,float scale,bool ask,bool& steppi
         auto* actor=PunchActor(health,instance);
         if(!actor||PunchIsDown(actor)||*reinterpret_cast<uintptr_t*>(instance+0x294))return StepNoAi;
         auto* ai=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
-        if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor||!*reinterpret_cast<void**>(actor+0x50))return StepNoAi;
+        if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor)return StepNoAi;
+        // The game gives some people no movement system at all (0x784873); they never walk.
+        if(!*reinterpret_cast<void**>(actor+0x50))return StepNoLegs;
         alignas(16) unsigned char message[0x30]{};
         reinterpret_cast<void*(__thiscall*)(void*)>(VA(0x67c6c0))(message);
         auto isPlaying=reinterpret_cast<bool(__thiscall*)(void*,void*)>(VA(0x780520));
@@ -263,6 +265,10 @@ int StepRaw(unsigned char* health,void* player,float scale,bool ask,bool& steppi
         *reinterpret_cast<void**>(message+0x10)=player;
         *reinterpret_cast<float*>(message+0x1c)=away;
         *reinterpret_cast<float*>(message+0x20)=away+2.f*scale;
+        // Let go of what they are doing first, as the game does for a hit (0x7AFF5C).
+        auto* table=*reinterpret_cast<uintptr_t**>(ai);
+        if(table[0x58/4]!=VA(0x7aee60))return StepNoAi;
+        reinterpret_cast<void(__thiscall*)(void*)>(VA(0x7aee60))(ai);
         reinterpret_cast<void(__thiscall*)(void*,void*)>(VA(0x78c1d0))(ai,message);
         stepping=isPlaying(actor,message+8);
         return StepAsked;
@@ -279,7 +285,7 @@ unsigned punchRecentNext{};
 struct PunchMiss{uintptr_t instance{};uint64_t tick{};int striker{},why{};float distance{},height{},speed{};bool body{};};
 PunchMiss punchMiss;
 // A person being pushed: keeps moving for PushHoldMs after a contact.
-struct PushPerson{uintptr_t instance{};uint64_t contact{},logged{};float velocity[2]{},start[3]{};int striker{},lastWhy{},reports{2};float moved{},hand{};HandPunch::Contact touch[2];uint64_t reacted{},refused{},stepped{},steppedReport{};bool stepping{};};
+struct PushPerson{uintptr_t instance{};uint64_t contact{},logged{};float velocity[2]{},start[3]{};int striker{},lastWhy{},reports{2};float moved{},hand{};HandPunch::Contact touch[2];uint64_t reacted{},refused{},stepped{},steppedReport{},pushedAt{};bool stepping{};};
 PushPerson pushPeople[8]{};
 unsigned pushPeopleNext{};
 void PunchCharacter(uintptr_t health,float dt) {
@@ -350,7 +356,7 @@ void PunchCharacter(uintptr_t health,float dt) {
                 memcpy(contact,bodyContact,sizeof(contact));
             }
         }
-        const bool fast=h.speed>=handPunchSpeed;
+        const bool fast=h.speed>=HandPunch::NeededSpeed(handPunchSpeed,pushing?pushing->pushedAt:0,now);
         if(hit!=HandPunch::Hit||!fast) {
             if(handPunchLog&&distance<HandPunch::NearMetres&&!(recent&&now<recent->tick+HandPunch::AgainMs)) {
                 if(punchMiss.instance==0||punchMiss.instance==instance||now>punchMiss.tick+500) {
@@ -395,7 +401,7 @@ void PunchCharacter(uintptr_t health,float dt) {
     // Gentle contact: a touching hand slower than a swing moves a standing person aside.
     if(count>0&&highest>=HandPunch::StandingMetres)for(int i=0;i<PunchStrikers;i++) {
         const auto& h=s.hand[i];
-        if(!h.valid||h.speed>=handPunchSpeed)continue;
+        if(!h.valid||h.speed>=HandPunch::NeededSpeed(handPunchSpeed,pushing?pushing->pushedAt:0,now))continue;
         float contact[3]{},distance{},velocity[3]{};
         const int hit=HandPunch::ReachesBones(h.from,h.to,bones,count,s.scale,HandPunch::PushReachMetres,contact,&distance);
         if(hit!=HandPunch::Hit&&hit!=HandPunch::NotToward)continue;
@@ -405,6 +411,7 @@ void PunchCharacter(uintptr_t health,float dt) {
             *pushing={};pushing->instance=instance;memcpy(pushing->start,foot,sizeof(foot));
         }
         pushing->touch[HandPunch::SideOf(i)].Touch(now);pushing->hand=h.speed;
+        if(pushing->touch[HandPunch::SideOf(i)].Held()>=HandPunch::PushHeldMs)pushing->pushedAt=now;
         pushing->contact=now;pushing->reports=0;pushing->striker=i;
         for(int j=0;j<2;j++)pushing->velocity[j]=velocity[j];
         break;

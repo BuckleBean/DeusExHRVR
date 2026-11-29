@@ -9,7 +9,7 @@
 // an upright cylinder at the character's own position, and also the bones of their body,
 // which follow them when they sit, lean or crouch away from that position.
 namespace HandPunch {
-constexpr float DefaultSpeedMetres=4.5f,DefaultReachMetres=.35f;
+constexpr float DefaultSpeedMetres=5.f,DefaultReachMetres=.35f;
 // Where on the body a hand can land, above the character's position.
 constexpr float LowMetres=.2f,HighMetres=2.05f;
 constexpr float MinInward=.3f;         // share of the hand's speed aimed at the body
@@ -23,9 +23,15 @@ constexpr float PushReachMetres=.2f,PushFallbackMetres=.25f,PushMinMetres=.1f,De
 constexpr uint64_t PushHoldMs=120;     // how long one contact keeps moving them
 constexpr float StandingMetres=1.4f;   // highest bone lower than this: sitting or lying, not pushed
 constexpr float PersonRadiusMetres=.35f;
-// A hand that has rested on someone this long is pushing, and cannot strike them until it
-// has been off them for PushClearMs. A swing only touches for a moment before it lands.
-constexpr uint64_t PushHeldMs=150,PushClearMs=500,PushGapMs=200;
+// A swing is fast before it arrives and lands at once. A hand already touching someone for
+// this long is pushing: however fast it then goes, it cannot strike them until it has been
+// off them for PushClearMs. For PushIntentMs after pushing someone, only a swing this much
+// faster strikes them, because the next shove comes from a distance too.
+constexpr uint64_t PushHeldMs=40,PushClearMs=500,PushGapMs=200,PushIntentMs=2000;
+constexpr float PushIntentFactor=1.3f;
+inline float NeededSpeed(float base,uint64_t pushedAt,uint64_t now) {
+    return pushedAt&&now>=pushedAt&&now-pushedAt<PushIntentMs?base*PushIntentFactor:base;
+}
 // A push makes them stumble ([VR] HandPushReact=1) once it is a real push, not a brush.
 constexpr uint64_t ReactHeldMs=50,ReactAgainMs=1500,StepAgainMs=600;
 constexpr float ReactSpeedMetres=1.f,ReactMovedMetres=.1f;

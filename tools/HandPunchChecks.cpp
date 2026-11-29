@@ -69,7 +69,7 @@ int main(){
     for(uint64_t t=1000;t<=1300;t+=16)push.Touch(t);
     check(push.Pushing(1310)&&push.Pushing(1600),"a hand that has been pushing cannot strike at once");
     check(!push.Pushing(1900),"half a second off them and it can");
-    Contact swing;swing.Touch(5000);swing.Touch(5030);
+    Contact swing;swing.Touch(5000);swing.Touch(5016);
     check(!swing.Pushing(5040),"the moment of contact before a swing lands does not block it");
     Contact again;again.Touch(1000);again.Touch(1100);again.Touch(1900);
     check(again.Held()==0,"a new touch after a gap starts over");
@@ -82,6 +82,15 @@ int main(){
     check(!ReactionScore("HitMelee")&&!ReactionScore("BigHit")&&!ReactionScore("Hit_EMP")&&!ReactionScore("KnockDown")&&!ReactionScore("hit")&&!ReactionScore("")&&!ReactionScore(nullptr),"no other reaction is ever used, HitMelee included");
     check(CanStagger(1u<<TagEnemy,70)&&!CanStagger(1u<<TagCivilian,70)&&!CanStagger((1u<<TagEnemy)|(1u<<TagCivilian),70)&&!CanStagger(1u<<TagEnemy,1)&&!CanStagger(0,70),"only an enemy who could survive a shot staggers");
     check(std::abs(StepDistance(.8f)-1.5f)<.001f&&StepDistance(.1f)==1.2f&&StepDistance(5)==2.2f,"a pushed person walks a short way off");
-    check(DefaultSpeedMetres>4.f,"a knockout needs a real swing");
+    check(DefaultSpeedMetres>=5.f,"a knockout needs a real swing");
+    // The shove that knocked someone out on bc3abb6: touching at 4.25 m/s, 109 ms later 4.68.
+    Contact shove;for(uint64_t t=41895062;t<=41895171;t+=15)shove.Touch(t);
+    check(shove.Pushing(41895171),"a shove that speeds up while touching stays a shove");
+    Contact landing;landing.Touch(7000);landing.Touch(7030);
+    check(!landing.Pushing(7031),"a swing still lands when it touched 30 ms before its speed was seen");
+    // The other one: 5.02 m/s, a second after pushing the same person.
+    check(5.02f<NeededSpeed(DefaultSpeedMetres,41899859,41900875),"the next shove a second later is not a hit");
+    check(NeededSpeed(DefaultSpeedMetres,41873812,41876437)==DefaultSpeedMetres,"two seconds after pushing, a normal swing hits again");
+    check(NeededSpeed(5,0,100)==5&&NeededSpeed(5,200,100)==5,"someone never pushed needs no more");
     return fail;
 }
