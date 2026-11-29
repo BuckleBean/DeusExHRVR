@@ -116,6 +116,12 @@ ProjectileAim=1
 ; retains its existing right-hand meaning; RightController is an alias.
 ; The VR menu offers Head, Left hand and Right hand with Save / Discard.
 MovementDirection=Mouse
+; SprintDirection: which way sprinting goes: Headset, LeftController, RightController, or Mouse
+; for the game's own way (where Jensen's body faces). Leave the line out to sprint the way
+; MovementDirection walks. Needs NativeLookHeading=1 and YawOnlyCamera=1. Restart after editing.
+;SprintDirection=Headset
+; SprintDirectionLog=1 writes DeusExHRVR-sprint.log.
+SprintDirectionLog=0
 ; Screen modes and missing tracking fall back to Mouse. Controller choices
 ; also work with ExperimentalMotionControls=0 and with the gun holstered,
 ; provided MotionControls=1. MotionControls=0 makes Controller use Mouse.
