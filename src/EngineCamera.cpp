@@ -2050,13 +2050,6 @@ bool handPunchCivilians{}; // HandPunchCivilians: not only enemies
 bool handPunchBody{};      // HandPunchBody: measure to the body, not only where they stand
 bool weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
 bool weaponPush{};         // WeaponPush: a held weapon pushes objects, like an empty hand
-bool handPushPeople{};     // HandPushPeople: gentle contact moves a person aside
-bool handPushReact{};      // HandPushReact: they notice a push, and an enemy staggers
-bool handPushStep{};       // HandPushStep: a push makes them walk out of the way
-bool handPushSlide{};      // HandPushSlide: contact moves them along the floor
-bool handPushKnock{};      // HandPushKnockDown: a firm shove knocks them down
-float handShoveSpeed=HandPunch::DefaultShoveMetres;
-float handPushPeopleSpeed=HandPunch::DefaultPushMetres;
 float handPunchSpeed=HandPunch::DefaultSpeedMetres,handPunchReach=HandPunch::DefaultReachMetres;
 unsigned handPunchLines{};
 bool InstallHandPunch();
@@ -2778,20 +2771,9 @@ void InstallInteractionProbes(){
     handPunchBody=GetPrivateProfileIntW(L"VR",L"HandPunchBody",1,diagConfig)!=0;
     weaponHit=GetPrivateProfileIntW(L"VR",L"WeaponHit",1,diagConfig)!=0;
     weaponHitLethal=GetPrivateProfileIntW(L"VR",L"WeaponHitLethal",1,diagConfig)!=0;
-    handPushPeople=GetPrivateProfileIntW(L"VR",L"HandPushPeople",1,diagConfig)!=0;
-    handPushReact=GetPrivateProfileIntW(L"VR",L"HandPushReact",1,diagConfig)!=0;
-    handPushStep=GetPrivateProfileIntW(L"VR",L"HandPushStep",0,diagConfig)!=0;
-    handPushSlide=GetPrivateProfileIntW(L"VR",L"HandPushSlide",1,diagConfig)!=0;
-    handPushKnock=GetPrivateProfileIntW(L"VR",L"HandPushKnockDown",1,diagConfig)!=0;
-    const bool people=handPunch||weaponHit||handPushPeople;
+    const bool people=handPunch||weaponHit;
     handPunchLog=people&&GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
     {
-        wchar_t moveText[32]{};GetPrivateProfileStringW(L"VR",L"HandPushPeopleSpeed",L"1.5",moveText,32,diagConfig);
-        const float move=float(_wtof(moveText));
-        if(std::isfinite(move)&&move>=.2f&&move<=4.f)handPushPeopleSpeed=move;
-        wchar_t shoveText[32]{};GetPrivateProfileStringW(L"VR",L"HandShoveSpeed",L"3.5",shoveText,32,diagConfig);
-        const float shove=float(_wtof(shoveText));
-        if(std::isfinite(shove)&&shove>=.5f&&shove<=5.f)handShoveSpeed=shove;
         wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"5",punchText,32,diagConfig);
         const float speed=float(_wtof(punchText));
         if(std::isfinite(speed)&&speed>=1.f&&speed<=8.f)handPunchSpeed=speed;
@@ -3383,7 +3365,7 @@ void UpdateHandPush(float dt) {
     float gunPoints[PunchGunPoints][3]{};bool gunValid{};
     // The muzzle is read before the state lock, as the crosshair does.
     WeaponPose gunPose;
-    if(weaponPush||weaponHit||handPushPeople)gunPose=PunchWeaponPose();
+    if(weaponPush||weaponHit)gunPose=PunchWeaponPose();
     if(!gunPose.active||gunPose.nativeCover||!gunPose.weapon||gunPose.weapon!=gunHeld) {
         for(auto& m:gunMotion)m.Reset();
         for(int i=2;i<PunchStrikers;i++)punchSpeed[i].Reset();

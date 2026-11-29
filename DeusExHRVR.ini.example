@@ -216,24 +216,9 @@ WeaponHitLethal=1
 HandPunchCivilians=1
 ; Measure to the body as well as to where the person stands, for seated people.
 HandPunchBody=1
-; HandPushPeople: touching a standing person with a hand or weapon does something (0 turns
-; off everything in this group).
-HandPushPeople=1
-; HandPushReact: they notice being touched, as when you bump into them, and an enemy staggers (no damage).
-HandPushReact=1
-; HandPushKnockDown: a firm shove, at least HandShoveSpeed metres per second (0.5 to 5),
-; asks the game for its own fall and get-up, with no damage.
-HandPushKnockDown=1
-HandShoveSpeed=3.5
-; HandPushSlide: a lighter push moves them along the floor, at most HandPushPeopleSpeed metres per
-; second (0.2 to 4). HandPushStep: they are asked to walk out of the way.
-HandPushSlide=1
-HandPushPeopleSpeed=1.5
-HandPushStep=0
 ; A held weapon pushes boxes, barrels and other loose objects, as an empty hand does.
 WeaponPush=1
 ; How fast the hand must move, in metres per second (1 to 8). Higher means a harder swing.
-; A hand already touching someone pushes and does not strike.
 HandPunchSpeed=5
 ; How close the hand must come to the middle of the body, in cm (20 to 60).
 HandPunchReachCm=35

@@ -57,54 +57,8 @@ int main(){
     check(TypeFor(true,true,(1u<<TagEnemy)|(1u<<TagCivilian))==TypeKnockout,"someone marked both ways is only knocked out");
     check(TypeFor(false,true,1u<<TagEnemy)==TypeKnockout,"a hand never kills");
     check(TypeFor(true,false,1u<<TagEnemy)==TypeKnockout,"WeaponHitLethal=0 never kills");
-    float from[3]{-100,0,400},gentle[3]{150,0,-60},out[3]{9,9,9};
-    check(PushVelocity(from,gentle,foot,scale,1.5f,out)&&std::abs(out[0]-150)<.01f&&out[1]==0&&out[2]==0,"gentle contact moves a person sideways only");
-    float quick[3]{1200,0,0};check(PushVelocity(from,quick,foot,scale,1.5f,out)&&std::abs(out[0]-450)<.01f,"a quick hand moves them no faster than the limit");
-    float backHand[3]{-150,0,0};check(!PushVelocity(from,backHand,foot,scale,1.5f,out),"a hand moving away does not pull them");
-    float along[3]{0,150,0};check(!PushVelocity(from,along,foot,scale,1.5f,out),"a hand sliding past does not move them");
-    float resting[3]{10,0,0};check(!PushVelocity(from,resting,foot,scale,1.5f,out),"a resting hand does not move them");
     float frame[16]{0,1,0,0, 0,0,-1,0, 1,0,0,0, 50,60,70,1},worldP[3]{50,360,70},loc[3];
     Local(worldP,frame,300,loc);check(std::abs(loc[0]-1)<.001f&&std::abs(loc[1])<.001f&&std::abs(loc[2])<.001f,"a point is measured in the player's own frame");
-    Contact push;
-    for(uint64_t t=1000;t<=1300;t+=16)push.Touch(t);
-    check(push.Pushing(1310)&&push.Pushing(1600),"a hand that has been pushing cannot strike at once");
-    check(!push.Pushing(1900),"half a second off them and it can");
-    Contact swing;swing.Touch(5000);swing.Touch(5016);
-    check(!swing.Pushing(5040),"the moment of contact before a swing lands does not block it");
-    Contact again;again.Touch(1000);again.Touch(1100);again.Touch(1900);
-    check(again.Held()==0,"a new touch after a gap starts over");
-    check(!Contact{}.Pushing(100)&&!Stumbles(Contact{},5,5),"no contact, nothing");
-    check(Stumbles(push,.3f,.12f)&&Stumbles(push,1.2f,0),"a real push stumbles them");
-    check(!Stumbles(push,.3f,.04f),"a brush does not");
-    Contact brief;brief.Touch(1000);check(!Stumbles(brief,3,0),"one instant of contact does not");
-    check(SideOf(0)==0&&SideOf(1)==1&&SideOf(2)==0&&SideOf(5)==0,"the weapon belongs to the right hand");
-    check(ReactionScore("MediumHit")>ReactionScore("Hit")&&ReactionScore("Hit")>0,"the stagger for a medium shot is preferred, then the flinch");
-    check(!ReactionScore("HitMelee")&&!ReactionScore("BigHit")&&!ReactionScore("Hit_EMP")&&!ReactionScore("KnockDown")&&!ReactionScore("hit")&&!ReactionScore("")&&!ReactionScore(nullptr),"no other reaction is ever used, HitMelee included");
-    check(CanStagger(1u<<TagEnemy,70)&&!CanStagger(1u<<TagCivilian,70)&&!CanStagger((1u<<TagEnemy)|(1u<<TagCivilian),70)&&!CanStagger(1u<<TagEnemy,1)&&!CanStagger(0,70),"only an enemy who could survive a shot staggers");
-    check(std::abs(StepDistance(.8f)-1.5f)<.001f&&StepDistance(.1f)==1.2f&&StepDistance(5)==2.2f,"a pushed person walks a short way off");
-    check(IsKnockDown("KnockDown")&&!IsKnockDown("KnockDown_GetUp")&&!IsKnockDown("HitMelee")&&!IsKnockDown("Takedown_Knockdown")&&!IsKnockDown("")&&!IsKnockDown(nullptr),"a shove uses KnockDown and nothing else");
-    {
-        Contact c;c.Touch(9000);
-        check(!Shoves(c,4,DefaultShoveMetres,0,9000),"a hand only just arriving may still be a punch");
-        c.Touch(9031);
-        check(Shoves(c,4,DefaultShoveMetres,0,9031)&&!Shoves(c,2.4f,DefaultShoveMetres,0,9031),"a firm shove knocks down, a gentle touch does not");
-        check(!Shoves(c,4,DefaultShoveMetres,2000,9031)&&Shoves(c,4,DefaultShoveMetres,900,9031),"not again until they have had time to get up");
-        check(!Notices(c)&&!Shoves(Contact{},9,DefaultShoveMetres,0,9031)&&!Notices(Contact{}),"a moment's contact is not yet noticed, and no contact is nothing");
-        c.Touch(9160);check(Notices(c),"a hand left on someone is noticed");
-        check(DefaultShoveMetres<DefaultSpeedMetres,"a shove is slower than a punch");
-        check(Stands(1.f,1.05f)&&!Stands(.6f,1.05f)&&!Stands(1,0),"someone standing is told from someone on the floor");
-        check(!GetUpOver(0,1000,2000,false)&&!GetUpOver(1900,1000,2000,false)&&GetUpOver(1700,1000,2000,false)&&!GetUpOver(1000,1000,1500,false)&&GetUpOver(0,1000,1000+GetUpMs,false)&&GetUpOver(0,1000,1001,true),
-            "a get-up is over once they have stood a moment, or in the end");
-        check(!FixedOver(1000,2000,false)&&FixedOver(1000,1000+FixedMs,false)&&FixedOver(1000,1100,true)&&!FixedLetGo(false,3.8f)&&FixedLetGo(false,4.3f)&&FixedLetGo(true,1),"a fixed bystander is told to choose again before the get-up ends");
-        check(LostPose(94,96)&&!LostPose(96,96)&&!LostPose(0,0),"a body without a pose is noticed");
-        float tall[60]{};for(int i=0;i<20;i++)tall[3*i+2]=100.f+float(i);
-        check(std::abs(MeanHeight(tall,20,100,10)-.95f)<.001f&&MeanHeight(tall,5,100,10)==0&&MeanHeight(tall,20,100,0)==0,"how high the body is");
-    }
     check(DefaultSpeedMetres>=5.f,"a knockout needs a real swing");
-    // The shove that knocked someone out on bc3abb6: touching at 4.25 m/s, 109 ms later 4.68.
-    Contact shove;for(uint64_t t=41895062;t<=41895171;t+=15)shove.Touch(t);
-    check(shove.Pushing(41895171),"a shove that speeds up while touching stays a shove");
-    Contact landing;landing.Touch(7000);landing.Touch(7030);
-    check(!landing.Pushing(7031),"a swing still lands when it touched 30 ms before its speed was seen");
     return fail;
 }

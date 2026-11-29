@@ -61,9 +61,8 @@ int main() {
         std::vector<unsigned char> image;
         if(Lay(file,image,delta)<100000){printf("FAIL could not lay out the game file\n");return 1;}
         const auto base=reinterpret_cast<uintptr_t>(image.data());
-        const auto punch=HandPunch::Differs(base),react=HandPunch::ReactDiffers(base);
-        check(!punch,"hits and pushes turn on",delta,punch);
-        check(!react,"walking away and reactions turn on",delta,react);
+        const auto punch=HandPunch::Differs(base);
+        check(!punch,"hits turn on",delta,punch);
         check(HandPushNative::Matches(base),"hands pushing objects turns on",delta,0);
         check(CarryAttachmentNative::Matches(base),"carrying turns on",delta,0);
         // The test must be able to fail: one wrong byte in the running game is noticed.
