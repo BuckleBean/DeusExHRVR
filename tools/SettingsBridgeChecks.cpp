@@ -32,6 +32,9 @@ bool SetScopeMagnification(float value){if(!(value>=1&&value<=12))return false;z
 unsigned hudSize=100;
 unsigned HudSize(){return hudSize;}
 bool SetHudSize(unsigned value){if(value<50||value>100)return false;hudSize=value;return true;}
+unsigned sprintMode=5;
+unsigned SprintMode(){return sprintMode;}
+void SetSprintMode(unsigned value){sprintMode=value;}
 unsigned interaction{};
 unsigned InteractionAim(){return interaction;}
 void SetInteractionAim(unsigned value){interaction=value;}
@@ -436,6 +439,20 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedHudSize=45;request(139,30);assert(h.menu.result==2&&EngineCamera::hudSize==85);
             h.menu.requestedHudSize=105;request(140,30);assert(h.menu.result==2&&EngineCamera::hudSize==85);
             h.menu.requestedHudSize=0;
+            // Sprint direction (transport 32).
+            wchar_t sprint[32]{};
+            GetPrivateProfileStringW(L"VR",L"SprintDirection",L"none",sprint,32,path.c_str());assert(h.menu.sprint==5&&!wcscmp(sprint,L"none"));
+            const wchar_t* names[]{L"Mouse",L"Headset",L"Controller",L"LeftController",L"Walking"};
+            for(unsigned mode=1;mode<=5;++mode){
+                h.menu.requestedSprint=uint8_t(mode);request(140+mode,30);assert(h.menu.result!=2&&EngineCamera::sprintMode==mode&&h.menu.sprint==mode);
+                for(int n=0;n<200&&h.menu.saved!=140+mode;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+                GetPrivateProfileStringW(L"VR",L"SprintDirection",L"",sprint,32,path.c_str());
+                assert(h.menu.saved==140+mode&&!wcscmp(sprint,names[mode-1])&&DirectionConfig::ReadSprint(path.c_str())==mode);
+            }
+            h.menu.requestedSprint=6;request(146,30);assert(h.menu.result==2&&EngineCamera::sprintMode==5);
+            EngineCamera::sprintMode=0;GamepadBridge::MenuTick(2);h.menu.requestedSprint=2;request(147,30);assert(h.menu.result==2&&EngineCamera::sprintMode==0);
+            EngineCamera::sprintMode=5;h.menu.requestedSprint=0;GamepadBridge::MenuTick(2);
+            printf("PASS %zu-bit sprint direction: five choices applied and saved, others and unavailable refused\n",sizeof(void*)*8);
             printf("PASS %zu-bit HUD size: reported, applied and saved as HudSize=85, below 50 or above 100 refused\n",sizeof(void*)*8);
         }
         EngineCamera::throwAimSetting=3;EngineCamera::throwMarkerSetting=2;EngineCamera::scopeSetting=1;

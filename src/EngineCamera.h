@@ -77,6 +77,9 @@ bool SetScopeMagnification(float value);
 // HUD size in percent (HudSize, 50-100); applies on the next frame.
 unsigned HudSize();
 bool SetHudSize(unsigned percent);
+// Sprint direction as sent to the menu (DirectionConfig::SprintValue); 0 = unavailable.
+unsigned SprintMode();
+void SetSprintMode(unsigned mode);
 // VR settings menu tabs (transport 24). Each returns 0 when the feature could
 // not start (its hook was refused); otherwise ThrowAimSetting is the
 // DirectionConfig::Source + 1 and the others 1 off / 2 on. The setters apply

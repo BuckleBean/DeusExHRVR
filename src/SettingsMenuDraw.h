@@ -196,9 +196,11 @@ public:
                 label(0,L"Turning");
                 label(1,s.draftSnap?L"Snap-turn angle":L"Snap-turn angle (inactive)");
                 label(2,L"Movement direction");
-                label(3,L"Walking response");
-                label(4,L"World scale");
-                label(5,L"Recenter view");
+                label(3,L"Sprint direction");
+                label(4,L"Walking response");
+                label(5,L"World scale");
+                label(6,L"Recenter view");
+                row(SettingsMenu::Sprint,s.originalSprint!=0,DirectionConfig::SprintLabel(s.draftSprint));
                 Button(SettingsMenu::TurnMode,s.draftSnap?L"SNAP":L"SMOOTH",!s.saving&&hovered(SettingsMenu::TurnMode));
                 wchar_t value[40];swprintf_s(value,L"%.6g\u00b0",double(s.draft));Text(value,870,MainRowY(1),310,52,true);
                 Button(SettingsMenu::Minus,L"-",s.draftSnap&&!s.saving&&hovered(SettingsMenu::Minus));Button(SettingsMenu::Plus,L"+",s.draftSnap&&!s.saving&&hovered(SettingsMenu::Plus));

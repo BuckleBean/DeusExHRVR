@@ -1279,10 +1279,11 @@ void WriteHandsStatus() {
 }
 std::atomic<DirectionConfig::Source> interactionAim{};
 std::atomic<DirectionConfig::Source> movementDirection{DirectionConfig::Source::Mouse};
-// SprintDirection: which way sprinting goes. Not set in the INI = as MovementDirection.
-DirectionConfig::Source sprintDirectionSetting{DirectionConfig::Source::Mouse};
-bool sprintDirectionSet{},sprintDirectionLog{},sprintDirectionReady{};
-DirectionConfig::Source SprintSource(){return sprintDirectionSet?sprintDirectionSetting:movementDirection.load();}
+// SprintDirection: which way sprinting goes. Not set in the INI, or Walking, = as MovementDirection.
+// Also set from VR Settings > Movement (transport 32).
+std::atomic<unsigned> sprintMode{DirectionConfig::SprintWalking};
+bool sprintDirectionLog{},sprintDirectionReady{};
+DirectionConfig::Source SprintSource(){const auto mode=sprintMode.load();return mode==DirectionConfig::SprintWalking?movementDirection.load():DirectionConfig::Source(mode-1);}
 std::atomic<bool> nativeSprintActive{};
 std::atomic<uint64_t> nativeSprintActiveTick{};
 thread_local bool senseQueries{};
@@ -7578,13 +7579,11 @@ void Install() {
     interactionAim=DirectionConfig::Read(config,L"InteractionAim");
     movementDirection=DirectionConfig::Read(config,L"MovementDirection");
     {
-        wchar_t sprintText[32]{};GetPrivateProfileStringW(L"VR",L"SprintDirection",L"",sprintText,32,config);
-        sprintDirectionSet=sprintText[0]!=0;
-        sprintDirectionSetting=DirectionConfig::Read(config,L"SprintDirection");
+        sprintMode=DirectionConfig::ReadSprint(config);
         sprintDirectionLog=GetPrivateProfileIntW(L"VR",L"SprintDirectionLog",0,config)!=0;
-        // Hooked on their own: a mismatch or failure only leaves sprinting the game's way. Not hooked
-        // at all for Mouse; otherwise the VR menu can change MovementDirection while playing.
-        if(enabled&&!(sprintDirectionSet&&sprintDirectionSetting==DirectionConfig::Source::Mouse)) {
+        // Hooked on their own: a mismatch or failure only leaves sprinting the game's way. Hooked for
+        // Mouse too, doing nothing, so the VR menu can change it while playing.
+        if(enabled) {
             const Hook sprint[]={
                 {0x7b89c0,(void*)&PlayerVelocityHook,(void**)&originalPlayerVelocity,"\x55\x8b\xec\x83\xe4\xf0\x83\xec\x74",9},
                 {0x7b6e80,(void*)&PlayerLocalVelocityHook,(void**)&originalPlayerLocalVelocity,"\x55\x8b\xec\x83\xe4\xf0\x83\xec\x1c",9}};
@@ -7847,6 +7846,8 @@ float ConfiguredWorldScale(){return liveWorldScale.Configured();}
 float ScopeMagnification(){return scopeMagnification.load();}
 bool SetScopeMagnification(float value){if(!std::isfinite(value)||value<1||value>12)return false;scopeMagnification.store(value);return true;}
 unsigned HudSize(){return hudSizePercent.load();}
+unsigned SprintMode(){return sprintDirectionReady?sprintMode.load():0;}
+void SetSprintMode(unsigned mode){if(sprintDirectionReady&&mode>=1&&mode<=DirectionConfig::SprintWalking)sprintMode=mode;}
 bool SetHudSize(unsigned percent){if(percent<50||percent>100)return false;hudSizePercent.store(percent);return true;}
 float ActiveWorldScale(){return liveWorldScale.Active();}
 void SetConfiguredWorldScale(float value){liveWorldScale.Request(value);}

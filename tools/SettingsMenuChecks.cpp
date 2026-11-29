@@ -258,7 +258,7 @@ int wmain(int argc,wchar_t** argv) {
      GamepadMapping::Input input{};input.active=true;
      auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
      static_assert(SettingsMenu::Tab(2).x+SettingsMenu::Tab(2).w<=SettingsMenu::Panel.x+SettingsMenu::Panel.w-40&&SettingsMenu::Tab(0).y>=SettingsMenu::Panel.y+60);
-     static_assert(SettingsMenu::MainRowY(5)+52<SettingsMenu::StatusY&&SettingsMenu::StatusY+40<SettingsMenu::ListBack.y); // six rows, then the status line, then the buttons
+     static_assert(SettingsMenu::MainRowY(6)+52<SettingsMenu::StatusY&&SettingsMenu::StatusY+40<SettingsMenu::ListBack.y); // seven rows, then the status line, then the buttons
      static_assert(SettingsMenu::Tab(0).y+SettingsMenu::Tab(0).h+9<SettingsMenu::MainRowY(0)); // tab bar clear of the first row
      click(SettingsMenu::Entry);assert(ui.originalThrowAim==3&&ui.throwMarkerAvailable&&ui.draftThrowMarker&&ui.coverFollowAvailable&&ui.draftCoverFollow&&ui.scopeAvailable&&!ui.draftScope&&!ui.Dirty());
      click(SettingsMenu::ThrowAimRow);assert(ui.draftThrowAim==3&&!ui.Dirty()); // Movement tab shown: that spot is the snap angle (inactive here)
@@ -324,6 +324,23 @@ int wmain(int argc,wchar_t** argv) {
      click(SettingsMenu::BrightnessPlus);click(SettingsMenu::Save);assert(ui.saving&&ui.requestedBrightness==ImageAdjust::Encode(5)&&ui.requestedContrast==0&&ui.requestedHudSize==0);
     }
     // HUD size on the Image tab: 5% steps, 50-100, one Save; nothing sent when unchanged; inert from an older game side.
+    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.sprint=5;gm.movement=3;
+     GamepadMapping::Input input{};input.active=true;
+     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
+     click(SettingsMenu::Entry);assert(ui.draftSprint==5&&!ui.Dirty());
+     for(uint32_t want:{2u,4u,3u,1u,5u}){click(SettingsMenu::Sprint);assert(ui.draftSprint==want&&ui.draftMovement==3&&ui.Dirty()==(want!=5));}
+     click(SettingsMenu::Sprint);click(SettingsMenu::Discard);assert(!ui.open);
+     click(SettingsMenu::Entry);assert(ui.draftSprint==5);
+     click(SettingsMenu::Tab(SettingsMenu::TabHands));click(SettingsMenu::Sprint);assert(ui.draftSprint==5); // its own tab only
+     click(SettingsMenu::Tab(SettingsMenu::TabMovement));click(SettingsMenu::Movement);click(SettingsMenu::Save);assert(ui.saving&&ui.requestedSprint==0&&ui.requestedMovement==2);
+     printf("PASS sprint direction: same as movement, head, left, right, default; unchanged sends nothing\n");
+    }
+    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.sprint=1;
+     GamepadMapping::Input input{};input.active=true;
+     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
+     click(SettingsMenu::Entry);click(SettingsMenu::Sprint);click(SettingsMenu::Sprint);click(SettingsMenu::Save);assert(ui.saving&&ui.requestedSprint==2);
+     ui={};gm.sprint=0;click(SettingsMenu::Entry);click(SettingsMenu::Sprint);assert(!ui.draftSprint&&!ui.Dirty()); // unavailable
+    }
     {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.hudSize=100;
      GamepadMapping::Input input{};input.active=true;
      auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
@@ -675,7 +692,7 @@ int wmain(int argc,wchar_t** argv) {
     assert(bright({240,SettingsMenu::StatusY,1120,40})>100&&SettingsMenu::StatusY+40<SettingsMenu::ListBack.y); // restart note above the buttons
     // Previews of the three tabs with the new rows (Nov 17), as the headset would show them.
     game.handHud=game.activeHandHud=2;s.handHudAvailable=true;s.draftHandHud=s.originalHandHud=true;
-    game.throwAim=3;game.throwMarker=2;game.coverFollow=2;game.immersiveScope=2;game.dialogueAvailable=1;
+    game.throwAim=3;game.throwMarker=2;game.coverFollow=2;game.immersiveScope=2;game.dialogueAvailable=1;game.sprint=5;
     s.LoadTabDrafts(game);s.x=80;s.y=450;
     s.tab=SettingsMenu::TabMovement;assert(draw.Save((out/L"menu-tab-movement.bmp").c_str(),s,game));
     s.tab=SettingsMenu::TabControls;s.draftQuickBar=s.originalQuickBar=2;assert(draw.Save((out/L"menu-tab-controls.bmp").c_str(),s,game));pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);

@@ -117,8 +117,8 @@ ProjectileAim=1
 ; The VR menu offers Head, Left hand and Right hand with Save / Discard.
 MovementDirection=Mouse
 ; SprintDirection: which way sprinting goes: Headset, LeftController, RightController, or Mouse
-; for the game's own way (where Jensen's body faces). Leave the line out to sprint the way
-; MovementDirection walks. Restart after editing.
+; for the game's own way (where Jensen's body faces). Walking, or no line, sprints the way
+; MovementDirection walks. Also at VR Settings > Movement. Restart after editing here.
 ;SprintDirection=Headset
 ; SprintDirectionLog=1 writes DeusExHRVR-sprint.log.
 SprintDirectionLog=0
