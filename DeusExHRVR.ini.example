@@ -226,16 +226,15 @@ HandPushReact=1
 ; of health, and the game may make it a knockout.
 HandPushKnockDown=1
 HandShoveSpeed=2
-; HandPushSlide: contact moves them along the floor, at most HandPushPeopleSpeed metres per
+; HandPushSlide: a lighter push moves them along the floor, at most HandPushPeopleSpeed metres per
 ; second (0.2 to 4). HandPushStep: they are asked to walk out of the way.
-HandPushSlide=0
+HandPushSlide=1
 HandPushPeopleSpeed=1.5
 HandPushStep=0
 ; A held weapon pushes boxes, barrels and other loose objects, as an empty hand does.
 WeaponPush=1
 ; How fast the hand must move, in metres per second (1 to 8). Higher means a harder swing.
-; A hand already touching someone pushes and does not strike, and for two seconds after
-; pushing someone it takes a 30% faster swing to strike them.
+; A hand already touching someone pushes and does not strike.
 HandPunchSpeed=5
 ; How close the hand must come to the middle of the body, in cm (20 to 60).
 HandPunchReachCm=35

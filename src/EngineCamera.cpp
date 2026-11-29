@@ -2781,7 +2781,7 @@ void InstallInteractionProbes(){
     handPushPeople=GetPrivateProfileIntW(L"VR",L"HandPushPeople",1,diagConfig)!=0;
     handPushReact=GetPrivateProfileIntW(L"VR",L"HandPushReact",1,diagConfig)!=0;
     handPushStep=GetPrivateProfileIntW(L"VR",L"HandPushStep",0,diagConfig)!=0;
-    handPushSlide=GetPrivateProfileIntW(L"VR",L"HandPushSlide",0,diagConfig)!=0;
+    handPushSlide=GetPrivateProfileIntW(L"VR",L"HandPushSlide",1,diagConfig)!=0;
     handPushKnock=GetPrivateProfileIntW(L"VR",L"HandPushKnockDown",1,diagConfig)!=0;
     const bool people=handPunch||weaponHit||handPushPeople;
     handPunchLog=people&&GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;

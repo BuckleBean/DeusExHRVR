@@ -315,7 +315,7 @@ unsigned punchRecentNext{};
 struct PunchMiss{uintptr_t instance{};uint64_t tick{};int striker{},why{};float distance{},height{},speed{};bool body{};};
 PunchMiss punchMiss;
 // A person being pushed: keeps moving for PushHoldMs after a contact.
-struct PushPerson{uintptr_t instance{};uint64_t contact{},logged{};float velocity[2]{},start[3]{};int striker{},lastWhy{},reports{2};float moved{},hand{};HandPunch::Contact touch[2];uint64_t reacted{},refused{},stepped{},steppedReport{},pushedAt{},shoved{};bool stepping{};int knockReports{8};float peak[2]{},contactAt[3]{};};
+struct PushPerson{uintptr_t instance{};uint64_t contact{},logged{};float velocity[2]{},start[3]{};int striker{},lastWhy{},reports{2};float moved{},hand{};HandPunch::Contact touch[2];uint64_t reacted{},refused{},stepped{},steppedReport{},shoved{};bool stepping{};int knockReports{8};float peak[2]{},contactAt[3]{};};
 PushPerson pushPeople[8]{};
 unsigned pushPeopleNext{};
 void PunchCharacter(uintptr_t health,float dt) {
@@ -397,7 +397,7 @@ void PunchCharacter(uintptr_t health,float dt) {
                 memcpy(contact,bodyContact,sizeof(contact));
             }
         }
-        const bool fast=h.speed>=HandPunch::NeededSpeed(handPunchSpeed,pushing?pushing->pushedAt:0,now);
+        const bool fast=h.speed>=handPunchSpeed;
         if(hit!=HandPunch::Hit||!fast) {
             if(handPunchLog&&distance<HandPunch::NearMetres&&!(recent&&now<recent->tick+HandPunch::AgainMs)) {
                 if(punchMiss.instance==0||punchMiss.instance==instance||now>punchMiss.tick+500) {
@@ -442,7 +442,7 @@ void PunchCharacter(uintptr_t health,float dt) {
     // Gentle contact: a touching hand slower than a swing moves a standing person aside.
     if(count>0&&highest>=HandPunch::StandingMetres)for(int i=0;i<PunchStrikers;i++) {
         const auto& h=s.hand[i];
-        if(!h.valid||h.speed>=HandPunch::NeededSpeed(handPunchSpeed,pushing?pushing->pushedAt:0,now))continue;
+        if(!h.valid||h.speed>=handPunchSpeed)continue;
         float contact[3]{},distance{},velocity[3]{};
         const int hit=HandPunch::ReachesBones(h.from,h.to,bones,count,s.scale,HandPunch::PushReachMetres,contact,&distance);
         if(hit!=HandPunch::Hit&&hit!=HandPunch::NotToward)continue;
@@ -459,7 +459,6 @@ void PunchCharacter(uintptr_t health,float dt) {
         if(pushing->touch[side].start==now)pushing->peak[side]=0;
         pushing->peak[side]=std::max(pushing->peak[side],h.speed);
         memcpy(pushing->contactAt,contact,sizeof(contact));
-        if(pushing->touch[HandPunch::SideOf(i)].Held()>=HandPunch::PushHeldMs)pushing->pushedAt=now;
         pushing->contact=now;pushing->reports=0;pushing->striker=i;
         for(int j=0;j<2;j++)pushing->velocity[j]=velocity[j];
         break;

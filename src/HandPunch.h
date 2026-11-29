@@ -25,13 +25,9 @@ constexpr float StandingMetres=1.4f;   // highest bone lower than this: sitting 
 constexpr float PersonRadiusMetres=.35f;
 // A swing is fast before it arrives and lands at once. A hand already touching someone for
 // this long is pushing: however fast it then goes, it cannot strike them until it has been
-// off them for PushClearMs. For PushIntentMs after pushing someone, only a swing this much
-// faster strikes them, because the next shove comes from a distance too.
-constexpr uint64_t PushHeldMs=40,PushClearMs=500,PushGapMs=200,PushIntentMs=2000;
-constexpr float PushIntentFactor=1.3f;
-inline float NeededSpeed(float base,uint64_t pushedAt,uint64_t now) {
-    return pushedAt&&now>=pushedAt&&now-pushedAt<PushIntentMs?base*PushIntentFactor:base;
-}
+// off them for PushClearMs. How hard alone decides: a light touch moves them, DefaultShoveMetres
+// knocks them down, DefaultSpeedMetres knocks them out.
+constexpr uint64_t PushHeldMs=40,PushClearMs=500,PushGapMs=200;
 // A hand resting on them is noticed ([VR] HandPushReact=1). A firm shove knocks them down
 // ([VR] HandPushKnockDown=1): slower than a punch, and touching long enough that a punch would
 // already have landed.

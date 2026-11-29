@@ -99,9 +99,5 @@ int main(){
     check(shove.Pushing(41895171),"a shove that speeds up while touching stays a shove");
     Contact landing;landing.Touch(7000);landing.Touch(7030);
     check(!landing.Pushing(7031),"a swing still lands when it touched 30 ms before its speed was seen");
-    // The other one: 5.02 m/s, a second after pushing the same person.
-    check(5.02f<NeededSpeed(DefaultSpeedMetres,41899859,41900875),"the next shove a second later is not a hit");
-    check(NeededSpeed(DefaultSpeedMetres,41873812,41876437)==DefaultSpeedMetres,"two seconds after pushing, a normal swing hits again");
-    check(NeededSpeed(5,0,100)==5&&NeededSpeed(5,200,100)==5,"someone never pushed needs no more");
     return fail;
 }
