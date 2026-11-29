@@ -9,7 +9,7 @@
 // an upright cylinder at the character's own position, and also the bones of their body,
 // which follow them when they sit, lean or crouch away from that position.
 namespace HandPunch {
-constexpr float DefaultSpeedMetres=3.f,DefaultReachMetres=.35f;
+constexpr float DefaultSpeedMetres=4.5f,DefaultReachMetres=.35f;
 // Where on the body a hand can land, above the character's position.
 constexpr float LowMetres=.2f,HighMetres=2.05f;
 constexpr float MinInward=.3f;         // share of the hand's speed aimed at the body
@@ -23,6 +23,36 @@ constexpr float PushReachMetres=.2f,PushFallbackMetres=.25f,PushMinMetres=.1f,De
 constexpr uint64_t PushHoldMs=120;     // how long one contact keeps moving them
 constexpr float StandingMetres=1.4f;   // highest bone lower than this: sitting or lying, not pushed
 constexpr float PersonRadiusMetres=.35f;
+// A hand that has rested on someone this long is pushing, and cannot strike them until it
+// has been off them for PushClearMs. A swing only touches for a moment before it lands.
+constexpr uint64_t PushHeldMs=150,PushClearMs=500,PushGapMs=200;
+// A push makes them stumble ([VR] HandPushReact=1) once it is a real push, not a brush.
+constexpr uint64_t ReactHeldMs=50,ReactAgainMs=1500;
+constexpr float ReactSpeedMetres=1.f,ReactMovedMetres=.1f;
+// One side's contact with a person; Touch is called on each update it is touching.
+struct Contact {
+    uint64_t start{},last{};
+    void Touch(uint64_t now){if(!last||now<last||now-last>PushGapMs)start=now;last=now;}
+    uint64_t Held() const {return last-start;}
+    bool Pushing(uint64_t now) const {return last&&now>=last&&now-last<PushClearMs&&Held()>=PushHeldMs;}
+};
+inline bool Stumbles(const Contact& c,float handMetres,float movedMetres) {
+    return c.last&&c.Held()>=ReactHeldMs&&(handMetres>=ReactSpeedMetres||movedMetres>=ReactMovedMetres);
+}
+// The right hand and the weapon in it are one side; the left hand is the other.
+inline int SideOf(int striker){return striker==1?1:0;}
+// How well one of the game's own hit reactions suits a shove, by its name; 0 is never used.
+inline int ReactionScore(const char* name) {
+    if(!name||!*name)return 0;
+    char low[64]{};
+    for(int i=0;i<63&&name[i];i++)low[i]=name[i]>='A'&&name[i]<='Z'?char(name[i]+32):name[i];
+    static const char* const never[]{"death","die","knock","ragdoll","stun","gas","emp","fall","fire","burn","concuss","takedown","elect"};
+    for(const char* bad:never)if(strstr(low,bad))return 0;
+    if(!strcmp(low,"hit_fullbody"))return 100;
+    if(strstr(low,"stagger")||strstr(low,"stumble"))return 95;
+    if(strstr(low,"hit")&&strstr(low,"fullbody"))return 90;
+    return !strncmp(low,"hit",3)?50:0;
+}
 inline bool Finite(const float* p){return std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2]);}
 // Hand speed in metres per second over the last few tracking samples, in tracking space,
 // so walking, sprinting and turning do not count. The sample clock is coarse (about
@@ -163,6 +193,17 @@ inline bool Matches(uintptr_t base) {
         {0x81f550,{0x56,0x8b,0x74,0x24,0x08,0x57,0x8b,0x7c,0x24,0x10,0x57,0x56,0xe8}},
         {0x681930,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x83,0xec,0x0c,0x56,0x8b,0xf1,0x8b}},
         {0x4c50f0,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x8b,0x55,0x08,0x0f,0x28,0x0a,0x0f}},
+        // The game's hit reaction: the character's AI, its reaction table, the request.
+        {0x63a8f0,{0x8b,0x44,0x24,0x04,0x56,0x50,0xe8,0x55,0xbb,0x14,0x00,0x83,0xc4}},
+        {0x7afec0,{0x83,0xec,0x08,0x53,0x55,0x56,0x57,0x8b,0xd9,0x8b,0x8b,0x88,0x00}},
+        {0x7aee60,{0x8b,0x81,0x8c,0x00,0x00,0x00,0x50,0x6a,0x4f,0xe8,0x72,0x17,0x07}},
+        {0x7aecf0,{0x83,0xec,0x30,0x8b,0x54,0x24,0x34,0xd9,0xe8,0x8b,0x89,0x8c,0x00}},
+        {0x78cd20,{0x33,0xc0,0x56,0x8b,0xf1,0x38,0x44,0x24,0x08,0x74,0x06,0x89,0x86}},
+        {0x656160,{0x8b,0x54,0x24,0x04,0x56,0x8b,0xf1,0x8b,0xc2,0x57,0x89,0x56,0x04}},
+        {0x780520,{0x8b,0x49,0x44,0x85,0xc9,0x74,0x05,0xe9,0xf4,0xed,0x02,0x00,0x32}},
+        {0x607150,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x83,0xec,0x4c,0x83,0xc1,0x30,0x56}},
+        {0x4cecb0,{0x55,0x8b,0xec,0x83,0xe4,0xf0,0x83,0xec,0x5c,0x8b,0x45,0x0c,0xd9}},
+        {0x668b5c,{0x8d,0x44,0x24,0x30,0x50,0x51,0x0f,0x14,0xd9,0x8d,0x8c,0x24,0x88}},
         {0x783156,{0x8b,0x43,0x40,0x0f,0x28,0x40,0x20,0x83,0xc0,0x20,0x0f,0x58,0xc8}},
         {0x78317e,{0x8d,0x54,0x24,0x20,0x52,0xe8,0xa8,0xe7,0xef,0xff,0x0f,0x28,0x83}},
         {0x7831a7,{0x85,0xc9,0x74,0x0a,0x8d,0x54,0x24,0x20,0x52,0xe8,0x3b,0x1f,0xd4}},

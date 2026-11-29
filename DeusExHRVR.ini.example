@@ -220,10 +220,13 @@ HandPunchBody=1
 ; most HandPushPeopleSpeed metres per second (0.2 to 4).
 HandPushPeople=1
 HandPushPeopleSpeed=1.5
+; A push also makes them stumble, with one of the game's own hit reactions and no damage.
+HandPushReact=1
 ; A held weapon pushes boxes, barrels and other loose objects, as an empty hand does.
 WeaponPush=1
 ; How fast the hand must move, in metres per second (1 to 8). Higher means a harder swing.
-HandPunchSpeed=3
+; A hand already pushing someone does not strike.
+HandPunchSpeed=4.5
 ; How close the hand must come to the middle of the body, in cm (20 to 60).
 HandPunchReachCm=35
 ; Diagnostic log DeusExHRVR-hand-punch.log (at most 3000 lines): hits, why one was

@@ -65,5 +65,21 @@ int main(){
     float resting[3]{10,0,0};check(!PushVelocity(from,resting,foot,scale,1.5f,out),"a resting hand does not move them");
     float frame[16]{0,1,0,0, 0,0,-1,0, 1,0,0,0, 50,60,70,1},worldP[3]{50,360,70},loc[3];
     Local(worldP,frame,300,loc);check(std::abs(loc[0]-1)<.001f&&std::abs(loc[1])<.001f&&std::abs(loc[2])<.001f,"a point is measured in the player's own frame");
+    Contact push;
+    for(uint64_t t=1000;t<=1300;t+=16)push.Touch(t);
+    check(push.Pushing(1310)&&push.Pushing(1600),"a hand that has been pushing cannot strike at once");
+    check(!push.Pushing(1900),"half a second off them and it can");
+    Contact swing;swing.Touch(5000);swing.Touch(5030);
+    check(!swing.Pushing(5040),"the moment of contact before a swing lands does not block it");
+    Contact again;again.Touch(1000);again.Touch(1100);again.Touch(1900);
+    check(again.Held()==0,"a new touch after a gap starts over");
+    check(!Contact{}.Pushing(100)&&!Stumbles(Contact{},5,5),"no contact, nothing");
+    check(Stumbles(push,.3f,.12f)&&Stumbles(push,1.2f,0),"a real push stumbles them");
+    check(!Stumbles(push,.3f,.04f),"a brush does not");
+    Contact brief;brief.Touch(1000);check(!Stumbles(brief,3,0),"one instant of contact does not");
+    check(SideOf(0)==0&&SideOf(1)==1&&SideOf(2)==0&&SideOf(5)==0,"the weapon belongs to the right hand");
+    check(ReactionScore("Hit_FullBody")>ReactionScore("Hit_UpperBody")&&ReactionScore("Hit_UpperBody")>0,"the full-body hit reaction is preferred");
+    check(!ReactionScore("KnockDown_GetUp")&&!ReactionScore("Death_SimpleRagdoll")&&!ReactionScore("Hit_Stunned")&&!ReactionScore("Idle")&&!ReactionScore("")&&!ReactionScore(nullptr),"knockdowns, deaths and the rest are never used");
+    check(DefaultSpeedMetres>4.f,"a knockout needs a real swing");
     return fail;
 }

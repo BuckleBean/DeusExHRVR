@@ -2051,6 +2051,7 @@ bool handPunchBody{};      // HandPunchBody: measure to the body, not only where
 bool weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
 bool weaponPush{};         // WeaponPush: a held weapon pushes objects, like an empty hand
 bool handPushPeople{};     // HandPushPeople: gentle contact moves a person aside
+bool handPushReact{};      // HandPushReact: a push makes them stumble, as a hit would
 float handPushPeopleSpeed=HandPunch::DefaultPushMetres;
 float handPunchSpeed=HandPunch::DefaultSpeedMetres,handPunchReach=HandPunch::DefaultReachMetres;
 unsigned handPunchLines{};
@@ -2774,13 +2775,14 @@ void InstallInteractionProbes(){
     weaponHit=GetPrivateProfileIntW(L"VR",L"WeaponHit",1,diagConfig)!=0;
     weaponHitLethal=GetPrivateProfileIntW(L"VR",L"WeaponHitLethal",1,diagConfig)!=0;
     handPushPeople=GetPrivateProfileIntW(L"VR",L"HandPushPeople",1,diagConfig)!=0;
+    handPushReact=GetPrivateProfileIntW(L"VR",L"HandPushReact",1,diagConfig)!=0;
     const bool people=handPunch||weaponHit||handPushPeople;
     handPunchLog=people&&GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
     {
         wchar_t moveText[32]{};GetPrivateProfileStringW(L"VR",L"HandPushPeopleSpeed",L"1.5",moveText,32,diagConfig);
         const float move=float(_wtof(moveText));
         if(std::isfinite(move)&&move>=.2f&&move<=4.f)handPushPeopleSpeed=move;
-        wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"3",punchText,32,diagConfig);
+        wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"4.5",punchText,32,diagConfig);
         const float speed=float(_wtof(punchText));
         if(std::isfinite(speed)&&speed>=1.f&&speed<=8.f)handPunchSpeed=speed;
         wchar_t reachText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchReachCm",L"35",reachText,32,diagConfig);
