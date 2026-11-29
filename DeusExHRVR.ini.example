@@ -222,10 +222,9 @@ HandPushPeople=1
 ; HandPushReact: they notice being touched, as when you bump into them, and an enemy staggers (no damage).
 HandPushReact=1
 ; HandPushKnockDown: a firm shove, at least HandShoveSpeed metres per second (0.5 to 5),
-; is the game's own knockdown hit: they fall, get up and know who did it. It costs a sliver
-; of health, and the game may make it a knockout.
+; asks the game for its own fall and get-up, with no damage.
 HandPushKnockDown=1
-HandShoveSpeed=2
+HandShoveSpeed=3.5
 ; HandPushSlide: a lighter push moves them along the floor, at most HandPushPeopleSpeed metres per
 ; second (0.2 to 4). HandPushStep: they are asked to walk out of the way.
 HandPushSlide=1
