@@ -176,12 +176,13 @@ int main() {
     }
     // 8. Transport 22 added the cover target; 23 adds the hand HUD setting to the
     // menu state at the END of the header, so RenderInfo and its offsets are unchanged.
-    static_assert(Transport::Version==33);
-    static_assert(sizeof(Transport::MenuState)==520 && offsetof(Transport::MenuState,leftHanded)==452 && offsetof(Transport::MenuState,requestedHoldMs)==468 && offsetof(Transport::MenuState,handHud)==372 && offsetof(Transport::MenuState,throwAim)==388 && offsetof(Transport::Header,menu)==744 && offsetof(Transport::RenderInfo,handPointer)==344 && offsetof(Transport::RenderInfo,handPointerState)==368 && offsetof(Transport::MenuState,handPointers)==444 && offsetof(Transport::MenuState,hudSize)==504 && offsetof(Transport::MenuState,sprint)==506);
-    static_assert(sizeof(Transport::RenderInfo)==376 && sizeof(Transport::Header)==1264);
-    static_assert(offsetof(Transport::RenderInfo,markerPosition)==296 && offsetof(Transport::RenderInfo,markerState)==308 &&
-                  offsetof(Transport::RenderInfo,markerNormal)==312);
-    static_assert(offsetof(Transport::RenderInfo,coverPosition)==328 && offsetof(Transport::RenderInfo,coverState)==340);
-    std::printf("PASS %zu-bit transport 29: RenderInfo 376 bytes, marker at 296, surface at 312, cover target at 328, hand pointers at 344, menu hand HUD at 372, menu tabs settings at 388, menu at 744, header 1200\n",sizeof(void*)*8);
+    // 34 adds the pose time at the end of Tracking, moving everything after it by 8 bytes.
+    static_assert(Transport::Version==34);
+    static_assert(sizeof(Transport::MenuState)==520 && offsetof(Transport::MenuState,leftHanded)==452 && offsetof(Transport::MenuState,requestedHoldMs)==468 && offsetof(Transport::MenuState,handHud)==372 && offsetof(Transport::MenuState,throwAim)==388 && offsetof(Transport::Header,menu)==760 && offsetof(Transport::RenderInfo,handPointer)==352 && offsetof(Transport::RenderInfo,handPointerState)==376 && offsetof(Transport::MenuState,handPointers)==444 && offsetof(Transport::MenuState,hudSize)==504 && offsetof(Transport::MenuState,sprint)==506);
+    static_assert(sizeof(Transport::RenderInfo)==384 && sizeof(Transport::Header)==1280);
+    static_assert(offsetof(Transport::RenderInfo,markerPosition)==304 && offsetof(Transport::RenderInfo,markerState)==316 &&
+                  offsetof(Transport::RenderInfo,markerNormal)==320);
+    static_assert(offsetof(Transport::RenderInfo,coverPosition)==336 && offsetof(Transport::RenderInfo,coverState)==348);
+    std::printf("PASS %zu-bit transport 34: RenderInfo 384 bytes, marker at 304, surface at 320, cover target at 336, hand pointers at 352, menu hand HUD at 372, menu tabs settings at 388, menu at 760, header 1280\n",sizeof(void*)*8);
     return 0;
 }

@@ -332,8 +332,8 @@ int wmain(int argc,wchar_t** argv) {
      click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==50); // inert while both are off
      click(SettingsMenu::HandHitRow);assert(ui.draftHandHit==2&&ui.Dirty()&&!ui.draftLeftHanded&&!ui.draftSwapSticks);
      click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==55);
-     for(int i=0;i<12;++i)click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==80);
-     for(int i=0;i<20;++i)click(SettingsMenu::HitSpeedMinus);assert(ui.draftHitSpeed==20);
+     for(int i=0;i<24;++i)click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==140);
+     for(int i=0;i<30;++i)click(SettingsMenu::HitSpeedMinus);assert(ui.draftHitSpeed==20);
      for(uint32_t want:{2u,3u,1u,2u}){click(SettingsMenu::WeaponHitRow);assert(ui.draftWeaponHit==want);}
      click(SettingsMenu::Discard);assert(!ui.open);
      click(SettingsMenu::Entry);assert(ui.draftHandHit==1&&ui.draftWeaponHit==1&&ui.draftHitSpeed==50&&!ui.Dirty());
@@ -343,7 +343,7 @@ int wmain(int argc,wchar_t** argv) {
      click(SettingsMenu::HitSpeedMinus);assert(ui.draftHitSpeed==10);click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==20);
      ui={};ui.tab=SettingsMenu::TabHands;gm.handHit=gm.weaponHit=gm.hitSpeed=0;click(SettingsMenu::Entry);
      click(SettingsMenu::HandHitRow);click(SettingsMenu::WeaponHitRow);click(SettingsMenu::HitSpeedPlus);assert(!ui.Dirty()); // unavailable
-     printf("PASS hits on the Hands tab: off by default, weapon off/knock out/kill, swing speed 2-8 and inert while off\n");
+     printf("PASS hits on the Hands tab: off by default, weapon off/knock out/kill, swing speed 2-14 and inert while off\n");
     }
     // HUD size on the Image tab: 5% steps, 50-100, one Save; nothing sent when unchanged; inert from an older game side.
     {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.sprint=5;gm.movement=3;

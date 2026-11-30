@@ -35,7 +35,7 @@ public:
         // Hits as the menu sends them (transport 33).
         if(handHit!=-1&&(handHit<1||handHit>2))return false;
         if(weaponHit!=-1&&(weaponHit<1||weaponHit>3))return false;
-        if(hitSpeed!=-1&&(hitSpeed<10||hitSpeed>80))return false;
+        if(hitSpeed!=-1&&(hitSpeed<10||hitSpeed>140))return false;
         if(sprint!=-1&&(sprint<1||sprint>int(DirectionConfig::SprintWalking)))return false;
         if(leftHanded < -1 || leftHanded > 1 || swapSticks < -1 || swapSticks > 1 || (holdMask>>8))return false;
         for(size_t i=0;i<8;++i)if((holdMask&(1u<<i))&&holds[i]>5000)return false;

@@ -2,29 +2,36 @@
 #include <cstdio>
 #include <limits>
 int main(){
-    if(HandPunch::SpeedTenths(5.f)!=50||HandPunch::SpeedTenths(4.5f)!=45||HandPunch::SpeedTenths(0)!=10||HandPunch::SpeedTenths(20)!=80||HandPunch::ValidTenths(9)||HandPunch::ValidTenths(81)||!HandPunch::ValidTenths(10)||!HandPunch::ValidTenths(80)){puts("FAIL swing speed for the menu");return 1;}
+    if(HandPunch::SpeedTenths(5.f)!=50||HandPunch::SpeedTenths(4.5f)!=45||HandPunch::SpeedTenths(0)!=10||HandPunch::SpeedTenths(20)!=140||HandPunch::ValidTenths(9)||HandPunch::ValidTenths(141)||!HandPunch::ValidTenths(10)||!HandPunch::ValidTenths(140)){puts("FAIL swing speed for the menu");return 1;}
     puts("PASS swing speed for the menu");
     using namespace HandPunch;
     int fail=0;auto check=[&](bool ok,const char* label){printf("%s %s\n",ok?"PASS":"FAIL",label);if(!ok)++fail;};
     Speed s;float p[3]{};
-    check(s.Step(p,1000)==0,"first sample has no speed");
-    p[0]=.064f;check(s.Step(p,1016)==0,"one short interval is not trusted");
-    p[0]=.128f;check(std::abs(s.Step(p,1032)-4.f)<.01f,"4 m/s over two samples");
-    check(std::abs(s.Step(p,1032)-4.f)<.01f,"repeated sample changes nothing");
-    p[0]=.9f;check(s.Step(p,1048)==0,"77 cm tracking jump resets");
-    p[0]=.91f;check(s.Step(p,1200)==0,"tracking gap resets");
-    p[0]=std::numeric_limits<float>::quiet_NaN();check(s.Step(p,1216)==0&&s.count==0,"invalid sample resets");
+    check(s.Step(p,1000000)==0,"first sample has no speed");
+    p[0]=.064f;check(s.Step(p,1016000)==0,"one short interval is not trusted");
+    p[0]=.128f;check(std::abs(s.Step(p,1032000)-4.f)<.01f,"4 m/s over two samples");
+    check(std::abs(s.Step(p,1032000)-4.f)<.01f,"repeated sample changes nothing");
+    p[0]=.9f;check(s.Step(p,1048000)==0,"77 cm tracking jump resets");
+    p[0]=.91f;check(s.Step(p,1200000)==0,"tracking gap resets");
+    p[0]=std::numeric_limits<float>::quiet_NaN();check(s.Step(p,1216000)==0&&s.count==0,"invalid sample resets");
     Speed slow;float q[3]{};float last=0;
-    for(int i=0;i<12;i++){q[0]=.016f*float(i);last=slow.Step(q,2000+16*i);}
+    for(int i=0;i<12;i++){q[0]=.016f*float(i);last=slow.Step(q,2000000+16000*uint64_t(i));}
     check(std::abs(last-1.f)<.01f,"reaching at 1 m/s stays well under the threshold");
-    // True 2 m/s at 90 Hz, seen through a 15.6 ms clock.
-    Speed noisy;float worst=0;uint64_t seen=0;
-    for(int i=0;i<200;i++){
-        const double ms=i*1000./90;const uint64_t k=3000+uint64_t(double(uint64_t(ms/15.625))*15.625);
-        if(k==seen)continue;
-        seen=k;const float r[3]{float(ms*.002),0,0};worst=std::max(worst,noisy.Step(r,k));
+    // A true 6 m/s while the rate jumps between 144, 72, 48 and 36 every frame, and at 500.
+    {
+        Speed varying;float low=99,high=0;double ms=0;int read=0;
+        const double step[7]{1000./144,1000./72,1000./48,1000./144,1000./36,1000./72,1000./144};
+        for(int i=0;i<400;i++){
+            ms+=step[(i*i+i/3)%7];
+            const float r[3]{float(std::fmod(ms*.006,1.e6)),0,0};
+            const float v=varying.Step(r,3000000+uint64_t(ms*1000));
+            if(v>0){low=std::min(low,v);high=std::max(high,v);++read;}
+        }
+        check(read>380&&low>5.97f&&high<6.03f,"6 m/s reads as 6 m/s while the frame rate keeps changing");
+        Speed fastRate;float v=0;
+        for(int i=0;i<60;i++){const float r[3]{.012f*float(i),0,0};v=fastRate.Step(r,9000000+2000*uint64_t(i));}
+        check(std::abs(v-6.f)<.05f,"and at 500 frames a second");
     }
-    check(worst<DefaultSpeedMetres,"2 m/s through the coarse clock never reads as a punch");
     const float scale=300;float foot[3]{0,0,0},a[3]{-200,0,400},b[3]{-90,0,400},c[3],dist,height;
     check(Reaches(a,b,foot,scale,.35f,c,&dist,&height)==Hit&&std::abs(dist-.3f)<.001f,"straight punch to the chest hits");
     float hookA[3]{-60,-150,450},hookB[3]{-60,30,450};

@@ -9,10 +9,11 @@
 // an upright cylinder at the character's own position, and also the bones of their body,
 // which follow them when they sit, lean or crouch away from that position.
 namespace HandPunch {
-constexpr float DefaultSpeedMetres=5.f,DefaultReachMetres=.35f;
-// Speed as the menu sends it: tenths of a metre per second, 1 to 8 m/s.
-inline constexpr bool ValidTenths(unsigned v){return v>=10&&v<=80;}
-inline unsigned SpeedTenths(float metres){return unsigned(std::lround(std::clamp(metres,1.f,8.f)*10.f));}
+constexpr float DefaultSpeedMetres=8.f,DefaultReachMetres=.35f;
+constexpr float MinSpeedMetres=1.f,MaxSpeedMetres=14.f;
+// Speed as the menu sends it: tenths of a metre per second.
+inline constexpr bool ValidTenths(unsigned v){return v>=10&&v<=140;}
+inline unsigned SpeedTenths(float metres){return unsigned(std::lround(std::clamp(metres,MinSpeedMetres,MaxSpeedMetres)*10.f));}
 // Where on the body a hand can land, above the character's position.
 constexpr float LowMetres=.2f,HighMetres=2.05f;
 constexpr float MinInward=.3f;         // share of the hand's speed aimed at the body
@@ -23,17 +24,18 @@ constexpr float BodyMetres=1.6f;       // bones farther than this from the chara
 constexpr int MaxBones=320;
 inline bool Finite(const float* p){return std::isfinite(p[0])&&std::isfinite(p[1])&&std::isfinite(p[2]);}
 // Hand speed in metres per second over the last few tracking samples, in tracking space,
-// so walking, sprinting and turning do not count. The sample clock is coarse (about
-// 16 ms), so one interval alone is too noisy: it needs at least MinSpanMs of history.
+// so walking, sprinting and turning do not count. Times are in microseconds: the headset's
+// own time for each position, so neither the frame rate nor changes in it matter. It needs
+// at least MinSpan of history; Size holds that at any frame rate up to 500.
 struct Speed {
-    static constexpr int Size=4;
-    static constexpr uint64_t MinSpanMs=28,MaxGapMs=80;
+    static constexpr int Size=16;
+    static constexpr uint64_t MinSpan=28000,MaxGap=80000;
     float p[Size][3]{};uint64_t t[Size]{};int count{};
     void Reset(){count=0;}
     float Step(const float* point,uint64_t time) {
         if(!Finite(point)){Reset();return 0;}
         if(count&&time==t[count-1])return Now();
-        if(count&&(time<t[count-1]||time-t[count-1]>MaxGapMs))Reset();
+        if(count&&(time<t[count-1]||time-t[count-1]>MaxGap))Reset();
         if(count) {
             float d=0;for(int i=0;i<3;i++){const float e=point[i]-p[count-1][i];d+=e*e;}
             if(d>.6f*.6f)Reset(); // tracking jump
@@ -46,9 +48,9 @@ struct Speed {
         // Shortest stretch long enough to trust, so a fast short jab is not averaged away.
         for(int i=count-2;i>=0;i--) {
             const uint64_t span=t[count-1]-t[i];
-            if(span<MinSpanMs)continue;
+            if(span<MinSpan)continue;
             float d=0;for(int j=0;j<3;j++){const float e=p[count-1][j]-p[i][j];d+=e*e;}
-            return std::sqrt(d)*1000.f/float(span);
+            return std::sqrt(d)*1000000.f/float(span);
         }
         return 0;
     }

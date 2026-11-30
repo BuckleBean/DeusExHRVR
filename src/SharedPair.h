@@ -5,7 +5,7 @@
 #include <cstddef>
 #include "ButtonBindings.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=33;
+inline constexpr uint32_t Magic=0x52485844, Version=34;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;
@@ -51,7 +51,7 @@ struct alignas(8) MenuState {
     // Transport 32: sprint direction (DirectionConfig::SprintValue). 0 unavailable or keep.
     uint8_t sprint,requestedSprint;
     // Transport 33: hits. 0 unavailable, or in a request keep. handHit: 1 off, 2 on. weaponHit:
-    // 1 off, 2 knock out, 3 kill enemies. hitSpeed: tenths of a metre per second, 10-80.
+    // 1 off, 2 knock out, 3 kill enemies. hitSpeed: tenths of a metre per second, 10-140.
     uint8_t handHit,requestedHandHit,weaponHit,requestedWeaponHit,hitSpeed,requestedHitSpeed,reserved33[2];
 };
 static_assert(sizeof(MenuState)==520 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
@@ -80,6 +80,7 @@ struct alignas(8) Tracking {
                        // Transport 25: bits 8-15 left grip, 16-23 right grip (0-255).
     Controller leftController; // Left aim pose, independent of grip/weapon alignment.
     GripPose leftGrip,rightGrip; // Unmodified OpenXR grip poses, same space/time as aim.
+    uint64_t displayTime; // Transport 34: the time these poses are for, in nanoseconds (XrTime).
 };
 // marker*: the grenade landing marker for this frame (transport 21), in the
 // same OpenXR space as tracking. markerState bit 0 = show it; bit 1 =
@@ -87,9 +88,9 @@ struct alignas(8) Tracking {
 struct RenderInfo {Tracking tracking;uint32_t mode,eyeMask;float markerPosition[3];uint32_t markerState;float markerNormal[3];uint32_t markerReserved/*fade darkness, 0 none to 255 black*/;float coverPosition[3];uint32_t coverState;
     // Transport 29: where each hand's interaction line lands, [0] right, [1] left, in tracking space. State bit 0 right, bit 1 left.
     float handPointer[2][3];uint32_t handPointerState,handPointerReserved;};
-static_assert(sizeof(Tracking)==288 && sizeof(RenderInfo)==376);
+static_assert(sizeof(Tracking)==296 && sizeof(RenderInfo)==384);
 static_assert(offsetof(Tracking,rightController)==136 && offsetof(Tracking,gamepad)==168);
-static_assert(offsetof(Tracking,leftController)==192 && offsetof(Tracking,leftGrip)==224 && offsetof(Tracking,rightGrip)==256);
+static_assert(offsetof(Tracking,leftController)==192 && offsetof(Tracking,leftGrip)==224 && offsetof(Tracking,rightGrip)==256 && offsetof(Tracking,displayTime)==288);
 // Identical ABI in the x86 game and x64 companion. GPU keyed mutex protects
 // texture contents + frameId; generation publishes a new texture description.
 struct alignas(8) Header {
@@ -108,8 +109,8 @@ struct alignas(8) Header {
     uint32_t menuPadding;
     MenuState menu;
 };
-static_assert(sizeof(Header)==1264);
-static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==360);
+static_assert(sizeof(Header)==1280);
+static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==368);
 inline bool Compatible(const Header* h,DWORD pid) {
     return h && h->magic==Magic && h->version==Version && h->pid==pid;
 }

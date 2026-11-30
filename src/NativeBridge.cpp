@@ -574,7 +574,7 @@ struct Bridge {
             if(getRefresh)getRefresh(session,&display.refreshHz);
             Log("Runtime pacing: period=%.3f ms applicationTarget=%.3f Hz displayRefresh=%.3f Hz",double(lastPeriod)/1e6,lastPeriod>0?1e9/double(lastPeriod):0.,display.refreshHz);
         }
-        Transport::Tracking tracking{};tracking.id=++trackingId;tracking.tick=GetTickCount64();
+        Transport::Tracking tracking{};tracking.id=++trackingId;tracking.tick=GetTickCount64();tracking.displayTime=uint64_t(fs.predictedDisplayTime);
         XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
         locate.displayTime=fs.predictedDisplayTime;locate.space=space;
         XrViewState viewsState{XR_TYPE_VIEW_STATE};XrView views[2]{{XR_TYPE_VIEW},{XR_TYPE_VIEW}};uint32_t viewCount=0;

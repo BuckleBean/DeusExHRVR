@@ -470,7 +470,7 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedHandHit=3;request(154,30);assert(h.menu.result==2);
             h.menu.requestedHandHit=0;h.menu.requestedWeaponHit=4;request(155,30);assert(h.menu.result==2);
             h.menu.requestedWeaponHit=0;h.menu.requestedHitSpeed=9;request(156,30);assert(h.menu.result==2);
-            h.menu.requestedHitSpeed=81;request(157,30);assert(h.menu.result==2&&EngineCamera::hitSpeed==65);
+            h.menu.requestedHitSpeed=141;request(157,30);assert(h.menu.result==2&&EngineCamera::hitSpeed==65);
             EngineCamera::handHit=EngineCamera::weaponHit=EngineCamera::hitSpeed=0;GamepadBridge::MenuTick(2);
             h.menu.requestedHitSpeed=0;h.menu.requestedHandHit=2;request(158,30);assert(h.menu.result==2&&!EngineCamera::handHit);
             h.menu.requestedHandHit=0;EngineCamera::handHit=EngineCamera::weaponHit=1;EngineCamera::hitSpeed=50;GamepadBridge::MenuTick(2);

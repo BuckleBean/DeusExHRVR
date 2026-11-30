@@ -59,10 +59,10 @@ inline constexpr uint32_t HudSizeMin=50,HudSizeMax=100,HudSizeStep=5;
 // moves fire to the left trigger (back again when switched off).
 inline constexpr Rect LeftHandedRow=MainRow(0),SwapSticksRow=MainRow(1),HoldDelaysRow=MainRow(2);
 // Hits (transport 33), off unless turned on. Swing speed in tenths of a metre per second: higher
-// means a harder swing. The INI takes 1-8 m/s; the menu's own steps stay within 2-8.
+// means a harder swing. The INI takes 1-14 m/s; the menu's own steps stay within 2-14.
 inline constexpr Rect HandHitRow=MainRow(3),WeaponHitRow=MainRow(4);
 inline constexpr Rect HitSpeedMinus{760,MainRowY(5),100,52},HitSpeedPlus{1190,MainRowY(5),100,52};
-inline constexpr uint32_t HitSpeedMin=20,HitSpeedMax=80,HitSpeedStep=5;
+inline constexpr uint32_t HitSpeedMin=20,HitSpeedMax=140,HitSpeedStep=5;
 inline const wchar_t* HitLabel(uint32_t v){return v==3?L"KILL ENEMIES":v==2?L"KNOCK OUT":L"OFF";}
 // Hold delays page: one row per button, 0-1000 ms in 50 ms steps (the INI takes up to 5000).
 inline constexpr int HoldRows=8,HoldStep=50,HoldMenuMax=1000;
@@ -217,7 +217,7 @@ struct State {
         draftHudSize=originalHudSize=game.hudSize>=HudSizeMin&&game.hudSize<=HudSizeMax?game.hudSize:0;
         draftHandHit=originalHandHit=game.handHit<=2?game.handHit:0;
         draftWeaponHit=originalWeaponHit=game.weaponHit<=3?game.weaponHit:0;
-        draftHitSpeed=originalHitSpeed=game.hitSpeed>=10&&game.hitSpeed<=80?game.hitSpeed:0;
+        draftHitSpeed=originalHitSpeed=game.hitSpeed>=10&&game.hitSpeed<=140?game.hitSpeed:0;
         draftSprint=originalSprint=game.sprint<=DirectionConfig::SprintWalking?game.sprint:0;
     }
     float draftZoom{},originalZoom{},requestedZoom{}; // requestedZoom 0 = unchanged

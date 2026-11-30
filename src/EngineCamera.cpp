@@ -2785,9 +2785,9 @@ void InstallInteractionProbes(){
     weaponHitLethal=GetPrivateProfileIntW(L"VR",L"WeaponHitLethal",1,diagConfig)!=0;
     handPunchLog=GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
     {
-        wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"5",punchText,32,diagConfig);
+        wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"8",punchText,32,diagConfig);
         const float speed=float(_wtof(punchText));
-        if(std::isfinite(speed)&&speed>=1.f&&speed<=8.f)handPunchSpeed=speed;
+        if(std::isfinite(speed)&&speed>=HandPunch::MinSpeedMetres&&speed<=HandPunch::MaxSpeedMetres)handPunchSpeed=speed;
         wchar_t reachText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchReachCm",L"35",reachText,32,diagConfig);
         const float reach=float(_wtof(reachText));
         if(std::isfinite(reach)&&reach>=20.f&&reach<=60.f)handPunchReach=reach*.01f;
@@ -3402,6 +3402,7 @@ void UpdateHandPush(float dt) {
         eligible=gate==GateCount;
         if(eligible) {
             player=current.playerInstance;scale=current.scale;tick=current.tracking.tick;bodyPushScale=scale;
+            const uint64_t poseTime=current.tracking.displayTime?current.tracking.displayTime/1000:tick*1000;
             const auto frame=(current.nativeHeading||coverCamera.held)?current.controllerBase:RenderBase(current.originalWorld);
             // Camera cuts, snap turns and recentering must not become hand blows.
             float baseDelta[3]{};for(int j=0;j<3;j++)baseDelta[j]=frame.m[12+j]-oldBase.m[12+j];
@@ -3425,11 +3426,12 @@ void UpdateHandPush(float dt) {
                 if(punching) {
                     if(valid[hand]) {
                         const float local[3]{grip.pose.position.x,grip.pose.position.y,grip.pose.position.z};
-                        punch.hand[hand].speed=punchSpeed[hand].Step(local,tick);
+                        punch.hand[hand].speed=punch.hand[hand].pointSpeed=punchSpeed[hand].Step(local,poseTime);
                     }
                     else punchSpeed[hand].Reset();
                 }
-                // A held weapon touches with points from the grip to the muzzle.
+                // A held weapon touches with points from the grip to the muzzle, and is as fast as
+                // the hand holding it: a turn of the wrist alone moves the far end fast.
                 if(gunHand&&grip.valid&&!valid[hand]&&gunHeld) {
                     auto world=CameraMath::HeadWorld(frame,reference,grip.pose,scale);
                     float length=0;for(int j=0;j<3;j++){const float d=gunPose.muzzle.m[12+j]-world.m[12+j];length+=d*d;}
@@ -3438,8 +3440,10 @@ void UpdateHandPush(float dt) {
                     for(int i=0;gunValid&&i<PunchGunPoints;i++) {
                         const float t=float(i)/float(PunchGunPoints-1);
                         for(int j=0;j<3;j++)gunPoints[i][j]=world.m[12+j]+(gunPose.muzzle.m[12+j]-world.m[12+j])*t;
-                        float local[3]{};HandPunch::Local(gunPoints[i],frame.m,scale,local);
-                        punch.hand[2+i].speed=punchSpeed[2+i].Step(local,tick);
+                        float local[3]{grip.pose.position.x,grip.pose.position.y,grip.pose.position.z};
+                        if(i)HandPunch::Local(gunPoints[i],frame.m,scale,local);
+                        punch.hand[2+i].pointSpeed=punchSpeed[2+i].Step(local,poseTime);
+                        punch.hand[2+i].speed=punch.hand[2].pointSpeed;
                     }
                 }
             }
@@ -3473,7 +3477,7 @@ void UpdateHandPush(float dt) {
     }
     const bool gameTime=std::isfinite(dt)&&dt>=.001f&&dt<=.1f;
     if(punching) {
-        if(handPunchLog)PunchSummary(now,!eligible?pushGateName[gate]:!gameTime?pushGateName[GateDt]:nullptr,punch.hand[0].speed,punch.hand[1].speed,punch.hand[PunchStrikers-1].speed);
+        if(handPunchLog)PunchSummary(now,!eligible?pushGateName[gate]:!gameTime?pushGateName[GateDt]:nullptr,punch.hand[0].speed,punch.hand[1].speed,punch.hand[2].speed,punch.hand[PunchStrikers-1].pointSpeed);
         if(!eligible||!gameTime){PunchClear();for(auto& p:punchSpeed)p.Reset();}
     }
     if(eligible&&!gameTime&&handPushLog)++second.gate[GateDt];

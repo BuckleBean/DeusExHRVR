@@ -18,7 +18,9 @@ void HandPunchLine(const char* format,...) {
 // What can touch: the two hands, then points along a held weapon from grip to muzzle.
 constexpr int PunchGunPoints=4,PunchStrikers=2+PunchGunPoints;
 const char* const punchStrikerName[PunchStrikers]={"right","left","weaponGrip","weaponLow","weaponHigh","weaponMuzzle"};
-struct PunchHand{bool valid{},weapon{};float from[3]{},to[3]{},velocity[3]{},speed{};};
+// speed: the hand's own speed, for a weapon the hand holding it, whichever point touches.
+// pointSpeed: the touching point's, for the log only.
+struct PunchHand{bool valid{},weapon{};float from[3]{},to[3]{},velocity[3]{},speed{},pointSpeed{};};
 struct PunchSample{uint64_t tick{};void* player{};float scale{},head[3]{};PunchHand hand[PunchStrikers];};
 std::mutex punchMutex;
 PunchSample punchSample; // newest hands, written by the interaction update
@@ -141,8 +143,8 @@ void PunchCharacter(uintptr_t health,float dt) {
         const auto m=punchMiss;punchMiss={};
         PunchTarget t;
         const int why=handPunchLog?PunchRaw(raw,s,s.head,false,false,t):0;
-        HandPunchLine("miss with=%s reason=%s fastestMS=%.2f closestCm=%.0f to=%s heightCm=%.0f person=%08X would=%s kindBits=%04X",
-            punchStrikerName[m.striker],m.why==HandPunch::Hit?"tooSlow":HandPunch::HitName(m.why),m.speed,m.distance*100,
+        HandPunchLine("miss with=%s reason=%s fastestHandMS=%.2f neededMS=%.2f closestCm=%.0f to=%s heightCm=%.0f person=%08X would=%s kindBits=%04X",
+            punchStrikerName[m.striker],m.why==HandPunch::Hit?"tooSlow":HandPunch::HitName(m.why),m.speed,handPunchSpeed.load(),m.distance*100,
             m.body?"body":"position",m.height*100,unsigned(instance),punchWhyName[why],t.tags);
     }
     if(!s.tick||now<s.tick||now-s.tick>HandPunch::SampleAgeMs||!s.player||s.scale<=0)return;
@@ -196,8 +198,8 @@ void PunchCharacter(uintptr_t health,float dt) {
             recent->instance=instance;recent->tick=now;recent->reports=0;
             if(punchMiss.instance==instance)punchMiss={};
         }
-        HandPunchLine("hit with=%s result=%s type=%s speedMS=%.2f distanceCm=%.0f to=%s heightCm=%.0f person=%08X kindBits=%04X invulnerable=%d immortal=%d pool=%.1f health=%.1f topBoneCm=%.0f",
-            punchStrikerName[i],punchWhyName[why],t.type==HandPunch::TypeLethal?"lethal":"knockout",h.speed,distance*100,body?"body":"position",
+        HandPunchLine("hit with=%s result=%s type=%s handMS=%.2f pointMS=%.2f neededMS=%.2f distanceCm=%.0f to=%s heightCm=%.0f person=%08X kindBits=%04X invulnerable=%d immortal=%d pool=%.1f health=%.1f topBoneCm=%.0f",
+            punchStrikerName[i],punchWhyName[why],t.type==HandPunch::TypeLethal?"lethal":"knockout",h.speed,h.pointSpeed,handPunchSpeed.load(),distance*100,body?"body":"position",
             height*100,unsigned(instance),t.tags,int(t.invulnerable),int(t.immortal),t.pool,t.health,highest*100);
         if(why==PunchFault){
             handPunchReady=false;PunchClear();
@@ -223,13 +225,13 @@ bool InstallHandPunch() {
     return !strcmp(result,"on");
 }
 // Every 5 s in the log: whether the hands could touch at all, and how fast they moved.
-void PunchSummary(uint64_t now,const char* blockedBy,float right,float left,float muzzle) {
-    static uint64_t start{};static unsigned updates{},usable{};static float top[3]{};static const char* lastBlock="nothing";
+void PunchSummary(uint64_t now,const char* blockedBy,float right,float left,float weaponHand,float muzzle) {
+    static uint64_t start{};static unsigned updates{},usable{};static float top[4]{};static const char* lastBlock="nothing";
     ++updates;if(blockedBy)lastBlock=blockedBy;else ++usable;
-    const float now3[3]{right,left,muzzle};
-    for(int i=0;i<3;i++)top[i]=std::max(top[i],now3[i]);
+    const float speeds[4]{right,left,weaponHand,muzzle};
+    for(int i=0;i<4;i++)top[i]=std::max(top[i],speeds[i]);
     if(!start)start=now;
     if(now<start+5000)return;
-    HandPunchLine("summary updates=%u usable=%u lastBlockedBy=%s topSpeedMS right=%.2f left=%.2f muzzle=%.2f",updates,usable,lastBlock,top[0],top[1],top[2]);
+    HandPunchLine("summary updates=%u usable=%u lastBlockedBy=%s topSpeedMS right=%.2f left=%.2f weaponHand=%.2f muzzle=%.2f",updates,usable,lastBlock,top[0],top[1],top[2],top[3]);
     start=now;updates=usable=0;for(auto& t:top)t=0;lastBlock="nothing";
 }

@@ -230,9 +230,10 @@ HandPunchCivilians=1
 HandPunchBody=1
 ; A held weapon pushes boxes, barrels and other loose objects, as an empty hand does.
 WeaponPush=1
-; How fast the hand or weapon must move, in metres per second (1 to 8). Higher means a harder
-; swing, so fewer accidents. Also at VR Settings > Hands (Swing speed needed).
-HandPunchSpeed=5
+; How fast the hand must move, in metres per second (1 to 14). For a weapon it is the hand
+; holding it that counts. Higher means a harder swing, so fewer accidents. Also at
+; VR Settings > Hands (Swing speed needed).
+HandPunchSpeed=8
 ; How close the hand must come to the middle of the body, in cm (20 to 60).
 HandPunchReachCm=35
 ; Diagnostic log DeusExHRVR-hand-punch.log (at most 3000 lines): hits, why one was
