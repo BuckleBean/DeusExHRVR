@@ -26,8 +26,8 @@ std::mutex punchMutex;
 PunchSample punchSample; // newest hands, written by the interaction update
 void PunchPublish(const PunchSample& s){std::lock_guard lock(punchMutex);punchSample=s;}
 void PunchClear(){std::lock_guard lock(punchMutex);punchSample={};}
-enum PunchWhy:int{PunchOk=0,PunchNotNpc,PunchDown,PunchExcluded,PunchNotEnemy,PunchProtected,PunchWall,PunchFault};
-const char* const punchWhyName[]={"sent","notNpc","alreadyDown","excludedKind","notEnemy","protected","wallBetween","fault"};
+enum PunchWhy:int{PunchOk=0,PunchNotNpc,PunchDown,PunchExcluded,PunchNotEnemy,PunchProtected,PunchWall,PunchFault,PunchNoEnergy,PunchPending,PunchParityUnavailable};
+const char* const punchWhyName[]={"sent","notNpc","alreadyDown","excludedKind","notEnemy","protected","wallBetween","fault","noEnergy","pending","takedownUnavailable"};
 struct PunchTarget{unsigned tags{};uint8_t invulnerable{},immortal{};float pool{},health{};int type{};};
 bool PunchTag(void* actor,int tag){return reinterpret_cast<bool(__thiscall*)(void*,int)>(VA(0x77fa20))(actor,tag);}
 // The character's actor if it is an NPC with this health object, else null.
@@ -40,6 +40,7 @@ bool PunchIsDown(void* actor) {
         reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea50))(actor);
 }
 #include "HandInteractionDiagnostics.inl"
+#include "HandTakedownRuntime.inl"
 // Anything solid from a to b, ignoring the player, this character and the player's weapon?
 bool PunchBlocked(void* player,void* instance,const float* a,const float* b,float* at=nullptr) {
     void* ignored[3]={player,instance,nullptr};
@@ -63,6 +64,7 @@ bool PunchBlocked(void* player,void* instance,const float* a,const float* b,floa
 // health: the character's health object. Fills what it is; sends the hit only if allowed.
 // No C++ objects with destructors in here.
 int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,bool weapon,bool send,PunchTarget& out) {
+    int reservation=-1;
     __try {
         auto* instance=*reinterpret_cast<unsigned char**>(health+8);
         if(!instance||instance==s.player)return PunchNotNpc;
@@ -79,18 +81,27 @@ int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,boo
         // Nothing solid between the player's head and where the hand met the person.
         if(PunchBlocked(s.player,instance,s.head,contact))return PunchWall;
         if(!send)return PunchOk;
+        if(handHitTakedowns) {
+            const int why=BeginHandTakedown(health,actor,instance,s.player,out.type==HandPunch::TypeLethal,reservation);
+            if(why!=PunchOk)return why;
+        }
         LogRewardSnapshot("hand-before-damage",actor);
         alignas(16) unsigned char event[HandPunch::EventSize]{};
         alignas(16) float source[4]{s.head[0],s.head[1],s.head[2],1};
+        const int damageType=handHitTakedowns&&out.type==HandPunch::TypeLethal?0xf:out.type;
         reinterpret_cast<void*(__thiscall*)(void*,void*,int,int,float,const float*)>(VA(0x62ec80))(
-            event,s.player,out.type,HandPunch::Severity,HandPunch::Amount,source);
-        *reinterpret_cast<int*>(event+0x60)=HandPunch::CausePhysical;
-        *reinterpret_cast<int*>(event+0x64)=out.type;
+            event,s.player,damageType,HandPunch::Severity,HandPunch::Amount,source);
+        *reinterpret_cast<int*>(event+0x5c)=handHitTakedowns?1:0;
+        *reinterpret_cast<int*>(event+0x60)=handHitTakedowns?3:HandPunch::CausePhysical;
+        *reinterpret_cast<int*>(event+0x64)=damageType;
         reinterpret_cast<void(__cdecl*)(uint32_t,const void*,uint32_t,void*)>(VA(0x8207a0))(
             HandPunch::EventDamage,event,HandPunch::EventSize,instance);
         LogRewardSnapshot("hand-after-send",actor);
         return PunchOk;
-    } __except(EXCEPTION_EXECUTE_HANDLER) {return PunchFault;}
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        if(reservation>=0)CancelHandTakedown(reservation,"damage-send-fault");
+        return PunchFault;
+    }
 }
 // Only notifies the game's contact AI; never forces motion, an animation or ragdoll.
 struct NpcBumpRecent {uintptr_t instance{};HandPunch::BumpWait wait;};
@@ -276,12 +287,14 @@ void PunchCharacter(uintptr_t health,float dt) {
 }
 void __fastcall HealthUpdateHook(void* self,void*,float dt) {
     originalHealthUpdate(self,dt);
+    if(self&&dt>0)UpdateHandTakedowns(self,dt);
     if(self&&dt>0&&PunchOn())PunchCharacter(reinterpret_cast<uintptr_t>(self),dt);
 }
 bool InstallHandPunch() {
     const char* result="on";
     auto target=reinterpret_cast<void*>(VA(0x6694e0));
     const auto differs=HandPunch::Differs(base);
+    if(!differs)handTakedownReady=InstallHandTakedowns();
     if(!differs)InstallTakedownDiagnostics();
     if(differs)result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
@@ -289,7 +302,7 @@ bool InstallHandPunch() {
     HandPunchLine("startup touching=%s punch=%d civilians=%d body=%d weaponHit=%d lethal=%d weaponPush=%d speedMS=%.2f reachCm=%.0f base=%08X differs=%06X",
         result,int(handPunch),int(handPunchCivilians),int(handPunchBody),int(weaponHit),int(weaponHitLethal),int(weaponPush),
         handPunchSpeed.load(),handPunchReach*100,unsigned(base),unsigned(differs));
-    TakedownLine("startup touching=%s nativeBump=%d punch=%d weaponHit=%d",result,int(handNpcBump),int(handPunch),int(weaponHit));
+    TakedownLine("startup touching=%s nativeBump=%d punch=%d weaponHit=%d takedowns=%d parityReady=%d",result,int(handNpcBump),int(handPunch),int(weaponHit),int(handHitTakedowns),int(handTakedownReady));
     return !strcmp(result,"on");
 }
 // Every 5 s in the log: whether the hands could touch at all, and how fast they moved.
