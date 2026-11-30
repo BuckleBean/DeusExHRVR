@@ -2785,7 +2785,7 @@ void InstallInteractionProbes(){
     weaponHitLethal=GetPrivateProfileIntW(L"VR",L"WeaponHitLethal",1,diagConfig)!=0;
     handPunchLog=GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
     {
-        wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"5",punchText,32,diagConfig);
+        wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"4",punchText,32,diagConfig);
         const float speed=float(_wtof(punchText));
         if(std::isfinite(speed)&&speed>=HandPunch::MinSpeedMetres&&speed<=HandPunch::MaxSpeedMetres)handPunchSpeed=speed;
         wchar_t reachText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchReachCm",L"35",reachText,32,diagConfig);

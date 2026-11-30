@@ -9,7 +9,7 @@
 // an upright cylinder at the character's own position, and also the bones of their body,
 // which follow them when they sit, lean or crouch away from that position.
 namespace HandPunch {
-constexpr float DefaultSpeedMetres=5.f,DefaultReachMetres=.35f;
+constexpr float DefaultSpeedMetres=4.f,DefaultReachMetres=.35f;
 constexpr float MinSpeedMetres=1.f,MaxSpeedMetres=14.f;
 // Speed as the menu sends it: tenths of a metre per second.
 inline constexpr bool ValidTenths(unsigned v){return v>=10&&v<=140;}
