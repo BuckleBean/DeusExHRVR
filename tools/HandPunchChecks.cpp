@@ -97,5 +97,17 @@ int main(){
         check(!w.Ready(2,t+1)&&!w.Ready(5,t+399)&&w.Ready(2,t+400)&&w.Ready(1,t+1),"a weapon hit makes every point of the weapon wait, not the hands");
     }
     check(DefaultSpeedMetres==4.f,"swing speed default is 4, as accepted");
+    {
+        BumpWait w;
+        check(w.Touch(10000),"first NPC approach may notify the native AI");
+        check(!w.Touch(10000)&&!w.Touch(10010),"both hands in one contact send only one bump");
+        bool repeated=false;
+        for(uint64_t t=10020;t<=14000;t+=10)repeated|=w.Touch(t);
+        check(!repeated,"continuous contact never repeatedly notifies the NPC");
+        check(!w.Touch(14199)&&w.Touch(14399),"new contact needs 200 ms separation");
+        check(!w.Touch(14600)&&!w.Touch(15800)&&w.Touch(16000),"rapid repeat approaches respect the 1.5 s cooldown");
+        check(!w.Touch(15900),"a backwards clock cannot bypass the bump cooldown");
+        BumpWait other;check(other.Touch(16000),"another NPC has its own contact latch");
+    }
     return fail;
 }

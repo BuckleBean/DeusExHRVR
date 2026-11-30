@@ -39,6 +39,7 @@ bool PunchIsDown(void* actor) {
     return reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea20))(actor)||
         reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x77ea50))(actor);
 }
+#include "HandInteractionDiagnostics.inl"
 // Anything solid from a to b, ignoring the player, this character and the player's weapon?
 bool PunchBlocked(void* player,void* instance,const float* a,const float* b,float* at=nullptr) {
     void* ignored[3]={player,instance,nullptr};
@@ -78,6 +79,7 @@ int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,boo
         // Nothing solid between the player's head and where the hand met the person.
         if(PunchBlocked(s.player,instance,s.head,contact))return PunchWall;
         if(!send)return PunchOk;
+        LogRewardSnapshot("hand-before-damage",actor);
         alignas(16) unsigned char event[HandPunch::EventSize]{};
         alignas(16) float source[4]{s.head[0],s.head[1],s.head[2],1};
         reinterpret_cast<void*(__thiscall*)(void*,void*,int,int,float,const float*)>(VA(0x62ec80))(
@@ -86,6 +88,37 @@ int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,boo
         *reinterpret_cast<int*>(event+0x64)=out.type;
         reinterpret_cast<void(__cdecl*)(uint32_t,const void*,uint32_t,void*)>(VA(0x8207a0))(
             HandPunch::EventDamage,event,HandPunch::EventSize,instance);
+        LogRewardSnapshot("hand-after-send",actor);
+        return PunchOk;
+    } __except(EXCEPTION_EXECUTE_HANDLER) {return PunchFault;}
+}
+// Only notifies the game's contact AI; never forces motion, an animation or ragdoll.
+struct NpcBumpRecent {uintptr_t instance{};HandPunch::BumpWait wait;};
+NpcBumpRecent npcBumpRecent[32]{};
+int SendNpcBump(unsigned char* health,const PunchSample& s,const float* contact) {
+    PunchTarget target;
+    const int why=PunchRaw(health,s,contact,false,false,target);
+    if(why!=PunchOk)return why;
+    __try {
+        auto* instance=*reinterpret_cast<void**>(health+8);
+        auto* playerActor=reinterpret_cast<void*(__cdecl*)(void*)>(VA(0x77f9c0))(s.player);
+        if(!playerActor)return PunchExcluded;
+        NpcBumpRecent* recent=nullptr;
+        for(auto& r:npcBumpRecent)if(r.instance==reinterpret_cast<uintptr_t>(instance)){recent=&r;break;}
+        if(!recent) {
+            recent=&npcBumpRecent[0];
+            for(auto& r:npcBumpRecent)if(r.wait.touch<recent->wait.touch)recent=&r;
+            *recent={};recent->instance=reinterpret_cast<uintptr_t>(instance);
+        }
+        if(!recent->wait.Touch(GetTickCount64()))return PunchOk;
+        // Same virtual query and 16-byte event layout as native 0x689C74.
+        const auto query=reinterpret_cast<bool(__thiscall*)(void*)>((*reinterpret_cast<uintptr_t**>(playerActor))[0xa8/4]);
+        struct BumpEvent {uint32_t type,zero;uint8_t active,pad[3];void* source;};
+        static_assert(sizeof(BumpEvent)==16);
+        const BumpEvent event{0x2b,0,uint8_t(query(playerActor)),{},s.player};
+        reinterpret_cast<void(__cdecl*)(uint32_t,const void*,void*)>(VA(0x820600))(0xa6,&event,instance);
+        HandPunchLine("native-bump sent person=%p active=%u",instance,unsigned(event.active));
+        TakedownLine("native-bump sent person=%p active=%u",instance,unsigned(event.active));
         return PunchOk;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return PunchFault;}
 }
@@ -134,6 +167,10 @@ void PunchCharacter(uintptr_t health,float dt) {
     for(auto& r:punchRecent)if(r.instance==instance)recent=&r;
     if(recent&&recent->reports<2&&now>=recent->tick+(recent->reports?1500u:300u)) {
         ++recent->reports;
+        if(handTakedownLog) {
+            auto* actor=PunchActor(raw,reinterpret_cast<unsigned char*>(instance));
+            if(actor)LogRewardSnapshot(recent->reports==1?"hand-after-300ms":"hand-after-1500ms",actor);
+        }
         float pool{},left{};int pending{};
         if(ReadSprintMemory(health+0x58,&pool,4)&&ReadSprintMemory(health+0x5c,&left,4)&&ReadSprintMemory(health+0xa8,&pending,4))
             HandPunchLine("after %llu ms: person=%08X knockoutPool=%.1f health=%.1f state=%s pending=%d",now-recent->tick,
@@ -173,12 +210,24 @@ void PunchCharacter(uintptr_t health,float dt) {
     bool struck=false;
     for(int i=0;i<PunchStrikers&&!struck;i++) {
         const auto& h=s.hand[i];
-        if(!h.valid||!(h.weapon?weaponHit:handPunch)||h.speed<handPunchSpeed.load()*.6f)continue;
+        const bool hitEnabled=h.weapon?weaponHit.load():handPunch.load();
+        const bool bumpEnabled=handNpcBump&&!h.weapon;
+        if(!h.valid||!(hitEnabled||bumpEnabled)||h.speed<(bumpEnabled?.3f:handPunchSpeed.load()*.6f))continue;
         float contact[3]{},distance{},height{};
         bool body=false;
         const int hit=touch(h,contact,distance,height,body);
         if(hit==HandPunch::BadInput)continue;
         const bool fast=h.speed>=handPunchSpeed.load();
+        if(bumpEnabled&&hit==HandPunch::Hit&&!(hitEnabled&&fast)) {
+            const int why=SendNpcBump(raw,s,contact);
+            if(why==PunchFault) {
+                handNpcBump=false;
+                HandPunchLine("native-bump fault: experiment disabled for this launch");
+                TakedownLine("native-bump fault: experiment disabled for this launch");
+            }
+            continue;
+        }
+        if(!hitEnabled)continue;
         if(hit!=HandPunch::Hit||!fast) {
             if(handPunchLog&&distance<HandPunch::NearMetres&&!(recent&&now<recent->tick+HandPunch::AgainMs)) {
                 if(punchMiss.instance==0||punchMiss.instance==instance||now>punchMiss.tick+500) {
@@ -233,12 +282,14 @@ bool InstallHandPunch() {
     const char* result="on";
     auto target=reinterpret_cast<void*>(VA(0x6694e0));
     const auto differs=HandPunch::Differs(base);
+    if(!differs)InstallTakedownDiagnostics();
     if(differs)result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}
     HandPunchLine("startup touching=%s punch=%d civilians=%d body=%d weaponHit=%d lethal=%d weaponPush=%d speedMS=%.2f reachCm=%.0f base=%08X differs=%06X",
         result,int(handPunch),int(handPunchCivilians),int(handPunchBody),int(weaponHit),int(weaponHitLethal),int(weaponPush),
         handPunchSpeed.load(),handPunchReach*100,unsigned(base),unsigned(differs));
+    TakedownLine("startup touching=%s nativeBump=%d punch=%d weaponHit=%d",result,int(handNpcBump),int(handPunch),int(weaponHit));
     return !strcmp(result,"on");
 }
 // Every 5 s in the log: whether the hands could touch at all, and how fast they moved.

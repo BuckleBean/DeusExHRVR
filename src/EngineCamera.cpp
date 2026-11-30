@@ -2057,12 +2057,13 @@ bool handPush{},handPushLog{},handPushReady{},bodyPushLog{},bodyPushReady{};
 std::atomic<bool> handPunch{},handPunchReady{};bool handPunchLog{}; // HandPunch: a fast empty hand knocks out
 bool handPunchCivilians{}; // HandPunchCivilians: not only enemies
 bool handPunchBody{};      // HandPunchBody: measure to the body, not only where they stand
+std::atomic<bool> handNpcBump{};bool handTakedownLog{}; // Optional native contact experiment and reward diagnostics.
 std::atomic<bool> weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
 bool weaponPush{};         // WeaponPush: a held weapon pushes objects, like an empty hand
 std::atomic<float> handPunchSpeed{HandPunch::DefaultSpeedMetres};
 float handPunchReach=HandPunch::DefaultReachMetres;
 // Hooked, and something that hits is turned on.
-bool PunchOn(){return handPunchReady&&(handPunch||weaponHit);}
+bool PunchOn(){return handPunchReady&&(handPunch||weaponHit||handNpcBump);}
 unsigned handPunchLines{};
 bool InstallHandPunch();
 // [VR] LeftHanded=1 (default 0): left-handed mirror mode, stage 1 (hands). See
@@ -2784,6 +2785,8 @@ void InstallInteractionProbes(){
     weaponHit=GetPrivateProfileIntW(L"VR",L"WeaponHit",0,diagConfig)!=0;
     weaponHitLethal=GetPrivateProfileIntW(L"VR",L"WeaponHitLethal",1,diagConfig)!=0;
     handPunchLog=GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
+    handNpcBump=GetPrivateProfileIntW(L"VR",L"HandNpcBump",0,diagConfig)!=0;
+    handTakedownLog=GetPrivateProfileIntW(L"VR",L"HandTakedownLog",0,diagConfig)!=0;
     {
         wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"4",punchText,32,diagConfig);
         const float speed=float(_wtof(punchText));
