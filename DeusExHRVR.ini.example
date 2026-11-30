@@ -125,8 +125,8 @@ SprintDirectionLog=0
 ; When the game window loses focus and gets it back (Alt+Tab), the game makes a new
 ; display. 1 keeps the headset picture on it. 0 is the old behaviour (restart to apply).
 DisplayFollow=1
-; A few lines in DeusExHRVR-transport.log and HD3D_atidxx.log each time that happens.
-DisplayFollowLog=1
+; 1 writes a few lines in DeusExHRVR-transport.log and HD3D_atidxx.log each time that happens.
+DisplayFollowLog=0
 ; Screen modes and missing tracking fall back to Mouse. Controller choices
 ; also work with ExperimentalMotionControls=0 and with the gun holstered,
 ; provided MotionControls=1. MotionControls=0 makes Controller use Mouse.
@@ -361,11 +361,10 @@ LeftHandedScopeMirror=1
 ; EXPERIMENTAL first-person takedowns, off by default. Set FirstPersonTakedowns=1 to try
 ; them. The game's animation still runs. Your view rides along with Jensen's eyes and turns
 ; with his body, and only his arms are shown. It can cause motion sickness, the view can
-; clip through characters, and hands can be missing. While it is on, each takedown is
-; written to DeusExHRVR-takedown.log; FirstPersonTakedownsLog=0 stops that. Restart after
-; editing.
+; clip through characters, and hands can be missing. FirstPersonTakedownsLog=1 writes each
+; takedown to DeusExHRVR-takedown.log while it is on. Restart after editing.
 FirstPersonTakedowns=0
-FirstPersonTakedownsLog=1
+FirstPersonTakedownsLog=0
 ; The game's quickbar: 1 auto-hides it, 0 keeps it on screen. Leave this line out to
 ; let the game decide. VR Settings > Controls > Quickbar; the tilde key also changes it.
 ; QuickBarAutoHide=1

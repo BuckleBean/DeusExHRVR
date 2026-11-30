@@ -2153,7 +2153,7 @@ std::atomic<uint64_t> leftSteerTick{};
 std::atomic<uint64_t> rightHandEmptyTick{}; // the holder shows no weapon in the right hand
 // First-person takedowns, off by default (Mark: an odd experience, not the right
 // implementation). [VR] FirstPersonTakedowns=1 turns them on;
-// FirstPersonTakedownsLog=0 stops DeusExHRVR-takedown.log.
+// FirstPersonTakedownsLog=1 writes DeusExHRVR-takedown.log.
 std::atomic<bool> firstPersonTakedowns{},takedownLog{},takedownStarted{},takedownEnded{};
 std::atomic<uint64_t> takedownHoldTick{},takedownDarkTick{};
 std::atomic<uint32_t> takedownDarkness{};
@@ -8032,7 +8032,7 @@ void __fastcall TakedownEndHook(void* self,void*){takedownEnded=true;originalTak
 void InstallTakedownHooks() {
     wchar_t config[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
     if(!GetPrivateProfileIntW(L"VR",L"FirstPersonTakedowns",0,config))return;
-    takedownLog=GetPrivateProfileIntW(L"VR",L"FirstPersonTakedownsLog",1,config)!=0;
+    takedownLog=GetPrivateProfileIntW(L"VR",L"FirstPersonTakedownsLog",0,config)!=0;
     HandOnlyGeometry::rideArmsEnabled=true;
     auto start=reinterpret_cast<void*>(VA(0x7c83c0)),end=reinterpret_cast<void*>(VA(0x7c8890));
     const auto slot=reinterpret_cast<const uintptr_t*>(VA(0xab7cbc))[13];

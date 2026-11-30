@@ -9,7 +9,7 @@ inline bool Replaces(const void* oldChain,const void* oldWindow,const void* newC
 }
 // The display pairs are taken from, once newChain has replaced oldChain.
 template<class T> T* Owner(T* owner,T* oldChain,T* newChain) {return owner && owner==oldChain?newChain:owner;}
-// [VR] DisplayFollow and DisplayFollowLog, both 1 unless turned off. Read once.
+// [VR] DisplayFollow (1 unless turned off) and DisplayFollowLog (0 unless turned on). Read once.
 bool Enabled();
 bool Log();
 }

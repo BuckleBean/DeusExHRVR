@@ -154,10 +154,10 @@ void Shutdown(){std::lock_guard lock(guard);p.Reset();}
 uint64_t SubmittedPairs(){std::lock_guard lock(guard);return p.sent;}
 }
 namespace DisplayFollow {
-static bool Setting(const wchar_t* name) {
+static bool Setting(const wchar_t* name,int value) {
     wchar_t config[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
-    return GetPrivateProfileIntW(L"VR",name,1,config)!=0;
+    return GetPrivateProfileIntW(L"VR",name,value,config)!=0;
 }
-bool Enabled(){static const bool on=Setting(L"DisplayFollow");return on;}
-bool Log(){static const bool on=Setting(L"DisplayFollowLog");return on;}
+bool Enabled(){static const bool on=Setting(L"DisplayFollow",1);return on;}
+bool Log(){static const bool on=Setting(L"DisplayFollowLog",0);return on;}
 }
