@@ -2785,7 +2785,7 @@ void InstallInteractionProbes(){
     weaponHitLethal=GetPrivateProfileIntW(L"VR",L"WeaponHitLethal",1,diagConfig)!=0;
     handPunchLog=GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
     {
-        wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"8",punchText,32,diagConfig);
+        wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"5",punchText,32,diagConfig);
         const float speed=float(_wtof(punchText));
         if(std::isfinite(speed)&&speed>=HandPunch::MinSpeedMetres&&speed<=HandPunch::MaxSpeedMetres)handPunchSpeed=speed;
         wchar_t reachText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchReachCm",L"35",reachText,32,diagConfig);
@@ -3372,6 +3372,7 @@ struct PushSecond {
 WeaponPose PunchWeaponPose(); // where the held weapon is; defined after ReadWeaponPose
 void UpdateHandPush(float dt) {
     static HandPunch::Speed punchSpeed[PunchStrikers];
+    static HandPunch::Path punchPath[PunchStrikers];
     static HandPush::Motion gunMotion[PunchGunPoints];static void* gunHeld{};
     PunchSample punch;
     float gunPoints[PunchGunPoints][3]{};bool gunValid{};
@@ -3381,14 +3382,14 @@ void UpdateHandPush(float dt) {
     if(weaponPush||(punching&&weaponHit))gunPose=PunchWeaponPose();
     if(!gunPose.active||gunPose.nativeCover||!gunPose.weapon||gunPose.weapon!=gunHeld) {
         for(auto& m:gunMotion)m.Reset();
-        for(int i=2;i<PunchStrikers;i++)punchSpeed[i].Reset();
+        for(int i=2;i<PunchStrikers;i++){punchSpeed[i].Reset();punchPath[i].Reset();}
     }
     gunHeld=gunPose.active&&!gunPose.nativeCover?gunPose.weapon:nullptr;
     static HandPush::Motion motion[2];
     static CameraMath::Matrix oldBase{};static Transport::Pose oldReference{};
     static bool haveBase{};static uint64_t lastTick{};
     static PushSecond second{};static uint64_t lastEvent[2]{};
-    float points[2][3]{},scale{};bool valid[2]{},eligible{};void* player{};uint64_t tick{};
+    float points[2][3]{},scale{};bool valid[2]{},eligible{};void* player{};uint64_t tick{},poseTime{};
     int gate=GateCount;
     const auto now=GetTickCount64();
     {
@@ -3402,14 +3403,14 @@ void UpdateHandPush(float dt) {
         eligible=gate==GateCount;
         if(eligible) {
             player=current.playerInstance;scale=current.scale;tick=current.tracking.tick;bodyPushScale=scale;
-            const uint64_t poseTime=current.tracking.displayTime?current.tracking.displayTime/1000:tick*1000;
+            poseTime=current.tracking.displayTime?current.tracking.displayTime/1000:tick*1000;
             const auto frame=(current.nativeHeading||coverCamera.held)?current.controllerBase:RenderBase(current.originalWorld);
             // Camera cuts, snap turns and recentering must not become hand blows.
             float baseDelta[3]{};for(int j=0;j<3;j++)baseDelta[j]=frame.m[12+j]-oldBase.m[12+j];
             bool discontinuity=!haveBase||memcmp(&reference,&oldReference,sizeof(reference))!=0||
                 HandPush::Dot(baseDelta,baseDelta)>.05f*.05f*scale*scale;
             if(haveBase)for(int j=0;j<12;j++)if(std::abs(frame.m[j]-oldBase.m[j])>.03f)discontinuity=true;
-            if(discontinuity){for(auto& m:motion)m.Reset();for(auto& m:gunMotion)m.Reset();}
+            if(discontinuity){for(auto& m:motion)m.Reset();for(auto& m:gunMotion)m.Reset();for(auto& p:punchPath)p.Reset();}
             oldBase=frame;oldReference=reference;haveBase=true;
             for(int hand=0;hand<2;hand++) {
                 const auto& grip=hand?current.tracking.leftGrip:current.tracking.rightGrip;
@@ -3447,7 +3448,7 @@ void UpdateHandPush(float dt) {
                     }
                 }
             }
-            if(!gunValid){for(auto& m:gunMotion)m.Reset();for(int i=2;i<PunchStrikers;i++)punchSpeed[i].Reset();}
+            if(!gunValid){for(auto& m:gunMotion)m.Reset();for(int i=2;i<PunchStrikers;i++){punchSpeed[i].Reset();punchPath[i].Reset();}}
             if(punching) {
                 const auto headWorld=CameraMath::HeadWorld(frame,reference,current.tracking.head,scale);
                 for(int j=0;j<3;j++)punch.head[j]=headWorld.m[12+j];
@@ -3478,7 +3479,7 @@ void UpdateHandPush(float dt) {
     const bool gameTime=std::isfinite(dt)&&dt>=.001f&&dt<=.1f;
     if(punching) {
         if(handPunchLog)PunchSummary(now,!eligible?pushGateName[gate]:!gameTime?pushGateName[GateDt]:nullptr,punch.hand[0].speed,punch.hand[1].speed,punch.hand[2].speed,punch.hand[PunchStrikers-1].pointSpeed);
-        if(!eligible||!gameTime){PunchClear();for(auto& p:punchSpeed)p.Reset();}
+        if(!eligible||!gameTime){PunchClear();for(auto& p:punchSpeed)p.Reset();for(auto& p:punchPath)p.Reset();}
     }
     if(eligible&&!gameTime&&handPushLog)++second.gate[GateDt];
     auto flush=[&]() {
@@ -3509,15 +3510,15 @@ void UpdateHandPush(float dt) {
     uintptr_t pushed[4]{};unsigned count{};
     for(int hand=0;hand<2;hand++) {
         float velocity[3]{};
-        if(!valid[hand]){motion[hand].Reset();if(handPushLog)++second.handInvalid[hand];continue;}
+        if(!valid[hand]){motion[hand].Reset();punchPath[hand].Reset();if(handPushLog)++second.handInvalid[hand];continue;}
         const bool moving=motion[hand].Step(points[hand],scale,tick,velocity);
         if(handPushLog) {
             ++second.step[hand][motion[hand].why];
             if(moving)second.maxSpeedCmS[hand]=std::max(second.maxSpeedCmS[hand],std::sqrt(HandPush::Dot(velocity,velocity))*100.f/scale);
         }
-        if(punching&&moving) {
+        if(punching&&punchPath[hand].Step(points[hand],scale,poseTime)) {
             auto& p=punch.hand[hand];p.valid=true;
-            for(int j=0;j<3;j++){p.from[j]=motion[hand].pathStart[j];p.to[j]=points[hand][j];p.velocity[j]=velocity[j];}
+            for(int j=0;j<3;j++){p.from[j]=punchPath[hand].from[j];p.to[j]=points[hand][j];}
         }
         if(!handPushReady||!handPush)continue;
         PushStats st{};
@@ -3543,9 +3544,11 @@ void UpdateHandPush(float dt) {
     }
     for(int i=0;gunValid&&i<PunchGunPoints;i++) {
         float velocity[3]{};
+        if(punching&&punchPath[2+i].Step(gunPoints[i],scale,poseTime)) {
+            auto& p=punch.hand[2+i];p.valid=p.weapon=true;
+            for(int j=0;j<3;j++){p.from[j]=punchPath[2+i].from[j];p.to[j]=gunPoints[i][j];}
+        }
         if(!gunMotion[i].Step(gunPoints[i],scale,tick,velocity))continue;
-        auto& p=punch.hand[2+i];p.valid=p.weapon=true;
-        for(int j=0;j<3;j++){p.from[j]=gunMotion[i].pathStart[j];p.to[j]=gunPoints[i][j];p.velocity[j]=velocity[j];}
         if(!handPushReady||!weaponPush)continue;
         PushStats st{};
         float pushVelocity[3]{};HandPush::PushVelocity(velocity,scale,pushVelocity);

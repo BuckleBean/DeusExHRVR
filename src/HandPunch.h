@@ -9,7 +9,7 @@
 // an upright cylinder at the character's own position, and also the bones of their body,
 // which follow them when they sit, lean or crouch away from that position.
 namespace HandPunch {
-constexpr float DefaultSpeedMetres=8.f,DefaultReachMetres=.35f;
+constexpr float DefaultSpeedMetres=5.f,DefaultReachMetres=.35f;
 constexpr float MinSpeedMetres=1.f,MaxSpeedMetres=14.f;
 // Speed as the menu sends it: tenths of a metre per second.
 inline constexpr bool ValidTenths(unsigned v){return v>=10&&v<=140;}
@@ -53,6 +53,24 @@ struct Speed {
             return std::sqrt(d)*1000000.f/float(span);
         }
         return 0;
+    }
+};
+// Where a point went since the last sample, for what it touched on the way. The end of a
+// swung weapon really does move at tens of metres per second, so its speed is not limited
+// the way a pushing hand's is (HandPush::Motion). World units; microseconds.
+struct Path {
+    static constexpr uint64_t MaxGap=80000;
+    static constexpr float JumpMetres=1.5f;
+    float last[3]{},from[3]{};uint64_t time{};
+    void Reset(){time=0;}
+    bool Step(const float* point,float scale,uint64_t now) {
+        if(!Finite(point)||!std::isfinite(scale)||scale<=0){Reset();return false;}
+        if(now==time)return false;
+        const bool previous=time&&now>time&&now-time<=MaxGap;
+        float d=0;
+        for(int i=0;i<3;i++){from[i]=last[i];const float e=point[i]-last[i];d+=e*e;last[i]=point[i];}
+        time=now;
+        return previous&&d<=JumpMetres*JumpMetres*scale*scale;
     }
 };
 enum HitWhy:int{Hit=0,BadInput,TooFar,TooLow,TooHigh,NotToward,HitWhyCount};

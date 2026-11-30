@@ -1,4 +1,5 @@
 #include "HandPunch.h"
+#include "HandPush.h"
 #include <cstdio>
 #include <limits>
 int main(){
@@ -31,6 +32,22 @@ int main(){
         Speed fastRate;float v=0;
         for(int i=0;i<60;i++){const float r[3]{.012f*float(i),0,0};v=fastRate.Step(r,9000000+2000*uint64_t(i));}
         check(std::abs(v-6.f)<.05f,"and at 500 frames a second");
+    }
+    // The end of a swung weapon at 30 m/s, through someone, at 72 frames a second.
+    {
+        Path path;HandPush::Motion pushing;float v[3],c2[3],d2,h2;int hits=0,old=0;
+        const float feet[3]{0,0,0};
+        for(int i=0;i<40;i++){
+            const double ms=500+i*1000./72;
+            const float point[3]{float((ms-775)*.030*300),0,400};
+            if(path.Step(point,300,uint64_t(ms*1000))&&Reaches(path.from,point,feet,300,.35f,c2,&d2,&h2)==Hit)++hits;
+            if(pushing.Step(point,300,uint64_t(ms),v)&&Reaches(pushing.pathStart,point,feet,300,.35f,c2,&d2,&h2)==Hit)++old;
+        }
+        check(old==0,"the push limits drop a 30 m/s swing (why a fast barrel never hit)");
+        check(hits>0,"the hit path keeps it");
+        Path jump;float a2[3]{0,0,0},b2[3]{500,0,0};
+        check(!jump.Step(a2,300,1000)&&!jump.Step(b2,300,15000)&&!jump.Step(b2,300,15000)&&jump.Step(b2,300,29000),"a 1.7 m jump is refused, then followed again");
+        check(!jump.Step(b2,300,200000),"a gap in tracking is not a path");
     }
     const float scale=300;float foot[3]{0,0,0},a[3]{-200,0,400},b[3]{-90,0,400},c[3],dist,height;
     check(Reaches(a,b,foot,scale,.35f,c,&dist,&height)==Hit&&std::abs(dist-.3f)<.001f,"straight punch to the chest hits");

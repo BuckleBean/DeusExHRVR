@@ -20,7 +20,7 @@ constexpr int PunchGunPoints=4,PunchStrikers=2+PunchGunPoints;
 const char* const punchStrikerName[PunchStrikers]={"right","left","weaponGrip","weaponLow","weaponHigh","weaponMuzzle"};
 // speed: the hand's own speed, for a weapon the hand holding it, whichever point touches.
 // pointSpeed: the touching point's, for the log only.
-struct PunchHand{bool valid{},weapon{};float from[3]{},to[3]{},velocity[3]{},speed{},pointSpeed{};};
+struct PunchHand{bool valid{},weapon{};float from[3]{},to[3]{},speed{},pointSpeed{};};
 struct PunchSample{uint64_t tick{};void* player{};float scale{},head[3]{};PunchHand hand[PunchStrikers];};
 std::mutex punchMutex;
 PunchSample punchSample; // newest hands, written by the interaction update
@@ -159,21 +159,24 @@ void PunchCharacter(uintptr_t health,float dt) {
     float highest{};
     const int count=handPunchBody?PunchBones(instance,foot,s.scale,bones,highest):0;
     static uint64_t handLast[PunchStrikers]{};
+    auto touch=[&](const PunchHand& h,float* contact,float& distance,float& height,bool& body) {
+        int hit=HandPunch::Reaches(h.from,h.to,foot,s.scale,handPunchReach,contact,&distance,&height);
+        if(hit==HandPunch::BadInput||hit==HandPunch::Hit||!handPunchBody||count<=0)return hit;
+        float bodyContact[3]{},bodyDistance{};
+        const int b=HandPunch::ReachesBones(h.from,h.to,bones,count,s.scale,HandPunch::BoneReachMetres,bodyContact,&bodyDistance);
+        if(b==HandPunch::BadInput)return hit;
+        body=true;distance=bodyDistance;height=(bodyContact[2]-foot[2])/s.scale;
+        memcpy(contact,bodyContact,12);
+        return b;
+    };
     bool struck=false;
     for(int i=0;i<PunchStrikers&&!struck;i++) {
         const auto& h=s.hand[i];
         if(!h.valid||!(h.weapon?weaponHit:handPunch)||h.speed<handPunchSpeed.load()*.6f)continue;
-        float contact[3]{},distance{},height{},bodyContact[3]{},bodyDistance{};
-        int hit=HandPunch::Reaches(h.from,h.to,foot,s.scale,handPunchReach,contact,&distance,&height);
-        if(hit==HandPunch::BadInput)continue;
+        float contact[3]{},distance{},height{};
         bool body=false;
-        if(hit!=HandPunch::Hit&&handPunchBody&&count>0) {
-            const int b=HandPunch::ReachesBones(h.from,h.to,bones,count,s.scale,HandPunch::BoneReachMetres,bodyContact,&bodyDistance);
-            if(b!=HandPunch::BadInput) {
-                body=true;hit=b;distance=bodyDistance;height=(bodyContact[2]-foot[2])/s.scale;
-                memcpy(contact,bodyContact,sizeof(contact));
-            }
-        }
+        const int hit=touch(h,contact,distance,height,body);
+        if(hit==HandPunch::BadInput)continue;
         const bool fast=h.speed>=handPunchSpeed.load();
         if(hit!=HandPunch::Hit||!fast) {
             if(handPunchLog&&distance<HandPunch::NearMetres&&!(recent&&now<recent->tick+HandPunch::AgainMs)) {
@@ -198,8 +201,14 @@ void PunchCharacter(uintptr_t health,float dt) {
             recent->instance=instance;recent->tick=now;recent->reports=0;
             if(punchMiss.instance==instance)punchMiss={};
         }
-        HandPunchLine("hit with=%s result=%s type=%s handMS=%.2f pointMS=%.2f neededMS=%.2f distanceCm=%.0f to=%s heightCm=%.0f person=%08X kindBits=%04X invulnerable=%d immortal=%d pool=%.1f health=%.1f topBoneCm=%.0f",
-            punchStrikerName[i],punchWhyName[why],t.type==HandPunch::TypeLethal?"lethal":"knockout",h.speed,h.pointSpeed,handPunchSpeed.load(),distance*100,body?"body":"position",
+        // Which points of the weapon touched at that moment, grip to muzzle.
+        char touched[PunchGunPoints+1]{};
+        for(int k=0;handPunchLog&&h.weapon&&k<PunchGunPoints;k++) {
+            const auto& g=s.hand[2+k];float c[3]{},d{},e{};bool b{};
+            touched[k]=!g.valid?'x':touch(g,c,d,e,b)==HandPunch::Hit?"GLHM"[k]:'-';
+        }
+        HandPunchLine("hit with=%s touched=%s result=%s type=%s handMS=%.2f pointMS=%.2f neededMS=%.2f distanceCm=%.0f to=%s heightCm=%.0f person=%08X kindBits=%04X invulnerable=%d immortal=%d pool=%.1f health=%.1f topBoneCm=%.0f",
+            punchStrikerName[i],touched[0]?touched:"-",punchWhyName[why],t.type==HandPunch::TypeLethal?"lethal":"knockout",h.speed,h.pointSpeed,handPunchSpeed.load(),distance*100,body?"body":"position",
             height*100,unsigned(instance),t.tags,int(t.invulnerable),int(t.immortal),t.pool,t.health,highest*100);
         if(why==PunchFault){
             handPunchReady=false;PunchClear();

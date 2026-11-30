@@ -233,7 +233,7 @@ WeaponPush=1
 ; How fast the hand must move, in metres per second (1 to 14). For a weapon it is the hand
 ; holding it that counts. Higher means a harder swing, so fewer accidents. Also at
 ; VR Settings > Hands (Swing speed needed).
-HandPunchSpeed=8
+HandPunchSpeed=5
 ; How close the hand must come to the middle of the body, in cm (20 to 60).
 HandPunchReachCm=35
 ; Diagnostic log DeusExHRVR-hand-punch.log (at most 3000 lines): hits, why one was
