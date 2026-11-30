@@ -228,8 +228,8 @@ public:
                 label(3,L"Hand hits");
                 label(4,L"Weapon hits");
                 label(5,s.HitsOn()?L"Swing speed needed":L"Swing speed needed (inactive)");
-                row(SettingsMenu::HandHitRow,s.originalHandHit!=0,s.draftHandHit==2?L"ON":L"OFF");
-                row(SettingsMenu::WeaponHitRow,s.originalWeaponHit!=0,SettingsMenu::WeaponHitLabel(s.draftWeaponHit));
+                row(SettingsMenu::HandHitRow,s.originalHandHit!=0,SettingsMenu::HitLabel(s.draftHandHit));
+                row(SettingsMenu::WeaponHitRow,s.originalWeaponHit!=0,SettingsMenu::HitLabel(s.draftWeaponHit));
                 if(s.originalHitSpeed){
                     wchar_t speed[24];swprintf_s(speed,L"%u.%u m/s",s.draftHitSpeed/10,s.draftHitSpeed%10);Text(speed,870,MainRowY(5),310,52,true);
                     Button(SettingsMenu::HitSpeedMinus,L"-",!s.saving&&s.HitsOn()&&s.draftHitSpeed>SettingsMenu::HitSpeedMin&&hovered(SettingsMenu::HitSpeedMinus));

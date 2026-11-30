@@ -63,7 +63,7 @@ inline constexpr Rect LeftHandedRow=MainRow(0),SwapSticksRow=MainRow(1),HoldDela
 inline constexpr Rect HandHitRow=MainRow(3),WeaponHitRow=MainRow(4);
 inline constexpr Rect HitSpeedMinus{760,MainRowY(5),100,52},HitSpeedPlus{1190,MainRowY(5),100,52};
 inline constexpr uint32_t HitSpeedMin=20,HitSpeedMax=80,HitSpeedStep=5;
-inline const wchar_t* WeaponHitLabel(uint32_t v){return v==3?L"KILL ENEMIES":v==2?L"KNOCK OUT":L"OFF";}
+inline const wchar_t* HitLabel(uint32_t v){return v==3?L"KILL ENEMIES":v==2?L"KNOCK OUT":L"OFF";}
 // Hold delays page: one row per button, 0-1000 ms in 50 ms steps (the INI takes up to 5000).
 inline constexpr int HoldRows=8,HoldStep=50,HoldMenuMax=1000;
 inline constexpr Rect HoldMinus(int i){return {760,220+i*57,100,49};}
