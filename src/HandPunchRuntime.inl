@@ -158,7 +158,8 @@ void PunchCharacter(uintptr_t health,float dt) {
     static float bones[HandPunch::MaxBones*3];
     float highest{};
     const int count=handPunchBody?PunchBones(instance,foot,s.scale,bones,highest):0;
-    static uint64_t handLast[PunchStrikers]{};
+    static_assert(HandPunch::Wait::Strikers==PunchStrikers&&HandPunch::Wait::Hands==2);
+    static HandPunch::Wait wait;
     auto touch=[&](const PunchHand& h,float* contact,float& distance,float& height,bool& body) {
         int hit=HandPunch::Reaches(h.from,h.to,foot,s.scale,handPunchReach,contact,&distance,&height);
         if(hit==HandPunch::BadInput||hit==HandPunch::Hit||!handPunchBody||count<=0)return hit;
@@ -190,16 +191,23 @@ void PunchCharacter(uintptr_t health,float dt) {
             }
             continue;
         }
-        if(now<handLast[i]+HandPunch::HandAgainMs||(recent&&now<recent->tick+HandPunch::AgainMs))continue;
+        if(!wait.Ready(i,now)||(recent&&now<recent->tick+HandPunch::AgainMs))continue;
         PunchTarget t;
         const int why=PunchRaw(raw,s,contact,h.weapon,true,t);
-        // Every point of the weapon is one weapon.
-        for(int k=h.weapon?2:i;k<(h.weapon?PunchStrikers:i+1);k++)handLast[k]=now;
-        struck=true;
+        wait.Tried(i,h.weapon,why==PunchOk,now);
+        // Only a wall depends on which point touched; anything else is about this person.
+        struck=why!=PunchWall;
         if(why==PunchOk) {
             if(!recent)recent=&punchRecent[punchRecentNext++%8];
             recent->instance=instance;recent->tick=now;recent->reports=0;
             if(punchMiss.instance==instance)punchMiss={};
+        }
+        else if(why!=PunchFault) {
+            // A refused touch repeats every frame it lasts; the log has it once.
+            static uintptr_t refused{};static uint64_t refusedTick{};
+            const bool again=refused==instance&&now<refusedTick+HandPunch::HandAgainMs;
+            if(!again){refused=instance;refusedTick=now;}
+            if(again)continue;
         }
         // Which points of the weapon touched at that moment, grip to muzzle.
         char touched[PunchGunPoints+1]{};

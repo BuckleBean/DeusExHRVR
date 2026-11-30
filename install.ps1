@@ -4,6 +4,7 @@ $gameRoot=(Resolve-Path -LiteralPath $GameDirectory).Path
 $exe=Join-Path $gameRoot 'DXHRDC.exe'
 if(!(Test-Path -LiteralPath $exe)){throw 'DXHRDC.exe not found.'}
 if(Get-Process DXHRDC -ErrorAction SilentlyContinue){throw 'Close Deus Ex before installation.'}
+if(Get-Process DeusExHRVRHost -ErrorAction SilentlyContinue){throw 'The VR companion (DeusExHRVRHost) is still running. End it in Task Manager or restart the computer, then run this again. Nothing was changed.'}
 if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '8266B6B4A5BF25F2F4E8DE068AA3720F6289C962BB1C2BB70A7B1C111BA510A1'){throw 'This build is staged for the inspected Steam DXHRDC 2.0.66.0 executable only.'}
 $payload=Join-Path $PSScriptRoot 'dist'
 $files=@('d3d11.dll','atidxx32.dll','atiadlxy.dll','DeusExHRVR\DeusExHRVRHost.exe')
@@ -42,7 +43,41 @@ foreach($f in $files){
     $manifest.files=@($manifest.files)+@([pscustomobject]@{path=$f;existed=$exists})
 }
 $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-foreach($f in $files){$target=Join-Path $gameRoot $f;New-Item -ItemType Directory -Path (Split-Path $target) -Force|Out-Null;Copy-Item -LiteralPath (Join-Path $payload $f) -Destination $target -Force}
+# All of the files or none: the DLL and the companion must match. The files being
+# replaced are set aside first, and put back if anything goes wrong.
+$previous=Join-Path $backupRoot ('previous-'+[guid]::NewGuid().ToString('N'))
+$had=@{};$touched=@()
+foreach($f in $files){
+    $target=Join-Path $gameRoot $f;$had[$f]=Test-Path -LiteralPath $target
+    if($had[$f]){$dest=Join-Path $previous $f;New-Item -ItemType Directory -Path (Split-Path $dest) -Force|Out-Null;Copy-Item -LiteralPath $target -Destination $dest}
+}
+try {
+    foreach($f in $files){
+        $target=Join-Path $gameRoot $f;$source=Join-Path $payload $f
+        New-Item -ItemType Directory -Path (Split-Path $target) -Force|Out-Null
+        $touched+=$f
+        Copy-Item -LiteralPath $source -Destination $target -Force
+    }
+    foreach($f in $files){
+        if((Get-FileHash -LiteralPath (Join-Path $gameRoot $f) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $payload $f) -Algorithm SHA256).Hash){throw "$f was not copied correctly."}
+    }
+} catch {
+    $reason=$_.Exception.Message;$notRestored=@()
+    foreach($f in $touched){
+        $target=Join-Path $gameRoot $f
+        try {
+            if($had[$f]){
+                $kept=Join-Path $previous $f
+                # A file that could not be replaced is still the old one; leave it.
+                if(!(Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $kept -Algorithm SHA256).Hash){Copy-Item -LiteralPath $kept -Destination $target -Force}
+            } elseif(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Force}
+        } catch {$notRestored+=$f}
+    }
+    if($notRestored.Count){throw "Installation failed: $reason These files could not be put back: $($notRestored -join ', '). Your previous files are in $previous. Close anything using the game's files and run this again."}
+    if(Test-Path -LiteralPath $previous){Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue}
+    throw "Installation failed: $reason Your previous files were put back. Close anything using the game's files and run this again."
+}
+if(Test-Path -LiteralPath $previous){Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue}
 foreach($key in $changes.Keys){New-ItemProperty -LiteralPath $regPath -Name $key -Value $changes[$key] -PropertyType DWord -Force|Out-Null}
 
 # First install only: put the tested configuration in place, so the mod is

@@ -73,6 +73,17 @@ struct Path {
         return previous&&d<=JumpMetres*JumpMetres*scale*scale;
     }
 };
+// After a hit, that hand (or the whole weapon) waits HandAgainMs. A touch the game would not
+// count (someone already down, protected, behind a wall) starts no wait.
+struct Wait {
+    static constexpr int Hands=2,Strikers=6; // right, left, then points of the weapon
+    uint64_t last[Strikers]{};
+    bool Ready(int i,uint64_t now) const {return now>=last[i]+HandAgainMs;}
+    void Tried(int i,bool weapon,bool landed,uint64_t now) {
+        if(!landed)return;
+        for(int k=weapon?Hands:i;k<(weapon?Strikers:i+1);k++)last[k]=now;
+    }
+};
 enum HitWhy:int{Hit=0,BadInput,TooFar,TooLow,TooHigh,NotToward,HitWhyCount};
 inline const char* HitName(int w){
     static const char* const n[]{"hit","badInput","tooFar","tooLow","tooHigh","notToward"};

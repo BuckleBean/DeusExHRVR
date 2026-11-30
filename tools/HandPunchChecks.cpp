@@ -85,6 +85,17 @@ int main(){
     check(TypeFor(true,false,1u<<TagEnemy)==TypeKnockout,"WeaponHitLethal=0 never kills");
     float frame[16]{0,1,0,0, 0,0,-1,0, 1,0,0,0, 50,60,70,1},worldP[3]{50,360,70},loc[3];
     Local(worldP,frame,300,loc);check(std::abs(loc[0]-1)<.001f&&std::abs(loc[1])<.001f&&std::abs(loc[2])<.001f,"a point is measured in the player's own frame");
+    // A refused touch (someone already down, or a wall) must not cost the next target the swing.
+    {
+        Wait w;const uint64_t t=100000;
+        check(w.Ready(0,t)&&w.Ready(3,t),"a fresh hand and weapon may hit");
+        w.Tried(0,false,false,t);w.Tried(2,true,false,t);
+        check(w.Ready(0,t)&&w.Ready(0,t+5)&&w.Ready(3,t+5),"a refused touch leaves the hand and weapon ready for the next person");
+        w.Tried(0,false,true,t);
+        check(!w.Ready(0,t+399)&&w.Ready(0,t+400)&&w.Ready(1,t)&&w.Ready(2,t),"a hit makes only that hand wait 400 ms");
+        w.Tried(4,true,true,t);
+        check(!w.Ready(2,t+1)&&!w.Ready(5,t+399)&&w.Ready(2,t+400)&&w.Ready(1,t+1),"a weapon hit makes every point of the weapon wait, not the hands");
+    }
     check(DefaultSpeedMetres==4.f,"swing speed default is 4, as accepted");
     return fail;
 }
