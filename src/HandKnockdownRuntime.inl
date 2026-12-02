@@ -7,6 +7,8 @@ struct TemporaryKnockdown {
     bool occupied{};
     // After the get-up: 1 = routine asked to start again, 2 = rebuilt from its setup.
     int stage{},tries{};float checkAt{};
+    // Upright late in the get-up; frame log of the hand-back (every 50 ms until 2 s after).
+    float lateUpright{},traceUntil{},nextTrace{};
     HandKnockdown::Recovery recovery;
 };
 TemporaryKnockdown temporaryKnockdowns[16]{};
@@ -60,6 +62,14 @@ bool RebuildOccupation(unsigned char* ai,unsigned char* occupation,uintptr_t ins
     HandPunchLine("temporary-knockdown person=%08X rebuild: wasOn=%d filled=%d routine=%d asked=%d",
         unsigned(instance),int(wasOn),int(filled),int(has),int(filled&&has&&!on));
     return filled&&has&&!on;
+}
+// Ends a named action the way the game ends any action (0x655E70, actor +0x48).
+void KnockdownEnd(unsigned char* actor,const char* name) {
+    auto* doing=*reinterpret_cast<unsigned char**>(actor+0x48);
+    if(!doing)return;
+    uint32_t hash[2]{};
+    reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(hash,name);
+    reinterpret_cast<void(__thiscall*)(void*,uint32_t,uint32_t)>(VA(0x655e70))(doing,hash[0],hash[1]);
 }
 bool KnockdownPlaying(void* actor,const char* name) {
     uint32_t hash[2]{};
@@ -174,11 +184,38 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
                 if(step==HandKnockdown::Step::Restore||r.stage){r={};continue;}
             }
             auto* occupation=ai?*reinterpret_cast<unsigned char**>(ai+0x2b8):nullptr;
-            if(step==HandKnockdown::Step::Restore) {
+            // The game will not start the routine while the get-up plays, and once the get-up
+            // ends there is nothing to play until it starts (the heap, then the pop, on
+            // fa0c290). So once they stand upright late in the get-up, end it the game's own
+            // way and ask for the routine in the same moment.
+            if(!r.stage&&r.occupied&&rising&&!falling&&valid&&height>=.92f&&r.recovery.risingAge>=2.f)r.lateUpright+=dt;
+            else if(!r.stage)r.lateUpright=0;
+            bool handedOver=false;
+            if(!r.stage&&r.occupied&&r.lateUpright>=.15f&&ai&&
+               reinterpret_cast<uintptr_t>(occupation)==r.occupation&&KnockdownOccupation(occupation,r.context)) {
+                KnockdownEnd(actor,"KnockDown_GetUp");
+                KnockdownRequest(ai,"Occupation");
+                r.recovery.requested=true;r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;r.traceUntil=r.recovery.age+2.f;
+                handedOver=true;
+                HandPunchLine("temporary-knockdown person=%08X handover: get-up ended upright, routine asked heightPercent=%.0f",unsigned(r.instance),height*100);
+            }
+            // Frame log of the hand-back: what plays, how high, and the routine's own state.
+            if(r.recovery.risingAge>=2.f&&(!r.stage||r.recovery.age<r.traceUntil)&&r.recovery.age>=r.nextTrace) {
+                r.nextTrace=r.recovery.age+.05f;
+                int on54=-1,on56=-1,state=-1;
+                if(occupation) {
+                    on54=occupation[0x54];on56=occupation[0x56];
+                    auto* context=*reinterpret_cast<unsigned char**>(occupation+0x10);
+                    if(context)state=*reinterpret_cast<int*>(context+0xbc);
+                }
+                HandPunchLine("temporary-knockdown person=%08X trace age=%.2f falling=%d rising=%d activity=%d heightPercent=%.0f stage=%d routineOn=%d paused=%d state=%d",
+                    unsigned(r.instance),r.recovery.age,int(falling),int(rising),int(activity),height*100,r.stage,on54,on56,state);
+            }
+            if(step==HandKnockdown::Step::Restore&&!handedOver) {
                 if(r.occupied) {
                     // The routine is still whole: ask for it, as the game would. Else build it again.
                     if(reinterpret_cast<uintptr_t>(occupation)==r.occupation&&KnockdownOccupation(occupation,r.context)) {
-                        KnockdownRequest(ai,"Occupation");r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;
+                        KnockdownRequest(ai,"Occupation");r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;r.traceUntil=r.recovery.age+2.f;
                         HandPunchLine("temporary-knockdown person=%08X restore=Occupation heightPercent=%.0f rising=%d",unsigned(r.instance),height*100,int(rising));
                     } else {
                         r.stage=2;
