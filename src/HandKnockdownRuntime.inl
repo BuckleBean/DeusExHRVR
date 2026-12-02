@@ -5,12 +5,61 @@ struct TemporaryKnockdown {
     uint32_t id{};
     float scale{},before{},healthBefore{},poolBefore{};int bones{},reports{};
     bool occupied{};
+    // After the get-up: 1 = routine asked to start again, 2 = rebuilt from its setup.
+    int stage{};float checkAt{};
     HandKnockdown::Recovery recovery;
 };
 TemporaryKnockdown temporaryKnockdowns[16]{};
 bool TemporaryKnockdownBusy(uintptr_t instance) {
     for(const auto& r:temporaryKnockdowns)if(r.instance==instance)return true;
     return false;
+}
+// Each person's routine as the game first set it up (0x6526E0), so it can be rebuilt.
+std::mutex occupationSetupMutex;
+HandKnockdown::Setups occupationSetups;
+using OccupationFill=bool(__thiscall*)(void*,const void*,uint32_t,const float*,const float*,uint32_t);
+OccupationFill originalOccupationFill{};
+// The two vectors are read as the game passed them; false if they cannot be read.
+bool CopySetupVectors(const float* a,const float* b,float* toA,float* toB) {
+    __try{if(a)memcpy(toA,a,16);if(b)memcpy(toB,b,16);return true;}
+    __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+bool __fastcall OccupationFillHook(void* component,void*,const void* data,uint32_t a2,const float* a,const float* b,uint32_t a5) {
+    const bool ok=originalOccupationFill(component,data,a2,a,b,a5);
+    if(ok) {
+        HandKnockdown::Setup s;s.component=reinterpret_cast<uintptr_t>(component);s.data=data;s.a2=a2;s.a5=a5;
+        s.hasA=a!=nullptr;s.hasB=b!=nullptr;
+        if(CopySetupVectors(a,b,s.a,s.b)){std::lock_guard lock(occupationSetupMutex);occupationSetups.Save(s);}
+    }
+    return ok;
+}
+bool InstallOccupationSetups() {
+    auto* target=reinterpret_cast<void*>(VA(0x6526e0));
+    // Set up from its data; refuses while on (+0x54/+0x56).
+    if(memcmp(reinterpret_cast<const void*>(base+0x6526e0-0x400000),"\x55\x8b\xe9\x80\x7d\x54\x00\x75\x78\x80\x7d\x56\x00",13))return false;
+    if(MH_CreateHook(target,(void*)&OccupationFillHook,(void**)&originalOccupationFill)!=MH_OK)return false;
+    if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);return false;}
+    return true;
+}
+// Build the routine again as the game first did: stop what is left of it the game's own
+// way (0x651FB0), set it up from the same data (0x6526E0), and ask for "Occupation", as
+// 0x78D000 does. Returns false with nothing changed when no setup was seen.
+void KnockdownRequest(void* ai,const char* name);
+bool RebuildOccupation(unsigned char* ai,unsigned char* occupation,uintptr_t instance) {
+    HandKnockdown::Setup s;
+    {std::lock_guard lock(occupationSetupMutex);
+        const auto* found=occupationSetups.Find(reinterpret_cast<uintptr_t>(occupation));
+        if(!found){HandPunchLine("temporary-knockdown person=%08X rebuild: no setup seen for this routine",unsigned(instance));return false;}
+        s=*found;}
+    const bool wasOn=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x652100))(occupation);
+    if(wasOn)reinterpret_cast<void(__thiscall*)(void*)>(VA(0x651fb0))(occupation);
+    const bool filled=originalOccupationFill(occupation,s.data,s.a2,s.hasA?s.a:nullptr,s.hasB?s.b:nullptr,s.a5);
+    const bool has=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x6520b0))(occupation);
+    const bool on=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x652100))(occupation);
+    if(filled&&has&&!on)KnockdownRequest(ai,"Occupation");
+    HandPunchLine("temporary-knockdown person=%08X rebuild: wasOn=%d filled=%d routine=%d asked=%d",
+        unsigned(instance),int(wasOn),int(filled),int(has),int(filled&&has&&!on));
+    return filled&&has&&!on;
 }
 bool KnockdownPlaying(void* actor,const char* name) {
     uint32_t hash[2]{};
@@ -99,7 +148,7 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
             if(reinterpret_cast<uintptr_t>(actor)!=r.actor){r={};continue;}
             if(PunchIsDown(actor)) {
                 HandPunchLine("temporary-knockdown person=%08X stopped: native death/knockout; recovery NOT confirmed",unsigned(r.instance));
-                handKnockdownReady=false;r={};continue;
+                r={};continue;
             }
             auto* health=static_cast<unsigned char*>(updatedHealth);
             if(*reinterpret_cast<float*>(health+0x5c)!=r.healthBefore||*reinterpret_cast<float*>(health+0x58)!=r.poolBefore||
@@ -118,23 +167,38 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
                     unsigned(r.instance),r.recovery.age,int(falling),int(rising),int(activity),height*100,count);
             }
             const auto step=r.recovery.Update(dt,falling,rising,activity,valid,height);
+            auto* ai=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
+            if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor) {
+                if(step==HandKnockdown::Step::Restore||r.stage)
+                    HandPunchLine("temporary-knockdown person=%08X no AI to hand back to",unsigned(r.instance));
+                if(step==HandKnockdown::Step::Restore||r.stage){r={};continue;}
+            }
+            auto* occupation=ai?*reinterpret_cast<unsigned char**>(ai+0x2b8):nullptr;
             if(step==HandKnockdown::Step::Restore) {
-                auto* ai=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
-                auto* occupation=ai?*reinterpret_cast<unsigned char**>(ai+0x2b8):nullptr;
-                if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor||
-                   (r.occupied&&(reinterpret_cast<uintptr_t>(occupation)!=r.occupation||!KnockdownOccupation(occupation,r.context)))) {
-                    HandPunchLine("temporary-knockdown person=%08X recovery context lost; no reset attempted",unsigned(r.instance));
-                    handKnockdownReady=false;r={};continue;
+                if(r.occupied) {
+                    // The routine is still whole: ask for it, as the game would. Else build it again.
+                    if(reinterpret_cast<uintptr_t>(occupation)==r.occupation&&KnockdownOccupation(occupation,r.context)) {
+                        KnockdownRequest(ai,"Occupation");r.stage=1;r.checkAt=r.recovery.age+.4f;
+                        HandPunchLine("temporary-knockdown person=%08X restore=Occupation heightPercent=%.0f rising=%d",unsigned(r.instance),height*100,int(rising));
+                    } else {
+                        r.stage=2;
+                        if(!occupation||!RebuildOccupation(ai,occupation,r.instance))
+                            HandPunchLine("temporary-knockdown person=%08X routine could not be rebuilt",unsigned(r.instance));
+                    }
+                } else {
+                    KnockdownRequest(ai,"Idle");r.stage=2;
+                    HandPunchLine("temporary-knockdown person=%08X restore=Idle heightPercent=%.0f rising=%d",unsigned(r.instance),height*100,int(rising));
                 }
-                // Deliberately bypass 78D000's stale poseOn shortcut by requesting
-                // the native action, retaining all of its current owned context.
-                KnockdownRequest(ai,r.occupied?"Occupation":"Idle");
-                HandPunchLine("temporary-knockdown person=%08X restore=%s heightPercent=%.0f rising=%d",
-                    unsigned(r.instance),r.occupied?"Occupation":"Idle",height*100,int(rising));
+            } else if(r.stage==1&&r.recovery.age>=r.checkAt&&!activity&&occupation) {
+                // Asked, but the routine did not start (the game refuses one whose place in
+                // it was lost): build it again from how the game first set it up.
+                r.stage=2;
+                HandPunchLine("temporary-knockdown person=%08X routine did not start; rebuilding",unsigned(r.instance));
+                if(!RebuildOccupation(ai,occupation,r.instance))
+                    HandPunchLine("temporary-knockdown person=%08X routine could not be rebuilt",unsigned(r.instance));
             } else if(step==HandKnockdown::Step::Recovered||step==HandKnockdown::Step::Failed) {
-                HandPunchLine("temporary-knockdown person=%08X result=%s heightPercent=%.0f activity=%d",
-                    unsigned(r.instance),step==HandKnockdown::Step::Recovered?"pose-restored":"recovery-unconfirmed",height*100,int(activity));
-                if(step==HandKnockdown::Step::Failed)handKnockdownReady=false;
+                HandPunchLine("temporary-knockdown person=%08X result=%s heightPercent=%.0f activity=%d stage=%d",
+                    unsigned(r.instance),step==HandKnockdown::Step::Recovered?"pose-restored":"recovery-unconfirmed",height*100,int(activity),r.stage);
                 r={};
             }
         } __except(EXCEPTION_EXECUTE_HANDLER) {

@@ -88,7 +88,7 @@ int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,boo
         if(temporary)return BeginTemporaryKnockdown(health,s);
         if(handHitTakedowns) {
             const int why=BeginHandTakedown(health,actor,instance,s.player,out.type==HandPunch::TypeLethal,reservation);
-            if(why==PunchNoEnergy&&handKnockdown)return BeginTemporaryKnockdown(health,s);
+            if(why==PunchNoEnergy&&handKnockdownNoEnergy)return BeginTemporaryKnockdown(health,s);
             if(why!=PunchOk)return why;
         }
         LogRewardSnapshot("hand-before-damage",actor);
@@ -310,7 +310,8 @@ bool InstallHandPunch() {
     if(!differs)handTakedownReady=InstallHandTakedowns();
     if(!differs)InstallTakedownDiagnostics();
     handKnockdownReady=handKnockdown&&handTakedownReady&&!HandPunch::KnockdownDiffers(base);
-    HandPunchLine("knockdown startup enabled=%d ready=%d",int(handKnockdown),int(handKnockdownReady));
+    if(handKnockdownReady&&!InstallOccupationSetups())handKnockdownReady=false;
+    HandPunchLine("knockdown startup enabled=%d ready=%d noEnergy=%d",int(handKnockdown),int(handKnockdownReady),int(handKnockdownNoEnergy));
     if(differs)result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}

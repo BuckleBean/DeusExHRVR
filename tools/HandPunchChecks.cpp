@@ -18,6 +18,11 @@ int main(){
         check(!HandKnockdown::LightShove(false,false,3.f,4.f)&&
               !HandKnockdown::LightShove(true,true,3.f,4.f),"off switch and light weapon contact do not shove");
         check(HandKnockdown::LightShove(true,false,.8f,1.f),"lowest takedown setting retains a lighter shove interval");
+        HandKnockdown::Setups setups;HandKnockdown::Setup a;a.component=10;a.a2=1;
+        setups.Save(a);a.a2=2;setups.Save(a);
+        check(setups.Find(10)&&setups.Find(10)->a2==2&&!setups.Find(11)&&!setups.Find(0),"a routine's newest setup is kept, one per routine");
+        for(uintptr_t c=100;c<100+HandKnockdown::Setups::Size;c++){HandKnockdown::Setup b;b.component=c;setups.Save(b);}
+        check(!setups.Find(10)&&setups.Find(100)&&setups.Find(100+HandKnockdown::Setups::Size-1),"the oldest setups make way when the table is full");
         Recovery falling;
         for(int i=0;i<50;i++)falling.Update(.02f,true,false,false,true,0.f);
         check(!falling.requested,"a ragdoll on the floor does not trigger recovery");

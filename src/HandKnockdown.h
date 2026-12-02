@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace HandKnockdown {
 // A shove is below the user's takedown threshold, including at its lowest setting.
@@ -8,6 +9,24 @@ inline float ShoveSpeed(float hitSpeed) { return std::min(2.5f, hitSpeed * .7f);
 inline bool LightShove(bool enabled, bool weapon, float speed, float hitSpeed) {
     return enabled && !weapon && std::isfinite(speed) && speed >= ShoveSpeed(hitSpeed) && speed < hitSpeed;
 }
+// How the game first set up each person's occupation (routine): the arguments it gave
+// 0x6526E0, kept per occupation component so the routine can be built again the same way.
+struct Setup {
+    uintptr_t component{};const void* data{};uint32_t a2{},a5{};
+    float a[4]{},b[4]{};bool hasA{},hasB{};
+};
+struct Setups {
+    static constexpr int Size=64;
+    Setup slot[Size]{};int next{};
+    void Save(const Setup& s) {
+        for(auto& e:slot)if(e.component==s.component){e=s;return;}
+        slot[next]=s;next=(next+1)%Size;
+    }
+    const Setup* Find(uintptr_t component) const {
+        for(const auto& e:slot)if(e.component&&e.component==component)return &e;
+        return nullptr;
+    }
+};
 enum class Step { Wait, Restore, Recovered, Failed };
 // Game time only. No guessed clip duration: restore on an observed end, an upright
 // pose, or the documented collapse AFTER the get-up has visibly progressed.
