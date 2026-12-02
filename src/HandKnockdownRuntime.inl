@@ -9,6 +9,7 @@ struct TemporaryKnockdown {
     int stage{},tries{};float checkAt{};
     // Upright late in the get-up; frame log of the hand-back (every 50 ms until 2 s after).
     float lateUpright{},traceUntil{},nextTrace{};
+    HandKnockdown::Standing standing;
     HandKnockdown::Recovery recovery;
 };
 TemporaryKnockdown temporaryKnockdowns[16]{};
@@ -190,14 +191,15 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
             // way and ask for the routine in the same moment.
             if(!r.stage&&r.occupied&&rising&&!falling&&valid&&height>=.92f&&r.recovery.risingAge>=2.f)r.lateUpright+=dt;
             else if(!r.stage)r.lateUpright=0;
+            const bool steady=!r.stage&&r.occupied&&rising&&!falling&&r.standing.Update(r.recovery.age,r.recovery.risingAge,height,valid);
             bool handedOver=false;
-            if(!r.stage&&r.occupied&&r.lateUpright>=.15f&&ai&&
+            if(!r.stage&&r.occupied&&(r.lateUpright>=.15f||steady)&&ai&&
                reinterpret_cast<uintptr_t>(occupation)==r.occupation&&KnockdownOccupation(occupation,r.context)) {
                 KnockdownEnd(actor,"KnockDown_GetUp");
                 KnockdownRequest(ai,"Occupation");
                 r.recovery.requested=true;r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;r.traceUntil=r.recovery.age+2.f;
                 handedOver=true;
-                HandPunchLine("temporary-knockdown person=%08X handover: get-up ended upright, routine asked heightPercent=%.0f",unsigned(r.instance),height*100);
+                HandPunchLine("temporary-knockdown person=%08X handover: get-up ended %s, routine asked heightPercent=%.0f",unsigned(r.instance),steady?"standing steady":"upright",height*100);
             }
             // Frame log of the hand-back: what plays, how high, and the routine's own state.
             if(r.recovery.risingAge>=2.f&&(!r.stage||r.recovery.age<r.traceUntil)&&r.recovery.age>=r.nextTrace) {
