@@ -135,10 +135,20 @@ int BeginTemporaryKnockdown(unsigned char* health,const PunchSample& s) {
         r.before=KnockdownHeight(r.instance,s.scale,r.bones);
         if(r.bones<16||!std::isfinite(r.before)||r.before<.35f)return PunchRecoveryUnavailable;
         *pending=r; // reserve before synchronous game callbacks; never evict a recovery
+        // Pause the routine for the knockdown, as the game does for a conversation (0x78C160
+        // -> 0x653490): asked for again later it resumes in place (0x650C40). Without this it
+        // restarted from scratch and snapped the person to its spot (5afcb5a: paused=0).
+        int paused=-1;
+        if(r.occupied) {
+            uint32_t why[2]{};
+            reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(why,"KnockDown");
+            reinterpret_cast<void(__thiscall*)(void*,int,uint32_t,uint32_t,int)>(VA(0x653490))(occupation,1,why[0],why[1],-1);
+            paused=occupation[0x56];
+        }
         KnockdownRequest(ai,"KnockDown");
         const bool accepted=KnockdownPlaying(actor,"KnockDown")||KnockdownPlaying(actor,"KnockDown_GetUp");
-        HandPunchLine("temporary-knockdown person=%08X accepted=%d restore=%s beforeCm=%.0f bones=%d",
-            unsigned(r.instance),int(accepted),r.occupied?"Occupation":"Idle",r.before*100,r.bones);
+        HandPunchLine("temporary-knockdown person=%08X accepted=%d restore=%s beforeCm=%.0f bones=%d routinePaused=%d",
+            unsigned(r.instance),int(accepted),r.occupied?"Occupation":"Idle",r.before*100,r.bones,paused);
         if(!accepted){*pending={};return PunchRecoveryUnavailable;}
         return PunchTemporary;
     } __except(EXCEPTION_EXECUTE_HANDLER) {
@@ -176,6 +186,17 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
                 ++r.reports;
                 HandPunchLine("temporary-knockdown person=%08X age=%.2f falling=%d rising=%d activity=%d heightPercent=%.0f bones=%d",
                     unsigned(r.instance),r.recovery.age,int(falling),int(rising),int(activity),height*100,count);
+            }
+            // A knockdown that never makes them fall (5afcb5a: every repeat on someone handed back
+            // stood frozen in it for 15 s, untouchable): end it and hand the routine back.
+            if(!r.stage&&!r.recovery.sawRising&&falling&&r.recovery.age>=1.5f&&valid&&height>=.85f) {
+                auto* back=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
+                if(back&&*reinterpret_cast<unsigned char**>(back+0x88)==actor) {
+                    KnockdownEnd(actor,"KnockDown");
+                    KnockdownRequest(back,r.occupied?"Occupation":"Idle");
+                    r.recovery.requested=true;r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;r.traceUntil=r.recovery.age+2.f;
+                    HandPunchLine("temporary-knockdown person=%08X did not fall in 1.5 s; knockdown ended, routine asked heightPercent=%.0f",unsigned(r.instance),height*100);
+                }
             }
             const auto step=r.recovery.Update(dt,falling,rising,activity,valid,height);
             auto* ai=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
