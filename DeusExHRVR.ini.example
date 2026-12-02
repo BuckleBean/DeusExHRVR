@@ -239,10 +239,10 @@ HandPunchReachCm=35
 ; Diagnostic log DeusExHRVR-hand-punch.log (at most 3000 lines): hits, why one was
 ; refused, missed swings with their closest approach, pushes, and whether the person went down. 0 (default) turns it off.
 HandPunchLog=0
-; Experimental: a hand-impact sound when an empty hand hits someone. 0 (default) is off.
+; Experimental: an impact sound when a hand or weapon hit lands. 0 (default) is off.
 ; Also at VR Settings > Hands (Hit sound: OFF or a volume), applied when saved.
 HandHitSound=0
-; Its volume, in percent of the game's own level for that sound (50 to 800).
+; Its volume, in percent of the game's own level for that sound (50 to 2000).
 HandHitSoundVolume=200
 ; Observation only: what the game's own walk-into-object push does (what it finds and
 ; how hard it pushes, and each walked-into object's speed frame by frame for 0.6 s).

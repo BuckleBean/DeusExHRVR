@@ -240,13 +240,13 @@ public:
                 row(SettingsMenu::LeftHandedRow,s.leftHandedAvailable,s.draftLeftHanded?L"ON":L"OFF");
                 row(SettingsMenu::SwapSticksRow,s.swapSticksAvailable,s.draftSwapSticks?L"ON":L"OFF");
                 Button(SettingsMenu::HoldDelaysRow,L"ADJUST",!s.saving&&hovered(SettingsMenu::HoldDelaysRow));
-                label(6,s.draftHandHit==2?L"Hit sound":L"Hit sound (inactive)");
+                label(6,s.HitsOn()?L"Hit sound":L"Hit sound (inactive)");
                 if(s.originalHitSound){
                     wchar_t volume[24];
                     if(s.draftHitSound==HandHitSound::WireOff)wcscpy_s(volume,L"OFF");else swprintf_s(volume,L"%u%%",s.draftHitSound*10);
                     Text(volume,870,MainRowY(6),310,52,true);
-                    Button(SettingsMenu::HitSoundMinus,L"-",!s.saving&&s.draftHandHit==2&&s.draftHitSound!=HandHitSound::WireOff&&hovered(SettingsMenu::HitSoundMinus));
-                    Button(SettingsMenu::HitSoundPlus,L"+",!s.saving&&s.draftHandHit==2&&s.draftHitSound<HandHitSound::WireMax&&hovered(SettingsMenu::HitSoundPlus));
+                    Button(SettingsMenu::HitSoundMinus,L"-",!s.saving&&s.HitsOn()&&s.draftHitSound!=HandHitSound::WireOff&&hovered(SettingsMenu::HitSoundMinus));
+                    Button(SettingsMenu::HitSoundPlus,L"+",!s.saving&&s.HitsOn()&&s.draftHitSound<HandHitSound::WireMax&&hovered(SettingsMenu::HitSoundPlus));
                 }else Text(L"UNAVAILABLE",870,MainRowY(6),310,52,true);
             }else if(s.tab==SettingsMenu::TabImage){
                 label(0,L"Brightness");

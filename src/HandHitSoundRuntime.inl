@@ -1,6 +1,6 @@
 // Included inside the x86 hand-hit runtime, after HandPunchLine.
 // [VR] HandHitSound=1 enables this experimental sound-only feature; default 0.
-// [VR] HandHitSoundVolume: percent of the game's own level, 50-400, default 200.
+// [VR] HandHitSoundVolume: percent of the game's own level, 50-2000, default 200.
 // HandPunchLog controls its bounded diagnostics. Settings are read at launch.
 // Set from the menu while playing; read on hits.
 std::atomic<bool> handHitSoundEnabled{};bool handHitSoundReady{};

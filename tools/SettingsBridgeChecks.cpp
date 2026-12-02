@@ -479,7 +479,9 @@ int wmain(int argc,wchar_t** argv) {
             assert(h.menu.hitSound==20&&ini(L"HandHitSound")==L"none"&&ini(L"HandHitSoundVolume")==L"none");
             h.menu.requestedHitSound=45;request(159,30);assert(saved(159)&&EngineCamera::hitSound==45&&ini(L"HandHitSound")==L"1"&&ini(L"HandHitSoundVolume")==L"450");
             h.menu.requestedHitSound=1;request(160,30);assert(saved(160)&&EngineCamera::hitSound==1&&ini(L"HandHitSound")==L"0"&&ini(L"HandHitSoundVolume")==L"450");
-            h.menu.requestedHitSound=81;request(161,30);assert(h.menu.result==2&&EngineCamera::hitSound==1);
+            h.menu.requestedHitSound=200;request(164,30);assert(saved(164)&&ini(L"HandHitSoundVolume")==L"2000");
+            h.menu.requestedHitSound=1;request(165,30);assert(saved(165));
+            h.menu.requestedHitSound=201;request(161,30);assert(h.menu.result==2&&EngineCamera::hitSound==1);
             h.menu.requestedHitSound=4;request(162,30);assert(h.menu.result==2);
             EngineCamera::hitSound=0;GamepadBridge::MenuTick(2);h.menu.requestedHitSound=20;request(163,30);assert(h.menu.result==2&&!EngineCamera::hitSound);
             h.menu.requestedHitSound=0;EngineCamera::hitSound=20;GamepadBridge::MenuTick(2);

@@ -364,8 +364,8 @@ struct State {
                 if(HitSpeedPlus.Has(x,y))draftHitSpeed=std::min(std::max(draftHitSpeed+HitSpeedStep,HitSpeedMin),HitSpeedMax);
                 else if(draftHitSpeed>HitSpeedMin)draftHitSpeed=std::max(draftHitSpeed-HitSpeedStep,HitSpeedMin);
             }
-            // Only hand hits make this sound.
-            else if(!saving&&tab==TabHands&&originalHitSound&&draftHandHit==2&&(HitSoundMinus.Has(x,y)||HitSoundPlus.Has(x,y))){
+            // Hand and weapon hits make this sound.
+            else if(!saving&&tab==TabHands&&originalHitSound&&HitsOn()&&(HitSoundMinus.Has(x,y)||HitSoundPlus.Has(x,y))){
                 draftHitSound=HitSoundPlus.Has(x,y)?HandHitSound::WireUp(draftHitSound):HandHitSound::WireDown(draftHitSound);
             }
             // Image tab.

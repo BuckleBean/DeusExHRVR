@@ -350,20 +350,29 @@ int wmain(int argc,wchar_t** argv) {
      GamepadMapping::Input input{};input.active=true;
      auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
      ui.tab=SettingsMenu::TabHands;click(SettingsMenu::Entry);
-     click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==20&&!ui.Dirty()); // inert while hand hits are off
-     click(SettingsMenu::HandHitRow);click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==25);
-     for(int i=0;i<20;++i)click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==80);
-     for(int i=0;i<15;++i)click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==5);
+     click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==20&&!ui.Dirty()); // inert while both kinds of hit are off
+     click(SettingsMenu::WeaponHitRow);click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==25); // weapon hits alone make it active
+     click(SettingsMenu::WeaponHitRow);click(SettingsMenu::WeaponHitRow);click(SettingsMenu::HitSoundMinus);assert(ui.draftWeaponHit==1&&ui.draftHitSound==25);
+     click(SettingsMenu::HandHitRow);
+     for(int i=0;i<15;++i)click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==100);
+     click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==125);
+     for(int i=0;i<10;++i)click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==200);
+     click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==175);
+     for(int i=0;i<3;++i)click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==100);
+     click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==95);
+     for(int i=0;i<18;++i)click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==5);
      click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==1);click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==1);
      click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==5);
      for(int i=0;i<5;++i)click(SettingsMenu::HitSoundPlus);click(SettingsMenu::Save);
      assert(ui.saving&&ui.requestedHitSound==30&&ui.requestedHandHit==2);
      ui={};ui.tab=SettingsMenu::TabHands;gm.handHit=2;gm.hitSound=23;click(SettingsMenu::Entry); // 230% from the INI
      click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==25);click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==20);
+     ui={};ui.tab=SettingsMenu::TabHands;gm.hitSound=105;click(SettingsMenu::Entry); // 1050% from the INI
+     click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==125);click(SettingsMenu::HitSoundMinus);click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==95);
      ui={};ui.tab=SettingsMenu::TabHands;gm.hitSound=0;click(SettingsMenu::Entry);
      click(SettingsMenu::HitSoundPlus);assert(!ui.Dirty()); // unavailable
-     assert(HandHitSound::Wire(false,300)==1&&HandHitSound::Wire(true,200)==20&&HandHitSound::Wire(true,10)==5&&HandHitSound::Wire(true,5000)==80&&HandHitSound::Wire(true,225)==23);
-     printf("PASS hit sound on the Hands tab: off or 50-800%% by 50, only while hand hits are on\n");
+     assert(HandHitSound::Wire(false,300)==1&&HandHitSound::Wire(true,200)==20&&HandHitSound::Wire(true,10)==5&&HandHitSound::Wire(true,5000)==200&&HandHitSound::Wire(true,225)==23);
+     printf("PASS hit sound on the Hands tab: off, 50-1000%% by 50, then to 2000%% by 250, active with hand or weapon hits\n");
     }
     // HUD size on the Image tab: 5% steps, 50-100, one Save; nothing sent when unchanged; inert from an older game side.
     {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.sprint=5;gm.movement=3;
