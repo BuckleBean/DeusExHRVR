@@ -27,8 +27,8 @@ std::mutex punchMutex;
 PunchSample punchSample; // newest hands, written by the interaction update
 void PunchPublish(const PunchSample& s){std::lock_guard lock(punchMutex);punchSample=s;}
 void PunchClear(){std::lock_guard lock(punchMutex);punchSample={};}
-enum PunchWhy:int{PunchOk=0,PunchNotNpc,PunchDown,PunchExcluded,PunchNotEnemy,PunchProtected,PunchWall,PunchFault,PunchNoEnergy,PunchPending,PunchParityUnavailable};
-const char* const punchWhyName[]={"sent","notNpc","alreadyDown","excludedKind","notEnemy","protected","wallBetween","fault","noEnergy","pending","takedownUnavailable"};
+enum PunchWhy:int{PunchOk=0,PunchNotNpc,PunchDown,PunchExcluded,PunchNotEnemy,PunchProtected,PunchWall,PunchFault,PunchNoEnergy,PunchPending,PunchParityUnavailable,PunchTemporary,PunchRecoveryUnavailable};
+const char* const punchWhyName[]={"sent","notNpc","alreadyDown","excludedKind","notEnemy","protected","wallBetween","fault","noEnergy","pending","takedownUnavailable","temporaryKnockdown","recoveryUnavailable"};
 struct PunchTarget{unsigned tags{};uint8_t invulnerable{},immortal{};float pool{},health{};int type{};};
 bool PunchTag(void* actor,int tag){return reinterpret_cast<bool(__thiscall*)(void*,int)>(VA(0x77fa20))(actor,tag);}
 // The character's actor if it is an NPC with this health object, else null.
@@ -62,9 +62,11 @@ bool PunchBlocked(void* player,void* instance,const float* a,const float* b,floa
     if(blocked&&at)memcpy(at,hit+0x10,12);
     return blocked;
 }
+bool TemporaryKnockdownBusy(uintptr_t instance);
+int BeginTemporaryKnockdown(unsigned char* health,const PunchSample& s);
 // health: the character's health object. Fills what it is; sends the hit only if allowed.
 // No C++ objects with destructors in here.
-int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,bool weapon,bool send,PunchTarget& out) {
+int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,bool weapon,bool send,PunchTarget& out,bool temporary=false) {
     int reservation=-1;
     __try {
         auto* instance=*reinterpret_cast<unsigned char**>(health+8);
@@ -81,9 +83,12 @@ int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,boo
         if(out.invulnerable||out.immortal)return PunchProtected;
         // Nothing solid between the player's head and where the hand met the person.
         if(PunchBlocked(s.player,instance,s.head,contact))return PunchWall;
+        if(TemporaryKnockdownBusy(reinterpret_cast<uintptr_t>(instance)))return PunchPending;
         if(!send)return PunchOk;
+        if(temporary)return BeginTemporaryKnockdown(health,s);
         if(handHitTakedowns) {
             const int why=BeginHandTakedown(health,actor,instance,s.player,out.type==HandPunch::TypeLethal,reservation);
+            if(why==PunchNoEnergy&&handKnockdown)return BeginTemporaryKnockdown(health,s);
             if(why!=PunchOk)return why;
         }
         LogRewardSnapshot("hand-before-damage",actor);
@@ -157,6 +162,7 @@ int PunchBones(uintptr_t instance,const float* foot,float scale,float* out,float
     }
     return count;
 }
+#include "HandKnockdownRuntime.inl"
 using HealthUpdateCall=void(__thiscall*)(void*,float);
 HealthUpdateCall originalHealthUpdate{};
 // A character recently hit: no second hit within AgainMs, and the log reports how it went.
@@ -223,14 +229,16 @@ void PunchCharacter(uintptr_t health,float dt) {
     for(int i=0;i<PunchStrikers&&!struck;i++) {
         const auto& h=s.hand[i];
         const bool hitEnabled=h.weapon?weaponHit.load():handPunch.load();
+        const bool shoveEnabled=handKnockdown&&hitEnabled&&!h.weapon;
         const bool bumpEnabled=handNpcBump&&!h.weapon;
-        if(!h.valid||!(hitEnabled||bumpEnabled)||h.speed<(bumpEnabled?.3f:handPunchSpeed.load()*.6f))continue;
+        if(!h.valid||!(hitEnabled||bumpEnabled)||h.speed<(bumpEnabled?.3f:shoveEnabled?HandKnockdown::ShoveSpeed(handPunchSpeed.load()):handPunchSpeed.load()*.6f))continue;
         float contact[3]{},distance{},height{};
         bool body=false;
         const int hit=touch(h,contact,distance,height,body);
         if(hit==HandPunch::BadInput)continue;
         const bool fast=h.speed>=handPunchSpeed.load();
-        if(bumpEnabled&&hit==HandPunch::Hit&&!(hitEnabled&&fast)) {
+        const bool light=HandKnockdown::LightShove(shoveEnabled,h.weapon,h.speed,handPunchSpeed.load());
+        if(bumpEnabled&&hit==HandPunch::Hit&&!(hitEnabled&&(fast||light))) {
             const int why=SendNpcBump(raw,s,contact);
             if(why==PunchFault) {
                 handNpcBump=false;
@@ -240,7 +248,7 @@ void PunchCharacter(uintptr_t health,float dt) {
             continue;
         }
         if(!hitEnabled)continue;
-        if(hit!=HandPunch::Hit||!fast) {
+        if(hit!=HandPunch::Hit||(!fast&&!light)) {
             if(handPunchLog&&distance<HandPunch::NearMetres&&!(recent&&now<recent->tick+HandPunch::AgainMs)) {
                 if(punchMiss.instance==0||punchMiss.instance==instance||now>punchMiss.tick+500) {
                     if(punchMiss.instance!=instance||distance<punchMiss.distance) {
@@ -254,11 +262,12 @@ void PunchCharacter(uintptr_t health,float dt) {
         }
         if(!wait.Ready(i,now)||(recent&&now<recent->tick+HandPunch::AgainMs))continue;
         PunchTarget t;
-        const int why=PunchRaw(raw,s,contact,h.weapon,true,t);
-        wait.Tried(i,h.weapon,why==PunchOk,now);
+        const int why=PunchRaw(raw,s,contact,h.weapon,true,t,light);
+        const bool landed=why==PunchOk||why==PunchTemporary;
+        wait.Tried(i,h.weapon,landed,now);
         // Only a wall depends on which point touched; anything else is about this person.
         struck=why!=PunchWall;
-        if(why==PunchOk) {
+        if(landed) {
             if(!recent)recent=&punchRecent[punchRecentNext++%8];
             recent->instance=instance;recent->tick=now;recent->reports=0;
             if(punchMiss.instance==instance)punchMiss={};
@@ -290,6 +299,7 @@ void PunchCharacter(uintptr_t health,float dt) {
 void __fastcall HealthUpdateHook(void* self,void*,float dt) {
     originalHealthUpdate(self,dt);
     if(self&&dt>0)UpdateHandTakedowns(self,dt);
+    if(self&&dt>0)UpdateTemporaryKnockdowns(self,dt);
     if(self&&dt>0&&PunchOn())PunchCharacter(reinterpret_cast<uintptr_t>(self),dt);
 }
 bool InstallHandPunch() {
@@ -299,6 +309,8 @@ bool InstallHandPunch() {
     const auto differs=HandPunch::Differs(base);
     if(!differs)handTakedownReady=InstallHandTakedowns();
     if(!differs)InstallTakedownDiagnostics();
+    handKnockdownReady=handKnockdown&&handTakedownReady&&!HandPunch::KnockdownDiffers(base);
+    HandPunchLine("knockdown startup enabled=%d ready=%d",int(handKnockdown),int(handKnockdownReady));
     if(differs)result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}

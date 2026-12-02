@@ -1,3 +1,55 @@
+# Recoverable NPC knockdown prototype — December 2
+
+Headset UNTESTED. This attempts to fix the reported collapse after get-up by
+retaining the NPC's occupation context and directly requesting its native
+Occupation action again. It never clears the AI goal, stops the occupation
+system, restores saved pointers/bones, or forces an animation to end after a
+fixed number of seconds. This is not yet a reliable general NPC recovery system.
+
+Enable with `[VR] HandKnockdown=1` (default 0; restart required). Set it to `0`
+to disable. It requires the existing Hand hits/Weapon hits switches. While enabled,
+it also enables the existing native takedown energy/XP accounting, even if
+HandHitTakedowns=0 was retained from sound testing. Disabling HandKnockdown returns
+to the explicitly configured HandHitTakedowns behavior at the next launch.
+
+- Bare-hand contact from min(2.5 m/s, 70% of HandPunchSpeed) up to HandPunchSpeed
+  requests a temporary fall, without a damage message, energy charge or added XP.
+- At/above HandPunchSpeed, normal takedown accounting runs first. Only an explicit
+  insufficient-energy result falls back to a temporary knockdown, for hands and
+  weapons alike. Other failures and unsettled reservations do not fall back.
+- Recovery blocks further mod hits and native-bump requests on that NPC. The
+  existing accepted-hit sound also plays for an accepted temporary knockdown.
+- Preflight requires an active Occupation with its native restart prerequisites,
+  or an active Idle on a non-fixed actor, plus usable baseline bones. Unsupported
+  actors are refused, not given permanent knockout damage instead.
+- After observing GetUp, recovery requests the original activity on action end,
+  sustained upright pose, or the historical collapse after measurable rising.
+  It confirms only after both activity and body height remain restored for 0.5 s.
+  A 15 s game-time bound stops following failures; it does not trigger a reset.
+- Lost context, native knockout, timeout or a call fault disables further temporary
+  knockdowns for the launch. Unloading discards identities; external damage gives
+  control back to the game. No resurrection or overwrite of external damage.
+
+Diagnostics: `HandPunchLog=1` uses the existing bounded hand-punch log; `0` turns
+it off. Lines distinguish accepted request, observed falling/rising, recovery
+request, pose-restored, and failures. No native action acceptance proves a visual
+result. `HandTakedownLog=1` can separately record energy/XP accounting.
+
+Remaining limits: combat/activity coverage is intentionally restricted by preflight.
+Native get-up position failure can still knock an NPC unconscious; this prototype
+does not bypass that native check, so "always gets back up" is NOT established.
+The old heap-of-clothes symptom may persist if the retained context cannot restart
+its animation. NPC activity resumption and completed-takedown XP need VR validation.
+
+For the eventual authorized install, enable HandKnockdown and HandPunchLog. A light
+shove on an ordinary standing NPC should fall and resume its prior activity; a
+hard hit with energy should consume energy and take down; a hard hit without
+energy should fall and recover. Observe several seconds after standing, since the
+old failure happened after get-up. The logs distinguish a refused preflight from
+an accepted fall whose recovery failed. No game launch or installation is implied.
+
+---
+
 # Interaction candidate: hand-takedown energy and XP
 
 This experimental build implements single-target takedown energy costs and XP for

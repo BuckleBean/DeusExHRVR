@@ -64,6 +64,8 @@ int main() {
         const auto base=reinterpret_cast<uintptr_t>(image.data());
         const auto punch=HandPunch::Differs(base);
         check(!punch,"hits turn on",delta,punch);
+        const auto knockdown=HandPunch::KnockdownDiffers(base);
+        check(!knockdown,"temporary knockdown calls match",delta,knockdown);
         check(HandPushNative::Matches(base),"hands pushing objects turns on",delta,0);
         check(CarryAttachmentNative::Matches(base),"carrying turns on",delta,0);
         const auto sprint=SprintDirection::Differs(base);

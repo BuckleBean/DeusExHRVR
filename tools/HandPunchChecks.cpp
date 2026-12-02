@@ -10,6 +10,44 @@ int main(){
     using namespace HandPunch;
     int fail=0;auto check=[&](bool ok,const char* label){printf("%s %s\n",ok?"PASS":"FAIL",label);if(!ok)++fail;};
     HandHitSoundChecks(check);
+    {
+        using HandKnockdown::Recovery;using HandKnockdown::Step;
+        check(HandKnockdown::LightShove(true,false,2.5f,4.f)&&
+              !HandKnockdown::LightShove(true,false,4.f,4.f),"shove/takedown boundary has no overlap");
+        check(!HandKnockdown::LightShove(false,false,3.f,4.f)&&
+              !HandKnockdown::LightShove(true,true,3.f,4.f),"off switch and light weapon contact do not shove");
+        check(HandKnockdown::LightShove(true,false,.8f,1.f),"lowest takedown setting retains a lighter shove interval");
+        Recovery falling;
+        for(int i=0;i<50;i++)falling.Update(.02f,true,false,false,true,0.f);
+        check(!falling.requested,"a ragdoll on the floor does not trigger recovery");
+        Recovery collapsed;
+        for(int i=0;i<30;i++)collapsed.Update(.02f,false,true,false,true,.65f);
+        check(collapsed.Update(.02f,false,true,false,true,0.f)==Step::Restore,
+              "historical 65 percent get-up followed by zero-height pose requests restoration");
+        check(collapsed.Update(.02f,false,false,true,true,0.f)==Step::Wait,
+              "an action name alone never proves recovery of a collapsed body");
+        Step restored=Step::Wait;
+        for(int i=0;i<30;i++)restored=collapsed.Update(.02f,false,false,true,true,1.f);
+        check(restored==Step::Recovered,"recovery needs a sustained pose and its normal activity");
+        Recovery end;end.Update(.02f,false,true,false,true,.3f);
+        check(end.Update(.02f,false,false,false,false,0.f)==Step::Restore,
+              "observed get-up ending requests continuation even when bone data is missing");
+        Recovery start;
+        check(start.Update(.02f,false,true,false,true,0.f)==Step::Wait,
+              "initial low get-up pose is not mistaken for the later collapse");
+        for(int i=0;i<30;i++)start.Update(.02f,false,true,false,false,1.f);
+        check(!start.requested,"missing bones cannot establish upright posture");
+        Recovery pause;
+        for(int i=0;i<200;i++)pause.Update(0,false,true,false,true,1.f);
+        check(!pause.sawRising&&pause.age==0,"paused game does not advance recovery");
+        Recovery upright;
+        for(int i=0;i<12;i++)upright.Update(.02f,false,true,false,true,1.f);
+        check(!upright.requested&&upright.Update(.02f,false,true,false,true,1.f)==Step::Restore,
+              "one upright frame does not prematurely end getting up");
+        Recovery stuck;Step last=Step::Wait;
+        for(int i=0;i<800;i++)last=stuck.Update(.02f,false,true,false,true,.3f);
+        check(last==Step::Failed&&!stuck.requested,"stalled get-up times out without a forced timer-based reset");
+    }
     {   // Return addresses the sound log reports: the seven bytes before each.
         const unsigned char rel[7]{0x90,0x90,0xe8,1,2,3,4},abs[7]{0x90,0xff,0x15,1,2,3,4},disp8[7]{0x90,0x90,0x90,0x90,0xff,0x52,0x34},
             reg[7]{0x90,0x90,0x90,0x90,0x90,0xff,0xd0},data[7]{0x8b,0x44,0x24,0x10,0x89,0x45,0xfc};

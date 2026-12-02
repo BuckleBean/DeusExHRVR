@@ -2061,6 +2061,7 @@ std::atomic<bool> handPunch{},handPunchReady{};bool handPunchLog{}; // HandPunch
 bool handPunchCivilians{}; // HandPunchCivilians: not only enemies
 bool handPunchBody{};      // HandPunchBody: measure to the body, not only where they stand
 std::atomic<bool> handNpcBump{};bool handTakedownLog{}; // Optional native contact experiment and reward diagnostics.
+bool handKnockdown{},handKnockdownReady{}; // Experimental recoverable shoves; launch setting.
 bool handHitTakedowns{},handTakedownReady{}; // Native energy and rewards, separately switchable.
 std::atomic<bool> weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
 bool weaponPush{};         // WeaponPush: a held weapon pushes objects, like an empty hand
@@ -2792,7 +2793,8 @@ void InstallInteractionProbes(){
     handPunchLog=GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
     handNpcBump=GetPrivateProfileIntW(L"VR",L"HandNpcBump",0,diagConfig)!=0;
     handTakedownLog=GetPrivateProfileIntW(L"VR",L"HandTakedownLog",0,diagConfig)!=0;
-    handHitTakedowns=GetPrivateProfileIntW(L"VR",L"HandHitTakedowns",0,diagConfig)!=0;
+    handKnockdown=GetPrivateProfileIntW(L"VR",L"HandKnockdown",0,diagConfig)!=0;
+    handHitTakedowns=handKnockdown||GetPrivateProfileIntW(L"VR",L"HandHitTakedowns",0,diagConfig)!=0;
     {
         wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"4",punchText,32,diagConfig);
         const float speed=float(_wtof(punchText));
