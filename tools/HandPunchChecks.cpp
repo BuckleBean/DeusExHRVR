@@ -2,6 +2,7 @@
 #include "HandPush.h"
 #include "HandHitSoundChecks.h"
 #include "SoundTrace.h"
+#include "ObjectHitSound.h"
 #include <cstdio>
 #include <limits>
 int main(){
@@ -53,6 +54,15 @@ int main(){
             reg[7]{0x90,0x90,0x90,0x90,0x90,0xff,0xd0},data[7]{0x8b,0x44,0x24,0x10,0x89,0x45,0xfc};
         check(SoundTrace::AfterCall(rel)&&SoundTrace::AfterCall(abs)&&SoundTrace::AfterCall(disp8)&&SoundTrace::AfterCall(reg),"sound log: return addresses after the four kinds of call are recognised");
         check(!SoundTrace::AfterCall(data),"sound log: an ordinary value on the stack is not taken for a return address");
+    }
+    {   // Object hit sound.
+        using namespace ObjectHitSound;
+        check(std::abs(Strength(1260.f,12.6f,100)-100.f)<.01f&&std::abs(Strength(1260.f,12.6f,250)-250.f)<.01f,"object sound: hand speed in the game's collision units, scaled by ObjectHitSoundStrength");
+        check(Strength(1260.f,12.6f,1)==Strength(1260.f,12.6f,10)&&Strength(1260.f,12.6f,5000)==Strength(1260.f,12.6f,1000)&&Strength(0,12.6f,100)==0&&Strength(NAN,12.6f,100)==0,"object sound: strength kept within 10-1000%, nothing for no speed");
+        Recent r;
+        check(r.Take(1,1000)&&!r.Take(1,1100)&&!r.Take(1,1350)&&r.Take(1,1700)&&r.Take(2,1700),"object sound: one sound per object per touch, again after 300 ms apart");
+        for(uintptr_t b=10;b<20;b++)r.Take(b,2000);
+        check(r.Take(1,2001),"object sound: an object pushed out of the recent list sounds again");
     }
     Speed s;float p[3]{};
     check(s.Step(p,1000000)==0,"first sample has no speed");

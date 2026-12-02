@@ -8,6 +8,7 @@
 #include "HandHitSound.h"
 #include "HandHitSoundNative.h"
 #include "SoundTrace.h"
+#include "ObjectHitSound.h"
 #include <cstdarg>
 #include "CeilingGuard.h"
 #include "TwoHandAttach.h"
@@ -2054,6 +2055,8 @@ std::atomic<uint64_t> interactionNextSample{};
 std::atomic<unsigned> interactionSampleCount{};
 bool interactionProbesReady{};
 bool handPush{},handPushLog{},handPushReady{},bodyPushLog{},bodyPushReady{};
+// [VR] ObjectHitSound (default 0): a pushed object makes its own impact sound. Read at launch.
+bool objectHitSound{};int objectHitSoundStrength=ObjectHitSound::DefaultStrengthPercent;
 // Touching people and things, each with its own switch in [VR]. Hits on people are off unless
 // turned on, there or in VR Settings > Hands (transport 33).
 // See HandPunch.h and HandPunchRuntime.inl.
@@ -2763,6 +2766,8 @@ void InstallInteractionProbes(){
     }
     interactionFromEye=GetPrivateProfileIntW(L"VR",L"InteractionFromEye",1,diagConfig)!=0;
     leftHandInteract=GetPrivateProfileIntW(L"VR",L"LeftHandInteract",1,diagConfig)!=0;
+    objectHitSound=GetPrivateProfileIntW(L"VR",L"ObjectHitSound",0,diagConfig)!=0&&ObjectHitSound::Matches(base);
+    objectHitSoundStrength=int(GetPrivateProfileIntW(L"VR",L"ObjectHitSoundStrength",ObjectHitSound::DefaultStrengthPercent,diagConfig));
     leftCarryThrow=leftHandInteract&&GetPrivateProfileIntW(L"VR",L"LeftHandCarryThrow",1,diagConfig)!=0;
     carriedThrowAim=GetPrivateProfileIntW(L"VR",L"CarriedThrowAim",1,diagConfig)!=0;
     carriedItemAtHand=GetPrivateProfileIntW(L"VR",L"CarriedItemAtHand",1,diagConfig)!=0;
@@ -3244,6 +3249,27 @@ bool ShoveNewContact(uintptr_t body,uint64_t now) {
     ShoveRecent* slot=same?same:oldest;slot->body=body;slot->tick=now;
     return fresh;
 }
+// The pushed object's own impact sound, made as the game's collision code makes one.
+// speed: the hand's, world units per second. Only inside HandPushRaw's guarded block.
+ObjectHitSound::Recent objectHitRecent;
+void QueueObjectHitSound(unsigned char* body,const float* at,float speed) {
+    if(!objectHitSound||!objectHitRecent.Take(reinterpret_cast<uintptr_t>(body),GetTickCount64()))return;
+    auto* manager=*reinterpret_cast<unsigned char**>(VA(0xe9ab00));
+    if(!manager)return;
+    // No first body (the hand has none); the sound is the object's own.
+    auto* emitter=reinterpret_cast<unsigned char*(__thiscall*)(void*,void*,void*,void*)>(VA(0x515150))(manager,nullptr,body,nullptr);
+    if(!emitter)return;
+    const float strength=ObjectHitSound::Strength(speed,HandPush::VelocityFieldFactor,objectHitSoundStrength);
+    alignas(16) const float position[4]{at[0],at[1],at[2],1.f};
+    memcpy(emitter+ObjectHitSound::ImpactPosition,position,sizeof(position));
+    *reinterpret_cast<float*>(emitter+ObjectHitSound::ImpactStrength)=strength;
+    *reinterpret_cast<float*>(emitter+ObjectHitSound::ImpactCount)=1.f;
+    emitter[ObjectHitSound::ImpactFlag]=1;
+    if(handPushLog) {
+        auto* definition=*reinterpret_cast<uint32_t**>(emitter+ObjectHitSound::Definition);
+        HandPushLine("object-sound body=%p definition=%u strength=%.1f",body,definition?definition[2]:0u,strength);
+    }
+}
 // The game's walk push finds objects with the body's collision shape: no search filter,
 // shape settings 08/2B, no owner value (BodyPushLog, November 24). The usable-item filter
 // the pickup search uses excludes these objects. This searches a sphere at the hand the
@@ -3347,6 +3373,7 @@ int HandPushRaw(void* player,const float* palm,const float* from,const float* ve
             reinterpret_cast<void(__thiscall*)(void*,const float*,const float*)>(VA(0x4f9020))(body,force,point);
             memcpy(after,body+0xe0,sizeof(after));
             if(memcmp(before,after,sizeof(before)))++st.forceAdded;else ++st.forceNotAdded;
+            {const float speed=std::sqrt(HandPush::Dot(velocity,velocity));QueueObjectHitSound(body,point,speed);}
             // First contact: an instant shove with the game's own set-velocity call.
             alignas(16) float shoved[4]{};float target=NAN;
             if(handPushShove&&ShoveNewContact(reinterpret_cast<uintptr_t>(body),GetTickCount64())&&
