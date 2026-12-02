@@ -1,5 +1,6 @@
 #include "HandPunch.h"
 #include "HandPush.h"
+#include "HandHitSoundChecks.h"
 #include <cstdio>
 #include <limits>
 int main(){
@@ -7,6 +8,7 @@ int main(){
     puts("PASS swing speed for the menu");
     using namespace HandPunch;
     int fail=0;auto check=[&](bool ok,const char* label){printf("%s %s\n",ok?"PASS":"FAIL",label);if(!ok)++fail;};
+    HandHitSoundChecks(check);
     Speed s;float p[3]{};
     check(s.Step(p,1000000)==0,"first sample has no speed");
     p[0]=.064f;check(s.Step(p,1016000)==0,"one short interval is not trusted");

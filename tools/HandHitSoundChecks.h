@@ -1,0 +1,37 @@
+#pragma once
+#include "HandHitSound.h"
+#include <cstring>
+#include <limits>
+struct TestHitAudio {
+    bool fault{},available{true},created{true},positioned{true},failPosition{},failCreate{},failClose{};
+    unsigned lookups{},creates{},positions{},closes{},id{};
+    float at[4]{};
+    void* Lookup(unsigned value){++lookups;id=value;return available?this:nullptr;}
+    bool Create(void*){++creates;if(failCreate)fault=true;return created&&!fault;}
+    bool Position(const float* p){++positions;memcpy(at,p,sizeof(at));if(failPosition)fault=true;return positioned&&!fault;}
+    void Close(){++closes;if(failClose)fault=true;}
+};
+template<class Check>void HandHitSoundChecks(Check check) {
+    using namespace HandHitSound;
+    const float contact[3]{-12345.f,6543.f,201.f};
+    for(int mode=0;mode<4;mode++) {
+        TestHitAudio a;
+        auto r=Play(mode!=0,mode!=1,mode==2,mode==3?nullptr:contact,a);
+        check(r==Result::Skipped&&!a.lookups&&!a.creates&&!a.closes,"impact sound: disabled/rejected/weapon/missing position makes no audio calls");
+    }
+    {TestHitAudio a;float bad[3]{0,std::numeric_limits<float>::infinity(),0};
+        check(Play(true,true,false,bad,a)==Result::Skipped&&!a.lookups,"impact sound: invalid position cannot start playback");}
+    {TestHitAudio a;a.available=false;
+        check(Play(true,true,false,contact,a)==Result::Unavailable&&!a.creates&&!a.closes,"impact sound: unloaded definition is skipped without creating a sound");}
+    {TestHitAudio a;
+        check(Play(true,true,false,contact,a)==Result::Queued&&a.id==2197&&a.creates==1&&a.positions==1&&a.closes==1&&
+            a.at[0]==contact[0]&&a.at[1]==contact[1]&&a.at[2]==contact[2]&&a.at[3]==1,"impact sound: authored definition positioned in world coordinates and reference released once");}
+    {TestHitAudio a;a.created=false;
+        check(Play(true,true,false,contact,a)==Result::Unavailable&&!a.positions&&a.closes==1,"impact sound: empty creation result still releases temporary reference");}
+    {TestHitAudio a;a.positioned=false;
+        check(Play(true,true,false,contact,a)==Result::Unavailable&&a.closes==1,"impact sound: expired sound reference is released");}
+    for(int stage=0;stage<3;stage++) {
+        TestHitAudio a;a.failCreate=stage==0;a.failPosition=stage==1;a.failClose=stage==2;
+        check(Play(true,true,false,contact,a)==Result::Fault&&a.closes==1,"impact sound: creation/position/release fault is reported with one cleanup attempt");
+    }
+}

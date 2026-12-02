@@ -5,6 +5,8 @@
 #include "HandPush.h"
 #include "HandPushNative.h"
 #include "HandPunch.h"
+#include "HandHitSound.h"
+#include "HandHitSoundNative.h"
 #include <cstdarg>
 #include "CeilingGuard.h"
 #include "TwoHandAttach.h"

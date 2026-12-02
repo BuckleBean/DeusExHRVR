@@ -16,6 +16,7 @@ void HandPunchLine(const char* format,...) {
     fputc('\n',f);fclose(f);
 }
 // What can touch: the two hands, then points along a held weapon from grip to muzzle.
+#include "HandHitSoundRuntime.inl"
 constexpr int PunchGunPoints=4,PunchStrikers=2+PunchGunPoints;
 const char* const punchStrikerName[PunchStrikers]={"right","left","weaponGrip","weaponLow","weaponHigh","weaponMuzzle"};
 // speed: the hand's own speed, for a weapon the hand holding it, whichever point touches.
@@ -261,6 +262,7 @@ void PunchCharacter(uintptr_t health,float dt) {
             if(!recent)recent=&punchRecent[punchRecentNext++%8];
             recent->instance=instance;recent->tick=now;recent->reports=0;
             if(punchMiss.instance==instance)punchMiss={};
+            PlayHandHitSound(true,h.weapon,contact);
         }
         else if(why!=PunchFault) {
             // A refused touch repeats every frame it lasts; the log has it once.
@@ -291,6 +293,7 @@ void __fastcall HealthUpdateHook(void* self,void*,float dt) {
     if(self&&dt>0&&PunchOn())PunchCharacter(reinterpret_cast<uintptr_t>(self),dt);
 }
 bool InstallHandPunch() {
+    InitHandHitSound();
     const char* result="on";
     auto target=reinterpret_cast<void*>(VA(0x6694e0));
     const auto differs=HandPunch::Differs(base);
