@@ -258,7 +258,7 @@ int wmain(int argc,wchar_t** argv) {
      GamepadMapping::Input input{};input.active=true;
      auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
      static_assert(SettingsMenu::Tab(2).x+SettingsMenu::Tab(2).w<=SettingsMenu::Panel.x+SettingsMenu::Panel.w-40&&SettingsMenu::Tab(0).y>=SettingsMenu::Panel.y+60);
-     static_assert(SettingsMenu::MainRowY(6)+52<SettingsMenu::StatusY&&SettingsMenu::StatusY+40<SettingsMenu::ListBack.y); // seven rows, then the status line, then the buttons
+     static_assert(SettingsMenu::MainRowY(7)+52<SettingsMenu::StatusY&&SettingsMenu::StatusY+40<SettingsMenu::ListBack.y); // eight rows, then the status line, then the buttons
      static_assert(SettingsMenu::Tab(0).y+SettingsMenu::Tab(0).h+9<SettingsMenu::MainRowY(0)); // tab bar clear of the first row
      click(SettingsMenu::Entry);assert(ui.originalThrowAim==3&&ui.throwMarkerAvailable&&ui.draftThrowMarker&&ui.coverFollowAvailable&&ui.draftCoverFollow&&ui.scopeAvailable&&!ui.draftScope&&!ui.Dirty());
      click(SettingsMenu::ThrowAimRow);assert(ui.draftThrowAim==3&&!ui.Dirty()); // Movement tab shown: that spot is the snap angle (inactive here)
@@ -373,6 +373,29 @@ int wmain(int argc,wchar_t** argv) {
      click(SettingsMenu::HitSoundPlus);assert(!ui.Dirty()); // unavailable
      assert(HandHitSound::Wire(false,300)==1&&HandHitSound::Wire(true,200)==20&&HandHitSound::Wire(true,10)==5&&HandHitSound::Wire(true,5000)==200&&HandHitSound::Wire(true,225)==23);
      printf("PASS hit sound on the Hands tab: off, 50-1000%% by 50, then to 2000%% by 250, active with hand or weapon hits\n");
+    }
+    // Object hit sound on the Hands tab (transport 36).
+    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.handHit=1;gm.weaponHit=1;gm.hitSpeed=50;gm.hitSound=20;gm.objectSound=10;
+     GamepadMapping::Input input{};input.active=true;
+     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
+     ui.tab=SettingsMenu::TabHands;click(SettingsMenu::Entry);
+     click(SettingsMenu::ObjectSoundPlus);assert(ui.draftObjectSound==15&&ui.Dirty()); // active with hits off: pushing is its own setting
+     for(int i=0;i<7;++i)click(SettingsMenu::ObjectSoundPlus);assert(ui.draftObjectSound==50);
+     click(SettingsMenu::ObjectSoundPlus);assert(ui.draftObjectSound==60);
+     for(int i=0;i<10;++i)click(SettingsMenu::ObjectSoundPlus);assert(ui.draftObjectSound==100);
+     click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==90);
+     for(int i=0;i<4;++i)click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==50);
+     click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==45);
+     for(int i=0;i<7;++i)click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==10);
+     click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==9);
+     for(int i=0;i<7;++i)click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==2);
+     click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==1);click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==1);
+     click(SettingsMenu::ObjectSoundPlus);assert(ui.draftObjectSound==2);
+     click(SettingsMenu::Save);assert(ui.saving&&ui.requestedObjectSound==2&&ui.requestedHitSound==0);
+     ui={};ui.tab=SettingsMenu::TabHands;gm.objectSound=0;click(SettingsMenu::Entry);
+     click(SettingsMenu::ObjectSoundPlus);assert(!ui.Dirty()); // unavailable
+     assert(ObjectHitSound::Wire(false,300)==1&&ObjectHitSound::Wire(true,100)==10&&ObjectHitSound::Wire(true,10)==2&&ObjectHitSound::Wire(true,5000)==100&&ObjectHitSound::Wire(true,235)==24);
+     printf("PASS object sound on the Hands tab: off, 20-100%% by 10, to 500%% by 50, to 1000%% by 100\n");
     }
     // HUD size on the Image tab: 5% steps, 50-100, one Save; nothing sent when unchanged; inert from an older game side.
     {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.sprint=5;gm.movement=3;
@@ -728,7 +751,7 @@ int wmain(int argc,wchar_t** argv) {
     s.tab=SettingsMenu::TabImage;s.imageAvailable=true;s.draftBrightness=s.originalBrightness=15;s.draftContrast=s.originalContrast=-10;s.draftHudSize=s.originalHudSize=85;
     assert(draw.Save((out/L"menu-tab-image.bmp").c_str(),s,game));
     s.imageAvailable=false;s.draftBrightness=s.originalBrightness=0;s.draftContrast=s.originalContrast=0;s.draftHudSize=s.originalHudSize=0;
-    s.tab=SettingsMenu::TabHands;s.leftHandedAvailable=s.swapSticksAvailable=true;s.draftLeftHanded=true;s.draftBindings=ButtonBindings::Defaults;SettingsMenu::MoveFire(s.draftBindings,true);s.draftHandHit=s.originalHandHit=2;s.draftWeaponHit=s.originalWeaponHit=3;s.draftHitSpeed=s.originalHitSpeed=50;s.draftHitSound=s.originalHitSound=30;
+    s.tab=SettingsMenu::TabHands;s.leftHandedAvailable=s.swapSticksAvailable=true;s.draftLeftHanded=true;s.draftBindings=ButtonBindings::Defaults;SettingsMenu::MoveFire(s.draftBindings,true);s.draftHandHit=s.originalHandHit=2;s.draftWeaponHit=s.originalWeaponHit=3;s.draftHitSpeed=s.originalHitSpeed=50;s.draftHitSound=s.originalHitSound=30;s.draftObjectSound=s.originalObjectSound=10;
     assert(draw.Save((out/L"menu-tab-hands.bmp").c_str(),s,game));
     s.holdPage=true;s.draftHold={300,0,0,0,150,0,0,0};assert(draw.Save((out/L"menu-hold-delays.bmp").c_str(),s,game));
     s.holdPage=false;s.draftHold={};s.draftLeftHanded=false;s.leftHandedAvailable=s.swapSticksAvailable=false;s.draftBindings=s.originalBindings;

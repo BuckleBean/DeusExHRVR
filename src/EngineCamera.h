@@ -90,6 +90,9 @@ void SetHitSpeed(unsigned tenths);
 // Hand-hit sound as sent to the menu (HandHitSound::Wire, transport 35); 0 = unavailable.
 unsigned HitSoundSetting();
 void SetHitSound(unsigned wire);
+// Object hit sound as sent to the menu (ObjectHitSound::Wire, transport 36); 0 = unavailable.
+unsigned ObjectSoundSetting();
+void SetObjectSound(unsigned wire);
 // VR settings menu tabs (transport 24). Each returns 0 when the feature could
 // not start (its hook was refused); otherwise ThrowAimSetting is the
 // DirectionConfig::Source + 1 and the others 1 off / 2 on. The setters apply

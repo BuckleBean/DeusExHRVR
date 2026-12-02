@@ -2055,8 +2055,9 @@ std::atomic<uint64_t> interactionNextSample{};
 std::atomic<unsigned> interactionSampleCount{};
 bool interactionProbesReady{};
 bool handPush{},handPushLog{},handPushReady{},bodyPushLog{},bodyPushReady{};
-// [VR] ObjectHitSound (default 0): a pushed object makes its own impact sound. Read at launch.
-bool objectHitSound{};int objectHitSoundStrength=ObjectHitSound::DefaultStrengthPercent;
+// [VR] ObjectHitSound (default 0): a pushed object makes its own impact sound. Read at launch;
+// the VR menu changes both while playing.
+std::atomic<bool> objectHitSound{};bool objectHitSoundReady{};std::atomic<int> objectHitSoundStrength{ObjectHitSound::DefaultStrengthPercent};
 // Touching people and things, each with its own switch in [VR]. Hits on people are off unless
 // turned on, there or in VR Settings > Hands (transport 33).
 // See HandPunch.h and HandPunchRuntime.inl.
@@ -2766,8 +2767,9 @@ void InstallInteractionProbes(){
     }
     interactionFromEye=GetPrivateProfileIntW(L"VR",L"InteractionFromEye",1,diagConfig)!=0;
     leftHandInteract=GetPrivateProfileIntW(L"VR",L"LeftHandInteract",1,diagConfig)!=0;
-    objectHitSound=GetPrivateProfileIntW(L"VR",L"ObjectHitSound",0,diagConfig)!=0&&ObjectHitSound::Matches(base);
-    objectHitSoundStrength=int(GetPrivateProfileIntW(L"VR",L"ObjectHitSoundStrength",ObjectHitSound::DefaultStrengthPercent,diagConfig));
+    objectHitSoundReady=ObjectHitSound::Matches(base);
+    objectHitSound=objectHitSoundReady&&GetPrivateProfileIntW(L"VR",L"ObjectHitSound",0,diagConfig)!=0;
+    objectHitSoundStrength=std::clamp(int(GetPrivateProfileIntW(L"VR",L"ObjectHitSoundStrength",ObjectHitSound::DefaultStrengthPercent,diagConfig)),ObjectHitSound::MinStrengthPercent,ObjectHitSound::MaxStrengthPercent);
     leftCarryThrow=leftHandInteract&&GetPrivateProfileIntW(L"VR",L"LeftHandCarryThrow",1,diagConfig)!=0;
     carriedThrowAim=GetPrivateProfileIntW(L"VR",L"CarriedThrowAim",1,diagConfig)!=0;
     carriedItemAtHand=GetPrivateProfileIntW(L"VR",L"CarriedItemAtHand",1,diagConfig)!=0;
@@ -3253,13 +3255,13 @@ bool ShoveNewContact(uintptr_t body,uint64_t now) {
 // speed: the hand's, world units per second. Only inside HandPushRaw's guarded block.
 ObjectHitSound::Recent objectHitRecent;
 void QueueObjectHitSound(unsigned char* body,const float* at,float speed) {
-    if(!objectHitSound||!objectHitRecent.Take(reinterpret_cast<uintptr_t>(body),GetTickCount64()))return;
+    if(!objectHitSoundReady||!objectHitSound||!objectHitRecent.Take(reinterpret_cast<uintptr_t>(body),GetTickCount64()))return;
     auto* manager=*reinterpret_cast<unsigned char**>(VA(0xe9ab00));
     if(!manager)return;
     // No first body (the hand has none); the sound is the object's own.
     auto* emitter=reinterpret_cast<unsigned char*(__thiscall*)(void*,void*,void*,void*)>(VA(0x515150))(manager,nullptr,body,nullptr);
     if(!emitter)return;
-    const float strength=ObjectHitSound::Strength(speed,HandPush::VelocityFieldFactor,objectHitSoundStrength);
+    const float strength=ObjectHitSound::Strength(speed,HandPush::VelocityFieldFactor,objectHitSoundStrength.load());
     alignas(16) const float position[4]{at[0],at[1],at[2],1.f};
     memcpy(emitter+ObjectHitSound::ImpactPosition,position,sizeof(position));
     *reinterpret_cast<float*>(emitter+ObjectHitSound::ImpactStrength)=strength;
@@ -7910,6 +7912,12 @@ void SetWeaponHit(unsigned value) {
 }
 unsigned HitSpeed(){return handPunchReady?HandPunch::SpeedTenths(handPunchSpeed):0u;}
 void SetHitSpeed(unsigned tenths){if(handPunchReady&&HandPunch::ValidTenths(tenths))handPunchSpeed=float(tenths)*.1f;}
+unsigned ObjectSoundSetting(){return handPushReady&&objectHitSoundReady?ObjectHitSound::Wire(objectHitSound,objectHitSoundStrength):0u;}
+void SetObjectSound(unsigned wire) {
+    if(!handPushReady||!objectHitSoundReady||!ObjectHitSound::ValidWire(wire))return;
+    if(wire!=ObjectHitSound::WireOff)objectHitSoundStrength=int(wire)*10;
+    objectHitSound=wire!=ObjectHitSound::WireOff;
+}
 unsigned HitSoundSetting(){return handPunchReady&&handHitSoundReady?HandHitSound::Wire(handHitSoundEnabled,handHitSoundPercent):0u;}
 void SetHitSound(unsigned wire) {
     if(!handPunchReady||!handHitSoundReady||!HandHitSound::ValidWire(wire))return;

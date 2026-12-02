@@ -246,6 +246,7 @@ HandHitSound=0
 HandHitSoundVolume=200
 ; Experimental: a hand or held weapon that pushes a loose object makes that object's own
 ; impact sound, as the game does when it hits something. 0 (default) is off.
+; Also at VR Settings > Hands (Object sound: OFF or a strength), applied when saved.
 ObjectHitSound=0
 ; How hard that impact sounds, in percent (10 to 1000): the game sets the volume from it.
 ObjectHitSoundStrength=100

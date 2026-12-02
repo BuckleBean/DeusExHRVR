@@ -1,6 +1,7 @@
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <algorithm>
 #include <cstring>
 // [VR] ObjectHitSound=1: a hand or held weapon that pushes a loose object makes that
 // object's own impact sound. The game's physics makes it the same way for a collision:
@@ -16,6 +17,24 @@ inline float Strength(float worldPerSecond,float fieldFactor,int percent) {
     if(percent>MaxStrengthPercent)percent=MaxStrengthPercent;
     if(!std::isfinite(worldPerSecond)||worldPerSecond<=0||!(fieldFactor>0))return 0;
     return worldPerSecond/fieldFactor*float(percent)/100.f;
+}
+// As the menu sends it (transport 36): 0 unavailable or keep, 1 off, else strength / 10
+// (2-100, 20%-1000%). Menu steps: by 10% to 100%, by 50% to 500%, then by 100%.
+constexpr unsigned WireOff=1,WireMin=2,WireMax=100;
+inline constexpr bool ValidWire(unsigned v){return v==WireOff||(v>=WireMin&&v<=WireMax);}
+inline unsigned Wire(bool on,int percent){
+    if(!on)return WireOff;
+    percent=std::clamp(percent,MinStrengthPercent,MaxStrengthPercent);
+    return std::clamp(unsigned((percent+5)/10),WireMin,WireMax);
+}
+inline unsigned WireStep(unsigned v){return v<10?1:v<50?5:10;}
+inline unsigned WireUp(unsigned v){
+    if(v==WireOff)return WireMin;
+    const unsigned step=WireStep(v);return std::min(WireMax,(v/step+1)*step);
+}
+inline unsigned WireDown(unsigned v){
+    if(v==WireOff||v<=WireMin)return WireOff;
+    const unsigned step=WireStep(v-1);return std::max(WireMin,(v-1)/step*step);
 }
 // One sound per object per touch: not again within AgainMs of the last for that object.
 struct Recent {

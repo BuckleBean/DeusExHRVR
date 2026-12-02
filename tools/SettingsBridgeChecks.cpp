@@ -40,6 +40,7 @@ unsigned HandHitSetting(){return handHit;}void SetHandHit(unsigned value){handHi
 unsigned WeaponHitSetting(){return weaponHit;}void SetWeaponHit(unsigned value){weaponHit=value;}
 unsigned HitSpeed(){return hitSpeed;}void SetHitSpeed(unsigned value){hitSpeed=value;}
 unsigned hitSound=20;unsigned HitSoundSetting(){return hitSound;}void SetHitSound(unsigned value){hitSound=value;}
+unsigned objectSound=10;unsigned ObjectSoundSetting(){return objectSound;}void SetObjectSound(unsigned value){objectSound=value;}
 unsigned interaction{};
 unsigned InteractionAim(){return interaction;}
 void SetInteractionAim(unsigned value){interaction=value;}
@@ -485,6 +486,14 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedHitSound=4;request(162,30);assert(h.menu.result==2);
             EngineCamera::hitSound=0;GamepadBridge::MenuTick(2);h.menu.requestedHitSound=20;request(163,30);assert(h.menu.result==2&&!EngineCamera::hitSound);
             h.menu.requestedHitSound=0;EngineCamera::hitSound=20;GamepadBridge::MenuTick(2);
+            // Object hit sound (transport 36).
+            assert(h.menu.objectSound==10&&ini(L"ObjectHitSound")==L"none"&&ini(L"ObjectHitSoundStrength")==L"none");
+            h.menu.requestedObjectSound=35;request(166,30);assert(saved(166)&&EngineCamera::objectSound==35&&ini(L"ObjectHitSound")==L"1"&&ini(L"ObjectHitSoundStrength")==L"350");
+            h.menu.requestedObjectSound=1;request(167,30);assert(saved(167)&&EngineCamera::objectSound==1&&ini(L"ObjectHitSound")==L"0"&&ini(L"ObjectHitSoundStrength")==L"350");
+            h.menu.requestedObjectSound=101;request(168,30);assert(h.menu.result==2&&EngineCamera::objectSound==1);
+            EngineCamera::objectSound=0;GamepadBridge::MenuTick(2);h.menu.requestedObjectSound=10;request(169,30);assert(h.menu.result==2&&!EngineCamera::objectSound);
+            h.menu.requestedObjectSound=0;EngineCamera::objectSound=10;GamepadBridge::MenuTick(2);
+            printf("PASS %zu-bit object sound: off and 350%% applied and saved as ObjectHitSound/ObjectHitSoundStrength, others and unavailable refused\n",sizeof(void*)*8);
             printf("PASS %zu-bit hit sound: off and 450%% applied and saved as HandHitSound/HandHitSoundVolume, others and unavailable refused\n",sizeof(void*)*8);
             printf("PASS %zu-bit hits: hand, weapon and swing speed applied and saved one at a time, others and unavailable refused\n",sizeof(void*)*8);
             printf("PASS %zu-bit sprint direction: five choices applied and saved, others and unavailable refused\n",sizeof(void*)*8);

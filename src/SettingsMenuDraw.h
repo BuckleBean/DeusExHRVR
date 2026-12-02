@@ -248,6 +248,14 @@ public:
                     Button(SettingsMenu::HitSoundMinus,L"-",!s.saving&&s.HitsOn()&&s.draftHitSound!=HandHitSound::WireOff&&hovered(SettingsMenu::HitSoundMinus));
                     Button(SettingsMenu::HitSoundPlus,L"+",!s.saving&&s.HitsOn()&&s.draftHitSound<HandHitSound::WireMax&&hovered(SettingsMenu::HitSoundPlus));
                 }else Text(L"UNAVAILABLE",870,MainRowY(6),310,52,true);
+                label(7,L"Object sound");
+                if(s.originalObjectSound){
+                    wchar_t strength[24];
+                    if(s.draftObjectSound==ObjectHitSound::WireOff)wcscpy_s(strength,L"OFF");else swprintf_s(strength,L"%u%%",s.draftObjectSound*10);
+                    Text(strength,870,MainRowY(7),310,52,true);
+                    Button(SettingsMenu::ObjectSoundMinus,L"-",!s.saving&&s.draftObjectSound!=ObjectHitSound::WireOff&&hovered(SettingsMenu::ObjectSoundMinus));
+                    Button(SettingsMenu::ObjectSoundPlus,L"+",!s.saving&&s.draftObjectSound<ObjectHitSound::WireMax&&hovered(SettingsMenu::ObjectSoundPlus));
+                }else Text(L"UNAVAILABLE",870,MainRowY(7),310,52,true);
             }else if(s.tab==SettingsMenu::TabImage){
                 label(0,L"Brightness");
                 label(1,L"Contrast");
