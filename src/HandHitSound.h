@@ -4,16 +4,26 @@
 
 namespace HandHitSound {
 constexpr unsigned Definition=2197; // authored hard hand impact, waves 341–343
+// [VR] HandHitSoundVolume, percent of the game's own level for this one sound.
+// The game multiplies a sound's own gain (1.0 when made) into its volume every frame.
+constexpr int DefaultVolumePercent=200,MinVolumePercent=50,MaxVolumePercent=400;
+inline float Gain(int percent){
+    if(percent<MinVolumePercent)percent=MinVolumePercent;
+    if(percent>MaxVolumePercent)percent=MaxVolumePercent;
+    return float(percent)/100.f;
+}
 enum class Result {Skipped,Unavailable,Queued,Fault};
 // Called after hit admission/cooldown accounting. Feedback never changes that
 // result. The backend owns only a temporary audio reference, never an NPC.
 template<class Backend>
-Result Play(bool enabled,bool accepted,bool weapon,const float* contact,Backend& audio) {
+Result Play(bool enabled,bool accepted,bool weapon,const float* contact,float gain,Backend& audio) {
     if(!enabled||!accepted||weapon||!contact)return Result::Skipped;
     for(int i=0;i<3;i++)if(!std::isfinite(contact[i]))return Result::Skipped;
     auto definition=audio.Lookup(Definition);
     if(!definition)return audio.fault?Result::Fault:Result::Unavailable;
     const bool created=audio.Create(definition);
+    // A gain that cannot be set leaves the game's own level; the sound still plays.
+    if(created&&gain!=1.f)audio.Gain(gain);
     alignas(16) const float position[4]{contact[0],contact[1],contact[2],1.f};
     const bool positioned=created&&audio.Position(position);
     // Release even when creation returns an empty/expired reference or positioning

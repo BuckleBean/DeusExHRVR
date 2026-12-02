@@ -1,10 +1,12 @@
 // Included inside the x86 hand-hit runtime, after HandPunchLine.
 // [VR] HandHitSound=1 enables this experimental sound-only feature; default 0.
+// [VR] HandHitSoundVolume: percent of the game's own level, 50-400, default 200.
 // HandPunchLog controls its bounded diagnostics. Settings are read at launch.
 bool handHitSoundEnabled{},handHitSoundReady{};
+float handHitSoundGain=1.f;
 struct NativeHandHitAudio {
     void* handle{};
-    bool fault{};
+    bool fault{},gainSet{};
     void* Lookup(unsigned id) {
         __try {
             auto* p=reinterpret_cast<uint32_t*(__cdecl*)(unsigned)>(VA(0x5a4c80))(id);
@@ -16,6 +18,17 @@ struct NativeHandHitAudio {
         __try {
             reinterpret_cast<void*(__cdecl*)(void**,void*)>(VA(0x5f08f0))(&handle,definition);
             return handle&&*reinterpret_cast<void**>(handle);
+        } __except(EXCEPTION_EXECUTE_HANDLER){fault=true;return false;}
+    }
+    // Only a sound object the game made here (its type and gain as constructed) is changed.
+    bool Gain(float gain) {
+        __try {
+            auto* sound=handle?*reinterpret_cast<unsigned char**>(handle):nullptr;
+            if(!sound||*reinterpret_cast<uintptr_t*>(sound)!=VA(0xaa1010))return false;
+            auto& value=*reinterpret_cast<float*>(sound+0x14);
+            if(value!=1.f)return false;
+            value=gain;gainSet=true;
+            return true;
         } __except(EXCEPTION_EXECUTE_HANDLER){fault=true;return false;}
     }
     bool Position(const float* position) {
@@ -38,15 +51,16 @@ void InitHandHitSound() {
     GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
     handHitSoundEnabled=GetPrivateProfileIntW(L"VR",L"HandHitSound",0,config)!=0;
     handHitSoundReady=handHitSoundEnabled&&HandHitSoundNative::Matches(base);
-    HandPunchLine("hand-impact startup enabled=%d ready=%d definition=%u",int(handHitSoundEnabled),int(handHitSoundReady),HandHitSound::Definition);
+    handHitSoundGain=HandHitSound::Gain(int(GetPrivateProfileIntW(L"VR",L"HandHitSoundVolume",HandHitSound::DefaultVolumePercent,config)));
+    HandPunchLine("hand-impact startup enabled=%d ready=%d definition=%u gain=%.2f",int(handHitSoundEnabled),int(handHitSoundReady),HandHitSound::Definition,handHitSoundGain);
 }
 void PlayHandHitSound(bool accepted,bool weapon,const float* contact) {
     NativeHandHitAudio audio;
-    const auto result=HandHitSound::Play(handHitSoundReady,accepted,weapon,contact,audio);
+    const auto result=HandHitSound::Play(handHitSoundReady,accepted,weapon,contact,handHitSoundGain,audio);
     if(result==HandHitSound::Result::Skipped)return;
     if(result==HandHitSound::Result::Fault)handHitSoundReady=false;
-    HandPunchLine("hand-impact result=%s definition=%u contact=(%.2f,%.2f,%.2f)",
+    HandPunchLine("hand-impact result=%s definition=%u gain=%s contact=(%.2f,%.2f,%.2f)",
         result==HandHitSound::Result::Queued?"queued-not-audibly-verified":
         result==HandHitSound::Result::Fault?"fault-disabled-for-launch":"resource-or-audio-unavailable",
-        HandHitSound::Definition,contact[0],contact[1],contact[2]);
+        HandHitSound::Definition,audio.gainSet?"raised":"game",contact[0],contact[1],contact[2]);
 }
