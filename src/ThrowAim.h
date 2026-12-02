@@ -187,22 +187,23 @@ inline Vec3 WorldToTracking(const float* world,const float* headWorld,Vec3 headP
 // short press throws (tap target RB) or whose own target is RB.
 struct HoldThrow {
     bool wasDown{};uint64_t downAt{},pulseUntil{};
-    struct Result{bool aiming,throwPulse;uint64_t heldMs;};
+    struct Result{bool aiming,throwPulse;uint64_t heldMs;bool tapped;};
     // holdMs: the input's hold delay (0 = none). Aiming starts once held that
     // long. A release after that throws with one 120 ms pulse. A release
     // before it throws only when the layout says a tap throws (tapThrows,
-    // e.g. RightATap=RB); with RightA=RB and a hold delay a tap stays a
-    // non-event, as the player set it up to avoid accidental throws.
+    // e.g. RightATap=RB). Otherwise it is reported once as `tapped`, so the
+    // caller can send the layout's other tap action (Mark, Dec 1: RightATap=Back
+    // opens the in-game menu); with no tap action it stays a non-event.
     Result Update(bool down,uint64_t now,uint64_t holdMs,bool tapThrows) {
-        uint64_t held=0;
+        uint64_t held=0;bool tapped=false;
         if(down && !wasDown)downAt=now;
         if(!down && wasDown) {
             held=now-downAt;
             if(held>=holdMs || tapThrows)pulseUntil=now+120;
-            else held=0; // no throw: nothing for the throw log
+            else {held=0;tapped=true;} // no throw: nothing for the throw log
         }
         wasDown=down;
-        return {down && now-downAt>=holdMs,now<pulseUntil,held};
+        return {down && now-downAt>=holdMs,now<pulseUntil,held,tapped};
     }
     void Reset(){*this={};}
 };

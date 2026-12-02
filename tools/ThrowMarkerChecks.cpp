@@ -31,11 +31,11 @@ int main() {
         // Tap does nothing (RightA=RB with a hold delay): Mark's layout since Nov 15.
         ThrowAim::HoldThrow m;
         r=m.Update(true,1000,300,false);r=m.Update(false,1250,300,false);
-        Check(!r.throwPulse && r.heldMs==0,"tap before the hold delay does not throw");
-        r=m.Update(false,1300,300,false);Check(!r.throwPulse,"and nothing follows");
+        Check(!r.throwPulse && r.heldMs==0 && r.tapped,"tap before the hold delay does not throw, reported once as a tap");
+        r=m.Update(false,1300,300,false);Check(!r.throwPulse && !r.tapped,"and nothing follows");
         r=m.Update(true,2000,300,false);r=m.Update(true,2299,300,false);Check(!r.aiming,"299 ms: no ring yet");
         r=m.Update(true,2300,300,false);Check(r.aiming && !r.throwPulse,"300 ms: ring, no throw yet");
-        r=m.Update(false,2900,300,false);Check(r.throwPulse && r.heldMs==900,"release after the delay throws");
+        r=m.Update(false,2900,300,false);Check(r.throwPulse && r.heldMs==900 && !r.tapped,"release after the delay throws, not a tap");
         ThrowAim::HoldThrow d;r=d.Update(true,10,0,false);Check(r.aiming,"no hold delay: aiming at once");
         r=d.Update(false,15,0,false);Check(r.throwPulse,"no hold delay: any release throws");
         d.Reset();r=d.Update(false,20,0,false);Check(!r.throwPulse,"reset drops a held press without throwing");

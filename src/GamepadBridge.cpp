@@ -311,13 +311,17 @@ void ApplyButtons(XINPUT_GAMEPAD& pad) {
             continue;
         }
         if(!wheel && ThrowInput(i)) {
-            // A quick press throws only if the layout makes a tap throw (RightATap=RB);
-            // with RightA=RB and a hold delay, a tap still does nothing.
+            // A quick press throws only if the layout makes a tap throw (RightATap=RB).
+            // Any other tap action (e.g. RightATap=Back) is sent as the usual 120 ms
+            // pulse; with no tap action (RightATap=None) a tap still does nothing.
             auto r=throwHold[i].Update(on,now,uint64_t(buttonHoldMs[i]),buttonTapTarget[i]==XINPUT_GAMEPAD_RIGHT_SHOULDER);
             aiming|=r.aiming;
             if(r.heldMs)EngineCamera::NoteThrowRelease(r.heldMs);
             if(r.throwPulse)Emit(pad,XINPUT_GAMEPAD_RIGHT_SHOULDER,true,BYTE(255));
-            buttonWasDown[i]=on;buttonTapUntil[i]=0;
+            if(r.tapped&&buttonTapTarget[i])buttonTapUntil[i]=now+120;
+            if(on)buttonTapUntil[i]=0;
+            if(now<buttonTapUntil[i])Emit(pad,buttonTapTarget[i],true,BYTE(255));
+            buttonWasDown[i]=on;
             continue;
         }
         if(wheel && buttonSources[i].bit==XINPUT_GAMEPAD_LEFT_THUMB) { // the wheel's deselect
