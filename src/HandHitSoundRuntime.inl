@@ -2,8 +2,9 @@
 // [VR] HandHitSound=1 enables this experimental sound-only feature; default 0.
 // [VR] HandHitSoundVolume: percent of the game's own level, 50-400, default 200.
 // HandPunchLog controls its bounded diagnostics. Settings are read at launch.
-bool handHitSoundEnabled{},handHitSoundReady{};
-float handHitSoundGain=1.f;
+// Set from the menu while playing; read on hits.
+std::atomic<bool> handHitSoundEnabled{};bool handHitSoundReady{};
+std::atomic<float> handHitSoundGain{1.f};std::atomic<int> handHitSoundPercent{HandHitSound::DefaultVolumePercent};
 struct NativeHandHitAudio {
     void* handle{};
     bool fault{},gainSet{};
@@ -50,13 +51,14 @@ void InitHandHitSound() {
     wchar_t config[MAX_PATH]{};
     GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
     handHitSoundEnabled=GetPrivateProfileIntW(L"VR",L"HandHitSound",0,config)!=0;
-    handHitSoundReady=handHitSoundEnabled&&HandHitSoundNative::Matches(base);
-    handHitSoundGain=HandHitSound::Gain(int(GetPrivateProfileIntW(L"VR",L"HandHitSoundVolume",HandHitSound::DefaultVolumePercent,config)));
-    HandPunchLine("hand-impact startup enabled=%d ready=%d definition=%u gain=%.2f",int(handHitSoundEnabled),int(handHitSoundReady),HandHitSound::Definition,handHitSoundGain);
+    handHitSoundReady=HandHitSoundNative::Matches(base);
+    const int percent=int(GetPrivateProfileIntW(L"VR",L"HandHitSoundVolume",HandHitSound::DefaultVolumePercent,config));
+    handHitSoundPercent=std::lround(HandHitSound::Gain(percent)*100.f);handHitSoundGain=HandHitSound::Gain(percent);
+    HandPunchLine("hand-impact startup enabled=%d ready=%d definition=%u gain=%.2f",int(handHitSoundEnabled.load()),int(handHitSoundReady),HandHitSound::Definition,handHitSoundGain.load());
 }
 void PlayHandHitSound(bool accepted,bool weapon,const float* contact) {
     NativeHandHitAudio audio;
-    const auto result=HandHitSound::Play(handHitSoundReady,accepted,weapon,contact,handHitSoundGain,audio);
+    const auto result=HandHitSound::Play(handHitSoundReady&&handHitSoundEnabled,accepted,weapon,contact,handHitSoundGain.load(),audio);
     if(result==HandHitSound::Result::Skipped)return;
     if(result==HandHitSound::Result::Fault)handHitSoundReady=false;
     HandPunchLine("hand-impact result=%s definition=%u gain=%s contact=(%.2f,%.2f,%.2f)",

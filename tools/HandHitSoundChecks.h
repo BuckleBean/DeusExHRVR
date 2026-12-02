@@ -37,7 +37,7 @@ template<class Check>void HandHitSoundChecks(Check check) {
         check(Play(true,true,false,contact,1.f,a)==Result::Queued&&!a.gains,"impact sound: at the game's own level the gain is left alone");}
     {TestHitAudio a;a.failGain=true;
         check(Play(true,true,false,contact,2.f,a)==Result::Queued&&a.positions==1&&a.closes==1,"impact sound: a gain that cannot be set still plays at the game's level");}
-    check(Gain(DefaultVolumePercent)==2.f&&Gain(10)==.5f&&Gain(1000)==4.f&&Gain(100)==1.f,"impact sound: volume setting 200% by default, kept within 50-400%");
+    check(Gain(DefaultVolumePercent)==2.f&&Gain(10)==.5f&&Gain(1000)==8.f&&Gain(100)==1.f,"impact sound: volume setting 200% by default, kept within 50-800%");
     for(int stage=0;stage<3;stage++) {
         TestHitAudio a;a.failCreate=stage==0;a.failPosition=stage==1;a.failClose=stage==2;
         check(Play(true,true,false,contact,2.f,a)==Result::Fault&&a.closes==1,"impact sound: creation/position/release fault is reported with one cleanup attempt");

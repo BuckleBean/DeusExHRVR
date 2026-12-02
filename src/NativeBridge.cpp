@@ -248,7 +248,7 @@ struct Bridge {
             m.requestedThrowAim=menuUI.requestedThrowAim;m.requestedThrowMarker=menuUI.requestedThrowMarker;
             m.requestedCrosshair=menuUI.requestedCrosshair;m.requestedHandPointers=menuUI.requestedHandPointers;m.requestedQuickBar=menuUI.requestedQuickBar;m.requestedBrightness=menuUI.requestedBrightness;m.requestedContrast=menuUI.requestedContrast;m.requestedCoverFollow=menuUI.requestedCoverFollow;m.requestedImmersiveScope=menuUI.requestedImmersiveScope;
             m.requestedScopeZoom=menuUI.requestedZoom;m.requestedHudSize=uint8_t(menuUI.requestedHudSize);m.requestedSprint=uint8_t(menuUI.requestedSprint);
-            m.requestedHandHit=uint8_t(menuUI.requestedHandHit);m.requestedWeaponHit=uint8_t(menuUI.requestedWeaponHit);m.requestedHitSpeed=uint8_t(menuUI.requestedHitSpeed);
+            m.requestedHandHit=uint8_t(menuUI.requestedHandHit);m.requestedWeaponHit=uint8_t(menuUI.requestedWeaponHit);m.requestedHitSpeed=uint8_t(menuUI.requestedHitSpeed);m.requestedHitSound=uint8_t(menuUI.requestedHitSound);
             m.requestedInteraction=menuUI.requestedInteraction;m.resetBindings=menuUI.requestedReset;
             m.request=menuUI.request;m.requestedDegrees=menuUI.requested;m.requestedSnap=menuUI.requestedSnap;m.requestedMovement=menuUI.requestedMovement;
             m.requestedBindings=menuUI.requestedBindings;m.bindingMask=menuUI.requestedBindingMask;

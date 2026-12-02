@@ -5,7 +5,7 @@
 #include <cstddef>
 #include "ButtonBindings.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=34;
+inline constexpr uint32_t Magic=0x52485844, Version=35;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;
@@ -52,9 +52,11 @@ struct alignas(8) MenuState {
     uint8_t sprint,requestedSprint;
     // Transport 33: hits. 0 unavailable, or in a request keep. handHit: 1 off, 2 on. weaponHit:
     // 1 off, 2 knock out, 3 kill enemies. hitSpeed: tenths of a metre per second, 10-140.
-    uint8_t handHit,requestedHandHit,weaponHit,requestedWeaponHit,hitSpeed,requestedHitSpeed,reserved33[2];
+    uint8_t handHit,requestedHandHit,weaponHit,requestedWeaponHit,hitSpeed,requestedHitSpeed;
+    // Transport 35: hand-hit sound (HandHitSound::Wire): 1 off, 5-80 volume in tens of percent.
+    uint8_t hitSound,requestedHitSound;
 };
-static_assert(sizeof(MenuState)==520 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
+static_assert(sizeof(MenuState)==520 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};
 struct Vector {float x,y,z;};
 struct Pose {Quaternion orientation;Vector position;};

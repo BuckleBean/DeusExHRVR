@@ -222,7 +222,9 @@ public:
                 row(SettingsMenu::ThrowMarkerRow,s.throwMarkerAvailable,s.draftThrowMarker?L"ON":L"OFF");
                 Button(SettingsMenu::Remap,L"BUTTON REMAPPING",!s.saving&&hovered(SettingsMenu::Remap));
             }else if(s.tab==SettingsMenu::TabHands){
-                label(0,L"Left-handed");
+                // Which trigger fires, beside the setting that moves it.
+                label(0,s.draftBindings[9]==SettingsMenu::TriggerLT&&s.draftBindings[8]==SettingsMenu::TriggerRT?L"Left-handed (fire: left trigger)":
+                        s.draftBindings[8]==SettingsMenu::TriggerLT&&s.draftBindings[9]==SettingsMenu::TriggerRT?L"Left-handed (fire: right trigger)":L"Left-handed (triggers remapped)");
                 label(1,L"Swap move and turn sticks");
                 label(2,L"Hold delays");
                 label(3,L"Hand hits");
@@ -238,9 +240,14 @@ public:
                 row(SettingsMenu::LeftHandedRow,s.leftHandedAvailable,s.draftLeftHanded?L"ON":L"OFF");
                 row(SettingsMenu::SwapSticksRow,s.swapSticksAvailable,s.draftSwapSticks?L"ON":L"OFF");
                 Button(SettingsMenu::HoldDelaysRow,L"ADJUST",!s.saving&&hovered(SettingsMenu::HoldDelaysRow));
-                Text(s.draftBindings[9]==SettingsMenu::TriggerLT&&s.draftBindings[8]==SettingsMenu::TriggerRT?L"Fire: left trigger. Aim: right trigger.":
-                     s.draftBindings[8]==SettingsMenu::TriggerLT&&s.draftBindings[9]==SettingsMenu::TriggerRT?L"Fire: right trigger. Aim: left trigger.":L"Triggers: as set in Button Remapping.",
-                     240,MainRowY(6),1120,52);
+                label(6,s.draftHandHit==2?L"Hit sound":L"Hit sound (inactive)");
+                if(s.originalHitSound){
+                    wchar_t volume[24];
+                    if(s.draftHitSound==HandHitSound::WireOff)wcscpy_s(volume,L"OFF");else swprintf_s(volume,L"%u%%",s.draftHitSound*10);
+                    Text(volume,870,MainRowY(6),310,52,true);
+                    Button(SettingsMenu::HitSoundMinus,L"-",!s.saving&&s.draftHandHit==2&&s.draftHitSound!=HandHitSound::WireOff&&hovered(SettingsMenu::HitSoundMinus));
+                    Button(SettingsMenu::HitSoundPlus,L"+",!s.saving&&s.draftHandHit==2&&s.draftHitSound<HandHitSound::WireMax&&hovered(SettingsMenu::HitSoundPlus));
+                }else Text(L"UNAVAILABLE",870,MainRowY(6),310,52,true);
             }else if(s.tab==SettingsMenu::TabImage){
                 label(0,L"Brightness");
                 label(1,L"Contrast");

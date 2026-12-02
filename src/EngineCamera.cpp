@@ -7877,6 +7877,12 @@ void SetWeaponHit(unsigned value) {
 }
 unsigned HitSpeed(){return handPunchReady?HandPunch::SpeedTenths(handPunchSpeed):0u;}
 void SetHitSpeed(unsigned tenths){if(handPunchReady&&HandPunch::ValidTenths(tenths))handPunchSpeed=float(tenths)*.1f;}
+unsigned HitSoundSetting(){return handPunchReady&&handHitSoundReady?HandHitSound::Wire(handHitSoundEnabled,handHitSoundPercent):0u;}
+void SetHitSound(unsigned wire) {
+    if(!handPunchReady||!handHitSoundReady||!HandHitSound::ValidWire(wire))return;
+    if(wire!=HandHitSound::WireOff){handHitSoundPercent=int(wire)*10;handHitSoundGain=HandHitSound::Gain(handHitSoundPercent);}
+    handHitSoundEnabled=wire!=HandHitSound::WireOff;
+}
 bool SetHudSize(unsigned percent){if(percent<50||percent>100)return false;hudSizePercent.store(percent);return true;}
 float ActiveWorldScale(){return liveWorldScale.Active();}
 void SetConfiguredWorldScale(float value){liveWorldScale.Request(value);}

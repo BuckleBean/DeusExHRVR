@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -6,12 +7,23 @@ namespace HandHitSound {
 constexpr unsigned Definition=2197; // authored hard hand impact, waves 341–343
 // [VR] HandHitSoundVolume, percent of the game's own level for this one sound.
 // The game multiplies a sound's own gain (1.0 when made) into its volume every frame.
-constexpr int DefaultVolumePercent=200,MinVolumePercent=50,MaxVolumePercent=400;
+constexpr int DefaultVolumePercent=200,MinVolumePercent=50,MaxVolumePercent=800;
 inline float Gain(int percent){
     if(percent<MinVolumePercent)percent=MinVolumePercent;
     if(percent>MaxVolumePercent)percent=MaxVolumePercent;
     return float(percent)/100.f;
 }
+// As the menu sends it (transport 35): 0 unavailable or keep, 1 off, else volume / 10 (5-80).
+constexpr unsigned WireOff=1,WireMin=MinVolumePercent/10,WireMax=MaxVolumePercent/10,WireStep=5;
+inline constexpr bool ValidWire(unsigned v){return v==WireOff||(v>=WireMin&&v<=WireMax);}
+inline unsigned Wire(bool on,int percent){
+    if(!on)return WireOff;
+    const unsigned v=unsigned((std::lround(Gain(percent)*100.f)+5)/10);
+    return v<WireMin?WireMin:v>WireMax?WireMax:v;
+}
+// Menu steps: OFF, then 50% to 800% by 50%.
+inline unsigned WireUp(unsigned v){return v==WireOff?WireMin:std::min(WireMax,(v/WireStep+1)*WireStep);}
+inline unsigned WireDown(unsigned v){return v==WireOff?WireOff:v<=WireMin?WireOff:std::max(WireMin,(v-1)/WireStep*WireStep);}
 enum class Result {Skipped,Unavailable,Queued,Fault};
 // Called after hit admission/cooldown accounting. Feedback never changes that
 // result. The backend owns only a temporary audio reference, never an NPC.
