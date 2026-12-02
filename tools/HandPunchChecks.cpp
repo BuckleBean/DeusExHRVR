@@ -47,9 +47,12 @@ int main(){
         for(int i=0;i<200;i++)pause.Update(0,false,true,false,true,1.f);
         check(!pause.sawRising&&pause.age==0,"paused game does not advance recovery");
         Recovery upright;
-        for(int i=0;i<12;i++)upright.Update(.02f,false,true,false,true,1.f);
-        check(!upright.requested&&upright.Update(.02f,false,true,false,true,1.f)==Step::Restore,
-              "one upright frame does not prematurely end getting up");
+        for(int i=0;i<200;i++)upright.Update(.02f,false,true,false,true,1.f);
+        check(!upright.requested,"standing up while the get-up still plays does not hand back (the game ignores it then)");
+        check(upright.Update(.02f,false,false,false,true,1.f)==Step::Restore,"the get-up ending hands back");
+        Recovery late;Step lateStep=Step::Wait;
+        for(int i=0;i<530&&lateStep==Step::Wait;i++)lateStep=late.Update(.02f,false,true,false,true,1.f);
+        check(lateStep==Step::Restore&&late.risingAge>=Recovery::LongGetUp,"a get-up still playing after 10 s while upright hands back");
         Recovery stuck;Step last=Step::Wait;
         for(int i=0;i<800;i++)last=stuck.Update(.02f,false,true,false,true,.3f);
         check(last==Step::Failed&&!stuck.requested,"stalled get-up times out without a forced timer-based reset");

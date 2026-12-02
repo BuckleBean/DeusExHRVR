@@ -6,7 +6,7 @@ struct TemporaryKnockdown {
     float scale{},before{},healthBefore{},poolBefore{};int bones{},reports{};
     bool occupied{};
     // After the get-up: 1 = routine asked to start again, 2 = rebuilt from its setup.
-    int stage{};float checkAt{};
+    int stage{},tries{};float checkAt{};
     HandKnockdown::Recovery recovery;
 };
 TemporaryKnockdown temporaryKnockdowns[16]{};
@@ -178,7 +178,7 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
                 if(r.occupied) {
                     // The routine is still whole: ask for it, as the game would. Else build it again.
                     if(reinterpret_cast<uintptr_t>(occupation)==r.occupation&&KnockdownOccupation(occupation,r.context)) {
-                        KnockdownRequest(ai,"Occupation");r.stage=1;r.checkAt=r.recovery.age+.4f;
+                        KnockdownRequest(ai,"Occupation");r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;
                         HandPunchLine("temporary-knockdown person=%08X restore=Occupation heightPercent=%.0f rising=%d",unsigned(r.instance),height*100,int(rising));
                     } else {
                         r.stage=2;
@@ -189,9 +189,14 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
                     KnockdownRequest(ai,"Idle");r.stage=2;
                     HandPunchLine("temporary-knockdown person=%08X restore=Idle heightPercent=%.0f rising=%d",unsigned(r.instance),height*100,int(rising));
                 }
+            } else if(r.stage==1&&r.recovery.age>=r.checkAt&&!activity&&occupation&&(falling||rising)) {
+                r.checkAt=r.recovery.age+.25f; // still getting up: ask again once it has ended
+            } else if(r.stage==1&&r.recovery.age>=r.checkAt&&!activity&&occupation&&r.tries<4) {
+                KnockdownRequest(ai,"Occupation");++r.tries;r.checkAt=r.recovery.age+.5f;
+                HandPunchLine("temporary-knockdown person=%08X routine not playing; asked again (%d) heightPercent=%.0f",unsigned(r.instance),r.tries,height*100);
             } else if(r.stage==1&&r.recovery.age>=r.checkAt&&!activity&&occupation) {
-                // Asked, but the routine did not start (the game refuses one whose place in
-                // it was lost): build it again from how the game first set it up.
+                // Asked four times, and the routine did not start (the game refuses one whose
+                // place in it was lost): build it again from how the game first set it up.
                 r.stage=2;
                 HandPunchLine("temporary-knockdown person=%08X routine did not start; rebuilding",unsigned(r.instance));
                 if(!RebuildOccupation(ai,occupation,r.instance))

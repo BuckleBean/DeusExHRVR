@@ -31,6 +31,7 @@ enum class Step { Wait, Restore, Recovered, Failed };
 // Game time only. No guessed clip duration: restore on an observed end, an upright
 // pose, or the documented collapse AFTER the get-up has visibly progressed.
 struct Recovery {
+    static constexpr float LongGetUp=10.f;
     float age{}, risingAge{}, peak{}, upright{}, confirmed{};
     bool sawRising{}, requested{};
     Step Update(float dt, bool falling, bool rising, bool activity, bool poseValid, float height) {
@@ -44,7 +45,10 @@ struct Recovery {
         } else if(sawRising&&!falling) {
             upright=poseValid&&height>=.85f?upright+dt:0.f;
             const bool collapsed=risingAge>=.5f&&peak>=.4f&&poseValid&&height<.1f;
-            if(!rising||upright>=.25f||collapsed) {requested=true;return Step::Restore;}
+            // The game ignores the routine being asked for while the get-up still plays
+            // (fa0c290 log: 11 of 11 asked early failed, 8 of 8 asked after it ended worked),
+            // so standing upright alone waits, unless the get-up runs far longer than any seen.
+            if(!rising||collapsed||(upright>=.25f&&risingAge>=LongGetUp)) {requested=true;return Step::Restore;}
         }
         // This is an abandonment bound, never a timed command to end an animation.
         return age>=15.f?Step::Failed:Step::Wait;
