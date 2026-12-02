@@ -7,6 +7,7 @@
 #include "HandPunch.h"
 #include "HandHitSound.h"
 #include "HandHitSoundNative.h"
+#include "SoundTrace.h"
 #include <cstdarg>
 #include "CeilingGuard.h"
 #include "TwoHandAttach.h"
@@ -2069,6 +2070,7 @@ float handPunchReach=HandPunch::DefaultReachMetres;
 bool PunchOn(){return handPunchReady&&(handPunch||weaponHit||handNpcBump);}
 unsigned handPunchLines{};
 bool InstallHandPunch();
+void InstallSoundTrace(); // [VR] SoundTraceLog, diagnostic, off by default
 // [VR] LeftHanded=1 (default 0): left-handed mirror mode, stage 1 (hands). See
 // ModelHandAlignment::swapHands and MirrorPose.
 std::atomic<unsigned> leftHandedMirrored{},leftHandedMirrorFailed{};
@@ -2801,6 +2803,7 @@ void InstallInteractionProbes(){
     }
     // Hooked when off too, doing nothing, so the VR menu can turn it on while playing.
     handPunchReady=InstallHandPunch();
+    InstallSoundTrace();
     bodyPushLog=GetPrivateProfileIntW(L"VR",L"BodyPushLog",0,diagConfig)!=0;
     if(bodyPushLog&&HandPushNative::Matches(base)) {
         // Observation only: the game's own walk-into-object search and push.
@@ -3376,6 +3379,7 @@ struct PushSecond {
     PushStats hands[2];
 };
 #include "HandPunchRuntime.inl"
+#include "SoundTraceRuntime.inl"
 WeaponPose PunchWeaponPose(); // where the held weapon is; defined after ReadWeaponPose
 void UpdateHandPush(float dt) {
     static HandPunch::Speed punchSpeed[PunchStrikers];

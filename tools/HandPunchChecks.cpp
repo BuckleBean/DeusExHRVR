@@ -1,6 +1,7 @@
 #include "HandPunch.h"
 #include "HandPush.h"
 #include "HandHitSoundChecks.h"
+#include "SoundTrace.h"
 #include <cstdio>
 #include <limits>
 int main(){
@@ -9,6 +10,12 @@ int main(){
     using namespace HandPunch;
     int fail=0;auto check=[&](bool ok,const char* label){printf("%s %s\n",ok?"PASS":"FAIL",label);if(!ok)++fail;};
     HandHitSoundChecks(check);
+    {   // Return addresses the sound log reports: the seven bytes before each.
+        const unsigned char rel[7]{0x90,0x90,0xe8,1,2,3,4},abs[7]{0x90,0xff,0x15,1,2,3,4},disp8[7]{0x90,0x90,0x90,0x90,0xff,0x52,0x34},
+            reg[7]{0x90,0x90,0x90,0x90,0x90,0xff,0xd0},data[7]{0x8b,0x44,0x24,0x10,0x89,0x45,0xfc};
+        check(SoundTrace::AfterCall(rel)&&SoundTrace::AfterCall(abs)&&SoundTrace::AfterCall(disp8)&&SoundTrace::AfterCall(reg),"sound log: return addresses after the four kinds of call are recognised");
+        check(!SoundTrace::AfterCall(data),"sound log: an ordinary value on the stack is not taken for a return address");
+    }
     Speed s;float p[3]{};
     check(s.Step(p,1000000)==0,"first sample has no speed");
     p[0]=.064f;check(s.Step(p,1016000)==0,"one short interval is not trusted");

@@ -244,6 +244,10 @@ HandPunchLog=0
 HandHitSound=0
 ; Its volume, in percent of the game's own level for that sound (50 to 2000).
 HandHitSoundVolume=200
+; Diagnostic: DeusExHRVR-sound-trace.log lists every sound the game starts, where it is
+; placed, and every object sound event (at most 20000 lines). 0 (default) turns it off.
+; Restart after editing.
+SoundTraceLog=0
 ; Observation only: what the game's own walk-into-object push does (what it finds and
 ; how hard it pushes, and each walked-into object's speed frame by frame for 0.6 s).
 ; Writes DeusExHRVR-body-push.log (at most 4000 lines). Never pushes.
