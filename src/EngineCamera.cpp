@@ -2071,6 +2071,9 @@ bool handKnockdownNoEnergy{};
 // [VR] HandKnockdownStayPut (default 1): with HandKnockdown, the routine restarts where the person
 // got up instead of moving them to its saved spot (that move came with the collapse, a71a8d4 log).
 bool handKnockdownStayPut{};
+// [VR] HandKnockdownMidEnd (default 1): with HandKnockdown, end the get-up once they stand steady,
+// the game's ordinary way (not marked cancelled), so the queued routine follows at once.
+bool handKnockdownMidEnd{};
 bool handHitTakedowns{},handTakedownReady{}; // Native energy and rewards, separately switchable.
 std::atomic<bool> weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
 bool weaponPush{};         // WeaponPush: a held weapon pushes objects, like an empty hand
@@ -2808,6 +2811,7 @@ void InstallInteractionProbes(){
     handKnockdown=GetPrivateProfileIntW(L"VR",L"HandKnockdown",0,diagConfig)!=0;
     handKnockdownNoEnergy=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownNoEnergy",0,diagConfig)!=0;
     handKnockdownStayPut=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownStayPut",1,diagConfig)!=0;
+    handKnockdownMidEnd=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownMidEnd",1,diagConfig)!=0;
     handHitTakedowns=handKnockdown||GetPrivateProfileIntW(L"VR",L"HandHitTakedowns",0,diagConfig)!=0;
     {
         wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"4",punchText,32,diagConfig);

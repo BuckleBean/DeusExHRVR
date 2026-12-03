@@ -14,6 +14,8 @@ struct TemporaryKnockdown {
     // HandKnockdownStayPut: the routine's "move to its spot on start" byte (context +0xB8),
     // switched off for this person while the routine restarts, and its value to put back.
     bool spotOff{};unsigned char spotWas{};
+    // HandKnockdownMidEnd: get-up ended by the mod once they stand steady (not cancelled).
+    HandKnockdown::Standing standing;float lateUpright{};bool midEnded{};
     HandKnockdown::Recovery recovery;
 };
 TemporaryKnockdown temporaryKnockdowns[16]{};
@@ -83,6 +85,23 @@ bool RebuildOccupation(unsigned char* ai,unsigned char* occupation,uintptr_t ins
     HandPunchLine("temporary-knockdown person=%08X rebuild: wasOn=%d filled=%d routine=%d asked=%d",
         unsigned(instance),int(wasOn),int(filled),int(has),int(filled&&has&&!on));
     return filled&&has&&!on;
+}
+// Ends a named action the game's ordinary way: the slot loop of 0x655E70 without its
+// cancelled mark (slot +0x25 bit 2, 0x655E90), so 0x655B90 queues the authored next step
+// (GetUp -> Stand, 0x655139) and then drains the queue (0x655900). True if a slot matched.
+bool KnockdownEndOrdinary(unsigned char* actor,const char* name) {
+    auto* doing=*reinterpret_cast<unsigned char**>(actor+0x48);
+    if(!doing)return false;
+    uint32_t hash[2]{};
+    reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(hash,name);
+    bool ended=false;
+    for(int i=0;i<5;i++) {
+        auto* slot=doing+0xc+i*0x2c;
+        if(!reinterpret_cast<bool(__thiscall*)(void*,const void*)>(VA(0x654480))(slot,hash))continue;
+        reinterpret_cast<void(__thiscall*)(void*,void*)>(VA(0x655b90))(doing,slot);
+        ended=true;
+    }
+    return ended;
 }
 bool KnockdownPlaying(void* actor,const char* name) {
     uint32_t hash[2]{};
@@ -321,13 +340,31 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
                 HandPunchLine("temporary-knockdown person=%08X routine queued during get-up result=%d playingNow=%d before[%s] after[%s] %s",
                     unsigned(r.instance),result,int(KnockdownPlaying(actor,"Occupation")),before,after,place);
             }
+            // Ending the get-up mid-way (when they stand steady, as d3def65/5afcb5a did) left no
+            // drop in 31 of 32 hand-backs; letting it run to its end dropped them to about 20%
+            // (22 of 22, a71a8d4/03f6a01). Those builds ended it marked cancelled, which skips
+            // Stand and froze every repeat knockdown; this ends it the ordinary way instead.
+            if(handKnockdownMidEnd&&r.queued&&!r.endSeen&&!r.midEnded&&rising&&!falling&&valid&&height>=.92f&&r.recovery.risingAge>=2.f)r.lateUpright+=dt;
+            else r.lateUpright=0;
+            const bool steady=handKnockdownMidEnd&&r.queued&&!r.endSeen&&!r.midEnded&&rising&&!falling&&
+                r.standing.Update(r.recovery.age,r.recovery.risingAge,height,valid);
+            if(handKnockdownMidEnd&&r.queued&&!r.endSeen&&!r.midEnded&&(steady||r.lateUpright>=.15f)) {
+                r.midEnded=true;
+                char before[160],after[160];int waitingBefore{},waitingAfter{};
+                KnockdownActions(actor,before,sizeof before,waitingBefore);
+                const bool ended=KnockdownEndOrdinary(actor,"KnockDown_GetUp");
+                KnockdownActions(actor,after,sizeof after,waitingAfter);
+                HandPunchLine("temporary-knockdown person=%08X get-up ended mid-way, not cancelled (%s) matched=%d heightPercent=%.0f getUpNow=%d routineNow=%d before[%s] after[%s]",
+                    unsigned(r.instance),steady?"standing steady":"upright",int(ended),height*100,
+                    int(KnockdownPlaying(actor,"KnockDown_GetUp")),int(KnockdownPlaying(actor,"Occupation")),before,after);
+            }
             if(wasRising&&!rising&&!r.endSeen) {
                 r.endSeen=true;r.traceUntil=r.recovery.age+.5f;r.nextTrace=0;
                 char now[160],place[192];int waiting{};
                 KnockdownActions(actor,now,sizeof now,waiting);
                 KnockdownPlace(r,occupation,place,sizeof place);
-                HandPunchLine("temporary-knockdown person=%08X get-up ended on its own; routine playing=%d queued=%d heightPercent=%.0f [%s] %s",
-                    unsigned(r.instance),int(activity),waiting,height*100,now,place);
+                HandPunchLine("temporary-knockdown person=%08X get-up ended %s; routine playing=%d queued=%d heightPercent=%.0f [%s] %s",
+                    unsigned(r.instance),r.midEnded?"(by the mod)":"on its own",int(activity),waiting,height*100,now,place);
             }
             // Log of the hand-back: what plays and waits, how high, where, and the routine's state.
             const bool frames=r.endSeen&&r.recovery.age<r.traceUntil;

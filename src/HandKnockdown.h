@@ -27,6 +27,18 @@ struct Setups {
         return nullptr;
     }
 };
+// Standing steady late in the get-up (restored from 9344e0f): at least 65% of their height,
+// held within 3% for 0.3 s, at least 2 s into the get-up.
+struct Standing {
+    static constexpr float MinHeight=.65f,Band=.03f,HoldSeconds=.3f,MinRising=2.f;
+    float since{},low{},high{};bool started{};
+    bool Update(float age,float risingAge,float height,bool valid) {
+        if(!valid||!std::isfinite(height)||risingAge<MinRising||height<MinHeight){started=false;return false;}
+        if(!started||height<high-Band||height>low+Band){started=true;since=age;low=high=height;return false;}
+        low=std::min(low,height);high=std::max(high,height);
+        return age-since>=HoldSeconds;
+    }
+};
 enum class Step { Wait, Restore, Recovered, Failed };
 // Game time only. No guessed clip duration: restore on an observed end, an upright
 // pose, or the documented collapse AFTER the get-up has visibly progressed.
