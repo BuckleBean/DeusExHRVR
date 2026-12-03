@@ -503,6 +503,32 @@ float ShovePool(uintptr_t health){return *reinterpret_cast<float*>(health+0x58);
 // after shoves with the routine pause; this places such a loss in the mod or in the game).
 uint64_t shoveStickUntil{},shoveStickNext{},shoveStickPolls{};
 void ShoveStickFrom(){if(handPunchLog)shoveStickUntil=GetTickCount64()+60000;}
+// HandPunchLog only, with each 'stick' line: the player's own state as the game's save check
+// sees it (0x73C590, read here field by field, not called): the player's action slots, whether
+// any holds an action tagged 0x1A, 0x63 or 0x67 (0x7804E0, as that check asks), and the other
+// blockers. ae8b94f: after the routine pause the game ignored the stick and refused saves.
+void* ShovePlayer(){std::lock_guard lock(punchMutex);return punchSample.player;}
+void ShovePlayerLog() {
+    void* player=ShovePlayer();
+    char slots[200]{};int q{};int tags[3]{-1,-1,-1};
+    uintptr_t actor{};
+    __try {
+        if(player) {
+            actor=reinterpret_cast<uintptr_t>(reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x788070))(player));
+            if(actor) {
+                KnockdownActions(reinterpret_cast<unsigned char*>(actor),slots,sizeof slots,q);
+                const int want[3]{0x1a,0x63,0x67};
+                for(int i=0;i<3;i++)tags[i]=reinterpret_cast<bool(__thiscall*)(void*,int)>(VA(0x7804e0))(reinterpret_cast<void*>(actor),want[i]);
+            }
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER){snprintf(slots,sizeof slots,"fault");}
+    uintptr_t save{};uint32_t state{},count{},global{};unsigned char flag34{};
+    const bool haveSave=ReadSprintMemory(VA(0x1c90d20),&save,4)&&save&&ReadSprintMemory(save,&state,4)&&
+        ReadSprintMemory(save+0x34,&flag34,1)&&ReadSprintMemory(save+0x20,&count,4);
+    const bool haveGlobal=ReadSprintMemory(VA(0x1c79da0),&global,4);
+    HandPunchLine("player-state player=%08X actor=%08X [%s] tag1A=%d tag63=%d tag67=%d save:+34=%d state=%u count20=%u global=%d (read=%d,%d)",
+        unsigned(reinterpret_cast<uintptr_t>(player)),unsigned(actor),slots,tags[0],tags[1],tags[2],int(flag34),state,count,int(global),int(haveSave),int(haveGlobal));
+}
 void ShoveStickLog() {
     const auto now=GetTickCount64();
     if(!handPunchLog||!shoveStickUntil||now>shoveStickUntil||now<shoveStickNext)return;
@@ -512,6 +538,7 @@ void ShoveStickLog() {
     HandPunchLine("stick sentLeft=%d,%d headsetLeft=%d,%d headsetFresh=%d headsetValid=%d gamePolls+%llu menuBlocked=%d calibrationBlocked=%d swapped=%d enabled=%d connected=%d",
         s.sentX,s.sentY,s.headsetX,s.headsetY,int(s.fresh),int(s.headsetValid),s.polls-shoveStickPolls,int(s.menuBlocked),int(s.calibrationBlocked),int(s.swapped),int(s.enabled),int(s.connected));
     shoveStickPolls=s.polls;
+    ShovePlayerLog();
 }
 int BeginShoveKnockout(unsigned char* health,const PunchSample& s) {
     if(!handKnockdownReady)return PunchRecoveryUnavailable;
