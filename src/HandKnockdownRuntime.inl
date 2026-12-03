@@ -440,6 +440,7 @@ struct ShoveWake {
     // Diagnostic (HandPunchLog): when the wake-up action was last seen ending, and how many
     // of the dumps after it were written (0, 0.3, 1 and 2 s).
     bool wakeSeen{},wakeEnded{};float wakeEndAt{};int endDumps{};
+    bool paused{}; // HandShovePause: the routine was paused before the knockout
 };
 ShoveWake shoveWakes[16]{};
 // Diagnostic only, with HandPunchLog=1; reads only. Raw bytes of the actor, its animation
@@ -497,6 +498,21 @@ bool ShoveWakeBusy(uintptr_t instance) {
     return false;
 }
 float ShovePool(uintptr_t health){return *reinterpret_cast<float*>(health+0x58);}
+// HandPunchLog only: every 0.5 s from a shove until 60 s after the latest one, the left stick
+// the game was last given and what the headset sent (2d826ac: Mark's left stick stopped working
+// after shoves with the routine pause; this places such a loss in the mod or in the game).
+uint64_t shoveStickUntil{},shoveStickNext{},shoveStickPolls{};
+void ShoveStickFrom(){if(handPunchLog)shoveStickUntil=GetTickCount64()+60000;}
+void ShoveStickLog() {
+    const auto now=GetTickCount64();
+    if(!handPunchLog||!shoveStickUntil||now>shoveStickUntil||now<shoveStickNext)return;
+    shoveStickNext=now+500;
+    const auto s=GamepadBridge::LastStick();
+    if(!s.valid){HandPunchLine("stick busy");return;}
+    HandPunchLine("stick sentLeft=%d,%d headsetLeft=%d,%d headsetFresh=%d headsetValid=%d gamePolls+%llu menuBlocked=%d calibrationBlocked=%d swapped=%d enabled=%d connected=%d",
+        s.sentX,s.sentY,s.headsetX,s.headsetY,int(s.fresh),int(s.headsetValid),s.polls-shoveStickPolls,int(s.menuBlocked),int(s.calibrationBlocked),int(s.swapped),int(s.enabled),int(s.connected));
+    shoveStickPolls=s.polls;
+}
 int BeginShoveKnockout(unsigned char* health,const PunchSample& s) {
     if(!handKnockdownReady)return PunchRecoveryUnavailable;
     ShoveWake* slot=nullptr;
@@ -517,6 +533,14 @@ int BeginShoveKnockout(unsigned char* health,const PunchSample& s) {
         w.occupied=KnockdownPlaying(actor,"Occupation");
         w.occupation=*reinterpret_cast<uintptr_t*>(ai+0x2b8);
         w.before=KnockdownHeight(w.instance,s.scale,w.bones);
+        // Pause the routine the way the game interrupts one (0x78C1A0 -> 0x653490(1, name, -1)),
+        // so the knockout's stop keeps its data (0x651FB0 paused path) instead of wiping it.
+        if(handShovePause&&w.occupied&&w.occupation) {
+            uint32_t why[2]{};
+            reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(why,"KnockDown");
+            reinterpret_cast<void(__thiscall*)(void*,int,uint32_t,uint32_t,int)>(VA(0x653490))(reinterpret_cast<void*>(w.occupation),1,why[0],why[1],-1);
+            w.paused=reinterpret_cast<unsigned char*>(w.occupation)[0x56]!=0;
+        }
         *slot=w; // reserve before the synchronous damage event
         ShoveDump(w,"before");
         LogRewardSnapshot("shove-before-knockout",actor);
@@ -529,8 +553,9 @@ int BeginShoveKnockout(unsigned char* health,const PunchSample& s) {
         *reinterpret_cast<int*>(event+0x64)=HandPunch::TypeKnockout;
         reinterpret_cast<void(__cdecl*)(uint32_t,const void*,uint32_t,void*)>(VA(0x8207a0))(
             HandPunch::EventDamage,event,HandPunch::EventSize,instance);
-        HandPunchLine("shove-wake person=%08X knockout sent poolNow=%.1f down=%d routine=%s beforeCm=%.0f bones=%d",
-            unsigned(w.instance),ShovePool(w.health),int(PunchIsDown(actor)),w.occupied?"Occupation":"none",w.before*100,w.bones);
+        ShoveStickFrom();
+        HandPunchLine("shove-wake person=%08X knockout sent poolNow=%.1f down=%d routine=%s routinePaused=%d beforeCm=%.0f bones=%d",
+            unsigned(w.instance),ShovePool(w.health),int(PunchIsDown(actor)),w.occupied?"Occupation":"none",int(w.paused),w.before*100,w.bones);
         return PunchTemporary;
     } __except(EXCEPTION_EXECUTE_HANDLER) {
         HandPunchLine("shove-wake start fault; new shoves disabled");
@@ -539,6 +564,7 @@ int BeginShoveKnockout(unsigned char* health,const PunchSample& s) {
     }
 }
 void UpdateShoveWakes(void* updatedHealth,float dt) {
+    ShoveStickLog();
     for(auto& w:shoveWakes) {
         if(!w.instance||w.health!=reinterpret_cast<uintptr_t>(updatedHealth))continue;
         __try {
@@ -628,8 +654,10 @@ void UpdateShoveWakes(void* updatedHealth,float dt) {
                         const int result=KnockdownRequest(ai,"Occupation");
                         HandPunchLine("shove-wake person=%08X routine not playing 8 s after waking; asked result=%d",unsigned(w.instance),result);
                         auto* occupation=*reinterpret_cast<unsigned char**>(ai+0x2b8);
-                        if(!KnockdownPlaying(actor,"Occupation")&&occupation&&reinterpret_cast<uintptr_t>(occupation)==w.occupation)
-                            RebuildOccupation(ai,occupation,w.instance);
+                        if(!KnockdownPlaying(actor,"Occupation")&&occupation&&reinterpret_cast<uintptr_t>(occupation)==w.occupation) {
+                            if(w.paused)HandPunchLine("shove-wake person=%08X routine was paused; not rebuilt",unsigned(w.instance));
+                            else RebuildOccupation(ai,occupation,w.instance);
+                        }
                     }
                     HandPunchLine("shove-wake person=%08X done routine=%d heightPercent=%.0f",unsigned(w.instance),int(w.occupied&&KnockdownPlaying(actor,"Occupation")),height*100);
                     w={};continue;

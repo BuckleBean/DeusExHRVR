@@ -645,3 +645,16 @@ void OnPresent(bool capture) {
     }
 }
 }
+namespace GamepadBridge {
+StickState LastStick() {
+    StickState s{};
+    std::unique_lock lock(guard,std::try_to_lock);
+    if(!lock.owns_lock())return s;
+    const auto now=GetTickCount64();
+    s.valid=true;s.enabled=enabled;s.connected=connected;s.polls=polls;
+    s.fresh=latest.tick&&now>=latest.tick&&now-latest.tick<250;s.headsetValid=latest.gamepad.valid!=0;
+    s.menuBlocked=menuBlocked;s.calibrationBlocked=calibrationInputBlocked;s.swapped=swapSticks;
+    s.sentX=previous.sThumbLX;s.sentY=previous.sThumbLY;s.headsetX=latest.gamepad.leftX;s.headsetY=latest.gamepad.leftY;
+    return s;
+}
+}

@@ -2077,6 +2077,10 @@ bool handKnockdownMidEnd{};
 // [VR] HandShoveWake (default 1): with HandKnockdown, a light shove uses the game's own knockout,
 // then the mod starts the game's own wake-up ("WakeUp") 4 s later. 0 uses KnockDown/GetUp.
 bool handShoveWake{};
+// [VR] HandShovePause (default 1): with HandShoveWake, pause a person's routine the game's own way
+// (0x653490, as for an overheard conversation) before the knockout, so it survives it and is
+// resumed after the wake-up. Without the pause the game wipes it (11c022d: on=0 paused=0 state=0).
+bool handShovePause{};
 bool handHitTakedowns{},handTakedownReady{}; // Native energy and rewards, separately switchable.
 std::atomic<bool> weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
 bool weaponPush{};         // WeaponPush: a held weapon pushes objects, like an empty hand
@@ -2816,6 +2820,7 @@ void InstallInteractionProbes(){
     handKnockdownStayPut=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownStayPut",1,diagConfig)!=0;
     handKnockdownMidEnd=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownMidEnd",1,diagConfig)!=0;
     handShoveWake=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandShoveWake",1,diagConfig)!=0;
+    handShovePause=handShoveWake&&GetPrivateProfileIntW(L"VR",L"HandShovePause",1,diagConfig)!=0;
     handHitTakedowns=handKnockdown||GetPrivateProfileIntW(L"VR",L"HandHitTakedowns",0,diagConfig)!=0;
     {
         wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"4",punchText,32,diagConfig);

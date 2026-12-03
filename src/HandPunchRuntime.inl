@@ -321,7 +321,7 @@ bool InstallHandPunch() {
     if(!differs)InstallTakedownDiagnostics();
     handKnockdownReady=handKnockdown&&handTakedownReady&&!HandPunch::KnockdownDiffers(base);
     if(handKnockdownReady&&!InstallOccupationSetups())handKnockdownReady=false;
-    HandPunchLine("knockdown startup enabled=%d ready=%d noEnergy=%d stayPut=%d midEnd=%d shoveWake=%d",int(handKnockdown),int(handKnockdownReady),int(handKnockdownNoEnergy),int(handKnockdownStayPut),int(handKnockdownMidEnd),int(handShoveWake));
+    HandPunchLine("knockdown startup enabled=%d ready=%d noEnergy=%d stayPut=%d midEnd=%d shoveWake=%d shovePause=%d",int(handKnockdown),int(handKnockdownReady),int(handKnockdownNoEnergy),int(handKnockdownStayPut),int(handKnockdownMidEnd),int(handShoveWake),int(handShovePause));
     if(differs)result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}
