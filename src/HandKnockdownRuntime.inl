@@ -11,9 +11,28 @@ struct TemporaryKnockdown {
     // its own. Log of the hand-back: every 250 ms late in the get-up, every frame for 0.5 s after.
     bool queued{},endSeen{};float traceUntil{},nextTrace{};
     float queuedAt[3]{};bool hasQueuedAt{};
+    // HandKnockdownStayPut: the routine's "move to its spot on start" byte (context +0xB8),
+    // switched off for this person while the routine restarts, and its value to put back.
+    bool spotOff{};unsigned char spotWas{};
     HandKnockdown::Recovery recovery;
 };
 TemporaryKnockdown temporaryKnockdowns[16]{};
+// Puts back the routine's move-to-spot byte, only while the same routine context is still
+// this person's (r.context, checked through the occupation component).
+void KnockdownSpotBack(TemporaryKnockdown& r,const char* why) {
+    if(!r.spotOff)return;
+    r.spotOff=false;
+    __try {
+        auto* occupation=reinterpret_cast<unsigned char*>(r.occupation);
+        auto* context=occupation?*reinterpret_cast<unsigned char**>(occupation+0x10):nullptr;
+        if(context&&reinterpret_cast<uintptr_t>(context)==r.context) {
+            context[0xb8]=r.spotWas;
+            HandPunchLine("temporary-knockdown person=%08X routine spot move restored (%s)",unsigned(r.instance),why);
+        } else HandPunchLine("temporary-knockdown person=%08X routine spot move not restored: routine changed (%s)",unsigned(r.instance),why);
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        HandPunchLine("temporary-knockdown person=%08X routine spot move not restored: unreadable (%s)",unsigned(r.instance),why);
+    }
+}
 bool TemporaryKnockdownBusy(uintptr_t instance) {
     for(const auto& r:temporaryKnockdowns)if(r.instance==instance)return true;
     return false;
@@ -238,7 +257,7 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
             if(r.health!=reinterpret_cast<uintptr_t>(updatedHealth))continue;
             auto* instance=reinterpret_cast<unsigned char*>(r.instance);
             auto* actor=PunchActor(static_cast<unsigned char*>(updatedHealth),instance);
-            if(reinterpret_cast<uintptr_t>(actor)!=r.actor){r={};continue;}
+            if(reinterpret_cast<uintptr_t>(actor)!=r.actor){KnockdownSpotBack(r,"person changed");r={};continue;}
             if(r.queued&&!r.endSeen&&handPunchLog&&(PunchIsDown(actor)||*reinterpret_cast<float*>(static_cast<unsigned char*>(updatedHealth)+0x5c)!=r.healthBefore||
                *reinterpret_cast<float*>(static_cast<unsigned char*>(updatedHealth)+0x58)!=r.poolBefore||*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(updatedHealth)+0xa8))) {
                 // Dropped while the routine waits in the queue: show whether it is still there.
@@ -248,13 +267,13 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
             }
             if(PunchIsDown(actor)) {
                 HandPunchLine("temporary-knockdown person=%08X stopped: native death/knockout; recovery NOT confirmed",unsigned(r.instance));
-                r={};continue;
+                KnockdownSpotBack(r,"knocked out");r={};continue;
             }
             auto* health=static_cast<unsigned char*>(updatedHealth);
             if(*reinterpret_cast<float*>(health+0x5c)!=r.healthBefore||*reinterpret_cast<float*>(health+0x58)!=r.poolBefore||
                *reinterpret_cast<uint32_t*>(health+0xa8)) {
                 HandPunchLine("temporary-knockdown person=%08X superseded by native damage; no activity override",unsigned(r.instance));
-                r={};continue;
+                KnockdownSpotBack(r,"damaged");r={};continue;
             }
             const bool falling=KnockdownPlaying(actor,"KnockDown");
             const bool rising=KnockdownPlaying(actor,"KnockDown_GetUp");
@@ -272,7 +291,7 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
             if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor) {
                 if(step==HandKnockdown::Step::Restore||r.stage)
                     HandPunchLine("temporary-knockdown person=%08X no AI to hand back to",unsigned(r.instance));
-                if(step==HandKnockdown::Step::Restore||r.stage){r={};continue;}
+                if(step==HandKnockdown::Step::Restore||r.stage){KnockdownSpotBack(r,"no AI");r={};continue;}
             }
             auto* occupation=ai?*reinterpret_cast<unsigned char**>(ai+0x2b8):nullptr;
             // Queue the routine once the get-up starts and let the get-up finish on its own. Ending
@@ -285,6 +304,15 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
                reinterpret_cast<uintptr_t>(occupation)==r.occupation&&KnockdownOccupation(occupation,r.context)) {
                 r.queued=true;
                 r.hasQueuedAt=ReadSprintMemory(r.instance+0x20,r.queuedAt,12)&&HandPunch::Finite(r.queuedAt);
+                // a71a8d4 log: in all 14 hand-backs with +0xB8 set, the routine's start moved the
+                // person onto its saved spot (0x6531F4..0x653251, event 0x5F) and the body dropped
+                // to about 20% height and popped up; the one with it clear did not. Stay where
+                // they stood up: clear it for this start only, put it back once the routine plays.
+                auto* context=reinterpret_cast<unsigned char*>(r.context);
+                if(handKnockdownStayPut&&context[0xb8]) {
+                    r.spotWas=context[0xb8];context[0xb8]=0;r.spotOff=true;
+                    HandPunchLine("temporary-knockdown person=%08X routine spot move off for this restart",unsigned(r.instance));
+                }
                 char before[160],after[160],place[192];int waitingBefore{},waitingAfter{};
                 KnockdownActions(actor,before,sizeof before,waitingBefore);
                 const int result=KnockdownRequest(ai,"Occupation",1);
@@ -351,11 +379,11 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
             } else if(step==HandKnockdown::Step::Recovered||step==HandKnockdown::Step::Failed) {
                 HandPunchLine("temporary-knockdown person=%08X result=%s heightPercent=%.0f activity=%d stage=%d",
                     unsigned(r.instance),step==HandKnockdown::Step::Recovered?"pose-restored":"recovery-unconfirmed",height*100,int(activity),r.stage);
-                r={};
+                KnockdownSpotBack(r,step==HandKnockdown::Step::Recovered?"recovered":"gave up");r={};
             }
         } __except(EXCEPTION_EXECUTE_HANDLER) {
             HandPunchLine("temporary-knockdown recovery fault; new shoves disabled");
-            handKnockdownReady=false;r={};
+            handKnockdownReady=false;KnockdownSpotBack(r,"fault");r={};
         }
     }
 }
