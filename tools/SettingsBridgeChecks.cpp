@@ -539,6 +539,7 @@ int wmain(int argc,wchar_t** argv) {
         EngineCamera::reasons=2;
         printf("PASS %zu-bit grenade hold through the real remapper: RightA=RB hold 300 (tap throws nothing; hold shows the ring, throws on release; while a remote device waits, RB from the first moment until release, also with RightATap=RB), RightATap=RB (tap throws), marker off unchanged\n",sizeof(void*)*8);
     }
+    #include "DeveloperBridgeChecks.inl"
     GamepadBridge::SetChannel(nullptr);
     printf("PASS %zu-bit actual bridge: request/ack/save/error, duplicate/stale/refused edits, calibration scaling, virtual/physical input and focus recovery\n",sizeof(void*)*8);
 }

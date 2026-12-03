@@ -5,7 +5,7 @@
 #include <cstddef>
 #include "ButtonBindings.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=36;
+inline constexpr uint32_t Magic=0x52485844, Version=37;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;
@@ -57,8 +57,11 @@ struct alignas(8) MenuState {
     uint8_t hitSound,requestedHitSound;
     // Transport 36: object hit sound (ObjectHitSound::Wire): 1 off, 2-100 strength in tens of percent.
     uint8_t objectSound,requestedObjectSound,reserved36[2];
+    // Independent developer mailbox: optional diagnostics are next-launch only.
+    uint32_t devEnabled,devStartup,devConfigured,devRequest,devAcknowledged,devSaved,devResult;
+    uint32_t devMask,devValues,devHitSound,devObjectSound;
 };
-static_assert(sizeof(MenuState)==520 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
+static_assert(sizeof(MenuState)==568 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};
 struct Vector {float x,y,z;};
 struct Pose {Quaternion orientation;Vector position;};
@@ -113,7 +116,7 @@ struct alignas(8) Header {
     uint32_t menuPadding;
     MenuState menu;
 };
-static_assert(sizeof(Header)==1280);
+static_assert(sizeof(Header)==1328);
 static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==368);
 inline bool Compatible(const Header* h,DWORD pid) {
     return h && h->magic==Magic && h->version==Version && h->pid==pid;

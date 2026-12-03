@@ -1,0 +1,133 @@
+// Methods of SettingsMenuDraw. Opaque presentation until native cursor ownership is resolved.
+void Paragraph(const wchar_t* text,int x,int y,int w,int h,COLORREF color=RGB(238,231,213)) {
+    auto old=SelectObject(dc,helpFont);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color);
+    RECT r{x,y,x+w,y+h};if(text&&*text&&!DrawTextW(dc,text,-1,&r,DT_LEFT|DT_WORDBREAK|DT_NOPREFIX))drawError=true;SelectObject(dc,old);
+}
+void Fill(int x,int y,int w,int h,COLORREF color){RECT r{x,y,x+w,y+h};auto b=CreateSolidBrush(color);FillRect(dc,&r,b);DeleteObject(b);}
+void Flat(SettingsMenu::Rect r,const wchar_t* value,bool focus,bool enabled=true){
+    Fill(r.x,r.y,r.w,r.h,focus?RGB(74,65,36):RGB(30,34,26));
+    if(focus)Fill(r.x,r.y,4,r.h,RGB(233,185,79));
+    auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,enabled?RGB(238,231,213):RGB(140,138,121));
+    RECT box{r.x+8,r.y,r.x+r.w-8,r.y+r.h};DrawTextW(dc,value,-1,&box,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);SelectObject(dc,old);
+}
+void Accent(SettingsMenu::Rect r,const wchar_t* label){
+    Fill(r.x,r.y,r.w,r.h,RGB(233,185,79));auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(20,24,16));
+    RECT box{r.x+8,r.y,r.x+r.w-8,r.y+r.h};DrawTextW(dc,label,-1,&box,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);SelectObject(dc,old);
+}
+void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
+    using namespace SettingsMenu;
+    auto hover=[&](Rect r){return s.pointer&&r.Has(s.x,s.y);};
+    auto control=[&](Rect r,const wchar_t* value,bool enabled=true){Flat(r,value,!s.saving&&enabled&&hover(r),enabled&&!s.saving);};
+    const wchar_t* help=L"Select a setting to see what it changes.";
+    const wchar_t* heading=L"SELECTED SETTING";const wchar_t* timing=L"APPLIES AFTER SAVE";
+    Text(L"VR SETTINGS",240,60,600,55,true,true);
+    Flat(Recenter,L"RECENTER",hover(Recenter)&&!s.saving,!s.saving);
+    if(game.devEnabled)Flat(DeveloperEntry,L"DEV >",hover(DeveloperEntry)&&!s.saving,!s.saving);
+    const wchar_t* names[]={L"MOVEMENT",L"CONTROLS",L"COMBAT",L"VIEW & HUD",L"IMAGE"};
+    int active=s.tab==TabCamera?TabView:s.tab==TabGrenades?TabControls:s.tab;
+    for(int i=0;i<Tabs;++i){const auto r=Tab(i);Flat(r,names[i],active==i||(!s.saving&&hover(r)));if(active==i)Accent(r,names[i]);}
+    const bool changedTabs[]={
+        s.draftSnap!=s.originalSnap||s.draft!=s.original||s.draftMovement!=s.originalMovement||s.draftSprint!=s.originalSprint||s.draftResponse!=s.originalResponse||s.draftScale!=s.originalScale,
+        s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
+        s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
+        s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
+        s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
+    };
+    for(int i=0;i<Tabs;++i)if(changedTabs[i]){auto r=Tab(i);Fill(r.x+r.w-9,r.y+5,5,5,active==i?RGB(20,24,16):RGB(233,185,79));}
+    auto row=[&](int i,const wchar_t* label,const wchar_t* detail,bool changed=false,const wchar_t* when=L"APPLIES AFTER SAVE"){
+        Fill(220,MainRowY(i),820,52,s.helpRow==i?RGB(45,45,30):RGB(24,28,22));
+        Text(label,232,MainRowY(i),410,52,false,true);
+        if(changed)Fill(221,MainRowY(i)+19,4,14,RGB(233,185,79));
+        if(s.helpRow==i){heading=label;help=detail;timing=when;}
+    };
+    auto number=[&](Rect minus,Rect plus,const wchar_t* value,bool enabled){control(minus,L"-",enabled);Text(value,minus.x+minus.w,minus.y,plus.x-minus.x-minus.w,52,true);control(plus,L"+",enabled);};
+    wchar_t value[96]{};
+    if(s.tab==TabMovement){
+        row(0,L"Turn mode",L"Snap rotates the view in fixed steps.\nSmooth rotates continuously.",s.draftSnap!=s.originalSnap);control(TurnMode,s.draftSnap?L"<  SNAP  >":L"<  SMOOTH  >");
+        row(1,L"Snap angle",s.draftSnap?L"Degrees rotated by each snap turn.":L"Inactive while Turn mode is Smooth.",s.draft!=s.original);swprintf_s(value,L"%.6g\u00b0",double(s.draft));number(Minus,Plus,value,s.draftSnap);
+        row(2,L"Movement direction",L"Choose which tracked direction steers walking.",s.draftMovement!=s.originalMovement);control(Movement,s.draftMovement==1?L"HEAD":s.draftMovement==3?L"LEFT HAND":s.draftMovement==2?L"RIGHT HAND":L"FROM CONFIG");
+        row(3,L"Sprint direction",L"Choose sprint steering independently, or follow the movement setting.",s.draftSprint!=s.originalSprint);control(Sprint,s.originalSprint?DirectionConfig::SprintLabel(s.draftSprint):L"UNAVAILABLE",s.originalSprint!=0);
+        row(4,L"Walking response",L"Gentle and Gentler reduce partial-stick movement. Full deflection still reaches full output.",s.draftResponse!=s.originalResponse);control(Response,s.draftResponse==2?L"GENTLER":s.draftResponse==1?L"GENTLE":L"NORMAL");
+        row(5,L"World scale",L"Lower values make the world appear larger. Adjust on its own page.",s.draftScale!=s.originalScale,L"SAVE, THEN RESUME");control(WorldScale,L"ADJUST  >");
+    }else if(s.tab==TabControls){
+        row(0,L"Weapon hand",L"Changes weapon handedness. Plain trigger bindings follow it; custom bindings are retained.",s.draftLeftHanded!=s.originalLeftHanded);control(LeftHandedRow,s.leftHandedAvailable?(s.draftLeftHanded?L"LEFT":L"RIGHT"):L"UNAVAILABLE",s.leftHandedAvailable);
+        row(1,L"Swap move / turn sticks",L"Swaps the stick axes. Stick-click assignments stay unchanged.",s.draftSwapSticks!=s.originalSwapSticks);control(SwapSticksRow,s.swapSticksAvailable?(s.draftSwapSticks?L"ON":L"OFF"):L"UNAVAILABLE",s.swapSticksAvailable);
+        row(2,L"Button mapping",L"Assign gameplay actions to controller buttons, including tap and hold actions.",s.draftBindings!=s.originalBindings);control(Remap,L"CONFIGURE  >");
+        row(3,L"Tap / hold delays",L"Choose how long a button must be held. Configure its tap action in Button mapping.",s.draftHold!=s.originalHold);control(HoldDelaysRow,L"ADJUST  >");
+        row(4,L"Interaction aim",L"Choose the direction used to select doors and usable objects. Weapon aiming is unchanged.",s.draftInteraction!=s.originalInteraction);control(Interaction,s.draftInteraction==1?L"HEAD":s.draftInteraction==2?L"RIGHT HAND":L"FROM CONFIG");
+        row(5,L"Grenades",L"Choose throw direction and whether to show the landing ring.",s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker);control(Grenades,L"CONFIGURE  >");
+    }else if(s.tab==TabGrenades){
+        row(0,L"Grenade aim",L"Choose which direction steers grenade throws. Default uses the game's own aim.",s.draftThrowAim!=s.originalThrowAim);control(ThrowAimRow,s.originalThrowAim?(s.draftThrowAim==2?L"HEAD":s.draftThrowAim==3?L"RIGHT HAND":s.draftThrowAim==4?L"LEFT HAND":L"DEFAULT"):L"UNAVAILABLE",s.originalThrowAim!=0);
+        row(1,L"Grenade landing ring",s.draftThrowAim==1?L"Inactive with Default grenade aim. Select Head or a hand to use the landing ring.":L"Hold the throw button to preview the grenade's first landing point.",s.draftThrowMarker!=s.originalThrowMarker);control(ThrowMarkerRow,s.throwMarkerAvailable?(s.draftThrowMarker?L"ON":L"OFF"):L"UNAVAILABLE",s.throwMarkerAvailable&&s.draftThrowAim!=1);
+    }else if(s.tab==TabHands){
+        row(0,L"Hand hits",L"Fast empty-hand swings can knock people out. The game's protected characters remain protected.",s.draftHandHit!=s.originalHandHit);control(HandHitRow,s.originalHandHit?HitLabel(s.draftHandHit):L"UNAVAILABLE",s.originalHandHit!=0);
+        row(1,L"Weapon hits",L"Choose Off, Knock out, or Kill enemies for swings with a held weapon.",s.draftWeaponHit!=s.originalWeaponHit);control(WeaponHitRow,s.originalWeaponHit?HitLabel(s.draftWeaponHit):L"UNAVAILABLE",s.originalWeaponHit!=0);
+        row(2,L"Swing speed needed",s.HitsOn()?L"Minimum swing speed for a hit. Lower values require less physical effort.":L"Inactive while both Hand hits and Weapon hits are Off.",s.draftHitSpeed!=s.originalHitSpeed);swprintf_s(value,L"%u.%u m/s",s.draftHitSpeed/10,s.draftHitSpeed%10);number(HitSpeedMinus,HitSpeedPlus,s.originalHitSpeed?value:L"UNAVAILABLE",s.originalHitSpeed&&s.HitsOn());
+    }else if(s.tab==TabView){
+        row(0,L"HUD placement",L"Place supported HUD pieces on the hands, or keep the game's default HUD.",s.draftHandHud!=s.originalHandHud);control(HandHud,s.handHudAvailable?(s.draftHandHud?L"HANDS":L"DEFAULT"):L"UNAVAILABLE",s.handHudAvailable);
+        row(1,L"HUD size",L"Size of the HUD in front of you. Wrist pieces, scope and in-game menus are unchanged.",s.draftHudSize!=s.originalHudSize);swprintf_s(value,L"%u%%",s.draftHudSize);number(HudSizeMinus,HudSizePlus,s.originalHudSize?value:L"UNAVAILABLE",s.originalHudSize!=0);
+        row(2,L"Quickbar",L"Keep the game's quickbar visible or let it hide automatically.",s.draftQuickBar!=s.originalQuickBar);control(QuickBarRow,s.originalQuickBar?(s.draftQuickBar==2?L"AUTO-HIDE":L"ALWAYS SHOWN"):L"UNAVAILABLE",s.originalQuickBar!=0);
+        row(3,L"Crosshair",L"Choose when the cover / third-person aiming crosshair is shown.",s.draftCrosshair!=s.originalCrosshair);control(CrosshairRow,s.originalCrosshair?CoverCrosshair::Label(s.draftCrosshair):L"UNAVAILABLE",s.originalCrosshair!=0);
+        row(4,L"Hand pointers",L"Show where the selected hands' interaction lines land.",s.draftHandPointers!=s.originalHandPointers);control(HandPointerRow,s.originalHandPointers?HandPointer::Label(s.draftHandPointers):L"UNAVAILABLE",s.originalHandPointers!=0);
+        row(5,L"Camera & scope",L"Immersive scope, scope zoom, cover camera and conversation camera.",s.draftScope!=s.originalScope||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue);control(Camera,L"CONFIGURE  >");
+    }else if(s.tab==TabCamera){
+        row(0,L"Immersive scope",L"Use the full-headset scoped view with tracked weapon aiming.",s.draftScope!=s.originalScope);control(ScopeRow,s.scopeAvailable?(s.draftScope?L"ON":L"OFF"):L"UNAVAILABLE",s.scopeAvailable);
+        row(1,L"Scope zoom",s.draftScope?L"Magnification in immersive scope mode. The menu minimum avoids exposed screen edges.":L"Inactive while Immersive scope is Off.",s.draftZoom!=s.originalZoom);swprintf_s(value,L"%.6gx",double(s.draftZoom));number(ZoomMinus,ZoomPlus,game.scopeZoom>=1?value:L"UNAVAILABLE",s.draftScope&&game.scopeZoom>=1);
+        row(2,L"Cover camera",L"Choose whether the cover view follows aim or stays still.",s.draftCoverFollow!=s.originalCoverFollow);control(CoverFollowRow,s.coverFollowAvailable?(s.draftCoverFollow?L"FOLLOWS AIM":L"STILL"):L"UNAVAILABLE",s.coverFollowAvailable);
+        row(3,L"Conversation camera",L"Stay in first person during conversations or use the game's camera cuts.",s.draftDialogue!=s.originalDialogue);control(Dialogue,game.dialogueAvailable?(s.draftDialogue?L"FIRST PERSON":L"GAME CAMERA"):L"UNAVAILABLE",game.dialogueAvailable!=0);
+    }else{
+        row(0,L"Brightness",L"Adjust the headset image brightness.",s.draftBrightness!=s.originalBrightness);swprintf_s(value,L"%+d",s.draftBrightness);number(BrightnessMinus,BrightnessPlus,s.imageAvailable?value:L"UNAVAILABLE",s.imageAvailable);
+        row(1,L"Contrast",L"Adjust the headset image contrast.",s.draftContrast!=s.originalContrast);swprintf_s(value,L"%+d",s.draftContrast);number(ContrastMinus,ContrastPlus,s.imageAvailable?value:L"UNAVAILABLE",s.imageAvailable);
+        row(2,L"Original image",L"Reset only Brightness and Contrast to zero. Save to apply.");control(ImageReset,L"RESET TO 0",s.imageAvailable);
+    }
+    Fill(1080,216,300,480,RGB(25,29,22));Paragraph(heading,1100,236,260,85,RGB(233,185,79));Paragraph(help,1100,330,260,275);Paragraph(timing,1100,625,260,65,RGB(233,185,79));
+    if(s.tab==TabControls&&s.helpRow==0){auto fire=Assigned(TriggerRT,s.draftBindings,game),aim=Assigned(TriggerLT,s.draftBindings,game);Paragraph((L"Fire: "+fire+L"    Aim: "+aim).c_str(),240,650,800,80);}
+    const wchar_t* status=L"Select a value to change it.";
+    if(s.saving)status=L"Saving...";
+    else if(s.committed)status=game.result==3?L"Applied; save failed. Retry Save, or Back to leave.":L"Change refused. Retry Save, or Back to leave.";
+    else if(s.Dirty()){swprintf_s(value,L"%d unsaved changes across all player tabs",s.Changes());status=value;}
+    else if(game.worldScale!=game.activeWorldScale)status=L"World scale saved. Resume to apply it.";
+    else if(game.handHud&&game.activeHandHud&&game.handHud!=game.activeHandHud)status=L"HUD saved; not active. Restart the game to retry.";
+    Text(status,240,StatusY,1120,40,false,true);
+    Flat(Back,L"BACK",hover(Back)&&!s.saving,!s.saving);
+    Flat(Discard,s.committed?L"BACK":L"DISCARD CHANGES",hover(Discard)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);
+    Flat(SettingsMenu::Save,s.saving?L"SAVING...":L"SAVE & BACK",hover(SettingsMenu::Save)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);
+    if(s.Dirty()&&!s.saving)Accent(SettingsMenu::Save,L"SAVE & BACK");
+}
+void Developer(const SettingsMenu::State& s,const Transport::MenuState& game){
+    using namespace SettingsMenu;auto hover=[&](Rect r){return s.pointer&&r.Has(s.x,s.y)&&!s.devSaving;};
+    Text(L"DEVELOPER TOOLS",240,60,900,55,true,true);
+    Flat(DevTab(0),L"DIAGNOSTICS",s.devTab==0||hover(DevTab(0)),!s.devSaving);Flat(DevTab(1),L"SOUND TUNING",s.devTab==1||hover(DevTab(1)),!s.devSaving);
+    Accent(DevTab(s.devTab),s.devTab==0?L"DIAGNOSTICS":L"SOUND TUNING");
+    Fill(1080,216,300,490,RGB(25,29,22));wchar_t value[160];
+    if(s.devTab==0){
+        for(int row=0;row<DevRows;++row){unsigned i=unsigned(s.devPage*DevRows+row);if(i>=DeveloperSettings::Count)break;
+            Text(DeveloperSettings::Diagnostics[i].label,240,MainRowY(row),400,52,false,true);
+            const auto bit=1u<<i;swprintf_s(value,L"%ls%ls",s.devDraft&bit?L"ON":L"OFF",(s.devDraft^s.devOriginal)&bit?L"  *":L"");Flat(MainRow(row),value,s.helpRow==row||hover(MainRow(row)),!s.devSaving);
+        }
+        unsigned selected=unsigned(s.devPage*DevRows+s.helpRow);
+        if(selected<DeveloperSettings::Count){const auto& entry=DeveloperSettings::Diagnostics[selected];uint32_t bit=1u<<selected;
+            Paragraph(entry.key,240,625,800,42,RGB(170,166,145));
+            Paragraph(entry.label,1100,236,260,85,RGB(233,185,79));
+            swprintf_s(value,L"At startup: %ls\nSaved next launch: %ls\nDraft: %ls",game.devStartup&bit?L"ON":L"OFF",game.devConfigured&bit?L"ON":L"OFF",s.devDraft&bit?L"ON":L"OFF");Paragraph(value,1100,326,260,150);
+            Paragraph(entry.help,1100,490,260,150);Paragraph(L"RESTART REQUIRED",1100,652,260,48,RGB(233,185,79));
+        }
+        Flat(DevPrevious,L"< PREV",hover(DevPrevious)&&s.devPage>0,!s.devSaving&&s.devPage>0);Flat(DevNext,L"NEXT >",hover(DevNext)&&unsigned((s.devPage+1)*DevRows)<DeveloperSettings::Count,!s.devSaving&&unsigned((s.devPage+1)*DevRows)<DeveloperSettings::Count);
+        swprintf_s(value,L"Page %d of %u",s.devPage+1,(DeveloperSettings::Count+DevRows-1)/DevRows);Text(value,240,680,380,45,false,true);
+    }else{
+        Text(L"Hit sound gain",240,MainRowY(0),400,52,false,true);Text(L"Object impact strength",240,MainRowY(1),400,52,false,true);
+        auto sound=[&](uint32_t v,uint32_t available,Rect minus,Rect plus){if(!available)wcscpy_s(value,L"UNAVAILABLE");else if(v==1)wcscpy_s(value,L"OFF");else swprintf_s(value,L"%u%%",v*10);Text(value,720,minus.y,250,52,true);Flat(minus,L"-",hover(minus)&&available,available&&!s.devSaving);Flat(plus,L"+",hover(plus)&&available,available&&!s.devSaving);};
+        sound(s.devHit,s.devHitOriginal,HitSoundMinus,HitSoundPlus);sound(s.devObject,s.devObjectOriginal,ObjectSoundMinus,ObjectSoundPlus);
+        Paragraph(s.helpRow==1?L"OBJECT IMPACT STRENGTH":L"HIT SOUND GAIN",1100,236,260,85,RGB(233,185,79));
+        Paragraph(s.helpRow==1?L"Scales impact strength supplied to the game's object sound system. Requires a supported pushed object.":L"Scales the impact sound gain. Sound plays only when an enabled hand or weapon hit lands.",1100,340,260,240);
+        Paragraph(L"APPLIES AFTER SAVE",1100,652,260,48,RGB(233,185,79));
+    }
+    Text(s.devSaving?L"Saving developer settings...":game.devResult==3?L"Save failed; some values may be saved. Retry to complete.":game.devResult==2?L"Change refused. Reopen Developer Tools and retry.":s.DevDirty()?L"Developer changes only. Player edits stay separate.":L"Optional logs require restart; startup ON does not mean recording.",240,StatusY,1120,40,false,true);
+    Flat(Back,L"SETTINGS",hover(Back),!s.devSaving);Flat(Discard,L"DISCARD CHANGES",hover(Discard)&&s.DevDirty(),!s.devSaving&&s.DevDirty());Flat(SettingsMenu::Save,L"SAVE CHANGES",hover(SettingsMenu::Save)&&s.DevDirty(),!s.devSaving&&s.DevDirty());
+    if(s.DevDirty()&&!s.devSaving)Accent(SettingsMenu::Save,L"SAVE CHANGES");
+}
+void ExitDialog(bool developer,bool saving){
+    Fill(220,200,1160,650,RGB(19,23,17));Text(L"UNSAVED CHANGES",280,290,1040,65,true);
+    Paragraph(developer?L"Save developer changes, discard them, or keep editing. Player edits will stay unchanged.":L"Save changes across all player tabs, discard them, or keep editing.",340,390,920,160);
+    Flat(SettingsMenu::Back,L"KEEP EDITING",false,!saving);Flat(SettingsMenu::Discard,L"DISCARD & LEAVE",false,!saving);Flat(SettingsMenu::Save,L"SAVE CHANGES",false,!saving);
+}

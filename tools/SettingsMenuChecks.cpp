@@ -96,8 +96,8 @@ int wmain(int argc,wchar_t** argv) {
     for(int cancel=0;cancel<4;++cancel){
         SettingsMenu::State rc;Transport::MenuState gm{};GamepadMapping::Input input{};input.active=true;
         rc.open=true;rc.draft=45;rc.original=30;
-        rc.Update(true,true,true,1000,RY,input,gm,100);
-        input.rightTrigger=1;rc.Update(true,true,true,1000,RY,input,gm,200);
+        rc.Update(true,true,true,1100,RY,input,gm,100);
+        input.rightTrigger=1;rc.Update(true,true,true,1100,RY,input,gm,200);
         assert(rc.recenterAt==3200&&rc.recenterSeconds==3&&!rc.request);
         input.rightTrigger=0;rc.Update(true,true,false,0,0,input,gm,1200);
         assert(rc.recenterSeconds==2&&!rc.recenterPulse);
@@ -146,313 +146,7 @@ int wmain(int argc,wchar_t** argv) {
     auto full=CameraMath::MovementResponse(1,1,2);assert(full.strafe==1&&full.walk==1);
     auto invalid=CameraMath::MovementResponse(.2f,.3f,3);assert(invalid.strafe==.2f&&invalid.walk==.3f);
     auto diagonal=CameraMath::MovementResponse(1,1,true);assert(diagonal.strafe==1&&diagonal.walk==1);
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;GamepadMapping::Input input{};input.active=true;
-     ui.Update(true,true,true,EX,EY,input,gm);input.rightTrigger=1;ui.Update(true,true,true,EX,EY,input,gm);
-     input.rightTrigger=0;ui.Update(true,true,true,1000,float(SettingsMenu::Response.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,1000,float(SettingsMenu::Response.y+25),input,gm);
-     assert(ui.draftResponse==1&&ui.Dirty()&&!ui.request);
-     ui.Submit();assert(ui.requestedResponse==1);
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.interaction=2;
-     gm.bindings=ButtonBindings::Defaults;gm.bindings[0]=XINPUT_GAMEPAD_B;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);assert(ui.draftInteraction==2&&ui.tab==SettingsMenu::TabMovement);
-     click(SettingsMenu::Interaction);assert(ui.draftInteraction==2); // Movement tab shown: that spot is Turning
-     ui.draftSnap=ui.originalSnap;click(SettingsMenu::Tab(SettingsMenu::TabControls));assert(ui.tab==SettingsMenu::TabControls&&!ui.Dirty());
-     click(SettingsMenu::Interaction);assert(ui.draftInteraction==1&&!ui.request);
-     click(SettingsMenu::Remap);click(SettingsMenu::ResetBindings);assert(ui.resetConfirm);
-     click(SettingsMenu::Cancel);assert(!ui.resetConfirm&&ui.draftBindings==gm.bindings);
-     click(SettingsMenu::ResetBindings);click(SettingsMenu::Confirm);
-     assert(ui.draftReset&&ui.draftBindings==ButtonBindings::Defaults&&!ui.request);
-     click(SettingsMenu::ListDiscard);assert(!ui.open&&!ui.request);
-     click(SettingsMenu::Entry);assert(!ui.draftReset&&ui.draftBindings==gm.bindings&&ui.draftInteraction==2);
-     click(SettingsMenu::Remap);click(SettingsMenu::ResetBindings);click(SettingsMenu::Confirm);click(SettingsMenu::ListSave);
-     assert(ui.requestedReset&&ui.requestedBindingMask==((1u<<ButtonBindings::Count)-1));
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);assert(ui.draftScale==300&&!ui.Dirty());click(SettingsMenu::WorldScale);assert(ui.scalePage);
-     click(SettingsMenu::ScaleMinus);assert(ui.draftScale==290&&!ui.request);
-     click(SettingsMenu::Back);assert(!ui.scalePage&&ui.open&&ui.draftScale==290);
-     click(SettingsMenu::Discard);click(SettingsMenu::Entry);assert(ui.draftScale==300);
-     click(SettingsMenu::WorldScale);click(SettingsMenu::ScalePlus);assert(ui.draftScale==310);
-     click(SettingsMenu::ScaleReset);assert(ui.draftScale==300);ui.draftScale=999;click(SettingsMenu::ScalePlus);assert(ui.draftScale==1000);
-     ui.draftScale=11;click(SettingsMenu::ScaleMinus);assert(ui.draftScale==10);
-     click(SettingsMenu::ScaleReset);click(SettingsMenu::ScaleMinus);click(SettingsMenu::Save);
-     assert(ui.requestedScale==290&&ui.saving&&gm.activeWorldScale==300);
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.scopeZoom=4;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);assert(ui.draftZoom==4&&!ui.Dirty());click(SettingsMenu::Tab(SettingsMenu::TabView));
-     click(SettingsMenu::ZoomMinus);assert(ui.draftZoom==3.5f&&ui.Dirty()&&!ui.request);
-     click(SettingsMenu::ZoomPlus);click(SettingsMenu::ZoomPlus);assert(ui.draftZoom==4.5f);
-     ui.draftZoom=12;click(SettingsMenu::ZoomPlus);assert(ui.draftZoom==12);ui.draftZoom=3;click(SettingsMenu::ZoomMinus);assert(ui.draftZoom==3);
-     ui.draftZoom=2.5f;click(SettingsMenu::ZoomMinus);assert(ui.draftZoom==2.5f);click(SettingsMenu::ZoomPlus);assert(ui.draftZoom==3); // INI value below the menu floor
-     ui.draftZoom=1;click(SettingsMenu::ZoomPlus);assert(ui.draftZoom==3);ui.draftZoom=3.5f;
-     click(SettingsMenu::Discard);assert(!ui.open);click(SettingsMenu::Entry);assert(ui.draftZoom==4);
-     click(SettingsMenu::ZoomMinus);click(SettingsMenu::ZoomMinus);click(SettingsMenu::Save);assert(ui.requestedZoom==3&&ui.saving);
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.handHud=gm.activeHandHud=2;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);assert(ui.draftHandHud&&ui.handHudAvailable&&!ui.Dirty());click(SettingsMenu::Tab(SettingsMenu::TabView));
-     click(SettingsMenu::HandHud);assert(!ui.draftHandHud&&ui.Dirty()&&!ui.request);
-     click(SettingsMenu::HandHud);assert(ui.draftHandHud&&!ui.Dirty());
-     click(SettingsMenu::HandHud);click(SettingsMenu::Discard);click(SettingsMenu::Entry);assert(ui.draftHandHud);
-     click(SettingsMenu::HandHud);click(SettingsMenu::Save);assert(ui.requestedHandHud==1&&ui.saving);
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.response=1;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabView));click(SettingsMenu::HandHud);assert(!ui.handHudAvailable&&!ui.Dirty()); // older DLL: row inert
-     click(SettingsMenu::Tab(SettingsMenu::TabMovement));click(SettingsMenu::Response);click(SettingsMenu::Save);assert(ui.requestedHandHud==0); // unchanged hand HUD is not sent
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.response=1;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabView));click(SettingsMenu::ZoomPlus);assert(ui.draftZoom==0&&!ui.Dirty()); // older DLL: no zoom, row inert
-     click(SettingsMenu::Tab(SettingsMenu::TabMovement));click(SettingsMenu::Response);click(SettingsMenu::Save);assert(ui.requestedZoom==0); // unchanged zoom is not sent
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=300;gm.response=1;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect r){input.rightTrigger=0;ui.Update(true,true,true,float(r.x+20),float(r.y+20),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(r.x+20),float(r.y+20),input,gm);};
-     click(SettingsMenu::Entry);assert(ui.draftResponse==1);
-     click(SettingsMenu::Response);assert(ui.draftResponse==2&&ui.Dirty());
-     click(SettingsMenu::Discard);assert(!ui.open&&!ui.request);
-     click(SettingsMenu::Entry);assert(ui.draftResponse==1);
-     click(SettingsMenu::Response);click(SettingsMenu::Response);assert(ui.draftResponse==0);
-     click(SettingsMenu::Response);assert(ui.draftResponse==1);
-     click(SettingsMenu::Response);click(SettingsMenu::Save);assert(ui.requestedResponse==2&&ui.saving);
-    }
-    // Hands tab (transport 30): left-handed moves plain fire to the left trigger and back;
-    // swap sticks; hold delays page in 50 ms steps; an older DLL leaves the rows inert.
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;
-     gm.bindings=ButtonBindings::Defaults;gm.leftHanded=1;gm.swapSticks=1;gm.holdMs[0]=300;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     static_assert(SettingsMenu::Tab(SettingsMenu::Tabs-1).x+SettingsMenu::Tab(SettingsMenu::Tabs-1).w<=SettingsMenu::Panel.x+SettingsMenu::Panel.w-40);
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabHands));assert(ui.tab==SettingsMenu::TabHands&&!ui.Dirty());
-     click(SettingsMenu::LeftHandedRow);assert(ui.draftLeftHanded&&ui.draftBindings[8]==SettingsMenu::TriggerRT&&ui.draftBindings[9]==SettingsMenu::TriggerLT&&ui.Dirty());
-     click(SettingsMenu::LeftHandedRow);assert(!ui.draftLeftHanded&&ui.draftBindings==gm.bindings&&!ui.Dirty()); // back exactly
-     click(SettingsMenu::LeftHandedRow);click(SettingsMenu::SwapSticksRow);assert(ui.draftSwapSticks);
-     click(SettingsMenu::HoldDelaysRow);assert(ui.holdPage);
-     click(SettingsMenu::HoldPlus(0));assert(ui.draftHold[0]==350);
-     click(SettingsMenu::HoldMinus(1));assert(ui.draftHold[1]==0);
-     click(SettingsMenu::HoldPlus(1));assert(ui.draftHold[1]==50);
-     for(int i=0;i<30;++i)click(SettingsMenu::HoldPlus(2));assert(ui.draftHold[2]==SettingsMenu::HoldMenuMax);
-     click(SettingsMenu::ListSave);
-     assert(ui.requestedLeftHanded==2&&ui.requestedSwapSticks==2&&ui.requestedHoldMask==0x7u&&ui.requestedHold[0]==350&&ui.requestedHold[1]==50&&ui.requestedHold[2]==1000);
-     assert((ui.requestedBindingMask&0x300u)==0x300u&&ui.requestedBindings[8]==SettingsMenu::TriggerRT);
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.bindings=ButtonBindings::Defaults; // older DLL
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabHands));click(SettingsMenu::LeftHandedRow);click(SettingsMenu::SwapSticksRow);
-     assert(!ui.leftHandedAvailable&&!ui.draftLeftHanded&&!ui.draftSwapSticks&&!ui.Dirty());
-    }
-    // Menu tabs (Nov 17): rows act only on their own tab; one Save covers all tabs.
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;
-     gm.throwAim=3;gm.throwMarker=2;gm.coverFollow=2;gm.immersiveScope=1;gm.handHud=gm.activeHandHud=2;gm.scopeZoom=4;gm.dialogueAvailable=1;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     static_assert(SettingsMenu::Tab(2).x+SettingsMenu::Tab(2).w<=SettingsMenu::Panel.x+SettingsMenu::Panel.w-40&&SettingsMenu::Tab(0).y>=SettingsMenu::Panel.y+60);
-     static_assert(SettingsMenu::MainRowY(7)+52<SettingsMenu::StatusY&&SettingsMenu::StatusY+40<SettingsMenu::ListBack.y); // eight rows, then the status line, then the buttons
-     static_assert(SettingsMenu::Tab(0).y+SettingsMenu::Tab(0).h+9<SettingsMenu::MainRowY(0)); // tab bar clear of the first row
-     click(SettingsMenu::Entry);assert(ui.originalThrowAim==3&&ui.throwMarkerAvailable&&ui.draftThrowMarker&&ui.coverFollowAvailable&&ui.draftCoverFollow&&ui.scopeAvailable&&!ui.draftScope&&!ui.Dirty());
-     click(SettingsMenu::ThrowAimRow);assert(ui.draftThrowAim==3&&!ui.Dirty()); // Movement tab shown: that spot is the snap angle (inactive here)
-     ui.draftSnap=ui.originalSnap;ui.draft=ui.original;
-     click(SettingsMenu::Tab(SettingsMenu::TabControls));
-     click(SettingsMenu::ThrowAimRow);assert(ui.draftThrowAim==4&&ui.Dirty()&&!ui.request); // right -> left
-     click(SettingsMenu::ThrowAimRow);assert(ui.draftThrowAim==2);                          // -> head
-     click(SettingsMenu::ThrowAimRow);assert(ui.draftThrowAim==1);                          // -> the game's own
-     click(SettingsMenu::ThrowAimRow);assert(ui.draftThrowAim==3&&!ui.Dirty());             // -> right again
-     click(SettingsMenu::ThrowMarkerRow);assert(!ui.draftThrowMarker&&ui.Dirty());
-     click(SettingsMenu::Tab(SettingsMenu::TabView));
-     click(SettingsMenu::ScopeRow);assert(ui.draftScope);
-     click(SettingsMenu::CoverFollowRow);assert(!ui.draftCoverFollow);
-     click(SettingsMenu::Discard);assert(!ui.open&&!ui.request);
-     click(SettingsMenu::Entry);assert(ui.tab==SettingsMenu::TabView&&ui.draftThrowMarker&&!ui.draftScope&&ui.draftCoverFollow&&!ui.Dirty()); // tab remembered, drafts reset
-     click(SettingsMenu::ScopeRow);click(SettingsMenu::Tab(SettingsMenu::TabControls));click(SettingsMenu::ThrowAimRow);click(SettingsMenu::ThrowAimRow);
-     click(SettingsMenu::Save);
-     assert(ui.saving&&ui.requestedImmersiveScope==2&&ui.requestedThrowAim==2&&ui.requestedThrowMarker==0&&ui.requestedCoverFollow==0);
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.response=1; // older DLL: rows inert, nothing sent
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabControls));click(SettingsMenu::ThrowAimRow);click(SettingsMenu::ThrowMarkerRow);
-     click(SettingsMenu::Tab(SettingsMenu::TabView));click(SettingsMenu::ScopeRow);click(SettingsMenu::CoverFollowRow);assert(!ui.Dirty());
-     click(SettingsMenu::Tab(SettingsMenu::TabMovement));click(SettingsMenu::Response);click(SettingsMenu::Save);
-     assert(ui.saving&&!ui.requestedThrowAim&&!ui.requestedThrowMarker&&!ui.requestedCoverFollow&&!ui.requestedImmersiveScope);
-    }
-    // Quickbar row: toggles on the Controls tab; nothing sent unless changed; inert if unavailable.
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.quickBar=1;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabControls));assert(ui.draftQuickBar==1&&!ui.Dirty());
-     click(SettingsMenu::QuickBarRow);assert(ui.draftQuickBar==2&&ui.Dirty());
-     click(SettingsMenu::QuickBarRow);assert(ui.draftQuickBar==1&&!ui.Dirty());
-     click(SettingsMenu::QuickBarRow);click(SettingsMenu::Save);assert(ui.saving&&ui.requestedQuickBar==2);
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabControls));click(SettingsMenu::QuickBarRow);assert(!ui.draftQuickBar&&!ui.Dirty());
-    }
-    // Hand pointers row: cycles on the Controls tab; nothing sent unless changed; inert if unavailable.
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.handPointers=HandPointer::Both;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabControls));assert(ui.draftHandPointers==HandPointer::Both&&!ui.Dirty());
-     click(SettingsMenu::HandPointerRow);assert(ui.draftHandPointers==HandPointer::Off&&ui.Dirty());
-     click(SettingsMenu::Save);assert(ui.saving&&ui.requestedHandPointers==HandPointer::Off);
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabControls));click(SettingsMenu::HandPointerRow);assert(!ui.draftHandPointers&&!ui.Dirty());
-    }
-    // Image tab: steps, limits, reset, one Save, nothing sent unless changed; inert if unavailable.
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.brightness=ImageAdjust::Encode(45);gm.contrast=ImageAdjust::Encode(0);
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabImage));assert(ui.tab==SettingsMenu::TabImage&&ui.imageAvailable&&ui.draftBrightness==45&&!ui.Dirty());
-     click(SettingsMenu::BrightnessPlus);click(SettingsMenu::BrightnessPlus);assert(ui.draftBrightness==50&&ui.Dirty());
-     click(SettingsMenu::ContrastMinus);assert(ui.draftContrast==-5);
-     click(SettingsMenu::ImageReset);assert(ui.draftBrightness==0&&ui.draftContrast==0);
-     click(SettingsMenu::BrightnessPlus);click(SettingsMenu::Save);assert(ui.saving&&ui.requestedBrightness==ImageAdjust::Encode(5)&&ui.requestedContrast==0&&ui.requestedHudSize==0);
-    }
-    // Hits on the Hands tab (transport 33).
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.handHit=1;gm.weaponHit=1;gm.hitSpeed=50;gm.leftHanded=gm.swapSticks=1;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::HandHitRow);assert(ui.draftHandHit==1&&ui.draftWeaponHit==1); // another tab is shown
-     ui.tab=SettingsMenu::TabHands;
-     click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==50); // inert while both are off
-     click(SettingsMenu::HandHitRow);assert(ui.draftHandHit==2&&ui.Dirty()&&!ui.draftLeftHanded&&!ui.draftSwapSticks);
-     click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==55);
-     for(int i=0;i<24;++i)click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==140);
-     for(int i=0;i<30;++i)click(SettingsMenu::HitSpeedMinus);assert(ui.draftHitSpeed==20);
-     for(uint32_t want:{2u,3u,1u,2u}){click(SettingsMenu::WeaponHitRow);assert(ui.draftWeaponHit==want);}
-     click(SettingsMenu::Discard);assert(!ui.open);
-     click(SettingsMenu::Entry);assert(ui.draftHandHit==1&&ui.draftWeaponHit==1&&ui.draftHitSpeed==50&&!ui.Dirty());
-     click(SettingsMenu::WeaponHitRow);click(SettingsMenu::HitSpeedMinus);click(SettingsMenu::Save);
-     assert(ui.saving&&ui.requestedHandHit==0&&ui.requestedWeaponHit==2&&ui.requestedHitSpeed==45);
-     ui={};ui.tab=SettingsMenu::TabHands;gm.handHit=2;gm.hitSpeed=10;click(SettingsMenu::Entry);
-     click(SettingsMenu::HitSpeedMinus);assert(ui.draftHitSpeed==10);click(SettingsMenu::HitSpeedPlus);assert(ui.draftHitSpeed==20);
-     ui={};ui.tab=SettingsMenu::TabHands;gm.handHit=gm.weaponHit=gm.hitSpeed=0;click(SettingsMenu::Entry);
-     click(SettingsMenu::HandHitRow);click(SettingsMenu::WeaponHitRow);click(SettingsMenu::HitSpeedPlus);assert(!ui.Dirty()); // unavailable
-     printf("PASS hits on the Hands tab: off by default, weapon off/knock out/kill, swing speed 2-14 and inert while off\n");
-    }
-    // Hand-hit sound on the Hands tab (transport 35).
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.handHit=1;gm.weaponHit=1;gm.hitSpeed=50;gm.hitSound=20;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     ui.tab=SettingsMenu::TabHands;click(SettingsMenu::Entry);
-     click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==20&&!ui.Dirty()); // inert while both kinds of hit are off
-     click(SettingsMenu::WeaponHitRow);click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==25); // weapon hits alone make it active
-     click(SettingsMenu::WeaponHitRow);click(SettingsMenu::WeaponHitRow);click(SettingsMenu::HitSoundMinus);assert(ui.draftWeaponHit==1&&ui.draftHitSound==25);
-     click(SettingsMenu::HandHitRow);
-     for(int i=0;i<15;++i)click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==100);
-     click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==125);
-     for(int i=0;i<10;++i)click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==200);
-     click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==175);
-     for(int i=0;i<3;++i)click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==100);
-     click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==95);
-     for(int i=0;i<18;++i)click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==5);
-     click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==1);click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==1);
-     click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==5);
-     for(int i=0;i<5;++i)click(SettingsMenu::HitSoundPlus);click(SettingsMenu::Save);
-     assert(ui.saving&&ui.requestedHitSound==30&&ui.requestedHandHit==2);
-     ui={};ui.tab=SettingsMenu::TabHands;gm.handHit=2;gm.hitSound=23;click(SettingsMenu::Entry); // 230% from the INI
-     click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==25);click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==20);
-     ui={};ui.tab=SettingsMenu::TabHands;gm.hitSound=105;click(SettingsMenu::Entry); // 1050% from the INI
-     click(SettingsMenu::HitSoundPlus);assert(ui.draftHitSound==125);click(SettingsMenu::HitSoundMinus);click(SettingsMenu::HitSoundMinus);assert(ui.draftHitSound==95);
-     ui={};ui.tab=SettingsMenu::TabHands;gm.hitSound=0;click(SettingsMenu::Entry);
-     click(SettingsMenu::HitSoundPlus);assert(!ui.Dirty()); // unavailable
-     assert(HandHitSound::Wire(false,300)==1&&HandHitSound::Wire(true,200)==20&&HandHitSound::Wire(true,10)==5&&HandHitSound::Wire(true,5000)==200&&HandHitSound::Wire(true,225)==23);
-     printf("PASS hit sound on the Hands tab: off, 50-1000%% by 50, then to 2000%% by 250, active with hand or weapon hits\n");
-    }
-    // Object hit sound on the Hands tab (transport 36).
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.handHit=1;gm.weaponHit=1;gm.hitSpeed=50;gm.hitSound=20;gm.objectSound=10;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     ui.tab=SettingsMenu::TabHands;click(SettingsMenu::Entry);
-     click(SettingsMenu::ObjectSoundPlus);assert(ui.draftObjectSound==15&&ui.Dirty()); // active with hits off: pushing is its own setting
-     for(int i=0;i<7;++i)click(SettingsMenu::ObjectSoundPlus);assert(ui.draftObjectSound==50);
-     click(SettingsMenu::ObjectSoundPlus);assert(ui.draftObjectSound==60);
-     for(int i=0;i<10;++i)click(SettingsMenu::ObjectSoundPlus);assert(ui.draftObjectSound==100);
-     click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==90);
-     for(int i=0;i<4;++i)click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==50);
-     click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==45);
-     for(int i=0;i<7;++i)click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==10);
-     click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==9);
-     for(int i=0;i<7;++i)click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==2);
-     click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==1);click(SettingsMenu::ObjectSoundMinus);assert(ui.draftObjectSound==1);
-     click(SettingsMenu::ObjectSoundPlus);assert(ui.draftObjectSound==2);
-     click(SettingsMenu::Save);assert(ui.saving&&ui.requestedObjectSound==2&&ui.requestedHitSound==0);
-     ui={};ui.tab=SettingsMenu::TabHands;gm.objectSound=0;click(SettingsMenu::Entry);
-     click(SettingsMenu::ObjectSoundPlus);assert(!ui.Dirty()); // unavailable
-     assert(ObjectHitSound::Wire(false,300)==1&&ObjectHitSound::Wire(true,100)==10&&ObjectHitSound::Wire(true,10)==2&&ObjectHitSound::Wire(true,5000)==100&&ObjectHitSound::Wire(true,235)==24);
-     printf("PASS object sound on the Hands tab: off, 20-100%% by 10, to 500%% by 50, to 1000%% by 100\n");
-    }
-    // HUD size on the Image tab: 5% steps, 50-100, one Save; nothing sent when unchanged; inert from an older game side.
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.sprint=5;gm.movement=3;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);assert(ui.draftSprint==5&&!ui.Dirty());
-     for(uint32_t want:{2u,4u,3u,1u,5u}){click(SettingsMenu::Sprint);assert(ui.draftSprint==want&&ui.draftMovement==3&&ui.Dirty()==(want!=5));}
-     click(SettingsMenu::Sprint);click(SettingsMenu::Discard);assert(!ui.open);
-     click(SettingsMenu::Entry);assert(ui.draftSprint==5);
-     click(SettingsMenu::Tab(SettingsMenu::TabHands));click(SettingsMenu::Sprint);assert(ui.draftSprint==5); // its own tab only
-     click(SettingsMenu::Tab(SettingsMenu::TabMovement));click(SettingsMenu::Movement);click(SettingsMenu::Save);assert(ui.saving&&ui.requestedSprint==0&&ui.requestedMovement==2);
-     printf("PASS sprint direction: same as movement, head, left, right, default; unchanged sends nothing\n");
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.sprint=1;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Sprint);click(SettingsMenu::Sprint);click(SettingsMenu::Save);assert(ui.saving&&ui.requestedSprint==2);
-     ui={};gm.sprint=0;click(SettingsMenu::Entry);click(SettingsMenu::Sprint);assert(!ui.draftSprint&&!ui.Dirty()); // unavailable
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.hudSize=100;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabImage));assert(ui.draftHudSize==100&&!ui.Dirty());
-     click(SettingsMenu::HudSizePlus);assert(ui.draftHudSize==100&&!ui.Dirty());
-     click(SettingsMenu::HudSizeMinus);click(SettingsMenu::HudSizeMinus);click(SettingsMenu::HudSizeMinus);assert(ui.draftHudSize==85&&ui.Dirty());
-     for(int i=0;i<12;++i)click(SettingsMenu::HudSizeMinus);assert(ui.draftHudSize==50);
-     click(SettingsMenu::HudSizePlus);click(SettingsMenu::Save);assert(ui.saving&&ui.requestedHudSize==55&&ui.requestedBrightness==0);
-     printf("PASS HUD size: 5%% steps between 50 and 100, saved once, unchanged sends nothing\n");
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabImage));click(SettingsMenu::HudSizeMinus);assert(!ui.draftHudSize&&!ui.Dirty());
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabImage));click(SettingsMenu::BrightnessPlus);assert(!ui.imageAvailable&&!ui.draftBrightness&&!ui.Dirty());
-    }
-    static_assert(SettingsMenu::Tab(3).x+SettingsMenu::Tab(3).w<=SettingsMenu::Panel.x+SettingsMenu::Panel.w-40);
-    // Crosshair row: cycles on the View tab, one Save, nothing sent when unchanged.
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;gm.crosshair=CoverCrosshair::Third;
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     static_assert(SettingsMenu::CrosshairRow.y+SettingsMenu::CrosshairRow.h<SettingsMenu::StatusY);
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabView));assert(ui.draftCrosshair==CoverCrosshair::Third&&!ui.Dirty());
-     click(SettingsMenu::CrosshairRow);assert(ui.draftCrosshair==CoverCrosshair::Both&&ui.Dirty());
-     click(SettingsMenu::CrosshairRow);assert(ui.draftCrosshair==CoverCrosshair::Off);
-     click(SettingsMenu::CrosshairRow);assert(ui.draftCrosshair==CoverCrosshair::First);
-     click(SettingsMenu::CrosshairRow);assert(ui.draftCrosshair==CoverCrosshair::Third&&!ui.Dirty());
-     click(SettingsMenu::CrosshairRow);click(SettingsMenu::CrosshairRow);click(SettingsMenu::Save);assert(ui.saving&&ui.requestedCrosshair==CoverCrosshair::Off);
-    }
-    {SettingsMenu::State ui;Transport::MenuState gm{};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300; // unavailable: inert
-     GamepadMapping::Input input{};input.active=true;
-     auto click=[&](SettingsMenu::Rect rect){input.rightTrigger=0;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(rect.x+30),float(rect.y+25),input,gm);};
-     click(SettingsMenu::Entry);click(SettingsMenu::Tab(SettingsMenu::TabView));click(SettingsMenu::CrosshairRow);assert(!ui.draftCrosshair&&!ui.Dirty());
-    }
+    #include "MenuRedesignChecks.inl"
     float degrees=30;double counts=300;
     // Validate the diagnostic's native frame offsets and failed-read handling.
     {
@@ -503,7 +197,7 @@ int wmain(int argc,wchar_t** argv) {
     update(PX,PY);assert(!s.request);
     for(int n=0;n<4;++n)click(PX,PY);
     assert(s.draft==90&&s.request==0&&game.degrees==30);
-    click(700,820);assert(!s.open&&s.request==0); // discard
+    click(700,820);if(s.remapping)click(300,820);click(300,820);assert(!s.open&&s.request==0); // discard
     click(EX,EY);assert(s.open&&s.draft==30);
     click(PX,PY);click(1100,820);
     assert(s.open&&s.saving&&s.request==1&&s.requested==45);
@@ -534,7 +228,7 @@ int wmain(int argc,wchar_t** argv) {
     // Mode edits are drafts; smooth preserves angle and disables angle edits.
     s={};in={};in.active=true;game={};game.snapEnabled=1;game.degrees=30;
     click(EX,EY);click(1000,TY);assert(!s.draftSnap&&s.request==0);
-    click(PX,PY);assert(s.draft==30);click(700,820);assert(!s.open&&s.request==0);
+    click(PX,PY);assert(s.draft==30);click(700,820);if(s.remapping)click(300,820);click(300,820);assert(!s.open&&s.request==0);
     click(EX,EY);assert(s.draftSnap);click(1000,TY);click(1100,820);
     assert(s.saving&&s.request==1&&!s.requestedSnap&&s.requested==30);
     game.acknowledged=game.saved=1;game.snapEnabled=0;in.rightTrigger=0;update(1100,820);
@@ -543,7 +237,7 @@ int wmain(int argc,wchar_t** argv) {
     // Movement choices never offer native mode; discard and save remain explicit.
     s={};in={};in.active=true;game={};game.snapEnabled=1;game.degrees=30;game.movement=1;
     click(EX,EY);click(1000,MY);assert(s.draftMovement==3&&s.request==0);
-    click(700,820);click(EX,EY);assert(s.draftMovement==1);
+    click(700,820);if(s.remapping)click(300,820);click(300,820);click(EX,EY);assert(s.draftMovement==1);
     click(1000,MY);click(1100,820);assert(s.requestedMovement==3&&s.saving);
     game.acknowledged=game.saved=s.request;game.movement=3;in.rightTrigger=0;update(1100,820);
     click(EX,EY);click(1000,MY);assert(s.draftMovement==2);click(1000,MY);assert(s.draftMovement==1);
@@ -566,7 +260,7 @@ int wmain(int argc,wchar_t** argv) {
     in.b=true;update(1000,240);assert(s.pressedSlot==1);in.b=false;update(1000,240);
     assert(s.confirming&&s.candidate==1&&s.draftBindings==game.bindings&&!s.request);
     click(1100,820);assert(!s.confirming&&s.draftBindings[1]==XINPUT_GAMEPAD_A&&!s.draftBindings[18]);
-    assert(!s.nativeDown&&s.blocked);click(700,820);assert(!s.open&&!s.request); // discard
+    assert(!s.nativeDown&&s.blocked);click(700,820);if(s.remapping)click(300,820);click(300,820);assert(!s.open&&!s.request); // discard
     click(EX,EY);click(TX(SettingsMenu::TabControls),TabY());click(1000,float(SettingsMenu::Remap.y+25));assert(s.draftBindings==game.bindings);
     // Capturing a configured tap preserves its hold assignment.
     click(1000,240);in.rightTrigger=0;s.Update(true,true,true,1000,240,in,game,1000);
@@ -739,7 +433,7 @@ int wmain(int argc,wchar_t** argv) {
         s.open=(frame%2)==0;pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
         if(s.open){
             assert(bright({240,60,1120,55})>500); // title text
-            assert(bright({870,SettingsMenu::MainRowY(1),310,52})>100); // numeric value
+            assert(bright({720,SettingsMenu::MainRowY(1),250,52})>100); // numeric value
             for(int i=0;i<SettingsMenu::Tabs;++i)assert(bright(SettingsMenu::Tab(i))>100); // tab labels
             assert(bright(SettingsMenu::Back)>100); // visible button and label
         }else assert(bright(SettingsMenu::Entry)>500);
@@ -755,27 +449,27 @@ int wmain(int argc,wchar_t** argv) {
     assert(draw.Save((out/L"menu-tab-hands.bmp").c_str(),s,game));
     s.holdPage=true;s.draftHold={300,0,0,0,150,0,0,0};assert(draw.Save((out/L"menu-hold-delays.bmp").c_str(),s,game));
     s.holdPage=false;s.draftHold={};s.draftLeftHanded=false;s.leftHandedAvailable=s.swapSticksAvailable=false;s.draftBindings=s.originalBindings;
-    s.tab=SettingsMenu::TabView;game.scopeZoom=4;s.draftZoom=s.originalZoom=3;assert(draw.Save((out/L"menu-scope-zoom.bmp").c_str(),s,game));
+    s.tab=SettingsMenu::TabCamera;s.draftScope=true;game.scopeZoom=4;s.draftZoom=s.originalZoom=3;assert(draw.Save((out/L"menu-scope-zoom.bmp").c_str(),s,game));
     pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
-    assert(bright({870,SettingsMenu::MainRowY(2),310,52})>100&&bright(SettingsMenu::ZoomMinus)>5&&bright(SettingsMenu::ZoomPlus)>20); // "3x", "-", "+" (measured 299/14/52)
-    game.handHud=game.activeHandHud=2;s.handHudAvailable=true;s.draftHandHud=s.originalHandHud=true;
+    assert(bright({720,SettingsMenu::MainRowY(1),250,52})>100&&bright(SettingsMenu::ZoomMinus)>5&&bright(SettingsMenu::ZoomPlus)>20); // "3x", "-", "+" (measured 299/14/52)
+    s.tab=SettingsMenu::TabView;game.handHud=game.activeHandHud=2;s.handHudAvailable=true;s.draftHandHud=s.originalHandHud=true;
     assert(draw.Save((out/L"menu-hand-hud.bmp").c_str(),s,game));pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
     assert(bright(SettingsMenu::HandHud)>100&&bright({240,SettingsMenu::MainRowY(0),470,52})>100); // "HANDS" and its label
     s.draftHandHud=s.originalHandHud=false;game.handHud=1;
     assert(draw.Save((out/L"menu-hand-hud-restart.bmp").c_str(),s,game));pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
     assert(bright({240,SettingsMenu::StatusY,1120,40})>100&&SettingsMenu::StatusY+40<SettingsMenu::ListBack.y); // restart note above the buttons
     // Previews of the three tabs with the new rows (Nov 17), as the headset would show them.
-    game.handHud=game.activeHandHud=2;s.handHudAvailable=true;s.draftHandHud=s.originalHandHud=true;
+    s.tab=SettingsMenu::TabView;game.handHud=game.activeHandHud=2;s.handHudAvailable=true;s.draftHandHud=s.originalHandHud=true;
     game.throwAim=3;game.throwMarker=2;game.coverFollow=2;game.immersiveScope=2;game.dialogueAvailable=1;game.sprint=5;game.handHit=2;game.weaponHit=1;game.hitSpeed=50;
     s.LoadTabDrafts(game);s.x=80;s.y=450;
     s.tab=SettingsMenu::TabMovement;assert(draw.Save((out/L"menu-tab-movement.bmp").c_str(),s,game));
     s.tab=SettingsMenu::TabControls;s.draftQuickBar=s.originalQuickBar=2;assert(draw.Save((out/L"menu-tab-controls.bmp").c_str(),s,game));pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
-    for(auto r:{SettingsMenu::Interaction,SettingsMenu::ThrowAimRow,SettingsMenu::ThrowMarkerRow,SettingsMenu::Remap})assert(bright(r)>100);
+    for(auto r:{SettingsMenu::Interaction,SettingsMenu::Remap,SettingsMenu::HoldDelaysRow,SettingsMenu::Grenades})assert(bright(r)>100);
     for(int i=0;i<4;++i)assert(bright({240,SettingsMenu::MainRowY(i),470,52})>100);
     s.tab=SettingsMenu::TabView;s.draftCrosshair=s.originalCrosshair=CoverCrosshair::Third;assert(draw.Save((out/L"menu-tab-view.bmp").c_str(),s,game));pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
-    for(auto r:{SettingsMenu::HandHud,SettingsMenu::ScopeRow,SettingsMenu::CoverFollowRow,SettingsMenu::Dialogue})assert(bright(r)>100);
-    for(int i=0;i<5;++i)assert(bright({240,SettingsMenu::MainRowY(i),470,52})>100);
-    s.draftThrowAim=1;s.tab=SettingsMenu::TabControls;assert(draw.Save((out/L"menu-tab-controls-default-throw.bmp").c_str(),s,game));
+    for(auto r:{SettingsMenu::HandHud,SettingsMenu::QuickBarRow,SettingsMenu::CrosshairRow,SettingsMenu::Camera})assert(bright(r)>100);
+    for(int i=0;i<5;++i)assert(bright({240,SettingsMenu::MainRowY(i),400,52})>100);
+    s.draftThrowAim=1;s.tab=SettingsMenu::TabGrenades;assert(draw.Save((out/L"menu-tab-controls-default-throw.bmp").c_str(),s,game));
     game.throwAim=game.throwMarker=game.coverFollow=game.immersiveScope=0;s.LoadTabDrafts(game);s.tab=SettingsMenu::TabMovement;s.x=PX;s.y=PY;
     game.handHud=1;game.activeHandHud=2;s.draftHandHud=s.originalHandHud=false;
     game.handHud=game.activeHandHud=0;s.handHudAvailable=false;s.draftHandHud=s.originalHandHud=false;
@@ -783,6 +477,15 @@ int wmain(int argc,wchar_t** argv) {
     s.draft=90;s.draftMovement=3;pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
     assert(bright(SettingsMenu::Save)>500&&bright(SettingsMenu::Discard)>500);
     assert(draw.Save((out/L"menu-dirty.bmp").c_str(),s,game));
+    {
+        auto preview=s;auto live=game;live.devEnabled=1;live.devConfigured=live.devStartup=0;live.hitSound=20;live.objectSound=10;
+        preview.developer=true;preview.DevLoad(live);preview.devDraft=1u<<10;preview.devPage=1;preview.helpRow=4;preview.pointer=false;
+        assert(draw.Save((out/L"menu-developer-diagnostics.bmp").c_str(),preview,live));
+        preview.devTab=1;preview.helpRow=1;assert(draw.Save((out/L"menu-developer-sound.bmp").c_str(),preview,live));
+        preview.developer=false;preview.tab=SettingsMenu::TabControls;preview.leftHandedAvailable=preview.swapSticksAvailable=true;preview.helpRow=0;
+        assert(draw.Save((out/L"menu-player-controls.bmp").c_str(),preview,live));
+        preview.exitConfirm=true;assert(draw.Save((out/L"menu-unsaved-exit.bmp").c_str(),preview,live));
+    }
     s.recenterAt=3000;s.recenterSeconds=3;
     assert(draw.Save((out/L"menu-recenter.bmp").c_str(),s,game));s.recenterAt=0;
     s.remapping=true;s.selected=0;s.draftBindings=game.bindings;s.draftBindings[0]=XINPUT_GAMEPAD_RIGHT_SHOULDER;

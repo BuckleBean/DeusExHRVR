@@ -1,0 +1,81 @@
+    // Use real pointer events against the new navigation, independent draft stores and save mailboxes.
+    {
+        using namespace SettingsMenu;
+        State ui;Transport::MenuState gm{};GamepadMapping::Input input{};input.active=true;
+        gm.degrees=30;gm.snapEnabled=1;gm.worldScale=gm.activeWorldScale=300;gm.scopeZoom=4;
+        gm.bindings=ButtonBindings::Defaults;gm.leftHanded=gm.swapSticks=gm.handHit=gm.weaponHit=1;
+        gm.hitSpeed=50;gm.hitSound=20;gm.objectSound=10;gm.hudSize=100;gm.sprint=5;
+        gm.throwAim=3;gm.throwMarker=2;gm.coverFollow=2;gm.immersiveScope=1;gm.handHud=gm.activeHandHud=2;gm.dialogueAvailable=1;
+        gm.quickBar=1;gm.crosshair=CoverCrosshair::Third;gm.handPointers=HandPointer::Both;
+        gm.brightness=ImageAdjust::Encode(0);gm.contrast=ImageAdjust::Encode(0);gm.interaction=2;gm.movement=1;
+        auto click=[&](Rect r){input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);};
+        auto open=[&]{ui={};click(Entry);assert(ui.open&&!ui.Dirty());};
+        open();click(DeveloperEntry);assert(!ui.developer); // hidden gate
+        click(Response);click(Plus);assert(ui.Changes()==2);click(Back);assert(ui.exitConfirm&&ui.open);
+        click(Back);assert(!ui.exitConfirm&&ui.Changes()==2);click(Discard);assert(ui.open&&!ui.Dirty());
+        click(Back);assert(!ui.open);
+        open();click(TurnMode);click(Plus);assert(ui.draft==30);click(TurnMode);click(Plus);assert(ui.draft==45);
+        click(Tab(TabControls));click(LeftHandedRow);assert(ui.draftLeftHanded&&ui.draftBindings[8]==TriggerRT&&ui.draftBindings[9]==TriggerLT);
+        click(SwapSticksRow);click(HoldDelaysRow);click(HoldPlus(0));assert(ui.holdPage&&ui.draftHold[0]==50);
+        click(Back);assert(!ui.holdPage&&ui.draftHold[0]==50);click(Interaction);assert(ui.draftInteraction==1);
+        click(Grenades);assert(ui.tab==TabGrenades);
+        for(uint32_t v:{4u,2u,1u}){click(ThrowAimRow);assert(ui.draftThrowAim==v);}
+        click(ThrowMarkerRow);assert(ui.draftThrowMarker); // inactive for native aim
+        click(ThrowAimRow);click(ThrowMarkerRow);assert(ui.draftThrowAim==3&&!ui.draftThrowMarker);
+        click(Back);assert(ui.tab==TabControls&&ui.draftHold[0]==50);
+        click(Tab(TabView));click(HudSizeMinus);click(QuickBarRow);click(HandPointerRow);click(CrosshairRow);
+        assert(ui.draftHudSize==95&&ui.draftQuickBar==2&&ui.draftHandPointers==HandPointer::Off&&ui.draftCrosshair==CoverCrosshair::Both);
+        click(Camera);assert(ui.tab==TabCamera);click(ZoomPlus);assert(ui.draftZoom==4); // disabled scope
+        click(ScopeRow);click(ZoomPlus);click(CoverFollowRow);click(Dialogue);
+        assert(ui.draftZoom==4.5f&&!ui.draftCoverFollow&&ui.draftDialogue);
+        click(Back);assert(ui.tab==TabView&&ui.draftZoom==4.5f);
+        click(Tab(TabHands));click(HitSpeedPlus);assert(ui.draftHitSpeed==50);
+        click(WeaponHitRow);click(HitSpeedPlus);assert(ui.draftWeaponHit==2&&ui.draftHitSpeed==55);
+        click(HandHitRow);assert(ui.draftHandHit==2);
+        input.rightTrigger=0;ui.Update(true,true,true,240,float(MainRowY(5)+20),input,gm);assert(ui.helpRow==0); // blank rows retain help
+        click(Tab(TabImage));click(BrightnessPlus);click(ContrastMinus);assert(ui.draftBrightness==5&&ui.draftContrast==-5);
+        click(Save);assert(ui.saving&&ui.requestedLeftHanded==2&&ui.requestedHoldMask==1&&ui.requestedHudSize==95);
+        assert(ui.requestedZoom==4.5f&&ui.requestedHitSound==0&&ui.requestedObjectSound==0);
+        // A separate developer save cannot submit or reset pending player values.
+        gm.devEnabled=1;gm.devStartup=gm.devConfigured=1;open();click(Response);const auto draft=ui.draftResponse;
+        click(DeveloperEntry);assert(ui.developer&&!ui.DevDirty()&&ui.Dirty());
+        click(MainRow(0));assert(ui.devDraft==0&&gm.devStartup==1);click(Save);
+        assert(ui.devSaving&&ui.devRequest==1&&ui.request==0&&ui.devMask==1&&ui.devValues==0&&ui.draftResponse==draft);
+        gm.devAcknowledged=ui.devRequest;gm.devResult=3;input.rightTrigger=0;ui.Update(true,true,true,0,0,input,gm);
+        assert(!ui.devSaving&&ui.DevDirty()&&ui.developer);click(Save);assert(ui.devRequest==2);
+        gm.devAcknowledged=gm.devSaved=2;gm.devResult=0;gm.devConfigured=0;input.rightTrigger=0;ui.Update(true,true,true,0,0,input,gm);
+        assert(!ui.devSaving&&!ui.DevDirty()&&ui.Dirty()&&ui.draftResponse==draft&&gm.devStartup==1);
+        click(DevTab(1));click(HitSoundPlus);click(ObjectSoundPlus);assert(ui.devHit==25&&ui.devObject==15);
+        click(Back);assert(ui.devExitConfirm);click(Back);assert(!ui.devExitConfirm&&ui.DevDirty());
+        click(Discard);assert(!ui.DevDirty()&&ui.Dirty());click(Back);assert(!ui.developer&&ui.Dirty());
+        click(Save);assert(ui.request==1&&ui.requestedResponse==draft&&!ui.requestedHitSound&&!ui.requestedObjectSound);
+        // All diagnostic pages, including the final single-row page, are reachable.
+        gm.devAcknowledged=gm.devSaved=0;gm.devConfigured=0;open();click(DeveloperEntry);
+        for(unsigned i=0;i<DeveloperSettings::Count;++i){if(i&&i%DevRows==0)click(DevNext);click(MainRow(int(i%DevRows)));}
+        assert(ui.devDraft==DeveloperSettings::Mask);click(Save);assert(ui.devMask==DeveloperSettings::Mask);
+        // Clamps, disabled features and inherited values below a menu's floor.
+        gm.devEnabled=0;open();click(Tab(TabHands));click(HandHitRow);
+        for(int i=0;i<40;++i)click(HitSpeedPlus);assert(ui.draftHitSpeed==HitSpeedMax);
+        for(int i=0;i<40;++i)click(HitSpeedMinus);assert(ui.draftHitSpeed==HitSpeedMin);
+        click(Tab(TabView));for(int i=0;i<20;++i)click(HudSizeMinus);assert(ui.draftHudSize==50);
+        click(Tab(TabImage));for(int i=0;i<30;++i)click(BrightnessPlus);assert(ui.draftBrightness==50);click(ImageReset);assert(ui.draftBrightness==0&&ui.draftContrast==0);
+        gm.handHit=gm.weaponHit=gm.hitSpeed=gm.hudSize=0;gm.brightness=gm.contrast=0;open();click(Tab(TabHands));click(HandHitRow);click(WeaponHitRow);click(HitSpeedPlus);assert(!ui.Dirty());
+        assert(HandHitSound::WireUp(100)==125&&HandHitSound::WireDown(125)==100&&HandHitSound::WireDown(5)==1&&HandHitSound::WireUp(200)==200);
+        assert(ObjectHitSound::WireUp(50)==60&&ObjectHitSound::WireDown(2)==1&&ObjectHitSound::WireUp(100)==100);
+        printf("PASS redesigned menu: categories, dependencies, draft retention, guarded exits, independent developer saves and all diagnostic pages\n");
+    }
+    // Whitelisted INI persistence preserves unrelated keys, comments, and UTF-8 BOM-free bytes.
+    {
+        const auto file=std::filesystem::absolute(out/L"developer-settings.ini");
+        {std::ofstream f(file,std::ios::binary);f<<"; preserve comment\n[VR]\nDeveloperMenu=1\nWorldUnitsPerMetre=325\nScopeGestureLog=0\nUnknownSetting=preserve\n[Buttons]\nRightA=X\n";}
+        assert(DeveloperSettings::Save(file.wstring(),1u<<10,1u<<10,25,15));
+        assert(DeveloperSettings::Read(file.c_str())==(1u<<10));
+        assert(GetPrivateProfileIntW(L"VR",L"WorldUnitsPerMetre",0,file.c_str())==325);
+        assert(GetPrivateProfileIntW(L"VR",L"HandHitSoundVolume",0,file.c_str())==250);
+        std::ifstream f(file,std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(f)),{});
+        assert(bytes.starts_with("; preserve comment")&&bytes.find("UnknownSetting=preserve")!=std::string::npos&&bytes.find("RightA=X")!=std::string::npos);
+        assert(!DeveloperSettings::Save(file.wstring(),1u<<31,0));
+        assert(!DeveloperSettings::Save(file.wstring(),0,0,2));
+        assert(!DeveloperSettings::Save((out/L"no-such-parent"/L"developer.ini").wstring(),1,1));
+        printf("PASS developer persistence: allow-list, separate sound keys, unrelated configuration retained, invalid values and failed writes rejected\n");
+    }

@@ -1,4 +1,5 @@
 #pragma once
+#include "DeveloperSettings.h"
 #include <windows.h>
 #include <thread>
 #include <mutex>
@@ -32,6 +33,7 @@ public:
     std::atomic<uint32_t> completed{},failed{};
     static bool Save(const std::wstring& path,bool angle,float degrees,double count,int snap=-1,int movement=-1,const ButtonBindings::Layout& bindings={},uint32_t mask=0,int response=-1,int interaction=-1,bool reset=false,float worldScale=-1,int dialogue=-1,float scopeZoom=-1,int handHud=-1,int throwAim=-1,int throwMarker=-1,int coverFollow=-1,int immersiveScope=-1,int crosshair=-1,int quickBar=-1,uint32_t brightness=0,uint32_t contrast=0,int handPointers=-1,
                      int leftHanded=-1,int swapSticks=-1,const std::array<uint32_t,8>& holds={},uint32_t holdMask=0,int hudSize=-1,int sprint=-1,int handHit=-1,int weaponHit=-1,int hitSpeed=-1,int hitSound=-1,int objectSound=-1) {
+        std::lock_guard fileLock(DeveloperSettings::FileMutex());
         if(dialogue < -1 || dialogue > 1)return false;
         if(hudSize!=-1&&(hudSize<50||hudSize>100))return false;
         // Hits as the menu sends them (transport 33).

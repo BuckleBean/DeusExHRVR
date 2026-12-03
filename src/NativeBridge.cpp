@@ -224,6 +224,7 @@ struct Bridge {
         Transport::ReadMenu(trackingChannel,menuGame);
         bool eligible=Transport::Fresh(menuGame.gameTick,t.tick)&&menuGame.eligible&&renderInfo.mode==0&&anchorValid;
         if(!menuUI.request)menuUI.request=menuGame.acknowledged;
+        if(!menuUI.devRequest)menuUI.devRequest=menuGame.devAcknowledged;
         if(!menuRecenterRequest)menuRecenterRequest=menuGame.recenterAck;
         float x{},y{};Transport::Pose panel{};memcpy(&panel,&anchor,sizeof(panel));panel=SettingsMenu::PanelPose(panel);
         bool ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,panel,x,y);
@@ -250,6 +251,8 @@ struct Bridge {
             m.requestedScopeZoom=menuUI.requestedZoom;m.requestedHudSize=uint8_t(menuUI.requestedHudSize);m.requestedSprint=uint8_t(menuUI.requestedSprint);
             m.requestedHandHit=uint8_t(menuUI.requestedHandHit);m.requestedWeaponHit=uint8_t(menuUI.requestedWeaponHit);m.requestedHitSpeed=uint8_t(menuUI.requestedHitSpeed);m.requestedHitSound=uint8_t(menuUI.requestedHitSound);m.requestedObjectSound=uint8_t(menuUI.requestedObjectSound);
             m.requestedInteraction=menuUI.requestedInteraction;m.resetBindings=menuUI.requestedReset;
+            m.devRequest=menuUI.devRequest;m.devMask=menuUI.devMask;m.devValues=menuUI.devValues;
+            m.devHitSound=menuUI.devHitRequest;m.devObjectSound=menuUI.devObjectRequest;
             m.request=menuUI.request;m.requestedDegrees=menuUI.requested;m.requestedSnap=menuUI.requestedSnap;m.requestedMovement=menuUI.requestedMovement;
             m.requestedBindings=menuUI.requestedBindings;m.bindingMask=menuUI.requestedBindingMask;
             m.requestedLeftHanded=menuUI.requestedLeftHanded;m.requestedSwapSticks=menuUI.requestedSwapSticks;

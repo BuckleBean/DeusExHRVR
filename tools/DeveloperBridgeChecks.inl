@@ -1,0 +1,24 @@
+    {
+        // Real consumer: opt-in gate, fresh/eligible/blocked input, async persistence,
+        // separate request sequence, and sound application only after a successful save.
+        auto& m=h.menu;m.request=m.acknowledged;m.result=0;
+        GamepadBridge::developerEnabled=false;GamepadBridge::developerStartup=1;GamepadBridge::developerConfigured=1;
+        auto dev=[&](uint32_t seq,unsigned reasons=2){m.devRequest=seq;m.hostTick=GetTickCount64();m.blocked=1;GamepadBridge::MenuTick(reasons);};
+        auto waitDev=[&]{for(int i=0;i<200&&m.devResult==1;++i){Sleep(5);GamepadBridge::MenuTick(2);}};
+        m.devMask=1u<<10;m.devValues=1u<<10;dev(1);assert(m.devResult==2&&!m.devEnabled);
+        GamepadBridge::developerEnabled=true;
+        m.requestedDegrees=179;const float before=GamepadBridge::snapDegrees;
+        m.devHitSound=25;m.devObjectSound=15;dev(2);assert(m.devResult==1&&m.devAcknowledged==2);
+        waitDev();assert(m.devResult==0&&m.devSaved==2&&m.devStartup==1&&m.devConfigured&(1u<<10));
+        assert(EngineCamera::hitSound==25&&EngineCamera::objectSound==15&&GamepadBridge::snapDegrees==before);
+        assert(GetPrivateProfileIntW(L"VR",L"ScopeGestureLog",0,path.c_str())==1);
+        EngineCamera::hitSound=30;dev(2);assert(EngineCamera::hitSound==30); // no duplicate application
+        m.devMask=1u<<31;dev(3);assert(m.devResult==2&&m.devSaved==2);
+        m.devMask=1;m.devValues=0;m.devHitSound=2;dev(4);assert(m.devResult==2);
+        m.devHitSound=0;m.devObjectSound=0;dev(5,0);assert(m.devResult==2);
+        m.devRequest=6;m.hostTick=1;GamepadBridge::MenuTick(2);assert(m.devAcknowledged==5);
+        wcscpy_s(GamepadBridge::configPath,missing.c_str());m.devHitSound=35;dev(7);waitDev();
+        assert(m.devResult==3&&m.devSaved==2&&EngineCamera::hitSound==30); // failed disk write never changes sound
+        wcscpy_s(GamepadBridge::configPath,path.c_str());dev(8);waitDev();assert(m.devSaved==8&&EngineCamera::hitSound==35);
+        printf("PASS developer bridge: opt-in gate, independent mailbox, async save/retry, stale/refused requests, sound applied only after persistence\n");
+    }

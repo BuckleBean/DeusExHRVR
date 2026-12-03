@@ -1,4 +1,8 @@
 [VR]
+; Developer tools: 1 reveals DEV in VR Settings; 0 (default) hides it.
+; Restart after changing. Diagnostics are saved for the next launch; sound tuning
+; applies after Save. Hiding this panel does not reset its saved settings.
+DeveloperMenu=0
 ; Walking input response: 0 = Normal (default), 1 = Gentle, 2 = Gentler.
 ; Gentler spreads moderate input across the middle stick range, rising to full output near the edge.
 ; Gentle reduces partial locomotion input after native deadzone processing,
@@ -215,7 +219,7 @@ HandPushShove=1
 ; hand lines while touching something pushable, and whether pushed objects moved).
 ; 0 (default) turns it off. Restart after editing.
 HandPushLog=0
-; Hitting people, off unless turned on. Also at VR Settings > Hands, where it applies without
+; Hitting people, off unless turned on. Also at VR Settings > Combat, where it applies without
 ; a restart; restart after editing here.
 ; HandPunch=1: a fast swing of an empty hand knocks a person out, without the takedown
 ; animation. WeaponHit=1: the same with a held weapon; WeaponHitLethal=1 makes a weapon kill
@@ -232,7 +236,7 @@ HandPunchBody=1
 WeaponPush=1
 ; How fast the hand must move, in metres per second (1 to 14). For a weapon it is the hand
 ; holding it that counts. Higher means a harder swing, so fewer accidents. Also at
-; VR Settings > Hands (Swing speed needed).
+; VR Settings > Combat (Swing speed needed).
 HandPunchSpeed=4
 ; How close the hand must come to the middle of the body, in cm (20 to 60).
 HandPunchReachCm=35
@@ -240,13 +244,13 @@ HandPunchReachCm=35
 ; refused, missed swings with their closest approach, pushes, and whether the person went down. 0 (default) turns it off.
 HandPunchLog=0
 ; Experimental: an impact sound when a hand or weapon hit lands. 0 (default) is off.
-; Also at VR Settings > Hands (Hit sound: OFF or a volume), applied when saved.
+; Also at VR Settings > DEV > Sound Tuning (Hit sound gain), applied when saved.
 HandHitSound=0
 ; Its volume, in percent of the game's own level for that sound (50 to 2000).
 HandHitSoundVolume=200
 ; Experimental: a hand or held weapon that pushes a loose object makes that object's own
 ; impact sound, as the game does when it hits something. 0 (default) is off.
-; Also at VR Settings > Hands (Object sound: OFF or a strength), applied when saved.
+; Also at VR Settings > DEV > Sound Tuning (Object impact strength), applied when saved.
 ObjectHitSound=0
 ; How hard that impact sounds, in percent (10 to 1000): the game sets the volume from it.
 ObjectHitSoundStrength=100
@@ -356,7 +360,7 @@ CeilingGuardLookAhead=1
 TwoHandedWeapons=1
 TwoHandedAim=1
 TwoHandedWeaponsLog=0
-; Left-handed mode (also VR Settings > Hands, applied at once). 1 mirrors the hands: Jensen's left
+; Left-handed mode (also VR Settings > Combat, applied at once). 1 mirrors the hands: Jensen's left
 ; hand holds at the left controller, posed as the mirror image of his right hand, and his
 ; right hand rests at the right controller. The gun is held as the mirror image of a
 ; right-handed hold. Two-handed weapons work mirrored: the right grip takes the weapon (the left grip keeps
@@ -364,7 +368,7 @@ TwoHandedWeaponsLog=0
 ; trigger, add to [Buttons]: LeftTrigger=RT and RightTrigger=LT. 0 (default) turns it off.
 LeftHanded=0
 ; Swap the thumbsticks' roles: move with the right stick, turn with the left. Only the
-; stick axes swap; the stick clicks keep their bindings. Also in VR Settings > Hands.
+; stick axes swap; the stick clicks keep their bindings. Also in VR Settings > Controls.
 ; 0 (default) turns it off.
 SwapSticks=0
 ; Diagnostic log DeusExHRVR-left-handed.log (mirrored/failed hand poses and why, every 2 s, at
@@ -390,7 +394,7 @@ Contrast=0
 ; Size of the HUD that stays in front of you (prompts such as "press X", objectives, messages;
 ; the whole HUD with VR Settings > View > HUD = DEFAULT), 50-100 percent. Smaller pulls it toward
 ; the middle of your view. Wrist pieces are not affected; the scope, in-game menu and wheel stay
-; full size. 100 (default) is the original size. Also at VR Settings > Image > HUD size.
+; full size. 100 (default) is the original size. Also at VR Settings > View & HUD > HUD size.
 HudSize=100
 ; EXPERIMENTAL, USE AT YOUR OWN RISK. Multiplies the resolution your VR runtime asks for
 ; (1.0 to 2.0). Costs far more GPU power: 1.25 is 56% more pixels, 1.5 is 125% more.
@@ -443,6 +447,12 @@ InteractionDiagnosticLog=0
 ; Optional hand mesh/draw/muzzle diagnostics. Collection and background flush
 ; are disabled at 0. Rendering, validation and calibration remain functional.
 HandDiagnosticLog=0
+; Hand/weapon motion observations, optional; restart to apply.
+HandWeaponMotionLog=0
+; Two-handed observations; requires TwoHandedWeapons. Restart to apply.
+TwoHandedWeaponsLog=0
+; Native hit/takedown diagnostics for the active experimental path. Restart to apply.
+HandTakedownLog=0
 ; Periodic controller status and native-pair transition observations.
 RuntimeDiagnosticLog=0
 ; Developer-only live polling of hand INI settings. Normally read at startup.

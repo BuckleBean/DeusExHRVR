@@ -520,12 +520,18 @@ void EnableInteractionVisual(bool on){interactionVisualEnabled=on;interactionVis
 bool LastInteractWasLeft(){return lastInteractLeft.load();}
 bool InteractionHeld(uint64_t now){auto tick=interactionPress.load(std::memory_order_relaxed);return tick&&now>=tick&&now-tick<250;}
 bool InteractionVisualHeld(uint64_t now){auto tick=interactionVisualPress.load(std::memory_order_relaxed);return tick&&now>=tick&&now-tick<250;}
+namespace {
+bool developerEnabled{};uint32_t developerStartup{},developerConfigured{};
+DeveloperSettings::Writer& DeveloperWriter(){static auto* w=new DeveloperSettings::Writer;return *w;}
+}
 void SetChannel(Transport::Header* header) {
     std::lock_guard lock(guard);
     NativeMenuPointer::Update({},false,GetTickCount64());
     if(!configured) {
         GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,configPath,nullptr);
         imageBrightness=ImageAdjust::Read(L"Brightness",configPath);imageContrast=ImageAdjust::Read(L"Contrast",configPath);
+        developerEnabled=GetPrivateProfileIntW(L"VR",L"DeveloperMenu",0,configPath)!=0;
+        developerConfigured=developerStartup=DeveloperSettings::Read(configPath);
         enabled=DirectionConfig::MotionEnabled(configPath);configured=true;
         if(enabled){LoadButtons();LoadSnap();}
     }
@@ -549,6 +555,28 @@ void MenuTick(unsigned screenReasons) {
     m.scopeZoom=EngineCamera::ScopeMagnification();m.hudSize=uint8_t(EngineCamera::HudSize());m.sprint=uint8_t(EngineCamera::SprintMode());
     m.handHit=uint8_t(EngineCamera::HandHitSetting());m.weaponHit=uint8_t(EngineCamera::WeaponHitSetting());m.hitSpeed=uint8_t(EngineCamera::HitSpeed());m.hitSound=uint8_t(EngineCamera::HitSoundSetting());m.objectSound=uint8_t(EngineCamera::ObjectSoundSetting());
     m.snapEnabled=snapEnabled;m.degrees=snapDegrees;m.movement=EngineCamera::MovementDirection();
+    m.devEnabled=developerEnabled;m.devStartup=developerStartup;m.devConfigured=developerConfigured;
+    auto& devWriter=DeveloperWriter();DeveloperSettings::Writer::Result devResult{};
+    if(devWriter.Poll(devResult)){
+        developerConfigured=devResult.configured;m.devConfigured=developerConfigured;
+        if(devResult.ok){
+            if(devWriter.hit)EngineCamera::SetHitSound(devWriter.hit);
+            if(devWriter.object)EngineCamera::SetObjectSound(devWriter.object);
+            m.hitSound=uint8_t(EngineCamera::HitSoundSetting());m.objectSound=uint8_t(EngineCamera::ObjectSoundSetting());
+            m.devSaved=devWriter.sequence;m.devResult=0;
+        }else m.devResult=3;
+    }
+    if(m.devRequest!=m.devAcknowledged&&Transport::Fresh(m.hostTick,now)&&!devWriter.Busy()){
+        m.devAcknowledged=m.devRequest;
+        if(developerEnabled&&m.eligible&&m.blocked&&m.result!=1&&m.request==m.acknowledged&&
+           DeveloperSettings::Valid(m.devMask,m.devValues,m.devHitSound,m.devObjectSound)&&
+           (!m.devHitSound||m.hitSound)&&(!m.devObjectSound||m.objectSound)){
+            m.devResult=1;
+            try{devWriter.Queue(configPath,m.devRequest,m.devMask,m.devValues,m.devHitSound,m.devObjectSound);}
+            catch(...){m.devResult=3;}
+        }else m.devResult=2;
+    }
+
     if(m.recenterRequest!=m.recenterAck&&Transport::Fresh(m.hostTick,now)){
         m.recenterAck=m.recenterRequest;
         if(m.eligible&&m.blocked)EngineCamera::Recenter();
@@ -560,7 +588,7 @@ void MenuTick(unsigned screenReasons) {
     if(m.request!=m.acknowledged && Transport::Fresh(m.hostTick,now)) {
         m.acknowledged=m.request;
         bool holdsValid=!(m.holdMask>>8);for(size_t i=0;i<8;++i)if((m.holdMask&(1u<<i))&&m.requestedHoldMs[i]>5000)holdsValid=false;
-        if(m.eligible&&m.blocked&&holdsValid&&(!m.requestedObjectSound||(m.objectSound&&ObjectHitSound::ValidWire(m.requestedObjectSound)))&&(!m.requestedHitSound||(m.hitSound&&HandHitSound::ValidWire(m.requestedHitSound)))&&m.requestedHandHit<=2&&(!m.requestedHandHit||m.handHit)&&m.requestedWeaponHit<=3&&(!m.requestedWeaponHit||m.weaponHit)&&(!m.requestedHitSpeed||(m.hitSpeed&&m.requestedHitSpeed>=10&&m.requestedHitSpeed<=140))&&m.requestedSprint<=DirectionConfig::SprintWalking&&(!m.requestedSprint||m.sprint)&&(m.requestedHudSize==0||(m.requestedHudSize>=50&&m.requestedHudSize<=100))&&m.requestedLeftHanded<=2&&m.requestedSwapSticks<=2&&ImageAdjust::ValidWire(m.requestedBrightness)&&ImageAdjust::ValidWire(m.requestedContrast)&&m.requestedQuickBar<=2&&(!m.requestedQuickBar||m.quickBar)&&m.requestedCrosshair<=4&&m.requestedHandPointers<=4&&(!m.requestedHandPointers||m.handPointers)&&(m.requestedScopeZoom==0||(std::isfinite(m.requestedScopeZoom)&&m.requestedScopeZoom>=1&&m.requestedScopeZoom<=12))&&m.requestedDialogue<=1&&(!m.requestedDialogue||m.dialogueAvailable)&&m.requestedHandHud<=2&&m.requestedThrowAim<=4&&(!m.requestedThrowAim||m.throwAim)&&m.requestedThrowMarker<=2&&(!m.requestedThrowMarker||m.throwMarker)&&m.requestedCoverFollow<=2&&(!m.requestedCoverFollow||m.coverFollow)&&m.requestedImmersiveScope<=2&&(!m.requestedImmersiveScope||m.immersiveScope)&&std::isfinite(m.requestedWorldScale)&&m.requestedWorldScale>=10&&m.requestedWorldScale<=1000&&m.resetBindings<=1&&m.requestedInteraction<=3&&(m.requestedInteraction==1||m.requestedInteraction==2||m.requestedInteraction==m.interaction)&&m.requestedResponse<=2&&m.requestedSnap<=1&&m.requestedMovement<=3&&(m.requestedMovement!=0||m.movement==0)&&ButtonBindings::Valid(m.requestedBindings,m.bindingMask)&&SettingsMenu::ApplyAngle(m.requestedDegrees,snapDegrees,snapCounts)) {
+        if(m.eligible&&m.blocked&&!devWriter.Busy()&&holdsValid&&(!m.requestedObjectSound||(m.objectSound&&ObjectHitSound::ValidWire(m.requestedObjectSound)))&&(!m.requestedHitSound||(m.hitSound&&HandHitSound::ValidWire(m.requestedHitSound)))&&m.requestedHandHit<=2&&(!m.requestedHandHit||m.handHit)&&m.requestedWeaponHit<=3&&(!m.requestedWeaponHit||m.weaponHit)&&(!m.requestedHitSpeed||(m.hitSpeed&&m.requestedHitSpeed>=10&&m.requestedHitSpeed<=140))&&m.requestedSprint<=DirectionConfig::SprintWalking&&(!m.requestedSprint||m.sprint)&&(m.requestedHudSize==0||(m.requestedHudSize>=50&&m.requestedHudSize<=100))&&m.requestedLeftHanded<=2&&m.requestedSwapSticks<=2&&ImageAdjust::ValidWire(m.requestedBrightness)&&ImageAdjust::ValidWire(m.requestedContrast)&&m.requestedQuickBar<=2&&(!m.requestedQuickBar||m.quickBar)&&m.requestedCrosshair<=4&&m.requestedHandPointers<=4&&(!m.requestedHandPointers||m.handPointers)&&(m.requestedScopeZoom==0||(std::isfinite(m.requestedScopeZoom)&&m.requestedScopeZoom>=1&&m.requestedScopeZoom<=12))&&m.requestedDialogue<=1&&(!m.requestedDialogue||m.dialogueAvailable)&&m.requestedHandHud<=2&&m.requestedThrowAim<=4&&(!m.requestedThrowAim||m.throwAim)&&m.requestedThrowMarker<=2&&(!m.requestedThrowMarker||m.throwMarker)&&m.requestedCoverFollow<=2&&(!m.requestedCoverFollow||m.coverFollow)&&m.requestedImmersiveScope<=2&&(!m.requestedImmersiveScope||m.immersiveScope)&&std::isfinite(m.requestedWorldScale)&&m.requestedWorldScale>=10&&m.requestedWorldScale<=1000&&m.resetBindings<=1&&m.requestedInteraction<=3&&(m.requestedInteraction==1||m.requestedInteraction==2||m.requestedInteraction==m.interaction)&&m.requestedResponse<=2&&m.requestedSnap<=1&&m.requestedMovement<=3&&(m.requestedMovement!=0||m.movement==0)&&ButtonBindings::Valid(m.requestedBindings,m.bindingMask)&&SettingsMenu::ApplyAngle(m.requestedDegrees,snapDegrees,snapCounts)) {
             snapArmed=false;EngineCamera::CancelDirectSnap();
             EngineCamera::SetDialogueEnabled(m.requestedDialogue!=0);m.dialogue=m.requestedDialogue;
             if(m.requestedHandHud){EngineCamera::SetHandHudConfigured(m.requestedHandHud==2);m.handHud=m.requestedHandHud;}
