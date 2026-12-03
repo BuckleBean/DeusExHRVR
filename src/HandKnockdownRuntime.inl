@@ -437,8 +437,59 @@ struct ShoveWake {
     uint32_t id{};float scale{},before{};int bones{};
     bool occupied{},downSeen{},awake{},routineAsked{};
     int stage{},tries{},reports{};float age{},checkAt{},awakeAt{},nextTrace{};
+    // Diagnostic (HandPunchLog): when the wake-up action was last seen ending, and how many
+    // of the dumps after it were written (0, 0.3, 1 and 2 s).
+    bool wakeSeen{},wakeEnded{};float wakeEndAt{};int endDumps{};
 };
 ShoveWake shoveWakes[16]{};
+// Diagnostic only, with HandPunchLog=1; reads only. Raw bytes of the actor, its animation
+// component (+0x44, used by 0x780520), the component at +0x50 (0x79B930 tests it on a
+// get-up) and the health component, at chosen moments, so the field that changes when a
+// body with nothing playing sinks (7d686c3: 103% to 1% in about 2 s) can be found offline.
+void ShoveDumpBlock(const ShoveWake& w,const char* label,const char* what,uintptr_t at,size_t size) {
+    if(!at){HandPunchLine("shove-dump person=%08X at=%s obj=%s missing",unsigned(w.instance),label,what);return;}
+    unsigned char buf[0x300]{};
+    if(size>sizeof buf)size=sizeof buf;
+    if(!ReadSprintMemory(at,buf,size)){HandPunchLine("shove-dump person=%08X at=%s obj=%s unreadable",unsigned(w.instance),label,what);return;}
+    for(size_t o=0;o<size;o+=0x40) {
+        char hex[0x40*2+1]{};
+        for(size_t k=0;k<0x40&&o+k<size;k++)snprintf(hex+k*2,3,"%02x",buf[o+k]);
+        HandPunchLine("shove-dump person=%08X at=%s obj=%s off=%03X %s",unsigned(w.instance),label,what,unsigned(o),hex);
+    }
+}
+void ShoveDump(const ShoveWake& w,const char* label) {
+    if(!handPunchLog)return;
+    uintptr_t anim{},c50{};
+    ReadSprintMemory(w.actor+0x44,&anim,4);ReadSprintMemory(w.actor+0x50,&c50,4);
+    HandPunchLine("shove-dump person=%08X at=%s actor=%08X anim=%08X c50=%08X health=%08X",unsigned(w.instance),label,unsigned(w.actor),unsigned(anim),unsigned(c50),unsigned(w.health));
+    ShoveDumpBlock(w,label,"actor",w.actor,0x200);
+    ShoveDumpBlock(w,label,"anim",anim,0x300);
+    ShoveDumpBlock(w,label,"c50",c50,0x200);
+    ShoveDumpBlock(w,label,"health",w.health,0x100);
+}
+// Where the bones are relative to the root (instance +0x20): lowest and highest bone and how
+// far their centre sits from the root, in cm; and the routine component's on/paused/state.
+void ShovePose(const ShoveWake& w,char* out,size_t size) {
+    float foot[3]{};
+    if(!ReadSprintMemory(w.instance+0x20,foot,12)||!HandPunch::Finite(foot)){snprintf(out,size,"pose=?");return;}
+    static float bones[HandPunch::MaxBones*3];float top{};
+    const int n=PunchBones(w.instance,foot,w.scale,bones,top);
+    float lo=1e9f,hi=-1e9f,cx=0,cy=0;
+    for(int i=0;i<n;i++){const float z=(bones[i*3+2]-foot[2])/w.scale;lo=std::min(lo,z);hi=std::max(hi,z);cx+=bones[i*3];cy+=bones[i*3+1];}
+    if(n){cx/=n;cy/=n;}else lo=hi=0;
+    int on=-1,paused=-1,state=-1;
+    __try {
+        auto* occupation=reinterpret_cast<unsigned char*>(w.occupation);
+        if(occupation) {
+            on=occupation[0x54];paused=occupation[0x56];
+            auto* context=*reinterpret_cast<unsigned char**>(occupation+0x10);
+            if(context)state=*reinterpret_cast<int*>(context+0xbc);
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {}
+    const float cm=100.f/w.scale;
+    snprintf(out,size,"root=%.0f,%.0f,%.0f bonesLowCm=%.0f bonesHighCm=%.0f centreOffCm=%.0f,%.0f n=%d routineOn=%d paused=%d state=%d",
+        foot[0],foot[1],foot[2],lo*100,hi*100,(cx-foot[0])*cm,(cy-foot[1])*cm,n,on,paused,state);
+}
 constexpr float ShoveWakeDelay=4.f;
 const char* const shoveWakeNames[]{"WakeUp","WakeUpRagdoll"};
 bool ShoveWakeBusy(uintptr_t instance) {
@@ -467,6 +518,7 @@ int BeginShoveKnockout(unsigned char* health,const PunchSample& s) {
         w.occupation=*reinterpret_cast<uintptr_t*>(ai+0x2b8);
         w.before=KnockdownHeight(w.instance,s.scale,w.bones);
         *slot=w; // reserve before the synchronous damage event
+        ShoveDump(w,"before");
         LogRewardSnapshot("shove-before-knockout",actor);
         alignas(16) unsigned char event[HandPunch::EventSize]{};
         alignas(16) float source[4]{s.head[0],s.head[1],s.head[2],1};
@@ -508,6 +560,7 @@ void UpdateShoveWakes(void* updatedHealth,float dt) {
             const bool aiOk=ai&&*reinterpret_cast<unsigned char**>(ai+0x88)==actor;
             if(down)w.downSeen=true;
             if(w.reports<2&&w.age>=(w.reports?3.f:1.f)) {
+                if(!w.reports)ShoveDump(w,"out");
                 ++w.reports;
                 HandPunchLine("shove-wake person=%08X age=%.2f down=%d pool=%.1f heightPercent=%.0f bones=%d",
                     unsigned(w.instance),w.age,int(down),pool,height*100,count);
@@ -523,6 +576,7 @@ void UpdateShoveWakes(void* updatedHealth,float dt) {
                         w={};continue;
                     }
                     const char* name=shoveWakeNames[w.tries%2];
+                    if(!w.tries)ShoveDump(w,"wake-ask");
                     char before[160],after[160];int q0{},q1{};
                     KnockdownActions(actor,before,sizeof before,q0);
                     const int result=KnockdownRequest(ai,name);
@@ -545,6 +599,12 @@ void UpdateShoveWakes(void* updatedHealth,float dt) {
             } else if(w.stage==2) {
                 const float since=w.age-w.awakeAt;
                 const bool wakePlaying=KnockdownPlaying(actor,"WakeUp")||KnockdownPlaying(actor,"WakeUpRagdoll");
+                if(wakePlaying)w.wakeSeen=true;
+                else if(w.wakeSeen&&!w.wakeEnded){w.wakeEnded=true;w.wakeEndAt=w.age;}
+                if(w.wakeEnded&&w.endDumps<4&&w.age-w.wakeEndAt>=std::array<float,4>{0.f,.3f,1.f,2.f}[w.endDumps]) {
+                    static const char* const labels[]{"wake-end+0","wake-end+0.3","wake-end+1","wake-end+2"};
+                    ShoveDump(w,labels[w.endDumps++]);
+                }
                 if(down) {
                     HandPunchLine("shove-wake person=%08X knocked out again %.2f s after waking (pool=%.1f); stop following",unsigned(w.instance),since,pool);
                     w={};continue;
@@ -558,8 +618,9 @@ void UpdateShoveWakes(void* updatedHealth,float dt) {
                 }
                 if(handPunchLog&&since>=w.nextTrace&&since<8.f) {
                     w.nextTrace=since+.1f;
-                    char now[160];int q{};KnockdownActions(actor,now,sizeof now,q);
-                    HandPunchLine("shove-wake person=%08X trace since=%.2f heightPercent=%.0f pool=%.1f [%s]",unsigned(w.instance),since,height*100,pool,now);
+                    char now[160],pose[200];int q{};KnockdownActions(actor,now,sizeof now,q);
+                    ShovePose(w,pose,sizeof pose);
+                    HandPunchLine("shove-wake person=%08X trace since=%.2f heightPercent=%.0f pool=%.1f [%s] %s",unsigned(w.instance),since,height*100,pool,now,pose);
                 }
                 if(since>=8.f) {
                     const bool routine=w.occupied&&KnockdownPlaying(actor,"Occupation");
