@@ -562,9 +562,13 @@ int BeginShoveKnockout(unsigned char* health,const PunchSample& s) {
         w.before=KnockdownHeight(w.instance,s.scale,w.bones);
         // Pause the routine the way the game interrupts one (0x78C1A0 -> 0x653490(1, name, -1)),
         // so the knockout's stop keeps its data (0x651FB0 paused path) instead of wiping it.
+        // The name is sent as an action request to the NPC AND the player (0x652D70 ->
+        // 0x651B80, the conversation mechanism). 'KnockDown' (2d826ac, ae8b94f) left the player
+        // stuck playing KnockDown: no movement, no saves. No action has this name, so both
+        // requests should find nothing to start; any name but PlayerInteract still pauses.
         if(handShovePause&&w.occupied&&w.occupation) {
             uint32_t why[2]{};
-            reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(why,"KnockDown");
+            reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(why,"DeusExHRVR_ShovePause");
             reinterpret_cast<void(__thiscall*)(void*,int,uint32_t,uint32_t,int)>(VA(0x653490))(reinterpret_cast<void*>(w.occupation),1,why[0],why[1],-1);
             w.paused=reinterpret_cast<unsigned char*>(w.occupation)[0x56]!=0;
         }
