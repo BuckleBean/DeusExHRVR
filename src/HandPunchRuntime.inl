@@ -92,8 +92,9 @@ int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,boo
         // Only a light shove waits for a person the mod is still following; a hard hit always
         // reaches the game (that wait used to refuse takedowns too: fa0c290, result=pending at
         // handMS 6.00). The follower lets go when it sees the knockout or damage.
+        // HandShoveRepeat: a shove on someone still followed takes that follow over instead.
         if(temporary&&(TemporaryKnockdownBusy(reinterpret_cast<uintptr_t>(instance))||
-           ShoveWakeBusy(reinterpret_cast<uintptr_t>(instance))))return PunchPending;
+           (!handShoveRepeat&&ShoveWakeBusy(reinterpret_cast<uintptr_t>(instance)))))return PunchPending;
         if(!send)return PunchOk;
         if(temporary)return BeginShove(health,s);
         if(handHitTakedowns) {
@@ -321,7 +322,7 @@ bool InstallHandPunch() {
     if(!differs)InstallTakedownDiagnostics();
     handKnockdownReady=handKnockdown&&handTakedownReady&&!HandPunch::KnockdownDiffers(base);
     if(handKnockdownReady&&!InstallOccupationSetups())handKnockdownReady=false;
-    HandPunchLine("knockdown startup enabled=%d ready=%d noEnergy=%d stayPut=%d midEnd=%d shoveWake=%d shovePause=%d",int(handKnockdown),int(handKnockdownReady),int(handKnockdownNoEnergy),int(handKnockdownStayPut),int(handKnockdownMidEnd),int(handShoveWake),int(handShovePause));
+    HandPunchLine("knockdown startup enabled=%d ready=%d noEnergy=%d stayPut=%d midEnd=%d shoveWake=%d shovePause=%d shoveRepeat=%d shoveIdle=%d",int(handKnockdown),int(handKnockdownReady),int(handKnockdownNoEnergy),int(handKnockdownStayPut),int(handKnockdownMidEnd),int(handShoveWake),int(handShovePause),int(handShoveRepeat),int(handShoveIdle));
     if(differs)result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}

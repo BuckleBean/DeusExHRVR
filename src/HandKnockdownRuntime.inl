@@ -438,7 +438,16 @@ struct ShoveWake {
     bool occupied{},downSeen{},awake{},routineAsked{};
     int stage{},tries{},reports{};float age{},checkAt{},awakeAt{};
     bool paused{}; // HandShovePause: the routine was paused before the knockout
+    uint64_t seenAt{}; // HandShoveRepeat: tick of this person's last health update
+    bool idleAsked{}; // HandShoveIdle
 };
+// True if any of the person's five action slots holds an action (as KnockdownActions reads them).
+bool KnockdownAnyPlaying(unsigned char* actor) {
+    auto* system=*reinterpret_cast<unsigned char**>(actor+0x48);
+    if(!system)return false;
+    for(int i=0;i<5;i++)if(*reinterpret_cast<uintptr_t*>(system+0xc+i*0x2c+8))return true;
+    return false;
+}
 ShoveWake shoveWakes[16]{};
 constexpr float ShoveWakeDelay=4.f;
 const char* const shoveWakeNames[]{"WakeUp","WakeUpRagdoll"};
@@ -449,9 +458,19 @@ bool ShoveWakeBusy(uintptr_t instance) {
 float ShovePool(uintptr_t health){return *reinterpret_cast<float*>(health+0x58);}
 int BeginShoveKnockout(unsigned char* health,const PunchSample& s) {
     if(!handKnockdownReady)return PunchRecoveryUnavailable;
-    ShoveWake* slot=nullptr;
-    for(auto& w:shoveWakes)if(!w.instance){slot=&w;break;}
-    if(!slot)return PunchPending;
+    ShoveWake* slot=nullptr;ShoveWake old{};
+    const uintptr_t target=reinterpret_cast<uintptr_t>(*reinterpret_cast<unsigned char**>(health+8));
+    // HandShoveRepeat: someone still followed reuses their own place and record (below).
+    if(handShoveRepeat)for(auto& w:shoveWakes)if(w.instance&&w.instance==target){slot=&w;old=w;break;}
+    if(!slot)for(auto& w:shoveWakes)if(!w.instance){slot=&w;break;}
+    if(!slot&&handShoveRepeat) {
+        const auto now=GetTickCount64();
+        for(auto& w:shoveWakes)if(w.seenAt&&now-w.seenAt>30000) {
+            HandPunchLine("shove-wake person=%08X not updated for %.0f s; let go",unsigned(w.instance),double(now-w.seenAt)/1000.);
+            w={};slot=&w;break;
+        }
+    }
+    if(!slot){HandPunchLine("shove-wake all 16 follows busy; refused");return PunchPending;}
     __try {
         auto* instance=*reinterpret_cast<unsigned char**>(health+8);
         auto* actor=PunchActor(health,instance);
@@ -467,13 +486,23 @@ int BeginShoveKnockout(unsigned char* health,const PunchSample& s) {
         w.occupied=KnockdownPlaying(actor,"Occupation");
         w.occupation=*reinterpret_cast<uintptr_t*>(ai+0x2b8);
         w.before=KnockdownHeight(w.instance,s.scale,w.bones);
+        // Knocked down again while still followed: the routine was paused by the first knockout
+        // and is not playing now, so take over what that follow knew instead of 'none'; and its
+        // standing height, not one measured on the way up.
+        const bool retake=old.instance==w.instance&&old.actor==w.actor;
+        if(retake) {
+            if(old.before>0){w.before=old.before;w.bones=old.bones;}
+            if(!w.occupied&&old.occupied){w.occupied=true;w.paused=w.occupation&&reinterpret_cast<unsigned char*>(w.occupation)[0x56]!=0;}
+            HandPunchLine("shove-wake person=%08X knocked down again while followed (stage %d); keeps routine=%s paused=%d beforeCm=%.0f",
+                unsigned(w.instance),old.stage,w.occupied?"Occupation":"none",int(w.paused),w.before*100);
+        }
         // Pause the routine the way the game interrupts one (0x78C1A0 -> 0x653490(1, name, -1)),
         // so the knockout's stop keeps its data (0x651FB0 paused path) instead of wiping it.
         // The name is sent as an action request to the NPC AND the player (0x652D70 ->
         // 0x651B80, the conversation mechanism). 'KnockDown' (2d826ac, ae8b94f) left the player
         // stuck playing KnockDown: no movement, no saves. No action has this name, so both
         // requests should find nothing to start; any name but PlayerInteract still pauses.
-        if(handShovePause&&w.occupied&&w.occupation) {
+        if(handShovePause&&w.occupied&&w.occupation&&!(retake&&w.paused)) {
             uint32_t why[2]{};
             reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(why,"DeusExHRVR_ShovePause");
             reinterpret_cast<void(__thiscall*)(void*,int,uint32_t,uint32_t,int)>(VA(0x653490))(reinterpret_cast<void*>(w.occupation),1,why[0],why[1],-1);
@@ -509,7 +538,7 @@ void UpdateShoveWakes(void* updatedHealth,float dt) {
             auto* actor=PunchActor(health,instance);
             if(reinterpret_cast<uintptr_t>(actor)!=w.actor){w={};continue;}
             if(!std::isfinite(dt)||dt<=0)continue;
-            w.age+=std::min(dt,.1f);
+            w.age+=std::min(dt,.1f);w.seenAt=GetTickCount64();
             const float pool=ShovePool(w.health),left=*reinterpret_cast<float*>(health+0x5c);
             const bool down=PunchIsDown(actor);
             int count{};const float height=w.before>0?KnockdownHeight(w.instance,w.scale,count)/w.before:0.f;
@@ -568,6 +597,11 @@ void UpdateShoveWakes(void* updatedHealth,float dt) {
                     char now[160];int q{};KnockdownActions(actor,now,sizeof now,q);
                     HandPunchLine("shove-wake person=%08X wake-up finished %.2f s after waking; routine %s result=%d playing=%d heightPercent=%.0f [%s]",
                         unsigned(w.instance),since,w.occupied?"asked":"not had",result,int(w.occupied&&KnockdownPlaying(actor,"Occupation")),height*100,now);
+                    if(handShoveIdle&&!w.occupied&&!KnockdownAnyPlaying(actor)) {
+                        w.idleAsked=true;
+                        const int idle=KnockdownRequest(ai,"Idle");
+                        HandPunchLine("shove-wake person=%08X nothing playing after the wake-up; asked Idle result=%d playing=%d",unsigned(w.instance),idle,int(KnockdownPlaying(actor,"Idle")));
+                    }
                 }
                 if(since>=8.f) {
                     const bool routine=w.occupied&&KnockdownPlaying(actor,"Occupation");
@@ -579,6 +613,10 @@ void UpdateShoveWakes(void* updatedHealth,float dt) {
                             if(w.paused)HandPunchLine("shove-wake person=%08X routine was paused; not rebuilt",unsigned(w.instance));
                             else RebuildOccupation(ai,occupation,w.instance);
                         }
+                    }
+                    if(handShoveIdle&&aiOk&&!KnockdownAnyPlaying(actor)) {
+                        const int idle=KnockdownRequest(ai,"Idle");
+                        HandPunchLine("shove-wake person=%08X nothing playing 8 s after waking; asked Idle result=%d playing=%d (asked before=%d)",unsigned(w.instance),idle,int(KnockdownPlaying(actor,"Idle")),int(w.idleAsked));
                     }
                     HandPunchLine("shove-wake person=%08X done routine=%d heightPercent=%.0f",unsigned(w.instance),int(w.occupied&&KnockdownPlaying(actor,"Occupation")),height*100);
                     w={};continue;

@@ -2081,6 +2081,15 @@ bool handShoveWake{};
 // (0x653490, as for an overheard conversation) before the knockout, so it survives it and is
 // resumed after the wake-up. Without the pause the game wipes it (11c022d: on=0 paused=0 state=0).
 bool handShovePause{};
+// [VR] HandShoveRepeat (default 1): with HandShoveWake, a person knocked down again while the mod
+// still follows them keeps that follow's record (their paused routine and standing height)
+// instead of a blank one, so their routine still resumes (December 3 log: a second follow said
+// routine=none and they collapsed); light shoves are then allowed on them too; and a follow not
+// updated for 30 s is let go, so it cannot hold one of the 16 places forever. 0: as 17e889e.
+bool handShoveRepeat{};
+// [VR] HandShoveIdle (default 1): with HandShoveWake, someone with nothing playing after the
+// wake-up (no routine, or one that did not resume) is asked for "Idle", as KnockDown/GetUp did.
+bool handShoveIdle{};
 bool handHitTakedowns{},handTakedownReady{}; // Native energy and rewards, separately switchable.
 std::atomic<bool> weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
 bool weaponPush{};         // WeaponPush: a held weapon pushes objects, like an empty hand
@@ -2821,6 +2830,8 @@ void InstallInteractionProbes(){
     handKnockdownMidEnd=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownMidEnd",1,diagConfig)!=0;
     handShoveWake=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandShoveWake",1,diagConfig)!=0;
     handShovePause=handShoveWake&&GetPrivateProfileIntW(L"VR",L"HandShovePause",1,diagConfig)!=0;
+    handShoveRepeat=handShoveWake&&GetPrivateProfileIntW(L"VR",L"HandShoveRepeat",1,diagConfig)!=0;
+    handShoveIdle=handShoveWake&&GetPrivateProfileIntW(L"VR",L"HandShoveIdle",1,diagConfig)!=0;
     handHitTakedowns=handKnockdown||GetPrivateProfileIntW(L"VR",L"HandHitTakedowns",0,diagConfig)!=0;
     {
         wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"4",punchText,32,diagConfig);
