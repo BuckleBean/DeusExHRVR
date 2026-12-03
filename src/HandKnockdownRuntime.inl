@@ -48,6 +48,18 @@ bool InstallOccupationSetups() {
 // way (0x651FB0), set it up from the same data (0x6526E0), and ask for "Occupation", as
 // 0x78D000 does. Returns false with nothing changed when no setup was seen.
 void KnockdownRequest(void* ai,const char* name);
+// Ask for the routine where the person now stands. A step that uses an object (a wall, a
+// bench) is marked at context +0xB0; a fresh start then hands the person to that object,
+// which puts them back on its spot (5afcb5a: "teleport to a reset position"). The game
+// clears the same mark itself when a step stops using its object (0x64F0DE, 0x650D5D).
+void AskRoutine(void* ai,unsigned char* occupation,uintptr_t instance) {
+    auto* context=occupation?*reinterpret_cast<unsigned char**>(occupation+0x10):nullptr;
+    if(context&&context[0xb0]) {
+        context[0xb0]=0;
+        HandPunchLine("temporary-knockdown person=%08X routine object released; starts where they stand",unsigned(instance));
+    }
+    KnockdownRequest(ai,"Occupation");
+}
 bool RebuildOccupation(unsigned char* ai,unsigned char* occupation,uintptr_t instance) {
     HandKnockdown::Setup s;
     {std::lock_guard lock(occupationSetupMutex);
@@ -59,7 +71,7 @@ bool RebuildOccupation(unsigned char* ai,unsigned char* occupation,uintptr_t ins
     const bool filled=originalOccupationFill(occupation,s.data,s.a2,s.hasA?s.a:nullptr,s.hasB?s.b:nullptr,s.a5);
     const bool has=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x6520b0))(occupation);
     const bool on=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x652100))(occupation);
-    if(filled&&has&&!on)KnockdownRequest(ai,"Occupation");
+    if(filled&&has&&!on)AskRoutine(ai,occupation,instance);
     HandPunchLine("temporary-knockdown person=%08X rebuild: wasOn=%d filled=%d routine=%d asked=%d",
         unsigned(instance),int(wasOn),int(filled),int(has),int(filled&&has&&!on));
     return filled&&has&&!on;
@@ -177,6 +189,18 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
                 HandPunchLine("temporary-knockdown person=%08X age=%.2f falling=%d rising=%d activity=%d heightPercent=%.0f bones=%d",
                     unsigned(r.instance),r.recovery.age,int(falling),int(rising),int(activity),height*100,count);
             }
+            // A knockdown that never makes them fall (5afcb5a: every repeat on someone handed back
+            // stood frozen in it for 15 s, untouchable): end it and hand the routine back.
+            if(!r.stage&&!r.recovery.sawRising&&falling&&r.recovery.age>=1.5f&&valid&&height>=.85f) {
+                auto* back=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
+                if(back&&*reinterpret_cast<unsigned char**>(back+0x88)==actor) {
+                    KnockdownEnd(actor,"KnockDown");
+                    if(r.occupied)AskRoutine(back,*reinterpret_cast<unsigned char**>(back+0x2b8),r.instance);
+                    else KnockdownRequest(back,"Idle");
+                    r.recovery.requested=true;r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;r.traceUntil=r.recovery.age+2.f;
+                    HandPunchLine("temporary-knockdown person=%08X did not fall in 1.5 s; knockdown ended, routine asked heightPercent=%.0f",unsigned(r.instance),height*100);
+                }
+            }
             const auto step=r.recovery.Update(dt,falling,rising,activity,valid,height);
             auto* ai=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
             if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor) {
@@ -196,7 +220,7 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
             if(!r.stage&&r.occupied&&(r.lateUpright>=.15f||steady)&&ai&&
                reinterpret_cast<uintptr_t>(occupation)==r.occupation&&KnockdownOccupation(occupation,r.context)) {
                 KnockdownEnd(actor,"KnockDown_GetUp");
-                KnockdownRequest(ai,"Occupation");
+                AskRoutine(ai,occupation,r.instance);
                 r.recovery.requested=true;r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;r.traceUntil=r.recovery.age+2.f;
                 handedOver=true;
                 HandPunchLine("temporary-knockdown person=%08X handover: get-up ended %s, routine asked heightPercent=%.0f",unsigned(r.instance),steady?"standing steady":"upright",height*100);
@@ -217,7 +241,7 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
                 if(r.occupied) {
                     // The routine is still whole: ask for it, as the game would. Else build it again.
                     if(reinterpret_cast<uintptr_t>(occupation)==r.occupation&&KnockdownOccupation(occupation,r.context)) {
-                        KnockdownRequest(ai,"Occupation");r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;r.traceUntil=r.recovery.age+2.f;
+                        AskRoutine(ai,occupation,r.instance);r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;r.traceUntil=r.recovery.age+2.f;
                         HandPunchLine("temporary-knockdown person=%08X restore=Occupation heightPercent=%.0f rising=%d",unsigned(r.instance),height*100,int(rising));
                     } else {
                         r.stage=2;
@@ -231,7 +255,7 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
             } else if(r.stage==1&&r.recovery.age>=r.checkAt&&!activity&&occupation&&(falling||rising)) {
                 r.checkAt=r.recovery.age+.25f; // still getting up: ask again once it has ended
             } else if(r.stage==1&&r.recovery.age>=r.checkAt&&!activity&&occupation&&r.tries<4) {
-                KnockdownRequest(ai,"Occupation");++r.tries;r.checkAt=r.recovery.age+.5f;
+                AskRoutine(ai,occupation,r.instance);++r.tries;r.checkAt=r.recovery.age+.5f;
                 HandPunchLine("temporary-knockdown person=%08X routine not playing; asked again (%d) heightPercent=%.0f",unsigned(r.instance),r.tries,height*100);
             } else if(r.stage==1&&r.recovery.age>=r.checkAt&&!activity&&occupation) {
                 // Asked four times, and the routine did not start (the game refuses one whose
