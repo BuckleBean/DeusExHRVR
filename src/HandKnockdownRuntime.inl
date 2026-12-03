@@ -7,9 +7,10 @@ struct TemporaryKnockdown {
     bool occupied{};
     // After the get-up: 1 = routine asked to start again, 2 = rebuilt from its setup.
     int stage{},tries{};float checkAt{};
-    // Upright late in the get-up; frame log of the hand-back (every 50 ms until 2 s after).
-    float lateUpright{},traceUntil{},nextTrace{};
-    HandKnockdown::Standing standing;
+    // The routine is queued once the get-up starts (mode 1) and the get-up left to finish on
+    // its own. Log of the hand-back: every 250 ms late in the get-up, every frame for 0.5 s after.
+    bool queued{},endSeen{};float traceUntil{},nextTrace{};
+    float queuedAt[3]{};bool hasQueuedAt{};
     HandKnockdown::Recovery recovery;
 };
 TemporaryKnockdown temporaryKnockdowns[16]{};
@@ -47,19 +48,7 @@ bool InstallOccupationSetups() {
 // Build the routine again as the game first did: stop what is left of it the game's own
 // way (0x651FB0), set it up from the same data (0x6526E0), and ask for "Occupation", as
 // 0x78D000 does. Returns false with nothing changed when no setup was seen.
-void KnockdownRequest(void* ai,const char* name);
-// Ask for the routine where the person now stands. A step that uses an object (a wall, a
-// bench) is marked at context +0xB0; a fresh start then hands the person to that object,
-// which puts them back on its spot (5afcb5a: "teleport to a reset position"). The game
-// clears the same mark itself when a step stops using its object (0x64F0DE, 0x650D5D).
-void AskRoutine(void* ai,unsigned char* occupation,uintptr_t instance) {
-    auto* context=occupation?*reinterpret_cast<unsigned char**>(occupation+0x10):nullptr;
-    if(context&&context[0xb0]) {
-        context[0xb0]=0;
-        HandPunchLine("temporary-knockdown person=%08X routine object released; starts where they stand",unsigned(instance));
-    }
-    KnockdownRequest(ai,"Occupation");
-}
+int KnockdownRequest(void* ai,const char* name,int mode=0);
 bool RebuildOccupation(unsigned char* ai,unsigned char* occupation,uintptr_t instance) {
     HandKnockdown::Setup s;
     {std::lock_guard lock(occupationSetupMutex);
@@ -71,28 +60,109 @@ bool RebuildOccupation(unsigned char* ai,unsigned char* occupation,uintptr_t ins
     const bool filled=originalOccupationFill(occupation,s.data,s.a2,s.hasA?s.a:nullptr,s.hasB?s.b:nullptr,s.a5);
     const bool has=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x6520b0))(occupation);
     const bool on=reinterpret_cast<bool(__thiscall*)(void*)>(VA(0x652100))(occupation);
-    if(filled&&has&&!on)AskRoutine(ai,occupation,instance);
+    if(filled&&has&&!on)KnockdownRequest(ai,"Occupation");
     HandPunchLine("temporary-knockdown person=%08X rebuild: wasOn=%d filled=%d routine=%d asked=%d",
         unsigned(instance),int(wasOn),int(filled),int(has),int(filled&&has&&!on));
     return filled&&has&&!on;
-}
-// Ends a named action the way the game ends any action (0x655E70, actor +0x48).
-void KnockdownEnd(unsigned char* actor,const char* name) {
-    auto* doing=*reinterpret_cast<unsigned char**>(actor+0x48);
-    if(!doing)return;
-    uint32_t hash[2]{};
-    reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(hash,name);
-    reinterpret_cast<void(__thiscall*)(void*,uint32_t,uint32_t)>(VA(0x655e70))(doing,hash[0],hash[1]);
 }
 bool KnockdownPlaying(void* actor,const char* name) {
     uint32_t hash[2]{};
     reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(hash,name);
     return reinterpret_cast<bool(__thiscall*)(void*,void*)>(VA(0x780520))(actor,hash);
 }
-void KnockdownRequest(void* ai,const char* name) {
+// Asks for an action by name (0x7AECF0); returns the request's result field. Mode 0 drops a
+// request that cannot start now; mode 1 queues it (0x6558CA -> 0x654FE0, result 4), and the
+// queue is tried again as soon as an action ends (0x655B90 -> 0x655900).
+int KnockdownRequest(void* ai,const char* name,int mode) {
     uint32_t hash[2]{};
     reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(hash,name);
-    reinterpret_cast<int(__thiscall*)(void*,void*,int)>(VA(0x7aecf0))(ai,hash,0);
+    return reinterpret_cast<int(__thiscall*)(void*,void*,int)>(VA(0x7aecf0))(ai,hash,mode);
+}
+// Reads only. The action system (actor +0x48) has five slots from +0xC, 0x2C apart (+8 in
+// use, +0xC name hash, +0x25 end flags: 2 = cancelled), and a queue at +0xE8: a ring whose
+// nodes hold next at +0 and a request copy at +8, its name hash at node +0x14 (0x654FE0).
+const char* const knockdownNames[]{"KnockDown","KnockDown_GetUp","Stand","Occupation","Idle"};
+const char* KnockdownName(uint32_t hash) {
+    static uint32_t hashes[5]{};static bool ready{};
+    if(!ready) {
+        for(int i=0;i<5;i++) {
+            uint32_t h[2]{};
+            reinterpret_cast<void*(__thiscall*)(void*,const char*)>(VA(0x656160))(h,knockdownNames[i]);
+            hashes[i]=h[0];
+        }
+        ready=true;
+    }
+    for(int i=0;i<5;i++)if(hashes[i]==hash)return knockdownNames[i];
+    return nullptr;
+}
+void KnockdownAppend(char* out,size_t size,size_t& n,const char* format,...) {
+    if(n>=size)return;
+    va_list args;va_start(args,format);
+    const int wrote=vsnprintf(out+n,size-n,format,args);
+    va_end(args);
+    n=wrote<0?size:std::min(size,n+size_t(wrote));
+}
+// "slots=KnockDown_GetUp/00 queue=Occupation"; queuedRoutine counts Occupation waiting.
+void KnockdownActions(unsigned char* actor,char* out,size_t size,int& queuedRoutine) {
+    size_t n=0;out[0]=0;queuedRoutine=0;
+    __try {
+        auto* system=*reinterpret_cast<unsigned char**>(actor+0x48);
+        if(!system){KnockdownAppend(out,size,n,"slots=none");return;}
+        KnockdownAppend(out,size,n,"slots=");
+        bool any=false;
+        for(int i=0;i<5;i++) {
+            auto* slot=system+0xc+i*0x2c;
+            if(!*reinterpret_cast<uintptr_t*>(slot+8))continue;
+            const uint32_t hash=*reinterpret_cast<uint32_t*>(slot+0xc);
+            const char* name=KnockdownName(hash);
+            if(name)KnockdownAppend(out,size,n,"%s%s/%02X",any?",":"",name,unsigned(slot[0x25]));
+            else KnockdownAppend(out,size,n,"%s%08X/%02X",any?",":"",unsigned(hash),unsigned(slot[0x25]));
+            any=true;
+        }
+        if(!any)KnockdownAppend(out,size,n,"-");
+        KnockdownAppend(out,size,n," queue=");
+        any=false;
+        auto* ring=*reinterpret_cast<unsigned char**>(system+0xe8);
+        auto* node=ring?*reinterpret_cast<unsigned char**>(ring):nullptr;
+        for(int k=0;node&&node!=ring&&k<8;k++,node=*reinterpret_cast<unsigned char**>(node)) {
+            const uint32_t hash=*reinterpret_cast<uint32_t*>(node+0x14);
+            const char* name=KnockdownName(hash);
+            if(name==knockdownNames[3])++queuedRoutine;
+            if(name)KnockdownAppend(out,size,n,"%s%s",any?",":"",name);
+            else KnockdownAppend(out,size,n,"%s%08X",any?",":"",unsigned(hash));
+            any=true;
+        }
+        if(!any)KnockdownAppend(out,size,n,"-");
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        n=0;KnockdownAppend(out,size,n,"actions unreadable");
+    }
+}
+// Reads only. Where they stand, and the routine's own spot: context +0x90 (saved position),
+// +0xB8 (move there on a fresh start, 0x6531F4..0x653251 event 0x5F), routine +0x56 (paused).
+void KnockdownPlace(const TemporaryKnockdown& r,unsigned char* occupation,char* out,size_t size) {
+    size_t n=0;out[0]=0;
+    float at[3]{};
+    const bool hasAt=ReadSprintMemory(r.instance+0x20,at,12)&&HandPunch::Finite(at);
+    const float cm=r.scale>0?100.f/r.scale:0.f;
+    if(hasAt)KnockdownAppend(out,size,n,"pos=%.0f,%.0f,%.0f",at[0],at[1],at[2]);
+    else KnockdownAppend(out,size,n,"pos=?");
+    if(hasAt&&r.hasQueuedAt) {
+        const float dx=at[0]-r.queuedAt[0],dy=at[1]-r.queuedAt[1];
+        KnockdownAppend(out,size,n," movedCm=%.0f",std::sqrt(dx*dx+dy*dy)*cm);
+    }
+    __try {
+        auto* context=occupation?*reinterpret_cast<unsigned char**>(occupation+0x10):nullptr;
+        if(context) {
+            const auto* spot=reinterpret_cast<const float*>(context+0x90);
+            KnockdownAppend(out,size,n," spotFlag=%d spot=%.0f,%.0f,%.0f paused=%d",int(context[0xb8]),spot[0],spot[1],spot[2],int(occupation[0x56]));
+            if(hasAt&&std::isfinite(spot[0])&&std::isfinite(spot[1])) {
+                const float dx=at[0]-spot[0],dy=at[1]-spot[1];
+                KnockdownAppend(out,size,n," toSpotCm=%.0f",std::sqrt(dx*dx+dy*dy)*cm);
+            }
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        KnockdownAppend(out,size,n," spot unreadable");
+    }
 }
 // These are the prerequisites checked by native Occupation start (650B80),
 // plus its stored list. The same context must still be owned by this NPC.
@@ -169,6 +239,13 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
             auto* instance=reinterpret_cast<unsigned char*>(r.instance);
             auto* actor=PunchActor(static_cast<unsigned char*>(updatedHealth),instance);
             if(reinterpret_cast<uintptr_t>(actor)!=r.actor){r={};continue;}
+            if(r.queued&&!r.endSeen&&handPunchLog&&(PunchIsDown(actor)||*reinterpret_cast<float*>(static_cast<unsigned char*>(updatedHealth)+0x5c)!=r.healthBefore||
+               *reinterpret_cast<float*>(static_cast<unsigned char*>(updatedHealth)+0x58)!=r.poolBefore||*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(updatedHealth)+0xa8))) {
+                // Dropped while the routine waits in the queue: show whether it is still there.
+                char now[160];int waiting{};
+                KnockdownActions(actor,now,sizeof now,waiting);
+                HandPunchLine("temporary-knockdown person=%08X dropped with the routine queued; still queued=%d [%s]",unsigned(r.instance),waiting,now);
+            }
             if(PunchIsDown(actor)) {
                 HandPunchLine("temporary-knockdown person=%08X stopped: native death/knockout; recovery NOT confirmed",unsigned(r.instance));
                 r={};continue;
@@ -189,18 +266,7 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
                 HandPunchLine("temporary-knockdown person=%08X age=%.2f falling=%d rising=%d activity=%d heightPercent=%.0f bones=%d",
                     unsigned(r.instance),r.recovery.age,int(falling),int(rising),int(activity),height*100,count);
             }
-            // A knockdown that never makes them fall (5afcb5a: every repeat on someone handed back
-            // stood frozen in it for 15 s, untouchable): end it and hand the routine back.
-            if(!r.stage&&!r.recovery.sawRising&&falling&&r.recovery.age>=1.5f&&valid&&height>=.85f) {
-                auto* back=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
-                if(back&&*reinterpret_cast<unsigned char**>(back+0x88)==actor) {
-                    KnockdownEnd(actor,"KnockDown");
-                    if(r.occupied)AskRoutine(back,*reinterpret_cast<unsigned char**>(back+0x2b8),r.instance);
-                    else KnockdownRequest(back,"Idle");
-                    r.recovery.requested=true;r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;r.traceUntil=r.recovery.age+2.f;
-                    HandPunchLine("temporary-knockdown person=%08X did not fall in 1.5 s; knockdown ended, routine asked heightPercent=%.0f",unsigned(r.instance),height*100);
-                }
-            }
+            const bool wasRising=r.recovery.sawRising;
             const auto step=r.recovery.Update(dt,falling,rising,activity,valid,height);
             auto* ai=reinterpret_cast<unsigned char*(__cdecl*)(void*)>(VA(0x63a8f0))(instance);
             if(!ai||*reinterpret_cast<unsigned char**>(ai+0x88)!=actor) {
@@ -209,40 +275,58 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
                 if(step==HandKnockdown::Step::Restore||r.stage){r={};continue;}
             }
             auto* occupation=ai?*reinterpret_cast<unsigned char**>(ai+0x2b8):nullptr;
-            // The game will not start the routine while the get-up plays, and once the get-up
-            // ends there is nothing to play until it starts (the heap, then the pop, on
-            // fa0c290). So once they stand upright late in the get-up, end it the game's own
-            // way and ask for the routine in the same moment.
-            if(!r.stage&&r.occupied&&rising&&!falling&&valid&&height>=.92f&&r.recovery.risingAge>=2.f)r.lateUpright+=dt;
-            else if(!r.stage)r.lateUpright=0;
-            const bool steady=!r.stage&&r.occupied&&rising&&!falling&&r.standing.Update(r.recovery.age,r.recovery.risingAge,height,valid);
-            bool handedOver=false;
-            if(!r.stage&&r.occupied&&(r.lateUpright>=.15f||steady)&&ai&&
+            // Queue the routine once the get-up starts and let the get-up finish on its own. Ending
+            // it early (0x655E70) marks it cancelled, which skips its authored Stand step
+            // (0x655139) and left every later knockdown standing frozen (26 of 26 on d3def65,
+            // 5afcb5a and 9344e0f). The queue is tried again the moment the get-up ends, after
+            // Stand (0x655B90 -> 0x655900), so the routine is not left for a later update (the
+            // heap, then the pop, on fa0c290 when it was asked for only after the end).
+            if(!r.queued&&r.occupied&&rising&&!falling&&ai&&
                reinterpret_cast<uintptr_t>(occupation)==r.occupation&&KnockdownOccupation(occupation,r.context)) {
-                KnockdownEnd(actor,"KnockDown_GetUp");
-                AskRoutine(ai,occupation,r.instance);
-                r.recovery.requested=true;r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;r.traceUntil=r.recovery.age+2.f;
-                handedOver=true;
-                HandPunchLine("temporary-knockdown person=%08X handover: get-up ended %s, routine asked heightPercent=%.0f",unsigned(r.instance),steady?"standing steady":"upright",height*100);
+                r.queued=true;
+                r.hasQueuedAt=ReadSprintMemory(r.instance+0x20,r.queuedAt,12)&&HandPunch::Finite(r.queuedAt);
+                char before[160],after[160],place[192];int waitingBefore{},waitingAfter{};
+                KnockdownActions(actor,before,sizeof before,waitingBefore);
+                const int result=KnockdownRequest(ai,"Occupation",1);
+                KnockdownActions(actor,after,sizeof after,waitingAfter);
+                KnockdownPlace(r,occupation,place,sizeof place);
+                HandPunchLine("temporary-knockdown person=%08X routine queued during get-up result=%d playingNow=%d before[%s] after[%s] %s",
+                    unsigned(r.instance),result,int(KnockdownPlaying(actor,"Occupation")),before,after,place);
             }
-            // Frame log of the hand-back: what plays, how high, and the routine's own state.
-            if(r.recovery.risingAge>=2.f&&(!r.stage||r.recovery.age<r.traceUntil)&&r.recovery.age>=r.nextTrace) {
-                r.nextTrace=r.recovery.age+.05f;
+            if(wasRising&&!rising&&!r.endSeen) {
+                r.endSeen=true;r.traceUntil=r.recovery.age+.5f;r.nextTrace=0;
+                char now[160],place[192];int waiting{};
+                KnockdownActions(actor,now,sizeof now,waiting);
+                KnockdownPlace(r,occupation,place,sizeof place);
+                HandPunchLine("temporary-knockdown person=%08X get-up ended on its own; routine playing=%d queued=%d heightPercent=%.0f [%s] %s",
+                    unsigned(r.instance),int(activity),waiting,height*100,now,place);
+            }
+            // Log of the hand-back: what plays and waits, how high, where, and the routine's state.
+            const bool frames=r.endSeen&&r.recovery.age<r.traceUntil;
+            if(handPunchLog&&(frames||(!r.endSeen&&r.recovery.risingAge>=2.f))&&r.recovery.age>=r.nextTrace) {
+                r.nextTrace=frames?0.f:r.recovery.age+.25f;
                 int on54=-1,on56=-1,state=-1;
                 if(occupation) {
                     on54=occupation[0x54];on56=occupation[0x56];
                     auto* context=*reinterpret_cast<unsigned char**>(occupation+0x10);
                     if(context)state=*reinterpret_cast<int*>(context+0xbc);
                 }
-                HandPunchLine("temporary-knockdown person=%08X trace age=%.2f falling=%d rising=%d activity=%d heightPercent=%.0f stage=%d routineOn=%d paused=%d state=%d",
-                    unsigned(r.instance),r.recovery.age,int(falling),int(rising),int(activity),height*100,r.stage,on54,on56,state);
+                char now[160],place[192];int waiting{};
+                KnockdownActions(actor,now,sizeof now,waiting);
+                KnockdownPlace(r,occupation,place,sizeof place);
+                HandPunchLine("temporary-knockdown person=%08X trace age=%.3f falling=%d rising=%d activity=%d heightPercent=%.0f stage=%d routineOn=%d state=%d [%s] %s",
+                    unsigned(r.instance),r.recovery.age,int(falling),int(rising),int(activity),height*100,r.stage,on54,state,now,place);
             }
-            if(step==HandKnockdown::Step::Restore&&!handedOver) {
+            if(step==HandKnockdown::Step::Restore) {
                 if(r.occupied) {
-                    // The routine is still whole: ask for it, as the game would. Else build it again.
-                    if(reinterpret_cast<uintptr_t>(occupation)==r.occupation&&KnockdownOccupation(occupation,r.context)) {
-                        AskRoutine(ai,occupation,r.instance);r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;r.traceUntil=r.recovery.age+2.f;
-                        HandPunchLine("temporary-knockdown person=%08X restore=Occupation heightPercent=%.0f rising=%d",unsigned(r.instance),height*100,int(rising));
+                    // Started from the queue: nothing to ask. Otherwise ask, as before (mode 0),
+                    // or build it again if it is no longer whole.
+                    if(activity) {
+                        r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;
+                        HandPunchLine("temporary-knockdown person=%08X restore=Occupation from queue heightPercent=%.0f",unsigned(r.instance),height*100);
+                    } else if(reinterpret_cast<uintptr_t>(occupation)==r.occupation&&KnockdownOccupation(occupation,r.context)) {
+                        const int result=KnockdownRequest(ai,"Occupation");r.stage=1;r.tries=1;r.checkAt=r.recovery.age+.5f;
+                        HandPunchLine("temporary-knockdown person=%08X restore=Occupation not started from queue; asked result=%d heightPercent=%.0f rising=%d",unsigned(r.instance),result,height*100,int(rising));
                     } else {
                         r.stage=2;
                         if(!occupation||!RebuildOccupation(ai,occupation,r.instance))
@@ -255,7 +339,7 @@ void UpdateTemporaryKnockdowns(void* updatedHealth,float dt) {
             } else if(r.stage==1&&r.recovery.age>=r.checkAt&&!activity&&occupation&&(falling||rising)) {
                 r.checkAt=r.recovery.age+.25f; // still getting up: ask again once it has ended
             } else if(r.stage==1&&r.recovery.age>=r.checkAt&&!activity&&occupation&&r.tries<4) {
-                AskRoutine(ai,occupation,r.instance);++r.tries;r.checkAt=r.recovery.age+.5f;
+                KnockdownRequest(ai,"Occupation");++r.tries;r.checkAt=r.recovery.age+.5f;
                 HandPunchLine("temporary-knockdown person=%08X routine not playing; asked again (%d) heightPercent=%.0f",unsigned(r.instance),r.tries,height*100);
             } else if(r.stage==1&&r.recovery.age>=r.checkAt&&!activity&&occupation) {
                 // Asked four times, and the routine did not start (the game refuses one whose

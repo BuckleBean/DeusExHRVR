@@ -23,24 +23,6 @@ int main(){
         check(setups.Find(10)&&setups.Find(10)->a2==2&&!setups.Find(11)&&!setups.Find(0),"a routine's newest setup is kept, one per routine");
         for(uintptr_t c=100;c<100+HandKnockdown::Setups::Size;c++){HandKnockdown::Setup b;b.component=c;setups.Save(b);}
         check(!setups.Find(10)&&setups.Find(100)&&setups.Find(100+HandKnockdown::Setups::Size-1),"the oldest setups make way when the table is full");
-        {   // Standing steady (d3def65 traces).
-            HandKnockdown::Standing lying;bool any=false;float age=0;
-            for(int i=0;i<60;i++){age+=.05f;any|=lying.Update(age,3.f,.2f,true);}
-            check(!any,"lying still on the floor is not standing");
-            HandKnockdown::Standing early;any=false;age=0;
-            for(int i=0;i<60;i++){age+=.05f;any|=early.Update(age,1.f,.85f,true);}
-            check(!any,"nothing is handed over in the first 2 s of the get-up");
-            HandKnockdown::Standing rising;bool at=false;age=0;float h=.4f;
-            for(int i=0;i<12;i++){age+=.05f;h+=.04f;at|=rising.Update(age,5.f,h,true);}
-            check(!at,"still rising is not standing");
-            const float ends[]{.84f,.85f,.84f,.84f,.84f,.84f,.84f};int hold=0;
-            for(float e:ends){age+=.05f;if(rising.Update(age,5.f,e,true))break;++hold;}
-            check(hold==6,"84% held steady for 0.3 s is standing (the drop came 0.4 s later)");
-            HandKnockdown::Standing sway;any=false;age=0;
-            const float swaying[]{.80f,.76f,.81f,.77f,.80f,.76f,.81f,.77f,.80f,.76f};
-            for(float e:swaying){age+=.05f;any|=sway.Update(age,4.f,e,true);}
-            check(!any,"swaying by more than 3% is not standing still");
-        }
         Recovery falling;
         for(int i=0;i<50;i++)falling.Update(.02f,true,false,false,true,0.f);
         check(!falling.requested,"a ragdoll on the floor does not trigger recovery");
