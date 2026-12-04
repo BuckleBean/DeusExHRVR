@@ -65,6 +65,7 @@ public:
     static constexpr COLORREF ShortcutEdge=RGB(115,89,34); // Button() border, not hovered
     static constexpr uint8_t Premultiply(uint8_t c){return uint8_t((c*3u+2u)/4u);} // round(0.75 x c)
     #include "SettingsMenuPages.inl"
+    #include "SettingsMenuSubpages.inl"
     bool srgb=true; // set by NativeBridge from the swapchain format
     std::vector<uint32_t> plate; // closed shortcut before its label, Entry+-2
     const void* Draw(const SettingsMenu::State& s,const Transport::MenuState& live) {
@@ -97,93 +98,7 @@ public:
             }
             Text(L"VR SETTINGS",SettingsMenu::Entry.x,SettingsMenu::Entry.y,SettingsMenu::Entry.w,SettingsMenu::Entry.h);
         }
-        else if(s.recenterAt){
-            Text(L"RECENTER VIEW",240,120,1120,60,true);
-            Text(L"Face forward and get comfortable.",240,300,1120,50);
-            wchar_t seconds[8];swprintf_s(seconds,L"%d",s.recenterSeconds);
-            Text(seconds,240,390,1120,90,true);
-            Text(L"Your settings will not change.",240,530,1120,45);
-            Button(SettingsMenu::Back,L"CANCEL",hovered(SettingsMenu::Back));
-        }
-        else if(s.scalePage){
-            Text(L"WORLD SCALE",240,110,1120,55,true,true);
-            Text(L"Lower values make the world look larger. Higher values make it look smaller.",240,210,1120,45);
-            Text(L"Choose Save & Back, then resume to see the new scale.",240,260,1120,45);
-            wchar_t value[40];swprintf_s(value,L"%.6g",double(s.draftScale));Text(value,560,330,480,70,true);
-            Button(SettingsMenu::ScaleMinus,L"-",!s.saving&&hovered(SettingsMenu::ScaleMinus));
-            Button(SettingsMenu::ScalePlus,L"+",!s.saving&&hovered(SettingsMenu::ScalePlus));
-            Text(L"Adjust in steps of 10",240,410,1120,40);
-            wchar_t resetLabel[48];swprintf_s(resetLabel,L"RESET TO %.6g",double(LiveWorldScale::Default));
-            Button(SettingsMenu::ScaleReset,resetLabel,!s.saving&&hovered(SettingsMenu::ScaleReset));
-            wchar_t active[96];swprintf_s(active,L"Active this session: %.6g",double(game.activeWorldScale));Text(active,240,565,1120,45);
-            Text(s.saving?L"Saving...":s.committed&&game.result==3?L"Save failed. Choose Save & Back to retry.":L"Discard Changes restores your previous scale.",240,685,1120,40);
-            Button(SettingsMenu::Back,L"SETTINGS",!s.saving&&hovered(SettingsMenu::Back));
-            if(s.Dirty())Button(SettingsMenu::Discard,s.committed?L"BACK":L"DISCARD CHANGES",!s.saving&&hovered(SettingsMenu::Discard));
-            Button(SettingsMenu::Save,s.saving?L"SAVING...":s.Dirty()?L"SAVE & BACK":L"SAVE & BACK",!s.saving&&s.Dirty()&&hovered(SettingsMenu::Save));
-        }
-        else if(s.holdPage) {
-            Text(L"HOLD DELAYS",240,105,1120,55,true,true);
-            Text(L"BUTTON",240,170,470,40,true,true);Text(L"HOLD BEFORE IT ACTS",760,170,530,40,true);
-            for(int i=0;i<SettingsMenu::HoldRows;++i){
-                const int y=220+i*57;
-                Text(ButtonBindings::Labels[i],240,y,470,49,false,true);
-                wchar_t value[32];const auto v=s.draftHold[size_t(i)];
-                if(v)swprintf_s(value,L"%u ms",v);else wcscpy_s(value,L"OFF");
-                Text(value,870,y,310,49,true);
-                Button(SettingsMenu::HoldMinus(i),L"-",!s.saving&&v>0&&hovered(SettingsMenu::HoldMinus(i)));
-                Button(SettingsMenu::HoldPlus(i),L"+",!s.saving&&v<uint32_t(SettingsMenu::HoldMenuMax)&&hovered(SettingsMenu::HoldPlus(i)));
-            }
-            const wchar_t* status=s.saving?L"Saving...":s.committed&&game.result==3?L"Applied; save failed. Select Save to retry.":s.committed&&game.result==2?L"Change refused. Select Save to retry.":
-                L"With a delay, a quick tap can do something else: set it in Button Remapping.";
-            Text(status,220,685,1160,40);
-            Button(SettingsMenu::ListBack,L"SETTINGS",hovered(SettingsMenu::ListBack));
-            Button(SettingsMenu::ListDiscard,s.committed?L"BACK":L"DISCARD CHANGES",!s.saving&&hovered(SettingsMenu::ListDiscard));
-            Button(SettingsMenu::ListSave,s.saving?L"SAVING...":s.Dirty()?L"SAVE & BACK":L"SAVE & BACK",!s.saving&&s.Dirty()&&hovered(SettingsMenu::ListSave));
-        }
-        else if(s.remapping) {
-            Text(L"GAMEPLAY BUTTON MAPPING",240,105,770,55,true);
-            Button(SettingsMenu::ResetBindings,L"RESTORE DEFAULTS",!s.saving&&hovered(SettingsMenu::ResetBindings));
-            Text(L"ACTION",240,170,470,40,true,true);Text(L"ASSIGNED CONTROL",760,170,530,40,true);
-            for(int row=0;row<SettingsMenu::Rows;++row){
-                auto target=ButtonBindings::Targets[s.page+row];
-                Text(target.label,240,220+row*57,470,49,false,true);
-                auto label=SettingsMenu::Assigned(target.value,s.draftBindings,game);
-                Button(SettingsMenu::Row(row),label.c_str(),!s.saving&&!s.listening&&!s.confirming&&hovered(SettingsMenu::Row(row)));
-            }
-            Button(SettingsMenu::PageUp,L"^",hovered(SettingsMenu::PageUp));Button(SettingsMenu::PageDown,L"v",hovered(SettingsMenu::PageDown));
-            const wchar_t* status=s.saving?L"Saving...":s.committed&&game.result==3?L"Applied; save failed. Select Save to retry.":s.committed&&game.result==2?L"Change refused. Select Save to retry.":L"Select an assignment, then press and release the control you want.";
-            Text(status,220,685,1160,40);
-            Button(SettingsMenu::ListBack,L"SETTINGS",hovered(SettingsMenu::ListBack));
-            Button(SettingsMenu::ListDiscard,s.committed?L"BACK":L"DISCARD CHANGES",!s.saving&&hovered(SettingsMenu::ListDiscard));
-            Button(SettingsMenu::ListSave,s.saving?L"SAVING...":s.Dirty()?L"SAVE & BACK":L"SAVE & BACK",!s.saving&&s.Dirty()&&hovered(SettingsMenu::ListSave));
-            if(s.listening||s.confirming||s.resetConfirm){
-                RECT dialog{210,170,1390,865};auto brush=CreateSolidBrush(RGB(16,17,14));FillRect(dc,&dialog,brush);DeleteObject(brush);
-                brush=CreateSolidBrush(RGB(210,150,30));FrameRect(dc,&dialog,brush);DeleteObject(brush);
-                if(s.resetConfirm){
-                    Text(L"RESTORE DEFAULT BINDINGS?",300,290,1000,60,true);
-                    Text(L"Replaces gameplay assignments and clears custom tap / hold bindings.",240,390,1120,50);
-                    Text(L"Choose Save & Back afterward to apply, or Discard to keep your setup.",240,465,1120,50);
-                    Button(SettingsMenu::Confirm,L"RESTORE DEFAULTS",hovered(SettingsMenu::Confirm));
-                }else {
-                Text(ButtonBindings::Targets[s.selected].label,340,290,920,60,true);
-                if(s.listening){
-                    Text(s.captureReady?L"Press and release a button or trigger":L"Release controls to begin",340,375,920,50,true);
-                    Text(L"For an existing tap / hold control, use the gesture you want.",340,445,920,45);
-                    Text(L"Left menu button cancels. Right stick up / down also supported.",340,505,920,45);
-                }else{
-                    auto name=SettingsMenu::ControlName(size_t(s.candidate),game);
-                    auto assign=std::wstring(L"Assign to ")+name+L"?";Text(assign.c_str(),340,365,920,50,true);
-                    auto old=s.draftBindings[size_t(s.candidate)];
-                    auto displaced=std::wstring(L"Replaces: ")+ButtonBindings::Label(old);Text(displaced.c_str(),340,440,920,45);
-                    auto previous=std::wstring(L"Previous: ")+SettingsMenu::Assigned(ButtonBindings::Targets[s.selected].value,s.draftBindings,game);
-                    Text(previous.c_str(),240,490,1120,45);
-                    Text(L"Other custom assignments for this action will be replaced.",340,545,920,40);
-                    Button(SettingsMenu::Confirm,L"ASSIGN",hovered(SettingsMenu::Confirm));
-                }
-                }
-                Button(SettingsMenu::Cancel,L"CANCEL",hovered(SettingsMenu::Cancel));
-            }
-        }
+        else if(s.recenterAt||s.scalePage||s.holdPage||s.remapping)Subpage(s,game);
         else if(s.developer)Developer(s,game);
         else Main(s,game);
         if(s.open&&(s.exitConfirm||s.devExitConfirm))ExitDialog(s.developer,s.saving||s.devSaving);
