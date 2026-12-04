@@ -243,6 +243,41 @@ In the VR settings panel, **Button Remapping** opens a large action list with on
 
 `RightStickUp` and `RightStickDown` under `[Buttons]` can hold a button while the right stick is pushed within 30 degrees of vertical during gameplay (for example `RightStickUp=A` to jump and `RightStickDown=LS` to crouch). This gives up vertical stick aiming, which you don't need when aiming with the controller (`ExperimentalMotionControls=1`). It works with snap turn or smooth turn. With `SnapTurn=0`, setting either key takes the stick's vertical axis for these buttons and leaves the horizontal axis for smooth turning; a push inside the 30-degree cone also holds the turn, so jumping or crouching doesn't drift the view. Menus, terminals and the scope keep the native right stick.
 
+### Example layout: a fist with either hand
+
+On the default layout each grip also presses a button (left grip sprints, right grip throws a grenade), so closing a hand into a fist does something in the game. This layout, used while testing hand hits, leaves the left grip free and moves sprint, grenades and jump to other inputs. Copy it under `[Buttons]` in `DeusExHRVR.ini` and restart:
+
+```ini
+[Buttons]
+LeftGrip=None
+RightGrip=X
+LeftStickClick=LB
+RightA=RB
+RightAHoldMs=300
+RightATap=B
+RightB=Y
+LeftX=Start
+LeftXHoldMs=500
+LeftXTap=QuickSave
+LeftY=Back
+RightStickClick=RS
+LeftTrigger=LT
+RightTrigger=RT
+RightStickUp=A
+RightStickDown=LS
+```
+
+| Motion controller | With this layout |
+| --- | --- |
+| Left grip | Nothing on its own, so the left hand can make a fist. It still interacts when the left hand has the prompt, and holds a drawn gun two-handed |
+| Right grip | X / interact or reload |
+| Left stick click | LB / sprint |
+| Right A | Hold 0.3 s: RB / grenade (the landing ring shows while held; let go to throw). Quick tap: B / non-lethal takedown |
+| Right B | Y / holster or draw |
+| Left X | Quick tap: quicksave (F5). Hold 0.5 s: Start / pause menu |
+| Left Y | Back / in-game menu |
+| Right stick up / down | A / jump, LS / crouch |
+
 ## Controller hands
 
 With motion controls enabled the mod draws Jensen's hands at your controllers, instead of showing the arms the game animates. An equipped weapon is carried with the right hand, using the game's own hand-to-weapon relationship, so the gun sits in the hand the way the game intends rather than at a learned offset. The installed configuration turns this on; the settings are:
