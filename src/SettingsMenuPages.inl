@@ -1,4 +1,4 @@
-// Methods of SettingsMenuDraw. Opaque presentation until native cursor ownership is resolved.
+// Methods of SettingsMenuDraw. Controls and text stay solid even with a translucent shell.
 void Paragraph(const wchar_t* text,int x,int y,int w,int h,COLORREF color=RGB(238,231,213)) {
     auto old=SelectObject(dc,helpFont);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,color);
     RECT r{x,y,x+w,y+h};if(text&&*text&&!DrawTextW(dc,text,-1,&r,DT_LEFT|DT_WORDBREAK|DT_NOPREFIX))drawError=true;SelectObject(dc,old);

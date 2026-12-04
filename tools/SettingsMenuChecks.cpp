@@ -501,5 +501,6 @@ int wmain(int argc,wchar_t** argv) {
     s.listening=true;assert(draw.Save((out/L"menu-listen.bmp").c_str(),s,game));
     s.listening=false;s.confirming=true;s.candidate=0;
     assert(draw.Save((out/L"menu-confirm.bmp").c_str(),s,game));
+    #include "MenuArtworkChecks.inl"
     printf("PASS %zu-bit: ABI, stale channel, panel 1 cm in front of the game screen, menu tabs (rows per tab, one save, new rows, older-DLL rows inert), pointer geometry, click/release/focus, pending requests, bounds, existing chords, persistence and native UI previews, shortcut in the top-right corner, see-through like the game's buttons\n",sizeof(void*)*8);
 }

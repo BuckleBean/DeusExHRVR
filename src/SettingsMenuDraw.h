@@ -1,16 +1,19 @@
 #pragma once
 #include "SettingsMenu.h"
+#include "MenuArtwork.h"
 #include <vector>
 #include <cstdio>
 #include <cstdint>
 #include <cmath>
 #include <algorithm>
 
-// Small native raster UI; no game assets. The same pixels feed preview and XR.
+// Small raster UI with an optional locally extracted game cursor.
 class SettingsMenuDraw {
     HDC dc{};HBITMAP bitmap{};HGDIOBJ oldBitmap{};HFONT font{},title{},helpFont{};void* pixels{};
     bool drawError{};
 public:
+    bool translucent=false;
+    MenuArtwork::Cursor nativeCursor;
     ~SettingsMenuDraw(){Reset();}
     void Reset(){if(dc&&oldBitmap)SelectObject(dc,oldBitmap);if(bitmap)DeleteObject(bitmap);if(font)DeleteObject(font);if(title)DeleteObject(title);if(helpFont)DeleteObject(helpFont);if(dc)DeleteDC(dc);dc=nullptr;bitmap=nullptr;font=title=helpFont=nullptr;pixels=nullptr;oldBitmap=nullptr;}
     bool Init() {
@@ -186,9 +189,21 @@ public:
         if(s.open&&(s.exitConfirm||s.devExitConfirm))ExitDialog(s.developer,s.saving||s.devSaving);
         if(!GdiFlush()||drawError)return nullptr;
         auto data=static_cast<uint32_t*>(pixels);
+        const uint32_t shell=MenuArtwork::Premultiplied(0x13120du,srgb?245:224,srgb);
         for(int y=std::max(0,area.y-2);y<std::min(SettingsMenu::Height,area.y+area.h+2);++y)for(int x=std::max(0,area.x-2);x<std::min(SettingsMenu::Width,area.x+area.w+2);++x){
             auto& pixel=data[y*SettingsMenu::Width+x];
-            if(s.open&&area.Has(float(x),float(y)))pixel|=0xff000000;
+            if(s.open&&area.Has(float(x),float(y))){
+                // Only the untouched shell is translucent. Text, controls, help,
+                // edges and confirmations remain solid. No blur or animated glass.
+                const bool dialog=s.exitConfirm||s.devExitConfirm||s.listening||s.confirming||s.resetConfirm;
+                const bool simple=!s.recenterAt&&!s.scalePage&&!s.holdPage&&!s.remapping;
+                // Solid backing around the pointer masks the underlying native
+                // cursor locally. Motion/edge alignment still needs headset checks.
+                const bool pointerBacking=s.pointer&&x>=s.x-24&&x<s.x+88&&y>=s.y-24&&y<s.y+88;
+                if(translucent&&simple&&!dialog&&!pointerBacking&&(pixel&0xffffffu)==0x13120du)
+                    pixel=shell;
+                else pixel|=0xff000000;
+            }
             else if(!s.open&&pixel){
                 // Only the shortcut silhouette is drawn. Pointed at, it is solid as
                 // before (covering the game's cursor beneath); otherwise its plate
@@ -206,7 +221,9 @@ public:
         }
         // The native cursor continues moving underneath the XR panel. Draw its
         // gold-arrow counterpart only where this opaque layer would cover it.
-        if(s.pointer&&area.Has(s.x,s.y)) {
+        if(s.pointer&&area.Has(s.x,s.y)&&nativeCursor.ready){
+            nativeCursor.Draw(data,SettingsMenu::Width,SettingsMenu::Height,int(s.x),int(s.y),srgb);
+        }else if(s.pointer&&area.Has(s.x,s.y)) {
             int px=int(s.x),py=int(s.y);
             POINT arrow[]={{px,py},{px+42,py+19},{px+25,py+25},{px+19,py+42}};
             auto brush=CreateSolidBrush(RGB(239,171,35));auto pen=CreatePen(PS_SOLID,3,RGB(116,72,16));

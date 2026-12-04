@@ -393,6 +393,10 @@ struct Bridge {
         }
         {
             wchar_t imageConfig[MAX_PATH]{},scaleText[32]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,imageConfig,nullptr);
+            menuDraw.translucent=GetPrivateProfileIntW(L"VR",L"MenuTranslucency",0,imageConfig)!=0;
+            if(GetPrivateProfileIntW(L"VR",L"NativeMenuCursor",1,imageConfig)!=0){
+                if(!menuDraw.nativeCursor.Load(L"DeusExHRVR-menu.cursor"))Log("Native menu cursor cache unavailable; using built-in arrow.");
+            }
             imageSaved={ImageAdjust::Read(L"Brightness",imageConfig),ImageAdjust::Read(L"Contrast",imageConfig)};
             GetPrivateProfileStringW(L"VR",L"ExperimentalRenderScale",L"1",scaleText,32,imageConfig);
             const float scale=RenderScale::Parse(scaleText);

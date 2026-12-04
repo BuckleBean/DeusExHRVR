@@ -3,6 +3,11 @@
 ; Restart after changing. Diagnostics are saved for the next launch; sound tuning
 ; applies after Save. Hiding this panel does not reset its saved settings.
 DeveloperMenu=0
+; Experimental translucent shell; text and controls stay solid. Restart companion.
+; Leave off until native-cursor overlap and readability are checked in the headset.
+MenuTranslucency=0
+; Use locally extracted DeusExHRVR-menu.cursor, with built-in arrow fallback.
+NativeMenuCursor=1
 ; Walking input response: 0 = Normal (default), 1 = Gentle, 2 = Gentler.
 ; Gentler spreads moderate input across the middle stick range, rising to full output near the edge.
 ; Gentle reduces partial locomotion input after native deadzone processing,
