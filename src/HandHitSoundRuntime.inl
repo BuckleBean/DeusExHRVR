@@ -1,5 +1,5 @@
 // Included inside the x86 hand-hit runtime, after HandPunchLine.
-// [VR] HandHitSound=1 enables this experimental sound-only feature; default 0.
+// [VR] HandHitSound=1 enables this experimental sound-only feature; default 1 (0 turns it off).
 // [VR] HandHitSoundVolume: percent of the game's own level, 50-2000, default 200.
 // HandPunchLog controls its bounded diagnostics. Settings are read at launch.
 // Set from the menu while playing; read on hits.
@@ -50,7 +50,7 @@ struct NativeHandHitAudio {
 void InitHandHitSound() {
     wchar_t config[MAX_PATH]{};
     GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
-    handHitSoundEnabled=GetPrivateProfileIntW(L"VR",L"HandHitSound",0,config)!=0;
+    handHitSoundEnabled=GetPrivateProfileIntW(L"VR",L"HandHitSound",1,config)!=0;
     handHitSoundReady=HandHitSoundNative::Matches(base);
     const int percent=int(GetPrivateProfileIntW(L"VR",L"HandHitSoundVolume",HandHitSound::DefaultVolumePercent,config));
     handHitSoundPercent=std::lround(HandHitSound::Gain(percent)*100.f);handHitSoundGain=HandHitSound::Gain(percent);

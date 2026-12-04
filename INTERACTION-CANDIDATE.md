@@ -1,5 +1,7 @@
 # Recoverable NPC knockdown prototype — December 2
 
+> **Historical (v0.8.5):** this page describes the December 2 prototype. The released version uses the game's own knockout and wake-up (`HandShoveWake=1`), is on by default (`HandKnockdown=1`) and was tested in the headset; see *Recoverable knockdowns* in the README for current behavior and settings.
+
 Headset UNTESTED. This attempts to fix the reported collapse after get-up by
 retaining the NPC's occupation context and directly requesting its native
 Occupation action again. It never clears the AI goal, stops the occupation

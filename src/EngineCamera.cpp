@@ -2055,7 +2055,7 @@ std::atomic<uint64_t> interactionNextSample{};
 std::atomic<unsigned> interactionSampleCount{};
 bool interactionProbesReady{};
 bool handPush{},handPushLog{},handPushReady{},bodyPushLog{},bodyPushReady{};
-// [VR] ObjectHitSound (default 0): a pushed object makes its own impact sound. Read at launch;
+// [VR] ObjectHitSound (default 1): a pushed object makes its own impact sound. Read at launch;
 // the VR menu changes both while playing.
 std::atomic<bool> objectHitSound{};bool objectHitSoundReady{};std::atomic<int> objectHitSoundStrength{ObjectHitSound::DefaultStrengthPercent};
 // Touching people and things, each with its own switch in [VR]. Hits on people are off unless
@@ -2065,8 +2065,8 @@ std::atomic<bool> handPunch{},handPunchReady{};bool handPunchLog{}; // HandPunch
 bool handPunchCivilians{}; // HandPunchCivilians: not only enemies
 bool handPunchBody{};      // HandPunchBody: measure to the body, not only where they stand
 std::atomic<bool> handNpcBump{};bool handTakedownLog{}; // Optional native contact experiment and reward diagnostics.
-bool handKnockdown{},handKnockdownReady{}; // Experimental recoverable shoves; launch setting.
-// [VR] HandKnockdownNoEnergy (default 0): with HandKnockdown, a hit you cannot afford knocks down instead.
+bool handKnockdown{},handKnockdownReady{}; // [VR] HandKnockdown (default 1): experimental recoverable shoves; launch setting.
+// [VR] HandKnockdownNoEnergy (default 1): with HandKnockdown, a hit you cannot afford knocks down instead.
 bool handKnockdownNoEnergy{};
 // [VR] HandKnockdownStayPut (default 1): with HandKnockdown, the routine restarts where the person
 // got up instead of moving them to its saved spot (that move came with the collapse, a71a8d4 log).
@@ -2792,7 +2792,7 @@ void InstallInteractionProbes(){
     interactionFromEye=GetPrivateProfileIntW(L"VR",L"InteractionFromEye",1,diagConfig)!=0;
     leftHandInteract=GetPrivateProfileIntW(L"VR",L"LeftHandInteract",1,diagConfig)!=0;
     objectHitSoundReady=ObjectHitSound::Matches(base);
-    objectHitSound=objectHitSoundReady&&GetPrivateProfileIntW(L"VR",L"ObjectHitSound",0,diagConfig)!=0;
+    objectHitSound=objectHitSoundReady&&GetPrivateProfileIntW(L"VR",L"ObjectHitSound",1,diagConfig)!=0;
     objectHitSoundStrength=std::clamp(int(GetPrivateProfileIntW(L"VR",L"ObjectHitSoundStrength",ObjectHitSound::DefaultStrengthPercent,diagConfig)),ObjectHitSound::MinStrengthPercent,ObjectHitSound::MaxStrengthPercent);
     leftCarryThrow=leftHandInteract&&GetPrivateProfileIntW(L"VR",L"LeftHandCarryThrow",1,diagConfig)!=0;
     carriedThrowAim=GetPrivateProfileIntW(L"VR",L"CarriedThrowAim",1,diagConfig)!=0;
@@ -2824,8 +2824,8 @@ void InstallInteractionProbes(){
     handPunchLog=GetPrivateProfileIntW(L"VR",L"HandPunchLog",0,diagConfig)!=0;
     handNpcBump=GetPrivateProfileIntW(L"VR",L"HandNpcBump",0,diagConfig)!=0;
     handTakedownLog=GetPrivateProfileIntW(L"VR",L"HandTakedownLog",0,diagConfig)!=0;
-    handKnockdown=GetPrivateProfileIntW(L"VR",L"HandKnockdown",0,diagConfig)!=0;
-    handKnockdownNoEnergy=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownNoEnergy",0,diagConfig)!=0;
+    handKnockdown=GetPrivateProfileIntW(L"VR",L"HandKnockdown",1,diagConfig)!=0;
+    handKnockdownNoEnergy=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownNoEnergy",1,diagConfig)!=0;
     handKnockdownStayPut=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownStayPut",1,diagConfig)!=0;
     handKnockdownMidEnd=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownMidEnd",1,diagConfig)!=0;
     handShoveWake=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandShoveWake",1,diagConfig)!=0;
