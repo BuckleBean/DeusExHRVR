@@ -283,6 +283,7 @@ void PunchCharacter(uintptr_t health,float dt) {
             recent->instance=instance;recent->tick=now;recent->reports=0;
             if(punchMiss.instance==instance)punchMiss={};
             PlayHandHitSound(true,h.weapon,contact);
+            if(hitHaptics)HitHapticPulse(h.weapon?GunHapticHand():i,HitHaptics::PersonHit);
         }
         else if(why!=PunchFault) {
             // A refused touch repeats every frame it lasts; the log has it once.

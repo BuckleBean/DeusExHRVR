@@ -257,6 +257,14 @@ HandHitSoundVolume=1000
 ObjectHitSound=1
 ; How hard that impact sounds, in percent (10 to 1000): the game sets the volume from it.
 ObjectHitSoundStrength=1000
+; Experimental: the controller vibrates when a hand or weapon hit on a person lands
+; (the hand that hit, or the hand holding the weapon). 1 (default) is on, 0 is off.
+HitHaptics=1
+; A lighter pulse when a hand or held weapon pushes a loose object, firmer for a faster
+; hand, once per contact. 1 (default) is on, 0 is off.
+ObjectHitHaptics=1
+; Strength of both, in percent (10 to 100). Restart after editing.
+HitHapticsStrength=100
 ; Diagnostic: DeusExHRVR-sound-trace.log lists every sound the game starts, where it is
 ; placed, and every object sound event (at most 20000 lines). 0 (default) turns it off.
 ; Restart after editing.

@@ -592,6 +592,7 @@ struct Bridge {
             tracking.valid=1;
         }
         controller.Sample(session,space,fs.predictedDisplayTime,state==XR_SESSION_STATE_FOCUSED,tracking);
+        controller.ApplyHitHaptics(session,state==XR_SESSION_STATE_FOCUSED,renderInfo.hitHaptics);
         MenuInput(tracking);
         if(menuUI.recenterPulse){recenter=true;Log("Menu recenter countdown completed");}
         tracking.reserved=(crosshairReady?1u:0u)|Transport::PackGrips(controller.raw.leftGrip,controller.raw.rightGrip);
@@ -600,9 +601,9 @@ struct Bridge {
         static uint64_t gripLogTick{};
         if(DiagnosticOptions::runtime && (!gripLogTick || tracking.tick-gripLogTick>=5000)) {
             gripLogTick=tracking.tick;
-            Log("Controller poses v%u: head=%u aim=%u leftGrip=%u rightGrip=%u focused=%d sample=%llu",
+            Log("Controller poses v%u: head=%u aim=%u leftGrip=%u rightGrip=%u focused=%d sample=%llu hitHapticPulses=%llu",
                 Transport::Version,tracking.valid,tracking.rightController.valid,
-                tracking.leftGrip.valid,tracking.rightGrip.valid,int(state==XR_SESSION_STATE_FOCUSED),tracking.id);
+                tracking.leftGrip.valid,tracking.rightGrip.valid,int(state==XR_SESSION_STATE_FOCUSED),tracking.id,controller.hapticPulses);
         }
         if(frameReadyEvent)SetEvent(frameReadyEvent);
         XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};

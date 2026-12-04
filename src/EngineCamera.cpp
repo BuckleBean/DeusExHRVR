@@ -9,6 +9,7 @@
 #include "HandHitSoundNative.h"
 #include "SoundTrace.h"
 #include "ObjectHitSound.h"
+#include "HitHaptics.h"
 #include <cstdarg>
 #include "CeilingGuard.h"
 #include "TwoHandAttach.h"
@@ -2058,6 +2059,20 @@ bool handPush{},handPushLog{},handPushReady{},bodyPushLog{},bodyPushReady{};
 // [VR] ObjectHitSound (default 1): a pushed object makes its own impact sound. Read at launch;
 // the VR menu changes both while playing.
 std::atomic<bool> objectHitSound{};bool objectHitSoundReady{};std::atomic<int> objectHitSoundStrength{ObjectHitSound::DefaultStrengthPercent};
+// Hit haptics (HitHaptics.h): HitHaptics, ObjectHitHaptics, HitHapticsStrength, read at launch.
+// Pulses are counted here and sent to the companion with each frame (RenderInfo::hitHaptics).
+bool hitHaptics=true,objectHitHaptics=true;int hitHapticsPercent=HitHaptics::DefaultPercent;
+std::atomic<uint32_t> hitHapticWord{};
+// hand: the physical controller, HitHaptics::Right or Left.
+void HitHapticPulse(int hand,float amplitude) {
+    const uint8_t strength=HitHaptics::Strength(amplitude,hitHapticsPercent);
+    if(!strength)return;
+    uint32_t word=hitHapticWord.load(std::memory_order_relaxed);
+    while(!hitHapticWord.compare_exchange_weak(word,HitHaptics::Add(word,hand,strength),std::memory_order_relaxed)){}
+}
+inline int GunHapticHand(){return leftHanded?HitHaptics::Left:HitHaptics::Right;}
+// Once per contact with an object, as for its sound (a contact that continues does not repeat).
+ObjectHitSound::Recent objectHapticRecent;
 // Touching people and things, each with its own switch in [VR]. Hits on people are off unless
 // turned on, there or in VR Settings > Hands (transport 33).
 // See HandPunch.h and HandPunchRuntime.inl.
@@ -2794,6 +2809,9 @@ void InstallInteractionProbes(){
     objectHitSoundReady=ObjectHitSound::Matches(base);
     objectHitSound=objectHitSoundReady&&GetPrivateProfileIntW(L"VR",L"ObjectHitSound",1,diagConfig)!=0;
     objectHitSoundStrength=std::clamp(int(GetPrivateProfileIntW(L"VR",L"ObjectHitSoundStrength",ObjectHitSound::DefaultStrengthPercent,diagConfig)),ObjectHitSound::MinStrengthPercent,ObjectHitSound::MaxStrengthPercent);
+    hitHaptics=GetPrivateProfileIntW(L"VR",L"HitHaptics",1,diagConfig)!=0;
+    objectHitHaptics=GetPrivateProfileIntW(L"VR",L"ObjectHitHaptics",1,diagConfig)!=0;
+    hitHapticsPercent=HitHaptics::ClampPercent(int(GetPrivateProfileIntW(L"VR",L"HitHapticsStrength",HitHaptics::DefaultPercent,diagConfig)));
     leftCarryThrow=leftHandInteract&&GetPrivateProfileIntW(L"VR",L"LeftHandCarryThrow",1,diagConfig)!=0;
     carriedThrowAim=GetPrivateProfileIntW(L"VR",L"CarriedThrowAim",1,diagConfig)!=0;
     carriedItemAtHand=GetPrivateProfileIntW(L"VR",L"CarriedItemAtHand",1,diagConfig)!=0;
@@ -3313,7 +3331,7 @@ void QueueObjectHitSound(unsigned char* body,const float* at,float speed) {
 // object, along the direction the hand was moving.
 // ignoreOwner: the held weapon, when its own points are what touches.
 int HandPushRaw(void* player,const float* palm,const float* from,const float* velocity,bool moving,float scale,float dt,
-                uintptr_t* pushed,unsigned& pushedCount,PushStats& st,void* ignoreOwner=nullptr) {
+                uintptr_t* pushed,unsigned& pushedCount,PushStats& st,void* ignoreOwner=nullptr,int hapticHand=-1) {
     uintptr_t world{},savedFilter{};void* shape{};bool filterSet{};
     alignas(16) unsigned char hits[0x80*32]{};
     alignas(16) float position[4]{palm[0],palm[1],palm[2],1};
@@ -3406,7 +3424,9 @@ int HandPushRaw(void* player,const float* palm,const float* from,const float* ve
             reinterpret_cast<void(__thiscall*)(void*,const float*,const float*)>(VA(0x4f9020))(body,force,point);
             memcpy(after,body+0xe0,sizeof(after));
             if(memcmp(before,after,sizeof(before)))++st.forceAdded;else ++st.forceNotAdded;
-            {const float speed=std::sqrt(HandPush::Dot(velocity,velocity));QueueObjectHitSound(body,point,speed);}
+            {const float speed=std::sqrt(HandPush::Dot(velocity,velocity));QueueObjectHitSound(body,point,speed);
+             if(objectHitHaptics&&hapticHand>=0&&scale>0&&objectHapticRecent.Take(reinterpret_cast<uintptr_t>(body),GetTickCount64()))
+                 HitHapticPulse(hapticHand,HitHaptics::ObjectAmplitude(speed/scale));}
             // First contact: an instant shove with the game's own set-velocity call.
             alignas(16) float shoved[4]{};float target=NAN;
             if(handPushShove&&ShoveNewContact(reinterpret_cast<uintptr_t>(body),GetTickCount64())&&
@@ -3597,7 +3617,7 @@ void UpdateHandPush(float dt) {
         PushStats st{};
         // Detection uses the real path; pushing uses the speed capped as accepted.
         float pushVelocity[3]{};HandPush::PushVelocity(velocity,scale,pushVelocity);
-        const int result=HandPushRaw(player,points[hand],moving?motion[hand].pathStart:nullptr,pushVelocity,moving,scale,dt,pushed,count,st);
+        const int result=HandPushRaw(player,points[hand],moving?motion[hand].pathStart:nullptr,pushVelocity,moving,scale,dt,pushed,count,st,nullptr,hand);
         if(result<0){
             handPushReady=false;for(auto& m:motion)m.Reset();
             if(handPushLog)HandPushLine("fault: hand pushing turned off for this launch");
@@ -3625,7 +3645,7 @@ void UpdateHandPush(float dt) {
         if(!handPushReady||!weaponPush)continue;
         PushStats st{};
         float pushVelocity[3]{};HandPush::PushVelocity(velocity,scale,pushVelocity);
-        if(HandPushRaw(player,gunPoints[i],gunMotion[i].pathStart,pushVelocity,true,scale,dt,pushed,count,st,gunPose.instance)<0) {
+        if(HandPushRaw(player,gunPoints[i],gunMotion[i].pathStart,pushVelocity,true,scale,dt,pushed,count,st,gunPose.instance,GunHapticHand())<0) {
             handPushReady=false;
             if(handPushLog)HandPushLine("fault: hand pushing turned off for this launch");
             break;
@@ -7838,6 +7858,7 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
         const auto tick=takedownDarkTick.load(std::memory_order_relaxed);const auto nowMs=GetTickCount64();
         completed.markerReserved=tick&&nowMs>=tick&&nowMs-tick<300?takedownDarkness.load(std::memory_order_relaxed):0u;
     }
+    completed.hitHaptics=hitHapticWord.load(std::memory_order_relaxed);
     scenes.Complete(frame);
     lastWorld={};
     if(completed.mode==1 && completed.eyeMask!=3)completed.mode=2;

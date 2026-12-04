@@ -1,12 +1,13 @@
 #pragma once
 #include "SharedPair.h"
 #include "GamepadMapping.h"
+#include "HitHaptics.h"
 #include <openxr/openxr.h>
 #include <cstring>
 #include <vector>
 
 class ControllerInput {
-    enum Id {Aim,LeftStick,RightStick,LeftTrigger,RightTrigger,LeftGrip,RightGrip,A,B,X,Y,LeftClick,RightClick,Menu,LeftGripPose,RightGripPose,LeftAim,Count};
+    enum Id {Aim,LeftStick,RightStick,LeftTrigger,RightTrigger,LeftGrip,RightGrip,A,B,X,Y,LeftClick,RightClick,Menu,LeftGripPose,RightGripPose,LeftAim,RightHaptic,LeftHaptic,Count};
     XrActionSet actions{};
     XrAction action[Count]{};
     XrSpace aimSpace{},leftAimSpace{};
@@ -49,7 +50,9 @@ public:
             {"menu",XR_ACTION_TYPE_BOOLEAN_INPUT,"/user/hand/left/input/menu/click"},
             {"left_hand_grip_pose",XR_ACTION_TYPE_POSE_INPUT,"/user/hand/left/input/grip/pose"},
             {"right_hand_grip_pose",XR_ACTION_TYPE_POSE_INPUT,"/user/hand/right/input/grip/pose"},
-            {"left_movement_aim",XR_ACTION_TYPE_POSE_INPUT,"/user/hand/left/input/aim/pose"}
+            {"left_movement_aim",XR_ACTION_TYPE_POSE_INPUT,"/user/hand/left/input/aim/pose"},
+            {"right_hit_haptic",XR_ACTION_TYPE_VIBRATION_OUTPUT,"/user/hand/right/output/haptic"},
+            {"left_hit_haptic",XR_ACTION_TYPE_VIBRATION_OUTPUT,"/user/hand/left/output/haptic"}
         };
         std::vector<XrActionSuggestedBinding> suggested;
         for(int i=0;i<Count;i++) {
@@ -66,8 +69,8 @@ public:
         if(XR_FAILED(xrSuggestInteractionProfileBindings(instance,&suggestion)))return false;
         // Retain basic aim/menu support for runtimes exposing the simple profile.
         if(XR_SUCCEEDED(xrStringToPath(instance,"/interaction_profiles/khr/simple_controller",&profile))) {
-            XrActionSuggestedBinding simple[]{suggested[Aim],suggested[Menu],suggested[LeftGripPose],suggested[RightGripPose],suggested[LeftAim]};
-            suggestion.interactionProfile=profile;suggestion.countSuggestedBindings=5;suggestion.suggestedBindings=simple;
+            XrActionSuggestedBinding simple[]{suggested[Aim],suggested[Menu],suggested[LeftGripPose],suggested[RightGripPose],suggested[LeftAim],suggested[RightHaptic],suggested[LeftHaptic]};
+            suggestion.interactionProfile=profile;suggestion.countSuggestedBindings=7;suggestion.suggestedBindings=simple;
             xrSuggestInteractionProfileBindings(instance,&suggestion);
         }
         XrSessionActionSetsAttachInfo attach{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
@@ -136,5 +139,19 @@ public:
         tracking.controllerButtons=input.active?((input.leftClick?1u:0u)|(input.rightClick?2u:0u)):0u;
         raw=input;
         tracking.gamepad=mapper.Update(input,tracking.tick);
+    }
+    // Hit haptics: word is RenderInfo::hitHaptics from the game. Only while focused, as for input.
+    HitHaptics::Reader hapticReader;uint64_t hapticPulses{};
+    void ApplyHitHaptics(XrSession session,bool focused,uint32_t word) {
+        uint8_t strength[2]{};hapticReader.Read(word,strength);
+        if(!actions||!focused)return;
+        for(int hand=0;hand<2;hand++) {
+            if(!strength[hand])continue;
+            XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};info.action=action[hand==HitHaptics::Left?LeftHaptic:RightHaptic];
+            XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
+            vibration.duration=HitHaptics::DurationNs(strength[hand]);vibration.frequency=XR_FREQUENCY_UNSPECIFIED;
+            vibration.amplitude=HitHaptics::Amplitude(strength[hand]);
+            if(XR_SUCCEEDED(xrApplyHapticFeedback(session,&info,reinterpret_cast<const XrHapticBaseHeader*>(&vibration))))++hapticPulses;
+        }
     }
 };
