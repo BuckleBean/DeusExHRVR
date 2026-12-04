@@ -4,6 +4,7 @@
 #include <string>
 #include <cstdio>
 #include "MinHook.h"
+#include "CompanionEnvironment.h"
 namespace HeadsetDisplay {
 namespace {
 Settings settings{};
@@ -27,8 +28,8 @@ void Query() {
     if(slash) {
         slash[1]=0;std::wstring dir=module,exe=dir+L"DeusExHRVR\\DeusExHRVRHost.exe";
         wchar_t cmd[1024];swprintf_s(cmd,L"\"%s\" --display-query %lu",exe.c_str(),GetCurrentProcessId());
-        STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
-        if(CreateProcessW(exe.c_str(),cmd,nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,dir.c_str(),&si,&pi)) {
+        PROCESS_INFORMATION pi{};bool separate{};std::wstring removed;
+        if(CompanionEnvironment::Start(exe,cmd,dir,pi,separate,removed)) {
             DWORD wait=WaitForSingleObject(pi.hProcess,10000),code=1;
             if(wait==WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess,&code) && code==0 && Valid(*shared))settings=*shared;
             // This is our bounded, disposable settings-query child, never the VR host.

@@ -4,6 +4,7 @@
 #include "EngineCamera.h"
 #include "GamepadBridge.h"
 #include "DisplayFollow.h"
+#include "CompanionEnvironment.h"
 #include <wrl/client.h>
 #include <mutex>
 #include <cstdio>
@@ -86,11 +87,12 @@ struct Producer {
         GetModuleFileNameW(self,module,MAX_PATH);wchar_t* slash=wcsrchr(module,L'\\');if(!slash)return false;
         slash[1]=0;std::wstring dir=module,exe=dir+L"DeusExHRVR\\DeusExHRVRHost.exe";
         wchar_t cmd[1024];swprintf_s(cmd,L"\"%s\" --game-pid %lu",exe.c_str(),GetCurrentProcessId());
-        STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
-        if(!CreateProcessW(exe.c_str(),cmd,nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,dir.c_str(),&si,&pi)) {
+        PROCESS_INFORMATION pi{};bool separate{};std::wstring removed;
+        if(!CompanionEnvironment::Start(exe,cmd,dir,pi,separate,removed)) {
             Log("Companion launch failed error=%lu",GetLastError());return false;
         }
-        CloseHandle(pi.hThread);process=pi.hProcess;Log("64-bit OpenXR companion started pid=%lu",pi.dwProcessId);return true;
+        CloseHandle(pi.hThread);process=pi.hProcess;
+        Log("64-bit OpenXR companion started pid=%lu separateSteamVRApp=%d removed=%ls",pi.dwProcessId,int(separate),removed.empty()?L"none":removed.c_str());return true;
     }
 };
 Producer p;
