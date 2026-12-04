@@ -6,6 +6,8 @@
 namespace GamepadMapping {
 struct Input {
     bool active{},a{},b{},x{},y{},leftClick{},rightClick{},menu{};
+    // Steam Frame only (FrameControllerProfile): its real D-pad and right menu button.
+    bool dpadUp{},dpadDown{},dpadLeft{},dpadRight{},start{};
     float leftX{},leftY{},rightX{},rightY{},leftTrigger{},rightTrigger{},leftGrip{},rightGrip{};
 };
 inline float Finite(float v){return std::isfinite(v)?v:0.f;}
@@ -73,6 +75,8 @@ public:
         }
         menuDown=in.menu;
         button(now<backUntil,XINPUT_GAMEPAD_BACK);button(now<startUntil,XINPUT_GAMEPAD_START);
+        button(in.dpadUp,XINPUT_GAMEPAD_DPAD_UP);button(in.dpadDown,XINPUT_GAMEPAD_DPAD_DOWN);
+        button(in.dpadLeft,XINPUT_GAMEPAD_DPAD_LEFT);button(in.dpadRight,XINPUT_GAMEPAD_DPAD_RIGHT);button(in.start,XINPUT_GAMEPAD_START);
         button(now<scopeUntil,XINPUT_GAMEPAD_RIGHT_THUMB);
         return out;
     }

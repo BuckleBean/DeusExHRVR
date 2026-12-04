@@ -75,8 +75,8 @@ inline constexpr int Rows=8,Actions=18;
 inline Rect Row(int index){return {760,220+index*57,530,49};}
 inline std::wstring ControlName(size_t slot,const Transport::MenuState& game){
     if(slot>=18)return slot==18?L"Right stick up":L"Right stick down";
-    if(slot>=10)return std::wstring(ButtonBindings::Labels[slot-10])+L" (tap)";
-    return std::wstring(ButtonBindings::Labels[slot])+(slot<8&&game.holdMs[slot]?L" (hold)":L"");
+    if(slot>=10)return std::wstring(ButtonBindings::SourceLabel(slot-10))+L" (tap)";
+    return std::wstring(ButtonBindings::SourceLabel(slot))+(slot<8&&game.holdMs[slot]?L" (hold)":L"");
 }
 inline std::wstring Assigned(uint32_t target,const ButtonBindings::Layout& layout,const Transport::MenuState& game){
     std::wstring text;

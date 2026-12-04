@@ -62,6 +62,8 @@ struct Bridge {
     ImageAdjust::Settings imageSaved{};
     bool imagePassLogged{};
     ControllerInput controller;
+    // Controller profiles and binding log (IndexControllerProfile, FrameControllerProfile, ControllerBindingLog).
+    ControllerInput::Profiles profiles;bool bindingLog=true;unsigned profileLines{};
     SettingsMenu::State menuUI;
     uint32_t menuRecenterRequest{};
     SettingsMenuDraw menuDraw;
@@ -372,6 +374,17 @@ struct Bridge {
         std::vector<const char*> enabled{XR_KHR_D3D11_ENABLE_EXTENSION_NAME};
         bool refreshExtension=std::any_of(ext.begin(),ext.end(),[](const auto& e){return !strcmp(e.extensionName,XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);});
         if(refreshExtension)enabled.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+        {
+            wchar_t profileConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,profileConfig,nullptr);
+            profiles.index=GetPrivateProfileIntW(L"VR",L"IndexControllerProfile",1,profileConfig)!=0;
+            bindingLog=GetPrivateProfileIntW(L"VR",L"ControllerBindingLog",1,profileConfig)!=0;
+            const bool frameWanted=GetPrivateProfileIntW(L"VR",L"FrameControllerProfile",1,profileConfig)!=0;
+            const bool frameListed=std::any_of(ext.begin(),ext.end(),[](const auto& e){return !strcmp(e.extensionName,"XR_VALVE_frame_controller_interaction");});
+            profiles.frame=frameWanted&&frameListed;
+            if(profiles.frame)enabled.push_back("XR_VALVE_frame_controller_interaction");
+            if(bindingLog)Log("Steam Frame controller profile: %s",profiles.frame?"offered (FrameControllerProfile=1)":
+                !frameWanted?"off (FrameControllerProfile=0)":"runtime does not list XR_VALVE_frame_controller_interaction");
+        }
         XrInstanceCreateInfo ci{XR_TYPE_INSTANCE_CREATE_INFO};
         strcpy_s(ci.applicationInfo.applicationName,"DeusExHRVR native stereo");
         ci.applicationInfo.applicationVersion=1; ci.applicationInfo.apiVersion=XR_API_VERSION_1_0;
@@ -447,7 +460,9 @@ struct Bridge {
         controller.SetLeftClickDelayMs(static_cast<uint64_t>(leftClickDelay));
         Log("Left stick click delay: %d ms (LeftStickClickDelayMs)",leftClickDelay);
         if(trackingChannel && DirectionConfig::MotionEnabled(config)) {
-            bool ok=controller.Init(instance,session);Log("Motion controller aim, left/right grip poses and Xbox buttons (transport v%u): %s",Transport::Version,ok?"ready":"unavailable; native input retained");
+            bool ok=controller.Init(instance,session,profiles);Log("Motion controller aim, left/right grip poses and Xbox buttons (transport v%u): %s",Transport::Version,ok?"ready":"unavailable; native input retained");
+            if(ok&&bindingLog)Log("Controller bindings offered: Touch, simple; Index %s (IndexControllerProfile=%d) result=%d; Steam Frame %s result=%d",
+                profiles.index?"yes":"no",int(profiles.index),int(controller.indexResult),profiles.frame?controller.frameProfile:"no",int(controller.frameResult));
             if(!ok)controller.Reset();
         }
         device=dev; dev->GetImmediateContext(&context);
@@ -472,6 +487,13 @@ struct Bridge {
                     if(state==XR_SESSION_STATE_LOSS_PENDING || state==XR_SESSION_STATE_EXITING)return false;
                 }
             } else if(e.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) return false;
+            else if(e.type==XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
+                ButtonBindings::names=controller.Names(instance,session);
+                if(bindingLog && profileLines<20) {
+                    char text[2*XR_MAX_PATH_LENGTH+32]{};controller.CurrentProfiles(instance,session,text,sizeof(text));
+                    Log("Controller profile in use (SteamVR): %s",text);if(++profileLines==20)Log("Controller profile lines: limit reached for this run");
+                }
+            }
             else if(e.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
                 anchorValid=false;
                 resetPending=true;resetTime=reinterpret_cast<XrEventDataReferenceSpaceChangePending*>(&e)->changeTime;
@@ -599,6 +621,13 @@ struct Bridge {
             tracking.valid=1;
         }
         controller.Sample(session,space,fs.predictedDisplayTime,state==XR_SESSION_STATE_FOCUSED,tracking);
+        controller.ApplyHitHaptics(session,state==XR_SESSION_STATE_FOCUSED,renderInfo.hitHaptics);
+        if(controller.posesMissing && !controller.posesMissingReported) {
+            controller.posesMissingReported=true;
+            if(bindingLog)Log("WARNING: controller buttons work but SteamVR gives no hand positions (no pose bound for %llu s). "
+                "A custom SteamVR controller binding for this game that leaves out the poses causes this; "
+                "set this game's controller binding in SteamVR back to the default.",static_cast<unsigned long long>(ControllerInput::PosesMissingMs/1000));
+        }
         MenuInput(tracking);
         if(menuUI.recenterPulse){recenter=true;Log("Menu recenter countdown completed");}
         tracking.reserved=(crosshairReady?1u:0u)|Transport::PackGrips(controller.raw.leftGrip,controller.raw.rightGrip);
@@ -607,9 +636,9 @@ struct Bridge {
         static uint64_t gripLogTick{};
         if(DiagnosticOptions::runtime && (!gripLogTick || tracking.tick-gripLogTick>=5000)) {
             gripLogTick=tracking.tick;
-            Log("Controller poses v%u: head=%u aim=%u leftGrip=%u rightGrip=%u focused=%d sample=%llu",
+            Log("Controller poses v%u: head=%u aim=%u leftGrip=%u rightGrip=%u focused=%d sample=%llu hitHapticPulses=%llu",
                 Transport::Version,tracking.valid,tracking.rightController.valid,
-                tracking.leftGrip.valid,tracking.rightGrip.valid,int(state==XR_SESSION_STATE_FOCUSED),tracking.id);
+                tracking.leftGrip.valid,tracking.rightGrip.valid,int(state==XR_SESSION_STATE_FOCUSED),tracking.id,controller.hapticPulses);
         }
         if(frameReadyEvent)SetEvent(frameReadyEvent);
         XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};

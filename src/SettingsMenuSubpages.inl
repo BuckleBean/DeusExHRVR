@@ -49,7 +49,7 @@ void Subpage(const SettingsMenu::State& s,const Transport::MenuState& game){
             int y=220+i*57;auto v=s.draftHold[size_t(i)];
             Fill(220,y,1070,49,RGB(24,28,22));
             if(v!=s.originalHold[size_t(i)])Fill(221,y+17,4,14,RGB(233,185,79));
-            Text(ButtonBindings::Labels[i],240,y,470,49,false,true);
+            Text(ButtonBindings::SourceLabel(size_t(i)),240,y,470,49,false,true);
             wchar_t value[32];if(v)swprintf_s(value,L"%u ms",v);else wcscpy_s(value,L"OFF");
             Text(value,870,y,310,49,true);
             control(HoldMinus(i),L"-",v>0);control(HoldPlus(i),L"+",v<uint32_t(HoldMenuMax));

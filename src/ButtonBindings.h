@@ -9,6 +9,20 @@ using Layout=std::array<uint32_t,Count>;
 inline constexpr Layout Defaults{XINPUT_GAMEPAD_A,XINPUT_GAMEPAD_Y,XINPUT_GAMEPAD_X,XINPUT_GAMEPAD_B,XINPUT_GAMEPAD_LEFT_SHOULDER,XINPUT_GAMEPAD_RIGHT_SHOULDER,XINPUT_GAMEPAD_LEFT_THUMB,XINPUT_GAMEPAD_RIGHT_THUMB,1u<<16,1u<<17};
 inline constexpr const wchar_t* Keys[]={L"RightA",L"RightB",L"LeftX",L"LeftY",L"LeftGrip",L"RightGrip",L"LeftStickClick",L"RightStickClick",L"LeftTrigger",L"RightTrigger",L"RightATap",L"RightBTap",L"LeftXTap",L"LeftYTap",L"LeftGripTap",L"RightGripTap",L"LeftStickClickTap",L"RightStickClickTap",L"RightStickUp",L"RightStickDown"};
 inline constexpr const wchar_t* Labels[]={L"RIGHT A",L"RIGHT B",L"LEFT X",L"LEFT Y",L"LEFT GRIP",L"RIGHT GRIP",L"LEFT STICK CLICK",L"RIGHT STICK CLICK",L"LEFT TRIGGER",L"RIGHT TRIGGER"};
+// Which controller's button names the menu shows. The companion sets it from the
+// controller profile SteamVR reports in use (ControllerInput::Names); anything
+// else keeps the Touch names above. The first four slots are the face buttons.
+enum class Names {Touch,Index,Frame};
+inline Names names=Names::Touch;
+inline constexpr const wchar_t* IndexFace[]={L"RIGHT A",L"RIGHT B",L"LEFT A",L"LEFT B"};
+// Frame: GamepadMapping sends slot 1 (Touch B) as the pad's Y, and the Frame binds its Y there.
+inline constexpr const wchar_t* FrameFace[]={L"RIGHT A",L"RIGHT Y",L"RIGHT X",L"RIGHT B"};
+inline const wchar_t* SourceLabel(size_t slot,Names kind=names){
+    if(slot>=sizeof(Labels)/sizeof(Labels[0]))return L"";
+    if(slot<4&&kind==Names::Index)return IndexFace[slot];
+    if(slot<4&&kind==Names::Frame)return FrameFace[slot];
+    return Labels[slot];
+}
 struct Target {uint32_t value;const wchar_t* key;const wchar_t* label;};
 inline constexpr Target Targets[]={
     // Default game actions documented in README's motion-controller table.

@@ -1,6 +1,8 @@
 #include "HandPunch.h"
 #include "HandPush.h"
 #include "HandHitSoundChecks.h"
+#include "HitHapticsChecks.h"
+#include "ControllerNamesChecks.h"
 #include "SoundTrace.h"
 #include "ObjectHitSound.h"
 #include <cstdio>
@@ -11,6 +13,8 @@ int main(){
     using namespace HandPunch;
     int fail=0;auto check=[&](bool ok,const char* label){printf("%s %s\n",ok?"PASS":"FAIL",label);if(!ok)++fail;};
     HandHitSoundChecks(check);
+    HitHapticsChecks(check);
+    ControllerNamesChecks(check);
     {
         using HandKnockdown::Recovery;using HandKnockdown::Step;
         check(HandKnockdown::LightShove(true,false,2.5f,4.f)&&

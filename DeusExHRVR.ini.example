@@ -94,6 +94,17 @@ ScopeMagnification=4
 ; for layouts that map the left click to something other than crouch.
 LeftStickClickDelayMs=150
 
+; Controller profiles beyond Oculus Touch. Steam Frame (needs a SteamVR that
+; offers it): its A/B/X/Y, D-pad, View and Menu buttons each act separately
+; instead of SteamVR joining several into one. Valve Index: left A/B act as
+; X/Y and a firm left-trackpad press as Menu. 0 = SteamVR's own remapping to
+; Touch, as before. ControllerBindingLog=1 logs the profiles offered and in
+; use, and warns once if the buttons work but SteamVR gives no hand positions
+; (a custom SteamVR binding without the poses). Restart after editing.
+FrameControllerProfile=1
+IndexControllerProfile=1
+ControllerBindingLog=1
+
 ; Independent directions: Mouse, Headset, or Controller (right-hand aim).
 ; Mouse retains native mouse/gamepad look direction. Restart after editing.
 ; Interaction selects doors/items; it does not change weapon aiming.
@@ -266,6 +277,14 @@ HandHitSoundVolume=1000
 ObjectHitSound=1
 ; How hard that impact sounds, in percent (10 to 1000): the game sets the volume from it.
 ObjectHitSoundStrength=1000
+; Experimental: the controller vibrates when a hand or weapon hit on a person lands
+; (the hand that hit, or the hand holding the weapon). 1 (default) is on, 0 is off.
+HitHaptics=1
+; A lighter pulse when a hand or held weapon pushes a loose object, firmer for a faster
+; hand, once per contact. 1 (default) is on, 0 is off.
+ObjectHitHaptics=1
+; Strength of both, in percent (10 to 100). Restart after editing.
+HitHapticsStrength=100
 ; Diagnostic: DeusExHRVR-sound-trace.log lists every sound the game starts, where it is
 ; placed, and every object sound event (at most 20000 lines). 0 (default) turns it off.
 ; Restart after editing.
