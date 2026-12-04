@@ -441,12 +441,13 @@ struct ShoveWake {
     uint64_t seenAt{}; // HandShoveRepeat: tick of this person's last health update
     bool idleAsked{}; // HandShoveIdle
 };
-// True if any of the person's five action slots holds an action (as KnockdownActions reads them).
+// True if any of the person's five action slots holds an action, or one is queued (as KnockdownActions reads them).
 bool KnockdownAnyPlaying(unsigned char* actor) {
     auto* system=*reinterpret_cast<unsigned char**>(actor+0x48);
     if(!system)return false;
     for(int i=0;i<5;i++)if(*reinterpret_cast<uintptr_t*>(system+0xc+i*0x2c+8))return true;
-    return false;
+    auto* ring=*reinterpret_cast<unsigned char**>(system+0xe8); // queued, about to start
+    return ring&&*reinterpret_cast<unsigned char**>(ring)&&*reinterpret_cast<unsigned char**>(ring)!=ring;
 }
 ShoveWake shoveWakes[16]{};
 constexpr float ShoveWakeDelay=4.f;
@@ -508,6 +509,7 @@ int BeginShoveKnockout(unsigned char* health,const PunchSample& s) {
             reinterpret_cast<void(__thiscall*)(void*,int,uint32_t,uint32_t,int)>(VA(0x653490))(reinterpret_cast<void*>(w.occupation),1,why[0],why[1],-1);
             w.paused=reinterpret_cast<unsigned char*>(w.occupation)[0x56]!=0;
         }
+        w.seenAt=GetTickCount64(); // so a record whose person never updates again can still be let go
         *slot=w; // reserve before the synchronous damage event
         LogRewardSnapshot("shove-before-knockout",actor);
         alignas(16) unsigned char event[HandPunch::EventSize]{};
@@ -597,7 +599,8 @@ void UpdateShoveWakes(void* updatedHealth,float dt) {
                     char now[160];int q{};KnockdownActions(actor,now,sizeof now,q);
                     HandPunchLine("shove-wake person=%08X wake-up finished %.2f s after waking; routine %s result=%d playing=%d heightPercent=%.0f [%s]",
                         unsigned(w.instance),since,w.occupied?"asked":"not had",result,int(w.occupied&&KnockdownPlaying(actor,"Occupation")),height*100,now);
-                    if(handShoveIdle&&!w.occupied&&!KnockdownAnyPlaying(actor)) {
+                    // Also when the routine was asked for but nothing started or is queued.
+                    if(handShoveIdle&&!KnockdownAnyPlaying(actor)) {
                         w.idleAsked=true;
                         const int idle=KnockdownRequest(ai,"Idle");
                         HandPunchLine("shove-wake person=%08X nothing playing after the wake-up; asked Idle result=%d playing=%d",unsigned(w.instance),idle,int(KnockdownPlaying(actor,"Idle")));
@@ -610,7 +613,8 @@ void UpdateShoveWakes(void* updatedHealth,float dt) {
                         HandPunchLine("shove-wake person=%08X routine not playing 8 s after waking; asked result=%d",unsigned(w.instance),result);
                         auto* occupation=*reinterpret_cast<unsigned char**>(ai+0x2b8);
                         if(!KnockdownPlaying(actor,"Occupation")&&occupation&&reinterpret_cast<uintptr_t>(occupation)==w.occupation) {
-                            if(w.paused)HandPunchLine("shove-wake person=%08X routine was paused; not rebuilt",unsigned(w.instance));
+                            // The routine's paused flag now, not before the knockout (it can be cleared since).
+                            if(occupation[0x56])HandPunchLine("shove-wake person=%08X routine still paused; not rebuilt",unsigned(w.instance));
                             else RebuildOccupation(ai,occupation,w.instance);
                         }
                     }
