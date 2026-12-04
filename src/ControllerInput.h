@@ -2,6 +2,7 @@
 #include "SharedPair.h"
 #include "GamepadMapping.h"
 #include "HitHaptics.h"
+#include "ButtonBindings.h"
 #include <openxr/openxr.h>
 #include <cstring>
 #include <cstdio>
@@ -205,6 +206,22 @@ public:
                 if(XR_FAILED(xrPathToString(instance,state.interactionProfile,XR_MAX_PATH_LENGTH,&length,names[i])))strcpy_s(names[i],"unknown");
         }
         snprintf(out,size,"left=%s right=%s",names[0],names[1]);
+    }
+    // Which button names the settings menu shows, from the right hand's profile (else the left's).
+    ButtonBindings::Names Names(XrInstance instance,XrSession session) const {
+        auto kind=ButtonBindings::Names::Touch;
+        for(const char* hand:{"/user/hand/right","/user/hand/left"}){
+            XrPath path{};XrInteractionProfileState state{XR_TYPE_INTERACTION_PROFILE_STATE};char name[XR_MAX_PATH_LENGTH]{};uint32_t length{};
+            if(XR_FAILED(xrStringToPath(instance,hand,&path))||XR_FAILED(xrGetCurrentInteractionProfile(session,path,&state))||state.interactionProfile==XR_NULL_PATH)continue;
+            if(XR_FAILED(xrPathToString(instance,state.interactionProfile,XR_MAX_PATH_LENGTH,&length,name)))continue;
+            return NamesFor(name);
+        }
+        return kind;
+    }
+    static ButtonBindings::Names NamesFor(const char* profile) {
+        if(!strcmp(profile,"/interaction_profiles/valve/index_controller"))return ButtonBindings::Names::Index;
+        if(!strcmp(profile,"/interaction_profiles/valve/frame_controller_valve")||!strcmp(profile,"/interaction_profiles/valve/frame_controller"))return ButtonBindings::Names::Frame;
+        return ButtonBindings::Names::Touch;
     }
     // Per-profile paths, indexed by Id; nullptr = not bound on that controller.
     static constexpr const char* IndexPaths[Count]={

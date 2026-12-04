@@ -481,6 +481,7 @@ struct Bridge {
                 }
             } else if(e.type==XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) return false;
             else if(e.type==XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
+                ButtonBindings::names=controller.Names(instance,session);
                 if(bindingLog && profileLines<20) {
                     char text[2*XR_MAX_PATH_LENGTH+32]{};controller.CurrentProfiles(instance,session,text,sizeof(text));
                     Log("Controller profile in use (SteamVR): %s",text);if(++profileLines==20)Log("Controller profile lines: limit reached for this run");

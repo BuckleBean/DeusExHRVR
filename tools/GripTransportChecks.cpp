@@ -69,6 +69,7 @@ int main(int argc,char** argv){try{
     }
     ControllerInput input;
     Check(input.Init((XrInstance)(uintptr_t)1,(XrSession)(uintptr_t)1,{true,true}),"initialize actions");
+    Check(ControllerInput::NamesFor("/interaction_profiles/valve/index_controller")==ButtonBindings::Names::Index&&ControllerInput::NamesFor("/interaction_profiles/valve/frame_controller_valve")==ButtonBindings::Names::Frame&&ControllerInput::NamesFor("/interaction_profiles/valve/frame_controller")==ButtonBindings::Names::Frame&&ControllerInput::NamesFor("/interaction_profiles/oculus/touch_controller")==ButtonBindings::Names::Touch&&ControllerInput::NamesFor("")==ButtonBindings::Names::Touch,"menu names follow the profile in use");
     Check(input.indexResult==XR_SUCCESS&&input.frameResult==XR_SUCCESS&&!strcmp(input.frameProfile,frame),"Index and Frame profiles offered");
     for(auto profile:{index,frame})
         for(auto path:{"/user/hand/right/input/aim/pose","/user/hand/left/input/aim/pose","/user/hand/left/input/grip/pose","/user/hand/right/input/grip/pose","/user/hand/right/output/haptic","/user/hand/left/output/haptic"})

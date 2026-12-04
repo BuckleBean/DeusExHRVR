@@ -121,7 +121,7 @@ public:
             Text(L"BUTTON",240,170,470,40,true,true);Text(L"HOLD BEFORE IT ACTS",760,170,530,40,true);
             for(int i=0;i<SettingsMenu::HoldRows;++i){
                 const int y=220+i*57;
-                Text(ButtonBindings::Labels[i],240,y,470,49,false,true);
+                Text(ButtonBindings::SourceLabel(i),240,y,470,49,false,true);
                 wchar_t value[32];const auto v=s.draftHold[size_t(i)];
                 if(v)swprintf_s(value,L"%u ms",v);else wcscpy_s(value,L"OFF");
                 Text(value,870,y,310,49,true);
