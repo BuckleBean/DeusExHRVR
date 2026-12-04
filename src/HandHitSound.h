@@ -7,7 +7,7 @@ namespace HandHitSound {
 constexpr unsigned Definition=2197; // authored hard hand impact, waves 341–343
 // [VR] HandHitSoundVolume, percent of the game's own level for this one sound.
 // The game multiplies a sound's own gain (1.0 when made) into its volume every frame.
-constexpr int DefaultVolumePercent=200,MinVolumePercent=50,MaxVolumePercent=2000;
+constexpr int DefaultVolumePercent=1000,MinVolumePercent=50,MaxVolumePercent=2000;
 inline float Gain(int percent){
     if(percent<MinVolumePercent)percent=MinVolumePercent;
     if(percent>MaxVolumePercent)percent=MaxVolumePercent;

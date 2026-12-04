@@ -11,7 +11,7 @@
 namespace ObjectHitSound {
 // The game's collision speeds are in body-velocity units (HandPush::VelocityFieldFactor
 // world units per second each). percent: [VR] ObjectHitSoundStrength, 10-1000, default 100.
-constexpr int DefaultStrengthPercent=100,MinStrengthPercent=10,MaxStrengthPercent=1000;
+constexpr int DefaultStrengthPercent=1000,MinStrengthPercent=10,MaxStrengthPercent=1000;
 inline float Strength(float worldPerSecond,float fieldFactor,int percent) {
     if(percent<MinStrengthPercent)percent=MinStrengthPercent;
     if(percent>MaxStrengthPercent)percent=MaxStrengthPercent;

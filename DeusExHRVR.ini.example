@@ -243,22 +243,29 @@ WeaponPush=1
 ; holding it that counts. Higher means a harder swing, so fewer accidents. Also at
 ; VR Settings > Combat (Swing speed needed).
 HandPunchSpeed=4
+; Experimental, needs HandPunch or WeaponHit: a lighter bare-hand hit knocks a person down
+; and the game wakes them about 4 s later, then they go back to what they were doing.
+; It also adds takedown energy and XP to hits. 1 (default) is on, 0 is off.
+HandKnockdown=1
+; With HandKnockdown: a hard hit without enough takedown energy knocks down instead of
+; failing. 1 (default) is on, 0 is off.
+HandKnockdownNoEnergy=1
 ; How close the hand must come to the middle of the body, in cm (20 to 60).
 HandPunchReachCm=35
 ; Diagnostic log DeusExHRVR-hand-punch.log (at most 3000 lines): hits, why one was
 ; refused, missed swings with their closest approach, pushes, and whether the person went down. 0 (default) turns it off.
 HandPunchLog=0
-; Experimental: an impact sound when a hand or weapon hit lands. 0 (default) is off.
+; Experimental: an impact sound when a hand or weapon hit lands. 1 (default) is on, 0 is off.
 ; Also at VR Settings > DEV > Sound Tuning (Hit sound gain), applied when saved.
-HandHitSound=0
+HandHitSound=1
 ; Its volume, in percent of the game's own level for that sound (50 to 2000).
-HandHitSoundVolume=200
+HandHitSoundVolume=1000
 ; Experimental: a hand or held weapon that pushes a loose object makes that object's own
-; impact sound, as the game does when it hits something. 0 (default) is off.
+; impact sound, as the game does when it hits something. 1 (default) is on, 0 is off.
 ; Also at VR Settings > DEV > Sound Tuning (Object impact strength), applied when saved.
-ObjectHitSound=0
+ObjectHitSound=1
 ; How hard that impact sounds, in percent (10 to 1000): the game sets the volume from it.
-ObjectHitSoundStrength=100
+ObjectHitSoundStrength=1000
 ; Diagnostic: DeusExHRVR-sound-trace.log lists every sound the game starts, where it is
 ; placed, and every object sound event (at most 20000 lines). 0 (default) turns it off.
 ; Restart after editing.
