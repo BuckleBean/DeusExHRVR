@@ -31,6 +31,8 @@ XRAPI_ATTR XrResult XRAPI_CALL xrStringToPath(XrInstance,const char* s,XrPath* o
 XRAPI_ATTR XrResult XRAPI_CALL xrSuggestInteractionProfileBindings(XrInstance,const XrInteractionProfileSuggestedBinding* b){
     for(uint32_t i=0;i<b->countSuggestedBindings;i++)Mock::bindings.insert(Mock::paths[b->interactionProfile]+":"+Mock::paths[b->suggestedBindings[i].binding]);return XR_SUCCESS;
 }
+XRAPI_ATTR XrResult XRAPI_CALL xrGetCurrentInteractionProfile(XrSession,XrPath,XrInteractionProfileState* out){out->interactionProfile=XR_NULL_PATH;return XR_SUCCESS;}
+XRAPI_ATTR XrResult XRAPI_CALL xrPathToString(XrInstance,XrPath p,uint32_t cap,uint32_t* n,char* out){auto& v=Mock::paths[p];*n=uint32_t(v.size()+1);if(cap<*n)return XR_ERROR_SIZE_INSUFFICIENT;strcpy_s(out,cap,v.c_str());return XR_SUCCESS;}
 XRAPI_ATTR XrResult XRAPI_CALL xrAttachSessionActionSets(XrSession,const XrSessionActionSetsAttachInfo*){return XR_SUCCESS;}
 XRAPI_ATTR XrResult XRAPI_CALL xrCreateActionSpace(XrSession,const XrActionSpaceCreateInfo* i,XrSpace* out){
     Check(i->poseInActionSpace.orientation.w==1 && i->poseInActionSpace.position.x==0,"action space must have identity offset");
@@ -57,11 +59,48 @@ Transport::Tracking Fixture(){
     t.controllerButtons=3;t.gamepad.valid=1;t.gamepad.buttons=0x1234;return t;
 }
 int main(int argc,char** argv){try{
+    auto bound=[](const char* profile,const char* path){return Mock::bindings.contains(std::string(profile)+":"+path);};
+    const char* index="/interaction_profiles/valve/index_controller";const char* frame="/interaction_profiles/valve/frame_controller_valve";
+    {
+        ControllerInput off;Check(off.Init((XrInstance)(uintptr_t)1,(XrSession)(uintptr_t)1,{false,false}),"initialize without extra profiles");
+        Check(!bound(index,"/user/hand/right/input/aim/pose")&&!bound(frame,"/user/hand/right/input/aim/pose"),"IndexControllerProfile=0 / no Frame extension offer neither profile");
+        Check(!bound("/interaction_profiles/oculus/touch_controller","/user/hand/left/input/dpad_up/click"),"Touch gets no Frame-only binding");
+        off.Reset();Mock::bindings.clear();Mock::destroyedSpaces=0;
+    }
     ControllerInput input;
-    Check(input.Init((XrInstance)(uintptr_t)1,(XrSession)(uintptr_t)1),"initialize actions");
+    Check(input.Init((XrInstance)(uintptr_t)1,(XrSession)(uintptr_t)1,{true,true}),"initialize actions");
+    Check(input.indexResult==XR_SUCCESS&&input.frameResult==XR_SUCCESS&&!strcmp(input.frameProfile,frame),"Index and Frame profiles offered");
+    for(auto profile:{index,frame})
+        for(auto path:{"/user/hand/right/input/aim/pose","/user/hand/left/input/aim/pose","/user/hand/left/input/grip/pose","/user/hand/right/input/grip/pose","/user/hand/right/output/haptic","/user/hand/left/output/haptic"})
+            Check(bound(profile,path),"Index/Frame profile missing a pose or haptic binding");
+    Check(bound(index,"/user/hand/left/input/a/click")&&bound(index,"/user/hand/left/input/trackpad/force"),"Index: left A/B stand in for X/Y, trackpad press for menu");
+    for(auto path:{"/user/hand/left/input/dpad_up/click","/user/hand/left/input/dpad_down/click","/user/hand/left/input/dpad_left/click","/user/hand/left/input/dpad_right/click",
+                   "/user/hand/left/input/view/click","/user/hand/right/input/menu/click","/user/hand/right/input/x/click","/user/hand/right/input/y/click","/user/hand/right/input/b/click"})
+        Check(bound(frame,path),"Frame: every button is bound separately");
+    {   // Frame face buttons follow an Xbox pad's positions: its Y is the pad's Y, its B the pad's B.
+        GamepadMapping::Mapper m;GamepadMapping::Input in{};in.active=true;in.b=true;
+        Check(m.Update(in,10).buttons==XINPUT_GAMEPAD_Y,"the B action (bound to Frame Y) sends the pad's Y");
+        in={};in.active=true;in.y=true;Check(m.Update(in,20).buttons==XINPUT_GAMEPAD_B,"the Y action (bound to Frame B) sends the pad's B");
+        in={};in.active=true;in.dpadLeft=true;in.start=true;Check(m.Update(in,30).buttons==(XINPUT_GAMEPAD_DPAD_LEFT|XINPUT_GAMEPAD_START),"Frame D-pad and Menu reach the pad");
+    }
+    {   // Pose watch: 3 s of working buttons with no pose bound, reset by a pose or by idle buttons.
+        uint64_t since{};bool timing{};
+        Check(!ControllerInput::PosesMissingDue(since,timing,true,false,1000)&&!ControllerInput::PosesMissingDue(since,timing,true,false,3999),"no warning before 3 s");
+        Check(ControllerInput::PosesMissingDue(since,timing,true,false,4000),"warning after 3 s of buttons without poses");
+        Check(!ControllerInput::PosesMissingDue(since,timing,true,true,4100)&&!ControllerInput::PosesMissingDue(since,timing,true,false,4200)&&!ControllerInput::PosesMissingDue(since,timing,true,false,7100),"a bound pose restarts the wait");
+        Check(!ControllerInput::PosesMissingDue(since,timing,false,false,9000)&&!ControllerInput::PosesMissingDue(since,timing,true,false,9001),"no buttons, no timing");
+    }
     for(auto profile:{"/interaction_profiles/oculus/touch_controller","/interaction_profiles/khr/simple_controller"})
         for(auto path:{"/user/hand/right/input/aim/pose","/user/hand/left/input/aim/pose","/user/hand/left/input/grip/pose","/user/hand/right/input/grip/pose"})
             Check(Mock::bindings.contains(std::string(profile)+":"+path),"profile missing pose binding");
+    auto& aimState=Mock::states["right_weapon_aim"];auto& leftGripState=Mock::states["left_hand_grip_pose"];auto& rightGripState=Mock::states["right_hand_grip_pose"];auto& leftAimState=Mock::states["left_movement_aim"];
+    {   // A binding without poses (all four inactive) is reported once after 3 s; with poses, never.
+        Transport::Tracking w{};auto at=[&](uint64_t tick){w.tick=tick;input.Sample((XrSession)(uintptr_t)1,Mock::expectedBase,Mock::expectedTime,true,w);};
+        at(100);at(5000);Check(!input.posesMissing,"poses bound: no warning");
+        aimState.active=leftGripState.active=rightGripState.active=leftAimState.active=false;
+        at(6000);at(8999);Check(!input.posesMissing,"no warning before 3 s");at(9000);Check(input.posesMissing,"buttons without poses for 3 s are reported");
+        aimState.active=leftGripState.active=rightGripState.active=leftAimState.active=true;
+    }
     auto& left=Mock::states["left_hand_grip_pose"];auto& right=Mock::states["right_hand_grip_pose"];auto& aim=Mock::states["right_weapon_aim"];
     left.pose.position={-1,-2,-3};right.pose.position={4,5,6};aim.pose.position={7,8,9};
     Transport::Tracking t{};t.tick=1000;

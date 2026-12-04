@@ -92,6 +92,10 @@ These are the buttons you will use to play. They emulate Xbox controller 1 when 
 
 Any of these can be remapped — see [Remapping buttons](#remapping-buttons).
 
+**Steam Frame and Valve Index controllers.** The mod offers SteamVR a layout for each, so it no longer relies on SteamVR's remapping to Touch. On a Steam Frame (when the installed SteamVR offers the Frame profile) the right A, B, X and Y act as the Xbox A, B, X and Y; the left D-pad is the D-pad; the left View button acts as the left menu button in the table above; and the right Menu button is Start. Without this profile SteamVR joins the Frame's right B, X and Y into one button and its D-pad left, up and right into another. On a Valve Index the left A and B act as left X and Y, and a firm press on the left trackpad acts as the left menu button. Turn either off with `FrameControllerProfile=0` or `IndexControllerProfile=0` under `[VR]` (restart to apply). Neither has been tested on that hardware yet.
+
+**Custom SteamVR bindings.** If a custom SteamVR controller binding is active for this game and leaves out the hand poses, the buttons still work but the hands and guns do not follow the controllers. Set the game's binding in SteamVR back to the default. With `ControllerBindingLog=1` (default; `0` turns it off), `DeusExHRVR.log` lists the controller profiles offered and in use and warns once per run when buttons work for 3 seconds with no hand pose bound.
+
 ### Keyboard
 
 | Key | Action |
