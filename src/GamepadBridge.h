@@ -10,4 +10,11 @@ bool LastInteractWasLeft();
 void SetChannel(Transport::Header* header);
 void OnPresent(bool capture);
 void MenuTick(unsigned screenReasons);
+// Read only, for the shove log (HandPunchLog): the left stick the game was last given, the
+// headset's left stick, and the gates that zero the pad. valid=false if the lock was busy.
+struct StickState {
+    bool valid{},enabled{},connected{},fresh{},headsetValid{},menuBlocked{},calibrationBlocked{},swapped{};
+    int16_t sentX{},sentY{},headsetX{},headsetY{};unsigned long long polls{};
+};
+StickState LastStick();
 }

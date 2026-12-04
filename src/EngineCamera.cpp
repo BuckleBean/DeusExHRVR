@@ -2068,6 +2068,28 @@ std::atomic<bool> handNpcBump{};bool handTakedownLog{}; // Optional native conta
 bool handKnockdown{},handKnockdownReady{}; // Experimental recoverable shoves; launch setting.
 // [VR] HandKnockdownNoEnergy (default 0): with HandKnockdown, a hit you cannot afford knocks down instead.
 bool handKnockdownNoEnergy{};
+// [VR] HandKnockdownStayPut (default 1): with HandKnockdown, the routine restarts where the person
+// got up instead of moving them to its saved spot (that move came with the collapse, a71a8d4 log).
+bool handKnockdownStayPut{};
+// [VR] HandKnockdownMidEnd (default 1): with HandKnockdown, end the get-up once they stand steady,
+// the game's ordinary way (not marked cancelled), so the queued routine follows at once.
+bool handKnockdownMidEnd{};
+// [VR] HandShoveWake (default 1): with HandKnockdown, a light shove uses the game's own knockout,
+// then the mod starts the game's own wake-up ("WakeUp") 4 s later. 0 uses KnockDown/GetUp.
+bool handShoveWake{};
+// [VR] HandShovePause (default 1): with HandShoveWake, pause a person's routine the game's own way
+// (0x653490, as for an overheard conversation) before the knockout, so it survives it and is
+// resumed after the wake-up. Without the pause the game wipes it (11c022d: on=0 paused=0 state=0).
+bool handShovePause{};
+// [VR] HandShoveRepeat (default 1): with HandShoveWake, a person knocked down again while the mod
+// still follows them keeps that follow's record (their paused routine and standing height)
+// instead of a blank one, so their routine still resumes (December 3 log: a second follow said
+// routine=none and they collapsed); light shoves are then allowed on them too; and a follow not
+// updated for 30 s is let go, so it cannot hold one of the 16 places forever. 0: as 17e889e.
+bool handShoveRepeat{};
+// [VR] HandShoveIdle (default 1): with HandShoveWake, someone with nothing playing after the
+// wake-up (no routine, or one that did not resume) is asked for "Idle", as KnockDown/GetUp did.
+bool handShoveIdle{};
 bool handHitTakedowns{},handTakedownReady{}; // Native energy and rewards, separately switchable.
 std::atomic<bool> weaponHit{},weaponHitLethal{}; // WeaponHit, WeaponHitLethal: a fast weapon hits; kills enemies
 bool weaponPush{};         // WeaponPush: a held weapon pushes objects, like an empty hand
@@ -2804,6 +2826,12 @@ void InstallInteractionProbes(){
     handTakedownLog=GetPrivateProfileIntW(L"VR",L"HandTakedownLog",0,diagConfig)!=0;
     handKnockdown=GetPrivateProfileIntW(L"VR",L"HandKnockdown",0,diagConfig)!=0;
     handKnockdownNoEnergy=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownNoEnergy",0,diagConfig)!=0;
+    handKnockdownStayPut=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownStayPut",1,diagConfig)!=0;
+    handKnockdownMidEnd=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandKnockdownMidEnd",1,diagConfig)!=0;
+    handShoveWake=handKnockdown&&GetPrivateProfileIntW(L"VR",L"HandShoveWake",1,diagConfig)!=0;
+    handShovePause=handShoveWake&&GetPrivateProfileIntW(L"VR",L"HandShovePause",1,diagConfig)!=0;
+    handShoveRepeat=handShoveWake&&GetPrivateProfileIntW(L"VR",L"HandShoveRepeat",1,diagConfig)!=0;
+    handShoveIdle=handShoveWake&&GetPrivateProfileIntW(L"VR",L"HandShoveIdle",1,diagConfig)!=0;
     handHitTakedowns=handKnockdown||GetPrivateProfileIntW(L"VR",L"HandHitTakedowns",0,diagConfig)!=0;
     {
         wchar_t punchText[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"4",punchText,32,diagConfig);

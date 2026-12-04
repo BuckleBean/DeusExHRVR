@@ -64,6 +64,12 @@ bool PunchBlocked(void* player,void* instance,const float* a,const float* b,floa
 }
 bool TemporaryKnockdownBusy(uintptr_t instance);
 int BeginTemporaryKnockdown(unsigned char* health,const PunchSample& s);
+bool ShoveWakeBusy(uintptr_t instance);
+int BeginShoveKnockout(unsigned char* health,const PunchSample& s);
+// A light shove: the game's knockout then its wake-up (HandShoveWake), or KnockDown/GetUp.
+int BeginShove(unsigned char* health,const PunchSample& s) {
+    return handShoveWake?BeginShoveKnockout(health,s):BeginTemporaryKnockdown(health,s);
+}
 // health: the character's health object. Fills what it is; sends the hit only if allowed.
 // No C++ objects with destructors in here.
 int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,bool weapon,bool send,PunchTarget& out,bool temporary=false) {
@@ -83,12 +89,17 @@ int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,boo
         if(out.invulnerable||out.immortal)return PunchProtected;
         // Nothing solid between the player's head and where the hand met the person.
         if(PunchBlocked(s.player,instance,s.head,contact))return PunchWall;
-        if(TemporaryKnockdownBusy(reinterpret_cast<uintptr_t>(instance)))return PunchPending;
+        // Only a light shove waits for a person the mod is still following; a hard hit always
+        // reaches the game (that wait used to refuse takedowns too: fa0c290, result=pending at
+        // handMS 6.00). The follower lets go when it sees the knockout or damage.
+        // HandShoveRepeat: a shove on someone still followed takes that follow over instead.
+        if(temporary&&(TemporaryKnockdownBusy(reinterpret_cast<uintptr_t>(instance))||
+           (!handShoveRepeat&&ShoveWakeBusy(reinterpret_cast<uintptr_t>(instance)))))return PunchPending;
         if(!send)return PunchOk;
-        if(temporary)return BeginTemporaryKnockdown(health,s);
+        if(temporary)return BeginShove(health,s);
         if(handHitTakedowns) {
             const int why=BeginHandTakedown(health,actor,instance,s.player,out.type==HandPunch::TypeLethal,reservation);
-            if(why==PunchNoEnergy&&handKnockdownNoEnergy)return BeginTemporaryKnockdown(health,s);
+            if(why==PunchNoEnergy&&handKnockdownNoEnergy)return BeginShove(health,s);
             if(why!=PunchOk)return why;
         }
         LogRewardSnapshot("hand-before-damage",actor);
@@ -299,7 +310,7 @@ void PunchCharacter(uintptr_t health,float dt) {
 void __fastcall HealthUpdateHook(void* self,void*,float dt) {
     originalHealthUpdate(self,dt);
     if(self&&dt>0)UpdateHandTakedowns(self,dt);
-    if(self&&dt>0)UpdateTemporaryKnockdowns(self,dt);
+    if(self&&dt>0){UpdateTemporaryKnockdowns(self,dt);UpdateShoveWakes(self,dt);}
     if(self&&dt>0&&PunchOn())PunchCharacter(reinterpret_cast<uintptr_t>(self),dt);
 }
 bool InstallHandPunch() {
@@ -311,7 +322,7 @@ bool InstallHandPunch() {
     if(!differs)InstallTakedownDiagnostics();
     handKnockdownReady=handKnockdown&&handTakedownReady&&!HandPunch::KnockdownDiffers(base);
     if(handKnockdownReady&&!InstallOccupationSetups())handKnockdownReady=false;
-    HandPunchLine("knockdown startup enabled=%d ready=%d noEnergy=%d",int(handKnockdown),int(handKnockdownReady),int(handKnockdownNoEnergy));
+    HandPunchLine("knockdown startup enabled=%d ready=%d noEnergy=%d stayPut=%d midEnd=%d shoveWake=%d shovePause=%d shoveRepeat=%d shoveIdle=%d",int(handKnockdown),int(handKnockdownReady),int(handKnockdownNoEnergy),int(handKnockdownStayPut),int(handKnockdownMidEnd),int(handShoveWake),int(handShovePause),int(handShoveRepeat),int(handShoveIdle));
     if(differs)result="off:gameCodeDiffers";
     else if(MH_CreateHook(target,(void*)&HealthUpdateHook,(void**)&originalHealthUpdate)!=MH_OK)result="off:hookFailed";
     else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="off:hookNotEnabled";}
