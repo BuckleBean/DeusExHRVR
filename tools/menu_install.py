@@ -1,7 +1,7 @@
 """Guarded install for the isolated menu candidate. Default is verify-only.
 
 Uses the existing installed.json as the baseline. --install writes a matched
-DLL/host pair, locally extracted cursor and the three agreed test settings.
+DLL/host pair, locally extracted cursor and the four agreed test settings.
 --rollback restores that transaction. The original installer remains untouched.
 """
 import argparse
@@ -51,7 +51,8 @@ def test_settings(data):
     endings = b'\r\n' if b'\r\n' in data else b'\n'
     keys = {b'developermenu': (b'DeveloperMenu', b'1'),
             b'nativemenucursor': (b'NativeMenuCursor', b'1'),
-            b'menutranslucency': (b'MenuTranslucency', b'0')}
+            b'menutranslucency': (b'MenuTranslucency', b'0'),
+            b'menucursorsuppression': (b'MenuCursorSuppression', b'1')}
     seen = set()
     end = next((i for i, line in enumerate(lines[1:], 1)
                 if line.lstrip().startswith(b'[')), len(lines))
@@ -198,7 +199,7 @@ def main():
                              'installed': digest(payload[n])} for n in FILES}}
     if not args.install:
         print('VERIFIED: combined committed build, matched pair, installed baseline and cursor.\n'
-              'Prepared settings: DeveloperMenu=1, NativeMenuCursor=1, MenuTranslucency=0.\n'
+              'Prepared settings: DeveloperMenu=1, NativeMenuCursor=1, MenuTranslucency=0, MenuCursorSuppression=1.\n'
               'No installed files or settings changed.')
         return
     closed()

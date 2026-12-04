@@ -11,7 +11,7 @@ class InstallChecks(unittest.TestCase):
                   b'Other=7\r\n[Buttons]\r\nDeveloperMenu=9\r\n')
         expected = (b'[VR]\r\n; note \xe9\r\nDeveloperMenu = 1 ; keep\r\n'
                     b'Other=7\r\nNativeMenuCursor=1\r\nMenuTranslucency=0\r\n'
-                    b'[Buttons]\r\nDeveloperMenu=9\r\n')
+                    b'MenuCursorSuppression=1\r\n[Buttons]\r\nDeveloperMenu=9\r\n')
         self.assertEqual(install.test_settings(before), expected)
         self.assertEqual(install.test_settings(expected), expected)
         with self.assertRaises(ValueError):
