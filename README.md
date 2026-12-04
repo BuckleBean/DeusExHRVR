@@ -346,6 +346,10 @@ Tracking is attached to the engine scene and carried with the completed native p
 
 ## Build from source
 
+For the isolated menu candidate, `tools/menu_install.py` provides a guarded staging path without changing the shared checkout's installer. Pass `--game GAME_DIRECTORY --state EXISTING_INSTALLED_JSON --build BUILD_DIRECTORY --signatures CHECK_SIGNATURES_PY`; without an action flag it only verifies. The build directory must contain `built.json`, the matched x86 DLL/x64 companion, and the locally extracted `DeusExHRVR-menu.cursor`. The source must be committed and match the build receipt. Add `--install` only for an authorized installation with the game and companion closed.
+
+This candidate transaction backs up and verifies the DLL, companion, cursor (including whether it existed), and INI. It sets only `DeveloperMenu=1`, `NativeMenuCursor=1`, and `MenuTranslucency=0`; other INI bytes and calibration files stay unchanged. Use the same tool with `--game GAME_DIRECTORY --state EXISTING_INSTALLED_JSON --rollback` to restore all four files and the prior installation record. It refuses rollback if any of those files have changed since installation, preserving later user edits. The older pair-only rollback does not handle this candidate's receipt. Run `python tools/test_menu_install.py` for the transaction/failure tests.
+
 Requires Visual Studio 2022 C++ tools, a Windows SDK, CMake 3.24+, and Git. CMake fetches pinned OpenXR and MinHook sources. Use separate developer shells and build directories.
 
 In an **x86** Visual Studio developer shell:
