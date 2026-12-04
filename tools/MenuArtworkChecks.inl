@@ -18,7 +18,7 @@
                 }
             }
             ui.exitConfirm=true;assert((at(art.Draw(ui,game),200,400)>>24)==255);ui.exitConfirm=false;
-            ui.pointer=true;ui.x=200;ui.y=400;assert((at(art.Draw(ui,game),195,395)>>24)==255);ui.pointer=false;
+            ui.pointer=true;ui.x=200;ui.y=400;assert((at(art.Draw(ui,game),195,395)>>24)==(srgb?245u:224u));ui.pointer=false;
         }
         auto cache=out/L"synthetic.cursor";MenuArtwork::Cursor cursor;
         assert(!cursor.Load((out/L"missing.cursor").c_str()));
@@ -37,5 +37,5 @@
         assert(!cursor.Load(cache.c_str())&&!cursor.ready);
         {std::ofstream f(cache,std::ios::binary);f.write("DXHRCSR1",8);}
         assert(!cursor.Load(cache.c_str()));
-        printf("PASS menu artwork: opt-in shell, opaque controls/dialogs/backing, linear and sRGB blending, bounded cursor cache and clipping\n");
+        printf("PASS menu artwork: opt-in shell, opaque controls/dialogs, no moving pointer backing, linear and sRGB blending, bounded cursor cache and clipping\n");
     }

@@ -3,6 +3,7 @@
 // with every address inside it rewritten to match. A check that would turn a feature off in
 // the running game fails here, before anything is installed. Nothing in the game is run.
 #include "HandPunch.h"
+#include "NativeCursorSignature.h"
 #include "HandPushNative.h"
 #include "SprintDirection.h"
 #include "CarryAttachmentNative.h"
@@ -62,6 +63,10 @@ int main() {
         std::vector<unsigned char> image;
         if(Lay(file,image,delta)<100000){printf("FAIL could not lay out the game file\n");return 1;}
         const auto base=reinterpret_cast<uintptr_t>(image.data());
+        check(NativeCursorSignature::Matches(base,0x400000u+delta),"native cursor visibility functions match",delta,0);
+        image[0x81a4b0-0x400000]^=1;
+        check(!NativeCursorSignature::Matches(base,0x400000u+delta),"changed cursor function is rejected",delta,0);
+        image[0x81a4b0-0x400000]^=1;
         const auto punch=HandPunch::Differs(base);
         check(!punch,"hits turn on",delta,punch);
         const auto knockdown=HandPunch::KnockdownDiffers(base);

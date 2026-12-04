@@ -4,6 +4,7 @@
 #include "EngineCamera.h"
 #include "GamepadBridge.h"
 #include "DisplayFollow.h"
+#include "NativeCursorVisibility.h"
 #include <wrl/client.h>
 #include <mutex>
 #include <cstdio>
@@ -26,6 +27,7 @@ struct Producer {
     uint64_t rateTick{},rateFrame{},rateSent{};
     void ClearTexture(){keyed.Reset();shared.Reset();device.Reset();context.Reset();width=height=0;}
     void Reset(){
+        NativeCursorVisibility::Release();
         ClearTexture();GamepadBridge::SetChannel(nullptr);EngineCamera::SetChannel(nullptr);if(header)UnmapViewOfFile(header);if(mapping)CloseHandle(mapping);if(process)CloseHandle(process);
         if(frameEvent)CloseHandle(frameEvent);frameEvent=nullptr;
         header=nullptr;mapping=process=nullptr;owner=nullptr;
@@ -106,6 +108,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     GamepadBridge::OnPresent(capture);
     auto rendered=EngineCamera::OnPresent(p.frame,capture);
     GamepadBridge::MenuTick(EngineCamera::CurrentScreenReasons());
+    NativeCursorVisibility::Tick(p.header,p.frame);
     if(p.process&&WaitForSingleObject(p.process,0)==WAIT_OBJECT_0){p.Reset();p.retry=GetTickCount64()+5000;}
     if(GetTickCount64()<p.retry)return;
     ComPtr<ID3D11Device> dev;pair->GetDevice(&dev);

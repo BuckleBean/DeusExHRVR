@@ -112,10 +112,7 @@ public:
                 // edges and confirmations remain solid. No blur or animated glass.
                 const bool dialog=s.exitConfirm||s.devExitConfirm||s.listening||s.confirming||s.resetConfirm;
                 const bool simple=!s.recenterAt&&!s.scalePage&&!s.holdPage&&!s.remapping;
-                // Solid backing around the pointer masks the underlying native
-                // cursor locally. Motion/edge alignment still needs headset checks.
-                const bool pointerBacking=s.pointer&&x>=s.x-24&&x<s.x+88&&y>=s.y-24&&y<s.y+88;
-                if(translucent&&simple&&!dialog&&!pointerBacking&&(pixel&0xffffffu)==0x13120du)
+                if(translucent&&simple&&!dialog&&(pixel&0xffffffu)==0x13120du)
                     pixel=shell;
                 else pixel|=0xff000000;
             }

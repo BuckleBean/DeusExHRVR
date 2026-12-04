@@ -4,6 +4,7 @@
 #include "ControllerInput.h"
 #include "DirectionConfig.h"
 #include "SettingsMenuDraw.h"
+#include "MenuCursorPolicy.h"
 #include "ThrowMarker.h"
 #include "CoverCrosshair.h"
 #include "HandPointer.h"
@@ -67,6 +68,8 @@ struct Bridge {
     SettingsMenu::State menuUI;
     uint32_t menuRecenterRequest{};
     SettingsMenuDraw menuDraw;
+    bool menuTranslucencyRequested{},cursorSuppressionRequested{},cursorWanted{};
+    uint32_t cursorEpoch{};
     Transport::MenuState menuGame{};
     XrSwapchain menuChain{};
     std::vector<XrSwapchainImageD3D11KHR> menuImages;
@@ -231,6 +234,9 @@ struct Bridge {
         float x{},y{};Transport::Pose panel{};memcpy(&panel,&anchor,sizeof(panel));panel=SettingsMenu::PanelPose(panel);
         bool ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,panel,x,y);
         menuUI.Update(eligible&&EnsureMenu(),state==XR_SESSION_STATE_FOCUSED,ray,x,y,controller.raw,menuGame);
+        const bool wantsCursor=cursorSuppressionRequested&&menuUI.visible&&menuUI.open;
+        if(wantsCursor&&!cursorWanted){if(!++cursorEpoch)++cursorEpoch;}
+        cursorWanted=wantsCursor;
         if(menuUI.visible!=menuWasVisible||menuUI.open!=menuWasOpen||menuUI.request!=menuLastRequest||
            menuGame.acknowledged!=menuLastAck||menuGame.result!=menuLastResult||menuGame.saved!=menuLastSaved) {
             Log("Settings menu visible=%d open=%d eligible=%u renderMode=%u pointer=%d xy=%.0f/%.0f request=%u ack=%u saved=%u result=%u angle=%.0f",
@@ -261,6 +267,7 @@ struct Bridge {
             for(size_t i=0;i<8;++i)m.requestedHoldMs[i]=menuUI.requestedHold[i];m.holdMask=menuUI.requestedHoldMask;
             m.pointerX=menuUI.x/SettingsMenu::Width;m.pointerY=menuUI.y/SettingsMenu::Height;
             m.pointerActive=menuUI.nativePointer;m.pointerDown=menuUI.nativeDown;
+            m.cursorRequest=cursorWanted?cursorEpoch:0;
             Transport::UnlockMenu(trackingChannel);
         }
     }
@@ -271,6 +278,9 @@ struct Bridge {
             Log("Settings menu rendering failed; disabled until XR session restart");
             return false;
         };
+        menuDraw.translucent=menuTranslucencyRequested&&cursorWanted&&MenuCursorPolicy::Allows(
+            cursorEpoch,menuGame.cursorAck,menuGame.cursorFrame,sourceFrame,
+            Transport::Fresh(menuGame.gameTick,GetTickCount64()));
         auto pixels=menuDraw.Draw(menuUI,menuGame);if(!pixels)return fail();
         uint32_t index{};XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if(XR_FAILED(xrAcquireSwapchainImage(menuChain,&ai,&index)))return fail();
@@ -406,7 +416,8 @@ struct Bridge {
         }
         {
             wchar_t imageConfig[MAX_PATH]{},scaleText[32]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,imageConfig,nullptr);
-            menuDraw.translucent=GetPrivateProfileIntW(L"VR",L"MenuTranslucency",0,imageConfig)!=0;
+            menuTranslucencyRequested=GetPrivateProfileIntW(L"VR",L"MenuTranslucency",0,imageConfig)!=0;
+            cursorSuppressionRequested=GetPrivateProfileIntW(L"VR",L"MenuCursorSuppression",0,imageConfig)!=0;
             if(GetPrivateProfileIntW(L"VR",L"NativeMenuCursor",1,imageConfig)!=0){
                 if(!menuDraw.nativeCursor.Load(L"DeusExHRVR-menu.cursor"))Log("Native menu cursor cache unavailable; using built-in arrow.");
             }
