@@ -21,6 +21,7 @@ $backupRoot=Join-Path $gameRoot 'DeusExHRVR-backup'
 $manifestPath=Join-Path $backupRoot 'install.json'
 $regPath='HKCU:\Software\Eidos\Deus Ex: HRDC\Graphics'
 $changes=@{EnableDirectX11=1;StereoMode=1;EnableVSync=0;AntiAliasingMode=0}
+if(!(Test-Path -LiteralPath $regPath)){throw "The game's graphics settings were not found ($regPath). Start Deus Ex once without the mod, close it, then run this again. Nothing was changed."}
 if(!(Test-Path -LiteralPath $manifestPath)) {
     New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
     $reg=Get-Item -LiteralPath $regPath
@@ -78,6 +79,7 @@ try {
     throw "Installation failed: $reason Your previous files were put back. Close anything using the game's files and run this again."
 }
 if(Test-Path -LiteralPath $previous){Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue}
+try {
 foreach($key in $changes.Keys){New-ItemProperty -LiteralPath $regPath -Name $key -Value $changes[$key] -PropertyType DWord -Force|Out-Null}
 
 # First install only: put the tested configuration in place, so the mod is
@@ -96,6 +98,9 @@ if(Test-Path -LiteralPath $iniTarget){
     $iniNote='Wrote the tested configuration to DeusExHRVR.ini. Snap turn is on; see the comments in that file to use smooth turning instead.'
 }else{
     $iniNote='DeusExHRVR.ini.comfort not found; no configuration was written and the mod will run on its defaults.'
+}
+} catch {
+    throw "The mod's files are installed, but setting the game's graphics options or writing DeusExHRVR.ini failed: $($_.Exception.Message) Run this again; it is safe to repeat. Your original files and settings are in $backupRoot."
 }
 
 'Installed native stereo bridge. Original files/settings are in '+$backupRoot
