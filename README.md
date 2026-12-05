@@ -130,7 +130,7 @@ Set `MotionControls=0` under `[VR]` to disable all motion-controller features, i
 
 `LeftStickClickDelayMs` under `[VR]` sets how long the left stick click must be held before it registers, so that a stray tap does nothing. The installed configuration sets it to `0`, which sends the click immediately; `150` is the original behaviour and is what you want if the left click is mapped to crouch, since it lets a two-click chord arrive together.
 
-Install the matching game DLL and host together: this build uses **transport version 36**, which carries the left controller's aim pose, grip amounts, the settings-menu channel and the current menu settings. A mismatched pair refuses to connect rather than misreading each other, so you get no VR at all instead of a corrupted one — the installer stops if the game or the companion is running, and puts your previous files back if it cannot replace all of them. If it reports an error, close whatever is using the files and run it again.
+Install the matching game DLL and host together: this build uses **transport version 39**, which carries the left controller's aim pose, grip amounts, the settings-menu channel and the current menu settings. A mismatched pair refuses to connect rather than misreading each other, so you get no VR at all instead of a corrupted one — the installer stops if the game or the companion is running, and puts your previous files back if it cannot replace all of them. If it reports an error, close whatever is using the files and run it again.
 
 ### Adjusting a weapon's grip by hand
 
