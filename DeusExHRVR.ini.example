@@ -11,8 +11,11 @@ MenuTranslucency=0
 ; frame; with it off, MenuTranslucency=1 alone makes the panel translucent (the game's
 ; own cursor may then show through).
 MenuCursorSuppression=0
-; Use locally extracted DeusExHRVR-menu.cursor, with built-in arrow fallback.
+; Use the game's own menu arrow (DeusExHRVR-menu.cursor), with built-in arrow fallback.
 NativeMenuCursor=1
+; If that file is missing, read the arrow from your installed game files at startup and save it.
+; 0 = never create the file.
+NativeMenuCursorExtract=1
 ; Walking input response: 0 = Normal (default), 1 = Gentle, 2 = Gentler.
 ; Gentler spreads moderate input across the middle stick range, rising to full output near the edge.
 ; Gentle reduces partial locomotion input after native deadzone processing,

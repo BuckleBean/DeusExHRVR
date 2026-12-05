@@ -7,6 +7,7 @@
 #include "InteractionDiagnostics.h"
 #include "SettingsPersistence.h"
 #include "NativeMenuPointer.h"
+#include "MenuCursorExtract.h"
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -518,5 +519,6 @@ int wmain(int argc,wchar_t** argv) {
     assert(draw.Save((out/L"menu-confirm.bmp").c_str(),s,game));
     #include "MenuArtworkChecks.inl"
     #include "MenuCursorChecks.inl"
+    #include "MenuCursorExtractChecks.inl"
     printf("PASS %zu-bit: ABI, stale channel, panel 1 cm in front of the game screen, menu tabs (rows per tab, one save, new rows, older-DLL rows inert), pointer geometry, click/release/focus, pending requests, bounds, existing chords, persistence and native UI previews, shortcut in the top-right corner, see-through like the game's buttons\n",sizeof(void*)*8);
 }

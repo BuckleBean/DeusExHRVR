@@ -5,6 +5,7 @@
 #include "DirectionConfig.h"
 #include "SettingsMenuDraw.h"
 #include "MenuCursorPolicy.h"
+#include "MenuCursorExtract.h"
 #include "ThrowMarker.h"
 #include "CoverCrosshair.h"
 #include "HandPointer.h"
@@ -419,7 +420,20 @@ struct Bridge {
             menuTranslucencyRequested=GetPrivateProfileIntW(L"VR",L"MenuTranslucency",0,imageConfig)!=0;
             cursorSuppressionRequested=GetPrivateProfileIntW(L"VR",L"MenuCursorSuppression",0,imageConfig)!=0;
             if(GetPrivateProfileIntW(L"VR",L"NativeMenuCursor",1,imageConfig)!=0){
-                if(!menuDraw.nativeCursor.Load(L"DeusExHRVR-menu.cursor"))Log("Native menu cursor cache unavailable; using built-in arrow.");
+                // Mark (December 5): "it's definitely worth it to use the game's own". Players get the arrow from
+                // their own game files; NativeMenuCursorExtract=0 never creates the file (an existing one is still used).
+                const wchar_t* cursorFile=L"DeusExHRVR-menu.cursor";
+                if(GetFileAttributesW(cursorFile)==INVALID_FILE_ATTRIBUTES&&GetPrivateProfileIntW(L"VR",L"NativeMenuCursorExtract",1,imageConfig)!=0){
+                    std::vector<uint8_t> cache;std::string why;
+                    if(!MenuCursorExtract::Extract(L"",cache,why))Log("Menu cursor not extracted from game files (%s).",why.c_str());
+                    else{
+                        const wchar_t* temp=L"DeusExHRVR-menu.cursor.tmp";
+                        {std::ofstream out(temp,std::ios::binary|std::ios::trunc);out.write(reinterpret_cast<const char*>(cache.data()),std::streamsize(cache.size()));}
+                        if(MoveFileExW(temp,cursorFile,MOVEFILE_WRITE_THROUGH))Log("Menu cursor extracted from the game's own files.");
+                        else{DeleteFileW(temp);Log("Menu cursor extracted but not saved (error %lu).",GetLastError());}
+                    }
+                }
+                if(!menuDraw.nativeCursor.Load(cursorFile))Log("Native menu cursor cache unavailable; using built-in arrow.");
             }
             imageSaved={ImageAdjust::Read(L"Brightness",imageConfig),ImageAdjust::Read(L"Contrast",imageConfig)};
             GetPrivateProfileStringW(L"VR",L"ExperimentalRenderScale",L"1",scaleText,32,imageConfig);
