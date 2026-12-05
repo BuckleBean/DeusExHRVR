@@ -11,12 +11,13 @@ void Subpage(const SettingsMenu::State& s,const Transport::MenuState& game){
         Text(name,240,60,1120,55,true,true);
         Paragraph(context,240,126,780,58,RGB(180,177,155));
     };
-    auto footer=[&](const wchar_t* hint){
+    // The back button names the tab it returns to (Claude, December 5).
+    auto footer=[&](const wchar_t* hint,const wchar_t* back){
         const wchar_t* status=s.saving?L"Saving...":s.committed&&game.result==3?
             L"Applied; save failed. Select Save to retry.":s.committed&&game.result==2?
             L"Change refused. Select Save to retry.":hint;
         Text(status,240,StatusY,1120,40,false,true);
-        control(ListBack,L"SETTINGS");
+        control(ListBack,back);
         control(ListDiscard,L"DISCARD CHANGES",s.Dirty());
         control(ListSave,s.saving?L"SAVING...":L"SAVE & BACK",s.Dirty(),s.Dirty());
     };
@@ -40,7 +41,7 @@ void Subpage(const SettingsMenu::State& s,const Transport::MenuState& game){
         control(ScaleReset,value,s.draftScale!=LiveWorldScale::Default);
         swprintf_s(value,L"Active this session: %.6g",double(game.activeWorldScale));
         Paragraph(value,380,575,840,45);
-        footer(L"Save changes, then resume play to see the new scale.");
+        footer(L"Save changes, then resume play to see the new scale.",L"MOVEMENT");
     }else if(s.holdPage){
         heading(L"HOLD DELAYS",L"CONTROLS / TAP AND HOLD");
         Paragraph(L"BUTTON",240,177,470,36,RGB(233,185,79));
@@ -54,7 +55,7 @@ void Subpage(const SettingsMenu::State& s,const Transport::MenuState& game){
             Text(value,870,y,310,49,true);
             control(HoldMinus(i),L"-",v>0);control(HoldPlus(i),L"+",v<uint32_t(HoldMenuMax));
         }
-        footer(L"Set a delay here; assign the tap action in Button Mapping.");
+        footer(L"Set a delay here; assign the tap action in Button Mapping.",L"CONTROLS");
     }else if(s.remapping){
         heading(L"BUTTON MAPPING",L"CONTROLS / GAMEPLAY ACTIONS");
         control(ResetBindings,L"RESTORE DEFAULTS",!s.listening&&!s.confirming&&!s.resetConfirm);
@@ -69,7 +70,7 @@ void Subpage(const SettingsMenu::State& s,const Transport::MenuState& game){
             control(Row(row),label.c_str(),!s.listening&&!s.confirming&&!s.resetConfirm);
         }
         control(PageUp,L"^",s.page>0);control(PageDown,L"v",s.page<Actions-Rows);
-        footer(L"Select an action, then press and release its new control.");
+        footer(L"Select an action, then press and release its new control.",L"CONTROLS");
         if(s.listening||s.confirming||s.resetConfirm){
             Fill(220,170,1160,680,RGB(19,23,17));
             Fill(220,170,1160,4,RGB(233,185,79));

@@ -10,6 +10,16 @@ void Flat(SettingsMenu::Rect r,const wchar_t* value,bool focus,bool enabled=true
     auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,enabled?RGB(238,231,213):RGB(140,138,121));
     RECT box{r.x+8,r.y,r.x+r.w-8,r.y+r.h};DrawTextW(dc,value,-1,&box,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);SelectObject(dc,old);
 }
+// A value that cycles when selected: arrows at both edges (Claude, December 5; Mark: "Yes, do 2-4").
+// Disabled values show no arrows. Drawn outside the label so long values keep their room.
+void Choice(SettingsMenu::Rect r,const wchar_t* value,bool focus,bool enabled=true){
+    Flat(r,value,focus,enabled);if(!enabled)return;
+    auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(233,185,79));
+    RECT left{r.x+16,r.y,r.x+48,r.y+r.h},right{r.x+r.w-48,r.y,r.x+r.w-16,r.y+r.h};
+    if(!DrawTextW(dc,L"<",-1,&left,DT_LEFT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX)||
+       !DrawTextW(dc,L">",-1,&right,DT_RIGHT|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX))drawError=true;
+    SelectObject(dc,old);
+}
 void Accent(SettingsMenu::Rect r,const wchar_t* label){
     Fill(r.x,r.y,r.w,r.h,RGB(233,185,79));auto old=SelectObject(dc,font);SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(20,24,16));
     RECT box{r.x+8,r.y,r.x+r.w-8,r.y+r.h};DrawTextW(dc,label,-1,&box,DT_CENTER|DT_VCENTER|DT_SINGLELINE|DT_NOPREFIX|DT_END_ELLIPSIS);SelectObject(dc,old);
@@ -18,9 +28,10 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     using namespace SettingsMenu;
     auto hover=[&](Rect r){return s.pointer&&r.Has(s.x,s.y);};
     auto control=[&](Rect r,const wchar_t* value,bool enabled=true){Flat(r,value,!s.saving&&enabled&&hover(r),enabled&&!s.saving);};
+    auto choice=[&](Rect r,const wchar_t* value,bool enabled=true){Choice(r,value,!s.saving&&enabled&&hover(r),enabled&&!s.saving);};
     const wchar_t* help=L"Select a setting to see what it changes.";
     const wchar_t* heading=L"SELECTED SETTING";const wchar_t* timing=L"APPLIES AFTER SAVE";
-    Text(L"VR SETTINGS",240,60,600,55,true,true);
+    Text(s.tab==TabGrenades?L"CONTROLS / GRENADES":s.tab==TabCamera?L"VIEW & HUD / CAMERA & SCOPE":L"VR SETTINGS",240,60,760,55,true,true);
     Flat(Recenter,L"RECENTER",hover(Recenter)&&!s.saving,!s.saving);
     if(game.devEnabled)Flat(DeveloperEntry,L"DEV >",hover(DeveloperEntry)&&!s.saving,!s.saving);
     const wchar_t* names[]={L"MOVEMENT",L"CONTROLS",L"COMBAT",L"VIEW & HUD",L"IMAGE"};
@@ -43,38 +54,38 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     auto number=[&](Rect minus,Rect plus,const wchar_t* value,bool enabled){control(minus,L"-",enabled);Text(value,minus.x+minus.w,minus.y,plus.x-minus.x-minus.w,52,true);control(plus,L"+",enabled);};
     wchar_t value[96]{};
     if(s.tab==TabMovement){
-        row(0,L"Turn mode",L"Snap rotates the view in fixed steps.\nSmooth rotates continuously.",s.draftSnap!=s.originalSnap);control(TurnMode,s.draftSnap?L"<  SNAP  >":L"<  SMOOTH  >");
+        row(0,L"Turn mode",L"Snap rotates the view in fixed steps.\nSmooth rotates continuously.",s.draftSnap!=s.originalSnap);choice(TurnMode,s.draftSnap?L"SNAP":L"SMOOTH");
         row(1,L"Snap angle",s.draftSnap?L"Degrees rotated by each snap turn.":L"Inactive while Turn mode is Smooth.",s.draft!=s.original);swprintf_s(value,L"%.6g\u00b0",double(s.draft));number(Minus,Plus,value,s.draftSnap);
-        row(2,L"Movement direction",L"Choose which tracked direction steers walking.",s.draftMovement!=s.originalMovement);control(Movement,s.draftMovement==1?L"HEAD":s.draftMovement==3?L"LEFT HAND":s.draftMovement==2?L"RIGHT HAND":L"FROM CONFIG");
-        row(3,L"Sprint direction",L"Choose sprint steering independently, or follow the movement setting.",s.draftSprint!=s.originalSprint);control(Sprint,s.originalSprint?DirectionConfig::SprintLabel(s.draftSprint):L"UNAVAILABLE",s.originalSprint!=0);
-        row(4,L"Walking response",L"Gentle and Gentler reduce partial-stick movement. Full deflection still reaches full output.",s.draftResponse!=s.originalResponse);control(Response,s.draftResponse==2?L"GENTLER":s.draftResponse==1?L"GENTLE":L"NORMAL");
+        row(2,L"Movement direction",L"Choose which tracked direction steers walking.",s.draftMovement!=s.originalMovement);choice(Movement,s.draftMovement==1?L"HEAD":s.draftMovement==3?L"LEFT HAND":s.draftMovement==2?L"RIGHT HAND":L"FROM CONFIG");
+        row(3,L"Sprint direction",L"Choose sprint steering independently, or follow the movement setting.",s.draftSprint!=s.originalSprint);choice(Sprint,s.originalSprint?DirectionConfig::SprintLabel(s.draftSprint):L"UNAVAILABLE",s.originalSprint!=0);
+        row(4,L"Walking response",L"Gentle and Gentler reduce partial-stick movement. Full deflection still reaches full output.",s.draftResponse!=s.originalResponse);choice(Response,s.draftResponse==2?L"GENTLER":s.draftResponse==1?L"GENTLE":L"NORMAL");
         row(5,L"World scale",L"Lower values make the world appear larger. Adjust on its own page.",s.draftScale!=s.originalScale,L"SAVE, THEN RESUME");control(WorldScale,L"ADJUST  >");
     }else if(s.tab==TabControls){
-        row(0,L"Weapon hand",L"Changes weapon handedness. Plain trigger bindings follow it; custom bindings are retained.",s.draftLeftHanded!=s.originalLeftHanded);control(LeftHandedRow,s.leftHandedAvailable?(s.draftLeftHanded?L"LEFT":L"RIGHT"):L"UNAVAILABLE",s.leftHandedAvailable);
-        row(1,L"Swap move / turn sticks",L"Swaps the stick axes. Stick-click assignments stay unchanged.",s.draftSwapSticks!=s.originalSwapSticks);control(SwapSticksRow,s.swapSticksAvailable?(s.draftSwapSticks?L"ON":L"OFF"):L"UNAVAILABLE",s.swapSticksAvailable);
+        row(0,L"Weapon hand",L"Changes weapon handedness. Plain trigger bindings follow it; custom bindings are retained.",s.draftLeftHanded!=s.originalLeftHanded);choice(LeftHandedRow,s.leftHandedAvailable?(s.draftLeftHanded?L"LEFT":L"RIGHT"):L"UNAVAILABLE",s.leftHandedAvailable);
+        row(1,L"Swap move / turn sticks",L"Swaps the stick axes. Stick-click assignments stay unchanged.",s.draftSwapSticks!=s.originalSwapSticks);choice(SwapSticksRow,s.swapSticksAvailable?(s.draftSwapSticks?L"ON":L"OFF"):L"UNAVAILABLE",s.swapSticksAvailable);
         row(2,L"Button mapping",L"Assign gameplay actions to controller buttons, including tap and hold actions.",s.draftBindings!=s.originalBindings);control(Remap,L"CONFIGURE  >");
         row(3,L"Tap / hold delays",L"Choose how long a button must be held. Configure its tap action in Button mapping.",s.draftHold!=s.originalHold);control(HoldDelaysRow,L"ADJUST  >");
-        row(4,L"Interaction aim",L"Choose the direction used to select doors and usable objects. Weapon aiming is unchanged.",s.draftInteraction!=s.originalInteraction);control(Interaction,s.draftInteraction==1?L"HEAD":s.draftInteraction==2?L"RIGHT HAND":L"FROM CONFIG");
+        row(4,L"Interaction aim",L"Choose the direction used to select doors and usable objects. Weapon aiming is unchanged.",s.draftInteraction!=s.originalInteraction);choice(Interaction,s.draftInteraction==1?L"HEAD":s.draftInteraction==2?L"RIGHT HAND":L"FROM CONFIG");
         row(5,L"Grenades",L"Choose throw direction and whether to show the landing ring.",s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker);control(Grenades,L"CONFIGURE  >");
     }else if(s.tab==TabGrenades){
-        row(0,L"Grenade aim",L"Choose which direction steers grenade throws. Default uses the game's own aim.",s.draftThrowAim!=s.originalThrowAim);control(ThrowAimRow,s.originalThrowAim?(s.draftThrowAim==2?L"HEAD":s.draftThrowAim==3?L"RIGHT HAND":s.draftThrowAim==4?L"LEFT HAND":L"DEFAULT"):L"UNAVAILABLE",s.originalThrowAim!=0);
-        row(1,L"Grenade landing ring",s.draftThrowAim==1?L"Inactive with Default grenade aim. Select Head or a hand to use the landing ring.":L"Hold the throw button to preview the grenade's first landing point.",s.draftThrowMarker!=s.originalThrowMarker);control(ThrowMarkerRow,s.throwMarkerAvailable?(s.draftThrowMarker?L"ON":L"OFF"):L"UNAVAILABLE",s.throwMarkerAvailable&&s.draftThrowAim!=1);
+        row(0,L"Grenade aim",L"Choose which direction steers grenade throws. Default uses the game's own aim.",s.draftThrowAim!=s.originalThrowAim);choice(ThrowAimRow,s.originalThrowAim?(s.draftThrowAim==2?L"HEAD":s.draftThrowAim==3?L"RIGHT HAND":s.draftThrowAim==4?L"LEFT HAND":L"DEFAULT"):L"UNAVAILABLE",s.originalThrowAim!=0);
+        row(1,L"Grenade landing ring",s.draftThrowAim==1?L"Inactive with Default grenade aim. Select Head or a hand to use the landing ring.":L"Hold the throw button to preview the grenade's first landing point.",s.draftThrowMarker!=s.originalThrowMarker);choice(ThrowMarkerRow,s.throwMarkerAvailable?(s.draftThrowMarker?L"ON":L"OFF"):L"UNAVAILABLE",s.throwMarkerAvailable&&s.draftThrowAim!=1);
     }else if(s.tab==TabHands){
-        row(0,L"Hand hits",L"Fast empty-hand swings can knock people out. The game's protected characters remain protected.",s.draftHandHit!=s.originalHandHit);control(HandHitRow,s.originalHandHit?HitLabel(s.draftHandHit):L"UNAVAILABLE",s.originalHandHit!=0);
-        row(1,L"Weapon hits",L"Choose Off, Knock out, or Kill enemies for swings with a held weapon.",s.draftWeaponHit!=s.originalWeaponHit);control(WeaponHitRow,s.originalWeaponHit?HitLabel(s.draftWeaponHit):L"UNAVAILABLE",s.originalWeaponHit!=0);
+        row(0,L"Hand hits",L"Fast empty-hand swings can knock people out. The game's protected characters remain protected.",s.draftHandHit!=s.originalHandHit);choice(HandHitRow,s.originalHandHit?HitLabel(s.draftHandHit):L"UNAVAILABLE",s.originalHandHit!=0);
+        row(1,L"Weapon hits",L"Choose Off, Knock out, or Kill enemies for swings with a held weapon.",s.draftWeaponHit!=s.originalWeaponHit);choice(WeaponHitRow,s.originalWeaponHit?HitLabel(s.draftWeaponHit):L"UNAVAILABLE",s.originalWeaponHit!=0);
         row(2,L"Swing speed needed",s.HitsOn()?L"Minimum swing speed for a hit. Lower values require less physical effort.":L"Inactive while both Hand hits and Weapon hits are Off.",s.draftHitSpeed!=s.originalHitSpeed);swprintf_s(value,L"%u.%u m/s",s.draftHitSpeed/10,s.draftHitSpeed%10);number(HitSpeedMinus,HitSpeedPlus,s.originalHitSpeed?value:L"UNAVAILABLE",s.originalHitSpeed&&s.HitsOn());
     }else if(s.tab==TabView){
-        row(0,L"HUD placement",L"Place supported HUD pieces on the hands, or keep the game's default HUD.",s.draftHandHud!=s.originalHandHud);control(HandHud,s.handHudAvailable?(s.draftHandHud?L"HANDS":L"DEFAULT"):L"UNAVAILABLE",s.handHudAvailable);
+        row(0,L"HUD placement",L"Place supported HUD pieces on the hands, or keep the game's default HUD.",s.draftHandHud!=s.originalHandHud);choice(HandHud,s.handHudAvailable?(s.draftHandHud?L"HANDS":L"DEFAULT"):L"UNAVAILABLE",s.handHudAvailable);
         row(1,L"HUD size",L"Size of the HUD in front of you. Wrist pieces, scope and in-game menus are unchanged.",s.draftHudSize!=s.originalHudSize);swprintf_s(value,L"%u%%",s.draftHudSize);number(HudSizeMinus,HudSizePlus,s.originalHudSize?value:L"UNAVAILABLE",s.originalHudSize!=0);
-        row(2,L"Quickbar",L"Keep the game's quickbar visible or let it hide automatically.",s.draftQuickBar!=s.originalQuickBar);control(QuickBarRow,s.originalQuickBar?(s.draftQuickBar==2?L"AUTO-HIDE":L"ALWAYS SHOWN"):L"UNAVAILABLE",s.originalQuickBar!=0);
-        row(3,L"Crosshair",L"Choose when the cover / third-person aiming crosshair is shown.",s.draftCrosshair!=s.originalCrosshair);control(CrosshairRow,s.originalCrosshair?CoverCrosshair::Label(s.draftCrosshair):L"UNAVAILABLE",s.originalCrosshair!=0);
-        row(4,L"Hand pointers",L"Show where the selected hands' interaction lines land.",s.draftHandPointers!=s.originalHandPointers);control(HandPointerRow,s.originalHandPointers?HandPointer::Label(s.draftHandPointers):L"UNAVAILABLE",s.originalHandPointers!=0);
+        row(2,L"Quickbar",L"Keep the game's quickbar visible or let it hide automatically.",s.draftQuickBar!=s.originalQuickBar);choice(QuickBarRow,s.originalQuickBar?(s.draftQuickBar==2?L"AUTO-HIDE":L"ALWAYS SHOWN"):L"UNAVAILABLE",s.originalQuickBar!=0);
+        row(3,L"Crosshair",L"Choose when the cover / third-person aiming crosshair is shown.",s.draftCrosshair!=s.originalCrosshair);choice(CrosshairRow,s.originalCrosshair?CoverCrosshair::Label(s.draftCrosshair):L"UNAVAILABLE",s.originalCrosshair!=0);
+        row(4,L"Hand pointers",L"Show where the selected hands' interaction lines land.",s.draftHandPointers!=s.originalHandPointers);choice(HandPointerRow,s.originalHandPointers?HandPointer::Label(s.draftHandPointers):L"UNAVAILABLE",s.originalHandPointers!=0);
         row(5,L"Camera & scope",L"Immersive scope, scope zoom, cover camera and conversation camera.",s.draftScope!=s.originalScope||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue);control(Camera,L"CONFIGURE  >");
     }else if(s.tab==TabCamera){
-        row(0,L"Immersive scope",L"Use the full-headset scoped view with tracked weapon aiming.",s.draftScope!=s.originalScope);control(ScopeRow,s.scopeAvailable?(s.draftScope?L"ON":L"OFF"):L"UNAVAILABLE",s.scopeAvailable);
+        row(0,L"Immersive scope",L"Use the full-headset scoped view with tracked weapon aiming.",s.draftScope!=s.originalScope);choice(ScopeRow,s.scopeAvailable?(s.draftScope?L"ON":L"OFF"):L"UNAVAILABLE",s.scopeAvailable);
         row(1,L"Scope zoom",s.draftScope?L"Magnification in immersive scope mode. The menu minimum avoids exposed screen edges.":L"Inactive while Immersive scope is Off.",s.draftZoom!=s.originalZoom);swprintf_s(value,L"%.6gx",double(s.draftZoom));number(ZoomMinus,ZoomPlus,game.scopeZoom>=1?value:L"UNAVAILABLE",s.draftScope&&game.scopeZoom>=1);
-        row(2,L"Cover camera",L"Choose whether the cover view follows aim or stays still.",s.draftCoverFollow!=s.originalCoverFollow);control(CoverFollowRow,s.coverFollowAvailable?(s.draftCoverFollow?L"FOLLOWS AIM":L"STILL"):L"UNAVAILABLE",s.coverFollowAvailable);
-        row(3,L"Conversation camera",L"Stay in first person during conversations or use the game's camera cuts.",s.draftDialogue!=s.originalDialogue);control(Dialogue,game.dialogueAvailable?(s.draftDialogue?L"FIRST PERSON":L"GAME CAMERA"):L"UNAVAILABLE",game.dialogueAvailable!=0);
+        row(2,L"Cover camera",L"Choose whether the cover view follows aim or stays still.",s.draftCoverFollow!=s.originalCoverFollow);choice(CoverFollowRow,s.coverFollowAvailable?(s.draftCoverFollow?L"FOLLOWS AIM":L"STILL"):L"UNAVAILABLE",s.coverFollowAvailable);
+        row(3,L"Conversation camera",L"Stay in first person during conversations or use the game's camera cuts.",s.draftDialogue!=s.originalDialogue);choice(Dialogue,game.dialogueAvailable?(s.draftDialogue?L"FIRST PERSON":L"GAME CAMERA"):L"UNAVAILABLE",game.dialogueAvailable!=0);
     }else{
         row(0,L"Brightness",L"Adjust the headset image brightness.",s.draftBrightness!=s.originalBrightness);swprintf_s(value,L"%+d",s.draftBrightness);number(BrightnessMinus,BrightnessPlus,s.imageAvailable?value:L"UNAVAILABLE",s.imageAvailable);
         row(1,L"Contrast",L"Adjust the headset image contrast.",s.draftContrast!=s.originalContrast);swprintf_s(value,L"%+d",s.draftContrast);number(ContrastMinus,ContrastPlus,s.imageAvailable?value:L"UNAVAILABLE",s.imageAvailable);
@@ -84,13 +95,14 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     if(s.tab==TabControls&&s.helpRow==0){auto fire=Assigned(TriggerRT,s.draftBindings,game),aim=Assigned(TriggerLT,s.draftBindings,game);Paragraph((L"Fire: "+fire+L"    Aim: "+aim).c_str(),240,650,800,80);}
     const wchar_t* status=L"Select a value to change it.";
     if(s.saving)status=L"Saving...";
-    else if(s.committed)status=game.result==3?L"Applied; save failed. Retry Save, or Back to leave.":L"Change refused. Retry Save, or Back to leave.";
+    else if(s.committed)status=game.result==3?L"Applied; save failed. Retry Save, or Close to leave.":L"Change refused. Retry Save, or Close to leave.";
     else if(s.Dirty()){swprintf_s(value,L"%d unsaved changes across all player tabs",s.Changes());status=value;}
     else if(game.worldScale!=game.activeWorldScale)status=L"World scale saved. Resume to apply it.";
     else if(game.handHud&&game.activeHandHud&&game.handHud!=game.activeHandHud)status=L"HUD saved; not active. Restart the game to retry.";
     Text(status,240,StatusY,1120,40,false,true);
-    Flat(Back,L"BACK",hover(Back)&&!s.saving,!s.saving);
-    Flat(Discard,s.committed?L"BACK":L"DISCARD CHANGES",hover(Discard)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);
+    const wchar_t* backLabel=s.tab==TabGrenades?L"CONTROLS":s.tab==TabCamera?L"VIEW & HUD":L"CLOSE";
+    Flat(Back,backLabel,hover(Back)&&!s.saving,!s.saving);
+    Flat(Discard,s.committed?L"CLOSE":L"DISCARD CHANGES",hover(Discard)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);
     Flat(SettingsMenu::Save,s.saving?L"SAVING...":L"SAVE & BACK",hover(SettingsMenu::Save)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);
     if(s.Dirty()&&!s.saving)Accent(SettingsMenu::Save,L"SAVE & BACK");
 }
@@ -123,7 +135,7 @@ void Developer(const SettingsMenu::State& s,const Transport::MenuState& game){
         Paragraph(L"APPLIES AFTER SAVE",1100,652,260,48,RGB(233,185,79));
     }
     Text(s.devSaving?L"Saving developer settings...":game.devResult==3?L"Save failed; some values may be saved. Retry to complete.":game.devResult==2?L"Change refused. Reopen Developer Tools and retry.":s.DevDirty()?L"Developer changes only. Player edits stay separate.":L"Optional logs require restart; startup ON does not mean recording.",240,StatusY,1120,40,false,true);
-    Flat(Back,L"SETTINGS",hover(Back),!s.devSaving);Flat(Discard,L"DISCARD CHANGES",hover(Discard)&&s.DevDirty(),!s.devSaving&&s.DevDirty());Flat(SettingsMenu::Save,L"SAVE CHANGES",hover(SettingsMenu::Save)&&s.DevDirty(),!s.devSaving&&s.DevDirty());
+    Flat(Back,L"VR SETTINGS",hover(Back),!s.devSaving);Flat(Discard,L"DISCARD CHANGES",hover(Discard)&&s.DevDirty(),!s.devSaving&&s.DevDirty());Flat(SettingsMenu::Save,L"SAVE CHANGES",hover(SettingsMenu::Save)&&s.DevDirty(),!s.devSaving&&s.DevDirty());
     if(s.DevDirty()&&!s.devSaving)Accent(SettingsMenu::Save,L"SAVE CHANGES");
 }
 void ExitDialog(bool developer,bool saving){
