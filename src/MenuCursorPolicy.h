@@ -24,4 +24,10 @@ inline bool Allows(uint32_t request,uint32_t ack,uint64_t hiddenFrame,uint64_t s
     // A mailbox race may keep one frame opaque; it must never reveal a cursor.
     return request&&ack==request&&hiddenFrame&&sourceFrame==hiddenFrame&&fresh;
 }
+// MenuTranslucency on its own (Mark, December 4): with MenuCursorSuppression off the
+// panel is translucent whenever requested, so the game's own cursor may show through.
+// With suppression on, the confirmed cursor-free frame (allowed) is still required.
+inline bool Translucent(bool requested,bool suppression,bool allowed){
+    return requested&&(!suppression||allowed);
+}
 }

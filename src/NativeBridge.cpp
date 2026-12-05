@@ -278,9 +278,9 @@ struct Bridge {
             Log("Settings menu rendering failed; disabled until XR session restart");
             return false;
         };
-        menuDraw.translucent=menuTranslucencyRequested&&cursorWanted&&MenuCursorPolicy::Allows(
-            cursorEpoch,menuGame.cursorAck,menuGame.cursorFrame,sourceFrame,
-            Transport::Fresh(menuGame.gameTick,GetTickCount64()));
+        menuDraw.translucent=MenuCursorPolicy::Translucent(menuTranslucencyRequested,cursorSuppressionRequested,
+            cursorWanted&&MenuCursorPolicy::Allows(cursorEpoch,menuGame.cursorAck,menuGame.cursorFrame,sourceFrame,
+            Transport::Fresh(menuGame.gameTick,GetTickCount64())));
         auto pixels=menuDraw.Draw(menuUI,menuGame);if(!pixels)return fail();
         uint32_t index{};XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
         if(XR_FAILED(xrAcquireSwapchainImage(menuChain,&ai,&index)))return fail();

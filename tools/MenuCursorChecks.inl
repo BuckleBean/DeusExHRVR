@@ -32,5 +32,7 @@
         assert(!MenuCursorPolicy::Allows(8,8,105,106,true));
         assert(!MenuCursorPolicy::Allows(8,8,105,105,false));
         assert(!MenuCursorPolicy::Allows(0,0,105,105,true));
+        assert(MenuCursorPolicy::Translucent(true,false,false)&&!MenuCursorPolicy::Translucent(false,false,true)); // setting alone, no suppression
+        assert(!MenuCursorPolicy::Translucent(true,true,false)&&MenuCursorPolicy::Translucent(true,true,true)); // suppression keeps its cursor-free gate
         printf("PASS native cursor policy: game visibility intent, restoration, hide/frame delay, epochs and stale/frame-mismatched acknowledgments\n");
     }
