@@ -179,12 +179,12 @@ int main() {
     // 34 adds the pose time at the end of Tracking, moving everything after it by 8 bytes.
     // 35 uses the two spare bytes after the hit settings for the hand-hit sound.
     // 36 uses the next two padding bytes for the object hit sound; sizes unchanged.
-    static_assert(Transport::Version==38 && offsetof(Transport::MenuState,hitSound)==514 && offsetof(Transport::MenuState,objectSound)==516);
-    static_assert(sizeof(Transport::MenuState)==584 && offsetof(Transport::MenuState,leftHanded)==452 && offsetof(Transport::MenuState,requestedHoldMs)==468 && offsetof(Transport::MenuState,handHud)==372 && offsetof(Transport::MenuState,throwAim)==388 && offsetof(Transport::Header,menu)==760 && offsetof(Transport::RenderInfo,handPointer)==352 && offsetof(Transport::RenderInfo,handPointerState)==376 && offsetof(Transport::MenuState,handPointers)==444 && offsetof(Transport::MenuState,hudSize)==504 && offsetof(Transport::MenuState,sprint)==506);
-    static_assert(sizeof(Transport::RenderInfo)==384 && sizeof(Transport::Header)==1344);
+    static_assert(Transport::Version==39 && offsetof(Transport::MenuState,hitSound)==514 && offsetof(Transport::MenuState,objectSound)==516);
+    static_assert(sizeof(Transport::MenuState)==592 && offsetof(Transport::MenuState,leftHanded)==452 && offsetof(Transport::MenuState,requestedHoldMs)==468 && offsetof(Transport::MenuState,handHud)==372 && offsetof(Transport::MenuState,throwAim)==388 && offsetof(Transport::Header,menu)==760 && offsetof(Transport::RenderInfo,handPointer)==352 && offsetof(Transport::RenderInfo,handPointerState)==376 && offsetof(Transport::MenuState,handPointers)==444 && offsetof(Transport::MenuState,hudSize)==504 && offsetof(Transport::MenuState,sprint)==506);
+    static_assert(sizeof(Transport::RenderInfo)==384 && sizeof(Transport::Header)==1352);
     static_assert(offsetof(Transport::RenderInfo,markerPosition)==304 && offsetof(Transport::RenderInfo,markerState)==316 &&
                   offsetof(Transport::RenderInfo,markerNormal)==320);
     static_assert(offsetof(Transport::RenderInfo,coverPosition)==336 && offsetof(Transport::RenderInfo,coverState)==348);
-    std::printf("PASS %zu-bit transport 38: RenderInfo 384 bytes, marker at 304, surface at 320, cover target at 336, hand pointers at 352, menu hand HUD at 372, menu tabs settings at 388, menu at 760, header 1344\n",sizeof(void*)*8);
+    std::printf("PASS %zu-bit transport 39: RenderInfo 384 bytes, marker at 304, surface at 320, cover target at 336, hand pointers at 352, menu hand HUD at 372, menu tabs settings at 388, menu at 760, header 1352\n",sizeof(void*)*8);
     return 0;
 }

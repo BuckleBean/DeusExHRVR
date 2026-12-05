@@ -15,6 +15,7 @@ inline uintptr_t base{};inline bool attempted{},ready{};
 inline std::recursive_mutex mutex;
 inline MenuCursorPolicy::Intent intent;
 inline MenuCursorPolicy::Acknowledgment acknowledgment;
+inline Transport::MenuReader requests;
 inline uintptr_t VA(uintptr_t address){return base+address-0x400000;}
 inline void __cdecl SetHook(bool value){std::lock_guard lock(mutex);originalSet(intent.Set(value));}
 inline bool __cdecl GetHook(){std::lock_guard lock(mutex);return intent.Get(originalGet());}
@@ -51,7 +52,7 @@ inline void Release(){
 }
 inline void Tick(Transport::Header* header,uint64_t frame){
     Initialize();Transport::MenuState m{};uint64_t now=GetTickCount64();
-    bool read=Transport::ReadMenu(header,m);DWORD pid{};GetWindowThreadProcessId(GetForegroundWindow(),&pid);
+    bool read=requests.Read(header,m,now);DWORD pid{};GetWindowThreadProcessId(GetForegroundWindow(),&pid);
     bool wanted=ready&&read&&m.cursorRequest&&m.blocked&&m.eligible&&Transport::Fresh(m.hostTick,now)&&pid==GetCurrentProcessId();
     uint32_t ack=0;uint64_t ackFrame=0;
     {

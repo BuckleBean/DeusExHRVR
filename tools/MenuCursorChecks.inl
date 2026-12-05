@@ -1,4 +1,15 @@
     {
+        Transport::Header mailbox{};Transport::MenuReader reader;Transport::MenuState sample{};
+        mailbox.menu.hostTick=100;mailbox.menu.cursorRequest=7;
+        assert(reader.Read(&mailbox,sample,100)&&sample.cursorRequest==7);
+        mailbox.menuLock=1;
+        assert(reader.Read(&mailbox,sample,101)&&sample.cursorRequest==7);
+        assert(!reader.Read(&mailbox,sample,600)); // contention cannot renew freshness
+        mailbox.menuLock=0;mailbox.menu.hostTick=601;mailbox.menu.cursorRequest=0;
+        assert(reader.Read(&mailbox,sample,601)&&!sample.cursorRequest);
+        assert(!reader.Read(nullptr,sample,602));
+        mailbox.menuLock=1;assert(!reader.Read(&mailbox,sample,602));
+        printf("PASS cursor mailbox: contention retains fresh request, timeout releases, explicit close and channel reset invalidate it\n");
         MenuCursorPolicy::Intent state;
         assert(!state.Acquire(true)&&state.held&&state.Get(false));
         assert(!state.Set(true)&&state.Get(false)); // native show is deferred, intent retained

@@ -28,6 +28,7 @@ struct Producer {
     void ClearTexture(){keyed.Reset();shared.Reset();device.Reset();context.Reset();width=height=0;}
     void Reset(){
         NativeCursorVisibility::Release();
+        NativeCursorVisibility::requests={};
         ClearTexture();GamepadBridge::SetChannel(nullptr);EngineCamera::SetChannel(nullptr);if(header)UnmapViewOfFile(header);if(mapping)CloseHandle(mapping);if(process)CloseHandle(process);
         if(frameEvent)CloseHandle(frameEvent);frameEvent=nullptr;
         header=nullptr;mapping=process=nullptr;owner=nullptr;

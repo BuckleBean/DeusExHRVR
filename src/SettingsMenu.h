@@ -132,6 +132,9 @@ inline bool Neutral(const GamepadMapping::Input& i) {
 inline bool Eligible(unsigned reasons) {
     return (reasons&2u) && !(reasons&(1u|4u|8u|16u|64u|128u));
 }
+inline bool PointerEligible(unsigned reasons) {
+    return (reasons&(2u|8u)) && !(reasons&(1u|4u|16u|64u|128u));
+}
 inline bool ApplyAngle(float value,float& degrees,double& counts) {
     if(!std::isfinite(value)||value<5||value>180||!std::isfinite(degrees)||degrees<=0||
        !std::isfinite(counts)||counts<=0)return false;
@@ -152,6 +155,7 @@ struct InputGate {
     }
 };
 struct State {
+    bool shortcutAvailable{true};
     bool nativePointer{},nativeDown{},nativeCapture{};
     uint64_t recenterAt{};int recenterSeconds{};bool recenterPulse{};
     bool stickNavigation{};float stickAnchorX{},stickAnchorY{};
@@ -246,7 +250,12 @@ struct State {
         add(draftLeftHanded!=originalLeftHanded);add(draftSwapSticks!=originalSwapSticks);add(draftHold!=originalHold);add(draftBindings!=originalBindings||draftReset);
         add(draftThrowAim!=originalThrowAim);add(draftThrowMarker!=originalThrowMarker);add(draftCoverFollow!=originalCoverFollow);add(draftScope!=originalScope);add(draftCrosshair!=originalCrosshair);add(draftHandPointers!=originalHandPointers);add(draftQuickBar!=originalQuickBar);add(draftBrightness!=originalBrightness);add(draftContrast!=originalContrast);add(draftHudSize!=originalHudSize);add(draftSprint!=originalSprint);add(draftHandHit!=originalHandHit);add(draftWeaponHit!=originalWeaponHit);add(draftHitSpeed!=originalHitSpeed);add(draftHandHud!=originalHandHud);add(draftZoom!=originalZoom);add(draftDialogue!=originalDialogue);add(draftScale!=originalScale);add(draftInteraction!=originalInteraction);add(draftResponse!=originalResponse);add(draft!=original);add(draftSnap!=originalSnap);add(draftMovement!=originalMovement);return n;
     }
-    void Update(bool eligible,bool focused,bool ray,float px,float py,const GamepadMapping::Input& in,const Transport::MenuState& game,uint64_t now=GetTickCount64()) {
+    void Update(bool eligible,bool focused,bool ray,float px,float py,const GamepadMapping::Input& in,const Transport::MenuState& game,uint64_t now=GetTickCount64(),bool pointerOnly=false) {
+        if(pointerOnly&&shortcutAvailable){
+            open=developer=remapping=listening=confirming=captureRelease=false;
+            nativeCapture=releaseGate=armed=false;recenterAt=0;
+        }
+        shortcutAvailable=!pointerOnly;
         recenterPulse=false;
         if(devSaving&&game.devAcknowledged==devRequest){
             if(game.devSaved==devRequest&&game.devResult==0){devSaving=false;DevLoad(game);if(devLeaveAfterSave)developer=false;devLeaveAfterSave=false;}
@@ -272,13 +281,13 @@ struct State {
         }
         if(!visible){ResetTabDrafts();draftHandHud=originalHandHud;draftZoom=originalZoom;draftDialogue=originalDialogue;scalePage=false;draftScale=originalScale;open=false;remapping=false;listening=confirming=captureReady=resetConfirm=false;candidate=pressedSlot=-1;draftInteraction=originalInteraction;draftReset=false;draftResponse=originalResponse;draft=original;draftSnap=originalSnap;draftMovement=originalMovement;draftBindings=originalBindings;armed=false;nativeCapture=false;}
         if(visible&&in.rightTrigger<.05f)armed=true;
-        bool hit=pointer&&Area().Has(x,y);
+        bool hit=shortcutAvailable&&pointer&&Area().Has(x,y);
         // Capture from first trigger movement, before the game's low threshold.
         if(visible&&hit&&in.rightTrigger>.05f)releaseGate=true;
         // Lock a press to the native menu or the VR panel until trigger release.
         if(in.rightTrigger<.05f)nativeCapture=false;
         nativePointer=pointer;
-        bool nativeHit=pointer&&!open&&!Entry.Has(x,y)&&!releaseGate;
+        bool nativeHit=pointer&&!open&&(!shortcutAvailable||!Entry.Has(x,y))&&!releaseGate;
         if(nativeHit&&armed&&in.rightTrigger>.05f)nativeCapture=true;
         nativeDown=nativeHit&&nativeCapture&&in.rightTrigger>.5f;
         const bool down=in.rightTrigger>.5f;

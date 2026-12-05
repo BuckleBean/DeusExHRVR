@@ -227,13 +227,13 @@ struct Bridge {
     }
     void MenuInput(Transport::Tracking& t) {
         Transport::ReadMenu(trackingChannel,menuGame);
-        bool eligible=Transport::Fresh(menuGame.gameTick,t.tick)&&menuGame.eligible&&renderInfo.mode==0&&anchorValid;
+        bool eligible=Transport::Fresh(menuGame.gameTick,t.tick)&&menuGame.pointerEligible&&renderInfo.mode==0&&anchorValid;
         if(!menuUI.request)menuUI.request=menuGame.acknowledged;
         if(!menuUI.devRequest)menuUI.devRequest=menuGame.devAcknowledged;
         if(!menuRecenterRequest)menuRecenterRequest=menuGame.recenterAck;
         float x{},y{};Transport::Pose panel{};memcpy(&panel,&anchor,sizeof(panel));panel=SettingsMenu::PanelPose(panel);
         bool ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,panel,x,y);
-        menuUI.Update(eligible&&EnsureMenu(),state==XR_SESSION_STATE_FOCUSED,ray,x,y,controller.raw,menuGame);
+        menuUI.Update(eligible&&EnsureMenu(),state==XR_SESSION_STATE_FOCUSED,ray,x,y,controller.raw,menuGame,GetTickCount64(),!menuGame.eligible);
         const bool wantsCursor=cursorSuppressionRequested&&menuUI.visible&&menuUI.open;
         if(wantsCursor&&!cursorWanted){if(!++cursorEpoch)++cursorEpoch;}
         cursorWanted=wantsCursor;

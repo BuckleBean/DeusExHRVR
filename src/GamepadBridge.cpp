@@ -543,6 +543,7 @@ void MenuTick(unsigned screenReasons) {
     auto& m=channel->menu;auto now=GetTickCount64();
     // Bit 2 is ScreenMode::Menu (TitleMenu/PauseMenu), not the inventory bit 32.
     m.eligible=SettingsMenu::Eligible(screenReasons);m.gameTick=now;
+    m.pointerEligible=SettingsMenu::PointerEligible(screenReasons);
     m.dialogue=EngineCamera::DialogueEnabled();m.dialogueAvailable=EngineCamera::DialogueAvailable();
     m.handHud=EngineCamera::HandHudConfigured()?2:1;m.activeHandHud=EngineCamera::HandHudActive()?2:1;
     m.throwAim=EngineCamera::ThrowAimSetting();m.throwMarker=EngineCamera::ThrowMarkerSetting();
@@ -660,7 +661,7 @@ void MenuTick(unsigned screenReasons) {
     }
     auto pointer=m;
     Transport::UnlockMenu(channel);
-    NativeMenuPointer::Update(pointer,pointer.eligible!=0,now);
+    NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now);
 }
 void OnPresent(bool capture) {
     std::lock_guard lock(guard);Install();

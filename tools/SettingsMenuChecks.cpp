@@ -93,6 +93,20 @@ int wmain(int argc,wchar_t** argv) {
     assert(Transport::ReadMenu(&h,read));assert(Transport::Fresh(100,599));assert(!Transport::Fresh(100,600));assert(!Transport::Fresh(100,99));
     assert(SettingsMenu::Eligible(2));assert(SettingsMenu::Eligible(2|32));
     for(unsigned reason:{0u,1u,4u,8u,16u,32u,64u,128u,2u|4u,2u|16u})assert(!SettingsMenu::Eligible(reason));
+    for(unsigned reason:{2u,8u,2u|8u,2u|32u})assert(SettingsMenu::PointerEligible(reason));
+    for(unsigned reason:{0u,1u,4u,16u,32u,64u,128u,8u|4u,8u|16u,8u|64u})assert(!SettingsMenu::PointerEligible(reason));
+    {
+        SettingsMenu::State over;Transport::MenuState gm{};GamepadMapping::Input input{};input.active=true;
+        const float x=SettingsMenu::Entry.x+10.f,y=SettingsMenu::Entry.y+10.f;
+        over.Update(true,true,true,x,y,input,gm,100,true);
+        input.rightTrigger=1;over.Update(true,true,true,x,y,input,gm,101,true);
+        assert(over.nativePointer&&over.nativeDown&&over.blocked&&!over.open&&!over.shortcutAvailable);
+        over.Update(true,false,true,x,y,input,gm,102,true);assert(!over.nativePointer&&!over.nativeDown);
+        over.Update(true,true,true,x,y,input,gm,103,true);assert(!over.nativeDown); // held trigger cannot click after focus returns
+        input.rightTrigger=0;over.Update(true,true,true,x,y,input,gm,104,true);
+        input.rightTrigger=1;over.Update(true,true,true,x,y,input,gm,105,true);assert(over.nativeDown);
+        printf("PASS game-over native pointing: clicks across full screen, no settings shortcut, focus loss and held-trigger recovery\n");
+    }
     // Countdown preserves drafts, fires once, and cancels on focus/screen loss.
     for(int cancel=0;cancel<4;++cancel){
         SettingsMenu::State rc;Transport::MenuState gm{};GamepadMapping::Input input{};input.active=true;

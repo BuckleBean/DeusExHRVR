@@ -5,7 +5,7 @@
 #include <cstddef>
 #include "ButtonBindings.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=38;
+inline constexpr uint32_t Magic=0x52485844, Version=39;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;
@@ -63,8 +63,9 @@ struct alignas(8) MenuState {
     // Cursor override epoch and a game frame confirmed without the native cursor.
     uint32_t cursorRequest,cursorAck;
     uint64_t cursorFrame;
+    uint32_t pointerEligible; // Transport 39: native pointing also works on GameOver.
 };
-static_assert(sizeof(MenuState)==584 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
+static_assert(sizeof(MenuState)==592 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};
 struct Vector {float x,y,z;};
 struct Pose {Quaternion orientation;Vector position;};
@@ -120,7 +121,7 @@ struct alignas(8) Header {
     uint32_t menuPadding;
     MenuState menu;
 };
-static_assert(sizeof(Header)==1344);
+static_assert(sizeof(Header)==1352);
 static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==368);
 inline bool Compatible(const Header* h,DWORD pid) {
     return h && h->magic==Magic && h->version==Version && h->pid==pid;
@@ -132,6 +133,18 @@ inline bool ReadMenu(Header* h,MenuState& value) {
     value=h->menu;UnlockMenu(h);return true;
 }
 inline bool Fresh(uint64_t tick,uint64_t now) {return tick && now>=tick && now-tick<500;}
+// Contention is not cancellation. Retain a request only while its original
+// host timestamp is fresh; a successfully read cancellation takes effect now.
+struct MenuReader {
+    MenuState latest{};
+    bool Read(Header* h,MenuState& result,uint64_t now) {
+        if(!h){latest={};return false;}
+        MenuState incoming{};
+        if(ReadMenu(h,incoming))latest=incoming;
+        if(!Fresh(latest.hostTick,now))return false;
+        result=latest;return true;
+    }
+};
 inline bool ReadTracking(Header* h,Tracking& result) {
     if(!h || InterlockedCompareExchange(&h->trackingLock,1,0))return false;
     result=h->tracking;InterlockedExchange(&h->trackingLock,0);return true;

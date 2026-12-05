@@ -82,6 +82,8 @@ int wmain(int argc,wchar_t** argv) {
     Transport::Header h{};h.menu.requestedWorldScale=300;GamepadBridge::SetChannel(&h);
     wcscpy_s(GamepadBridge::configPath,path.c_str());GamepadBridge::LoadSnap();
     GamepadBridge::originalGet=RealGet;
+    GamepadBridge::MenuTick(8);assert(!h.menu.eligible&&h.menu.pointerEligible);
+    GamepadBridge::MenuTick(8|4);assert(!h.menu.eligible&&!h.menu.pointerEligible);
     GamepadBridge::MenuTick(2);assert(h.menu.eligible&&h.menu.snapEnabled&&h.menu.degrees==30);
     h.menu.hostTick=GetTickCount64();h.menu.blocked=1;h.menu.recenterRequest=1;
     GamepadBridge::MenuTick(2);assert(EngineCamera::recenterCount==1&&h.menu.recenterAck==1);

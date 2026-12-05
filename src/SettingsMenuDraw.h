@@ -75,7 +75,7 @@ public:
         // Complete any pending GDI work before direct writes to the DIB.
         if(!GdiFlush())return nullptr;
         memset(pixels,0,SettingsMenu::Width*SettingsMenu::Height*4);
-        if(!s.visible)return pixels;
+        if(!s.visible||!s.shortcutAvailable)return pixels;
         auto area=s.Area();
         if(s.open){
             auto data=static_cast<uint32_t*>(pixels);std::fill(data,data+SettingsMenu::Width*SettingsMenu::Height,0x90000000u);
