@@ -285,7 +285,7 @@ HandHitSoundVolume=1000
 ObjectHitSound=1
 ; How hard that impact sounds, in percent (10 to 1000): the game sets the volume from it.
 ObjectHitSoundStrength=1000
-; Experimental: the controller vibrates when a hand or weapon hit on a person lands
+; The controller vibrates when a hand or weapon hit on a person lands
 ; (the hand that hit, or the hand holding the weapon). 1 (default) is on, 0 is off.
 HitHaptics=1
 ; A lighter pulse when a hand or held weapon pushes a loose object, firmer for a faster
