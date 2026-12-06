@@ -164,6 +164,27 @@ int main() {
         Check(Near(got.x,want.x,1e-4f)&&Near(got.y,want.y,1e-4f)&&Near(got.z,want.z,1e-4f),"eyepiece centre: the muzzle's axes and the game's world-to-tracking path agree (side, back and up offsets)");
         // The table.
         Check(ScopeLens::FindEyepiece(0x52b8)&&ScopeLens::FindEyepiece(0x52b8)->radius==3.28f&&ScopeLens::FindEyepiece(0x9a01)&&ScopeLens::FindEyepiece(0xd6b5)&&!ScopeLens::FindEyepiece(0x1ef1)&&!ScopeLens::FindEyepiece(~0u),"eyepiece table: scoped guns found, a pistol and no gun not");
+        // Placement data: a drawn gun turned and moved by a skin matrix, drawn from a muzzle at
+        // its marker with the gun's own axes. The glass offset read back is glass - marker, in
+        // the same form as the table's offset, also when the gun is drawn larger.
+        {
+            Matrix skin=CameraMath::Rotation(Q(-.2f,.4f,.1f,.9f));skin.m[12]=900;skin.m[13]=-300;skin.m[14]=150;
+            skin.m[3]=7;skin.m[7]=-3;skin.m[11]=5;skin.m[15]=11; // engine values in the fourth column are ignored
+            const float marker[3]={0,-359.4f,24.3f};const auto* e=ScopeLens::FindEyepiece(0x72a2);
+            bool ok=e&&e->bone==0;
+            for(float s:{1.f,1.5f}) {
+                Matrix sk=skin;for(int k=0;k<12;k++)if(k%4!=3)sk.m[k]*=s;
+                Matrix muzzle=sk;for(int j=0;j<3;j++)muzzle.m[12+j]=marker[0]*sk.m[j]+marker[1]*sk.m[4+j]+marker[2]*sk.m[8+j]+sk.m[12+j];
+                float o[3]{};ok=ok&&ScopeLens::GlassOffset(sk.m,e->glass,muzzle.m,o);
+                for(int j=0;j<3;j++)ok=ok&&Near(o[j],e->glass[j]-marker[j],2e-3f);
+            }
+            Matrix flat{};float o[3];ok=ok&&!ScopeLens::GlassOffset(skin.m,e->glass,flat.m,o);
+            Check(ok,"placement data: the drawn gun's glass, read relative to its muzzle, is glass minus marker at any position, turn and size; a degenerate muzzle is refused");
+            // The table's bones and glass points: the snipers and crossbow on the gun's main
+            // bone, the tranquilizer and laser rifle on bone 1; glass = marker + offset.
+            Check(ScopeLens::FindEyepiece(0x52b8)->bone==0&&ScopeLens::FindEyepiece(0xd6b5)->bone==0&&ScopeLens::FindEyepiece(0x734d)->bone==1&&ScopeLens::FindEyepiece(0xb04e)->bone==1
+                &&Near(ScopeLens::FindEyepiece(0x72a2)->glass[1]-ScopeLens::FindEyepiece(0x72a2)->offset[1],-359.4f,.05f),"eyepiece table: glass bones and points as measured from the meshes");
+        }
         // Enlargement and the picture's angle.
         Check(Near(ScopeLens::Enlargement(.3f,2.5f),1,1e-6f)&&Near(ScopeLens::Enlargement(.5f,2.5f),1,1e-6f)&&Near(ScopeLens::Enlargement(.1f,2.5f),2.5f,1e-6f)&&Near(ScopeLens::Enlargement(.05f,2.5f),2.5f,1e-6f)&&Near(ScopeLens::Enlargement(.2f,2.5f),1.75f,1e-6f),"enlargement: true size from 30 cm, full at 10 cm, halfway at 20 cm");
         Check(Near(ScopeLens::Enlargement(.1f,.5f),1,1e-6f)&&Near(ScopeLens::Enlargement(NAN,2.5f),1,1e-6f),"enlargement below 1 or an unknown distance counts as true size");

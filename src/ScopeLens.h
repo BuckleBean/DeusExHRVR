@@ -130,16 +130,19 @@ inline bool LensUv(const LensMap& m,float u,float v,float& su,float& sv,float& e
 // (id 50; marker 1 for the tranquilizer rifle, which has no 50) to the glass's centre, in
 // the model's x (side), y (back) and z (up) units; radius in the same units.
 // Not verified: that this marker is the game's muzzle, and that a model unit is a game unit.
-struct Eyepiece {uint32_t key;const char* name;float offset[3];float radius;};
+// offset: the glass centre from the gun's muzzle marker (model x, y, z). bone and glass: the
+// model bone that carries the glass and the glass centre in model coordinates (game units),
+// read from the gun's mesh (its vertices' bone index through the batch's bone map).
+struct Eyepiece {uint32_t key;const char* name;float offset[3];float radius;int bone;float glass[3];};
 inline const Eyepiece* FindEyepiece(uint32_t key){
     static const Eyepiece table[]={
-        {0x52b8,"sniper rifle",{0,332.2f,20.51f},3.28f},
-        {0x72a2,"silenced sniper rifle",{0,362.9f,22.93f},3.25f},
-        {0x734d,"tranquilizer rifle",{-.08f,279.9f,17.19f},3.0f},
-        {0x9a01,"tranquilizer rifle (upgraded)",{-.08f,279.9f,17.19f},3.0f},
-        {0xd6b6,"crossbow",{0,129.3f,16.89f},3.26f},
-        {0xd6b5,"crossbow (upgraded)",{0,129.3f,16.89f},3.26f},
-        {0xb04e,"laser rifle",{-11.73f,256.6f,31.15f},4.26f},
+        {0x52b8,"sniper rifle",{0,332.2f,20.51f},3.28f,0,{0,3.5f,44.85f}},
+        {0x72a2,"silenced sniper rifle",{0,362.9f,22.93f},3.25f,0,{0,3.5f,47.23f}},
+        {0x734d,"tranquilizer rifle",{-.08f,279.9f,17.19f},3.0f,1,{-.08f,-4.5f,47.19f}},
+        {0x9a01,"tranquilizer rifle (upgraded)",{-.08f,279.9f,17.19f},3.0f,1,{-.08f,-4.5f,47.19f}},
+        {0xd6b6,"crossbow",{0,129.3f,16.89f},3.26f,0,{0,21.8f,35.89f}},
+        {0xd6b5,"crossbow (upgraded)",{0,129.3f,16.89f},3.26f,0,{0,21.8f,35.89f}},
+        {0xb04e,"laser rifle",{-11.73f,256.6f,31.15f},4.26f,1,{-11.73f,16.4f,70.15f}},
     };
     for(const auto& e:table)if(e.key==key)return &e;
     return nullptr;
@@ -151,6 +154,22 @@ inline Transport::Vector EyepieceCentre(const Transport::Eye& scope,const Eyepie
     const auto moved=CameraMath::Rotate(scope.pose.orientation,local);
     const auto& p=scope.pose.position;
     return {p.x+moved.x,p.y+moved.y,p.z+moved.z};
+}
+// Placement data (ScopeLensPlacement): the glass's model point carried by the drawn gun's
+// skin matrix for its bone (row vector, translation in m[12..14]; the fourth column holds
+// engine values and is not used), then expressed along the rows of the muzzle the gun was
+// drawn from, the same form as Eyepiece::offset. False for a degenerate muzzle row.
+inline bool GlassOffset(const float* skin,const float* glass,const float* muzzle,float out[3]){
+    float w[3];
+    for(int j=0;j<3;j++)w[j]=glass[0]*skin[j]+glass[1]*skin[4+j]+glass[2]*skin[8+j]+skin[12+j];
+    const float d[3]={w[0]-muzzle[12],w[1]-muzzle[13],w[2]-muzzle[14]};
+    for(int i=0;i<3;i++){
+        const float* r=muzzle+i*4;const float rr=r[0]*r[0]+r[1]*r[1]+r[2]*r[2];
+        if(!(rr>1e-12f))return false;
+        out[i]=(d[0]*r[0]+d[1]*r[1]+d[2]*r[2])/rr;
+        if(!std::isfinite(out[i]))return false;
+    }
+    return true;
 }
 // How much the eyepiece is enlarged at a distance (metres) from the eye: 1 (true size) at
 // 30 cm or more, most at 10 cm or less, smoothly between. most below 1 counts as 1.

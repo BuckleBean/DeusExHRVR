@@ -102,6 +102,9 @@ ScopeLens=0
 ; for the guns whose eyepiece was measured (sniper, silenced sniper, tranquilizer rifle, crossbow,
 ; laser rifle); 0 keeps it floating where the barrel points.
 ScopeLensEyepiece=1
+; Not headset tested, only with ScopeLensEyepiece=1: 1 (default) places the eyepiece from the drawn
+; gun's own placement data; 0 uses the offsets measured from the gun's muzzle marker.
+ScopeLensPlacement=1
 ; How many times the eyepiece is enlarged when it is 10 cm or closer to your eye (true size from
 ; 30 cm away). 1 to 6; 1 = true size. Default 2.5.
 ScopeLensEnlarge=2.5

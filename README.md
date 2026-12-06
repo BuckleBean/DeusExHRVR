@@ -457,9 +457,14 @@ eyepiece's glass: it stays on the gun, and you see the magnified view through it
 through a real scope. It is enlarged as it comes to your eye: true size from 30 cm away,
 `ScopeLensEnlarge` times (default 2.5; 1 to 6, 1 = true size) at 10 cm or closer. Other
 scoped guns, and `ScopeLensEyepiece=0`, keep the lens floating where the barrel points.
+`ScopeLensPlacement=1` (default 1; not headset tested) places the eyepiece from the drawn
+gun's own placement data: where the gun as drawn puts its eyepiece glass, relative to the
+gun's muzzle. `0` uses the offsets measured from the gun's muzzle marker instead (the
+placement of the December 6 build).
 `ScopeLensLog=1` (default, only with `ScopeLens=1`; `0` turns it off) writes
 `DeusExHRVR-scope-lens.log`: a line when the lens appears or goes and every half second
-while it shows (which gun, whether its eyepiece was used, distance to it, lens size),
+while it shows (which gun, whether its eyepiece was used and placed from the drawn gun or
+the measured offset, distance to it, lens size),
 at most 400 lines a launch.
 
 **Lens scope probe** (`ScopeLensProbe=1`, default 0; development only, not headset
