@@ -1778,7 +1778,9 @@ float scopeLensEnlarge{2.5f};
 // drawn gun's own skin matrix puts the eyepiece glass, relative to the muzzle the gun was
 // drawn from. The camera thread then uses that offset instead of the table's.
 bool scopeLensPlacement{true};
-struct ScopeGlassCapture {void* instance{};uint32_t key{};float offset[3]{};uint64_t tick{};bool valid{};};
+// parts/each/size: for the log only, the same glass point placed by each of the drawn gun's
+// first 8 parts (bones), and each part matrix's first row length (1 = drawn at true size).
+struct ScopeGlassCapture {void* instance{};uint32_t key{};float offset[3]{};uint64_t tick{};bool valid{};uint32_t parts{};float each[8][3]{};float size[8]{};};
 std::mutex scopeGlassMutex;ScopeGlassCapture scopeGlass;
 std::atomic<uint32_t> scopeLensDrawn{}; // lens frames drawn at Present, for the log
 struct LensFrame {Transport::Eye eyes[2]{},scope{};ScopeLens::Window window{};float degrees{};bool ready{};};
@@ -1787,7 +1789,7 @@ std::mutex lensMutex;LensFrame lensFrame; // kept picture's eyes, until the next
 ScopeLensDraw lensDraw;
 // Step 2c log (camera update thread only): a line when the lens appears or goes, and every
 // half second while it shows; at most 400 lines a launch.
-void LogScopeLens(bool shown,uint32_t key,const ScopeLens::Eyepiece* e,float distance,Transport::Vector rel,float enlarge,float radius,float degrees,float worldScale,const char* source="table",const float* offset=nullptr){
+void LogScopeLens(bool shown,uint32_t key,const ScopeLens::Eyepiece* e,float distance,Transport::Vector rel,float enlarge,float radius,float degrees,float worldScale,const char* source="table",const float* offset=nullptr,const ScopeGlassCapture* parts=nullptr){
     static bool was{};static uint64_t last{};static unsigned lines{};static uint32_t drawnBefore{};
     const uint64_t now=GetTickCount64();
     if(!shown&&!was)return;
@@ -1795,12 +1797,18 @@ void LogScopeLens(bool shown,uint32_t key,const ScopeLens::Eyepiece* e,float dis
     if(lines>=400)return;
     FILE* f{};
     if(fopen_s(&f,"DeusExHRVR-scope-lens.log",lines?"a":"w")||!f)return;
-    if(!lines)fprintf(f,"# lens scope step 2c (ScopeLensLog=0 turns this off). key: the held gun's number (weapon+0x58). eyepiece: the measured eyepiece used, or none (the lens floats on the scope's axis as before). distance: middle of the eyes to the eyepiece; offAxis: the eyepiece's centre from the line along the scope through the eyes; radius: the lens after enlarging; view: angle the scope picture covers; drawn: lens frames drawn at Present since the last line; place: drawn = the drawn gun's placement data (ScopeLensPlacement), table = the measured muzzle-marker offset; offset: the glass from the muzzle (side, along, up; game units)\n");
+    if(!lines)fprintf(f,"# lens scope step 2c (ScopeLensLog=0 turns this off). key: the held gun's number (weapon+0x58). eyepiece: the measured eyepiece used, or none (the lens floats on the scope's axis as before). distance: middle of the eyes to the eyepiece; offAxis: the eyepiece's centre from the line along the scope through the eyes; radius: the lens after enlarging; view: angle the scope picture covers; drawn: lens frames drawn at Present since the last line; place: drawn = the drawn gun's placement data (ScopeLensPlacement), table = the measured muzzle-marker offset; offset: the glass from the muzzle (side, along, up; game units). A 'parts' line follows each 'shown' line: the eyepiece table's offset and bone, then the same glass point as each of the drawn gun's parts (bones 0-7) would place it, with that part's drawn size (1 = true size)\n");
     const uint32_t drawn=scopeLensDrawn.load();
     const float zero[3]{};const float* o=offset?offset:zero;
     if(shown)fprintf(f,"%llu lens %s key=%08x eyepiece=%s place=%s offset=%.1f,%.1f,%.1f distance=%.1fcm offAxis=%.1fcm enlarge=%.2f radius=%.1fmm view=%.1fdeg magnification=%g scale=%g drawn=%u\n",
         now,was?"showing":"shown",key,e?e->name:"none",e?source:"none",o[0],o[1],o[2],distance*100,std::sqrt(rel.x*rel.x+rel.y*rel.y)*100,enlarge,radius*1000,degrees,scopeMagnification.load(),worldScale,drawn-drawnBefore);
     else fprintf(f,"%llu lens hidden drawn=%u\n",now,drawn-drawnBefore);
+    if(shown&&!was&&e) {
+        fprintf(f,"%llu parts table=%.1f,%.1f,%.1f bone=%d",now,e->offset[0],e->offset[1],e->offset[2],e->bone);
+        if(parts&&parts->valid){fprintf(f," count=%u",parts->parts);for(uint32_t i=0;i<parts->parts&&i<8;i++)fprintf(f," p%u=%.1f,%.1f,%.1f size=%.3f",i,parts->each[i][0],parts->each[i][1],parts->each[i][2],parts->size[i]);}
+        else fprintf(f," none captured");
+        fprintf(f,"\n");++lines;
+    }
     fclose(f);++lines;last=now;was=shown;drawnBefore=drawn;
 }
 using WeaponMuzzle=uintptr_t(__thiscall*)(void*,CameraMath::Matrix*,int,bool);
@@ -6032,8 +6040,18 @@ void __cdecl SkeletonHook(void* model,void* bones,uint32_t flags,uint32_t count,
         if(const auto* e=ScopeLens::FindEyepiece(key); e&&e->bone>=0&&uint32_t(e->bone)<n) {
             float o[3];
             if(ScopeLens::GlassOffset(matrices[e->bone].m,e->glass,motionDrawPose.muzzle.m,o)&&o[0]*o[0]+o[1]*o[1]+o[2]*o[2]<600.f*600) {
+                ScopeGlassCapture c{motionDrawPose.instance,key,{o[0],o[1],o[2]},GetTickCount64(),true};
+                if(scopeLensLog) {
+                    c.parts=n<8?n:8;
+                    for(uint32_t i=0;i<c.parts;i++) {
+                        float q[3];
+                        if(!ScopeLens::GlassOffset(matrices[i].m,e->glass,motionDrawPose.muzzle.m,q))q[0]=q[1]=q[2]=NAN;
+                        for(int j=0;j<3;j++)c.each[i][j]=q[j];
+                        const float* r=matrices[i].m;c.size[i]=std::sqrt(r[0]*r[0]+r[1]*r[1]+r[2]*r[2]);
+                    }
+                }
                 std::lock_guard<std::mutex> lock(scopeGlassMutex);
-                scopeGlass={motionDrawPose.instance,key,{o[0],o[1],o[2]},GetTickCount64(),true};
+                scopeGlass=c;
             }
         }
     }
@@ -6939,13 +6957,14 @@ void __fastcall UpdateHook(void* self,void*) {
                 const uint32_t key=weaponPose.weapon?*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(weaponPose.weapon)+0x58):~0u;
                 const auto* eyepiece=scopeLensEyepiece&&lensWanted?ScopeLens::FindEyepiece(key):nullptr;
                 float distance=NAN,enlarge=1;Transport::Vector rel{};
-                const char* place="table";ScopeLens::Eyepiece placed{};
+                const char* place="table";ScopeLens::Eyepiece placed{};ScopeGlassCapture seen{};
                 if(eyepiece) {
                     placed=*eyepiece;
                     if(scopeLensPlacement) {
                         std::lock_guard<std::mutex> lock(scopeGlassMutex);
                         if(scopeGlass.valid&&scopeGlass.key==key&&scopeGlass.instance==weaponPose.instance&&GetTickCount64()<scopeGlass.tick+1000) {
                             for(int j=0;j<3;j++)placed.offset[j]=scopeGlass.offset[j];
+                            seen=scopeGlass;
                             place="drawn";
                         }
                     }
@@ -6959,7 +6978,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     current.scopeDegrees=ScopeLens::CoverDegrees(rel,current.scopeWindow.radius);
                     current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(current.scopeDegrees,scopeMagnification.load()));
                 }
-                if(scopeLensLog&&lensWanted)LogScopeLens(true,key,eyepiece,distance,rel,enlarge,current.scopeWindow.radius,current.scopeDegrees,worldScale,place,eyepiece?placed.offset:nullptr);
+                if(scopeLensLog&&lensWanted)LogScopeLens(true,key,eyepiece,distance,rel,enlarge,current.scopeWindow.radius,current.scopeDegrees,worldScale,place,eyepiece?placed.offset:nullptr,&seen);
             }
             if(scopeLensLog&&!(current.scopeValid&&lensWanted))LogScopeLens(false,0,nullptr,NAN,{},1,0,0,worldScale);
             if(immersiveScopeActive) {

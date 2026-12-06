@@ -464,7 +464,8 @@ placement of the December 6 build).
 `ScopeLensLog=1` (default, only with `ScopeLens=1`; `0` turns it off) writes
 `DeusExHRVR-scope-lens.log`: a line when the lens appears or goes and every half second
 while it shows (which gun, whether its eyepiece was used and placed from the drawn gun or
-the measured offset, distance to it, lens size),
+the measured offset, distance to it, lens size; when the lens appears, one more line with
+the eyepiece as each part of the drawn gun would place it),
 at most 400 lines a launch.
 
 **Lens scope probe** (`ScopeLensProbe=1`, default 0; development only, not headset
