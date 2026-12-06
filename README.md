@@ -452,6 +452,10 @@ extra picture of every scene as `DeusExHRVR-scope-lens-probe-<n>-<scene>.bmp`
 entry also saves the left eye's own picture of each scene (`...-eye.bmp`) for
 comparison, and the frame that saves them stalls briefly. With
 `ScopeLensProbe=0` the probe's game hook is not installed.
+`ScopeLensProbe=2` instead draws the extra picture from the gun's scope (a narrow view
+along the barrel, magnified by the scope magnification setting) while a scoped gun is
+held outside the scope, and saves it about half a second and four seconds into the
+hold. The log also says how far the gun's view was turned from the head's.
 
 ### Walking response
 

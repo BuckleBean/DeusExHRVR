@@ -95,7 +95,8 @@ ScopeGestureBarrel=1
 ScopeLevelWithHead=1
 ; Development only, not headset tested: lens scope probe. 1 draws each scene one extra time
 ; while the immersive scope is up and keeps that picture (nothing changes in the headset;
-; frame time goes up while scoped). 0 (default) leaves the game's code untouched.
+; frame time goes up while scoped). 2 instead draws it from the gun's scope while a scoped gun is
+; held outside the scope. 0 (default) leaves the game's code untouched.
 ScopeLensProbe=0
 ; With the probe: GPU time log DeusExHRVR-scope-lens-probe.log (at most 1,500 lines). 0 turns it off.
 ScopeLensProbeLog=1

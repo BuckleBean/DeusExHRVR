@@ -49,6 +49,7 @@
 #include "DisplaySettings.h"
 #include "ScreenMode.h"
 #include "ScopeLensProbe.h"
+#include "ScopeLens.h"
 #include <windows.h>
 #include <MinHook.h>
 #include <atomic>
@@ -1603,6 +1604,9 @@ struct Snapshot {
     bool handPointerValid[2]{};float handPointer[2][3]{}; // [0] right, [1] left
     CameraMath::Matrix tiltedWorld; // world before LevelFrozenView, still accepted by CreateHook
     bool leveled{};
+    // Lens scope probe mode 2 (ScopeLens.h): the gun's scope as a third eye, for the
+    // probe's extra replay only. Valid while a scoped gun is held outside the scope.
+    Transport::Eye scopeEye{};bool scopeValid{};
 };
 Snapshot current;
 // Local patch (level in-game menu): the game stops updating its camera while the
@@ -1750,7 +1754,10 @@ Update originalRenderState{};
 using Replay = void(__thiscall*)(void*,void*,uint32_t);
 Replay originalReplay{};
 bool scopeLensProbe{},scopeLensProbeLog{},scopeLensProbeImages{};
+int scopeLensProbeMode{}; // 1 while the immersive scope is up, 2 the gun's view while a scoped gun is held unscoped
+constexpr float scopeLensDegrees=20; // mode 2: assumed angle the lens covers from the eye
 thread_local bool scopeLensPass{}; // inside the probe's extra replay: not an eye
+thread_local bool scopeLensGun{};  // and drawn from the gun's scope (mode 2)
 using WeaponMuzzle=uintptr_t(__thiscall*)(void*,CameraMath::Matrix*,int,bool);
 using WeaponAim=CameraMath::Matrix*(__thiscall*)(void*,CameraMath::Matrix*,bool,bool);
 using WeaponDraw=void(__thiscall*)(void*,void*,void*);
@@ -6859,6 +6866,16 @@ void __fastcall UpdateHook(void* self,void*) {
             }
             current.controllerBase=renderBase;
             current.world=CameraMath::HeadWorld(renderBase,reference,t.head,worldScale);
+            current.scopeValid=false;
+            if(scopeLensProbeMode==2 && scopeWeapon && !immersiveScopeActive && weaponPose.active && (!weaponPose.nativeRequested || weaponPose.nativeValid)) {
+                // The same firing line and left-handed mirror as the immersive scope below.
+                auto muzzle=weaponPose.muzzle;CameraMath::Matrix c{};
+                if(leftHanded&&leftHandedScopeMirror&&!weaponPose.nativeCover&&ModelHandAlignment::MirrorGun(muzzle,weaponPose.mirrorTarget,c))
+                    muzzle=CameraMath::Multiply(muzzle,c);
+                const auto relative=ScopeLens::Relative(WeaponCalibration::Camera(muzzle),current.world);
+                current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(scopeLensDegrees,scopeMagnification.load()));
+                current.scopeValid=true;
+            }
             if(immersiveScopeActive) {
                 // Use the same calibrated firing line as the rendered rifle and shots.
                 if(weaponPose.active && (!weaponPose.nativeRequested || weaponPose.nativeValid)) {
@@ -7086,6 +7103,9 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     auto previous=drawing;auto previousEyes=drawnEyes;
     {
         std::lock_guard lock(stateMutex);auto scene=static_cast<unsigned char*>(self)-4;drawing=scenes.Find(scene);
+        // Probe mode 2: every per-eye calculation (projection, lighting, sky, HUD) reads
+        // eye 0 of drawing.tracking during the extra replay; make that eye the gun's scope.
+        if(scopeLensPass && scopeLensGun && drawing.scopeValid)drawing.tracking.eyes[0]=drawing.scopeEye;
         auto v=reinterpret_cast<float*>(scene+0x10);
         if(v[8]>0 && v[7]>1000){
             SceneTrace trace{};trace.frame=frameId.load()+1;trace.tick=GetTickCount64();trace.pose=drawing.tracking.id;trace.scene=reinterpret_cast<uintptr_t>(scene);
@@ -7326,7 +7346,21 @@ void __cdecl StereoHook(float* projection,bool firstEye,float width,float plane)
 // (0x54cb20: CopySubresourceRegion's source), read here the same way.
 void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
     if(reinterpret_cast<uintptr_t>(_ReturnAddress())!=VA(0x53a4ad)){originalReplay(self,target,flags);return;}
-    bool scoped;{std::lock_guard lock(stateMutex);scoped=immersiveScopeActive;}
+    // Mode 1: while the immersive scope is up. Mode 2: while a scoped gun is held outside
+    // the scope, the extra replay is drawn from the gun's scope (ScopeLens.h).
+    const bool gun=scopeLensProbeMode==2;
+    bool scoped;float turnedDegrees{},offsetMetres{};
+    {
+        std::lock_guard lock(stateMutex);
+        scoped=gun?current.scopeValid:immersiveScopeActive;
+        if(gun&&scoped) {
+            const auto& h=current.tracking.head;const auto& s=current.scopeEye.pose;
+            const auto r=CameraMath::Multiply(CameraMath::Inverse(h.orientation),s.orientation);
+            turnedDegrees=2*std::acos(std::min(1.f,std::abs(r.w)))*57.29578f;
+            const float dx=s.position.x-h.position.x,dy=s.position.y-h.position.y,dz=s.position.z-h.position.z;
+            offsetMetres=std::sqrt(dx*dx+dy*dy+dz*dz);
+        }
+    }
     static auto& runtime=*new ScopeLensProbe::Runtime; // never destroyed: the device may be gone at exit
     static uint64_t lastFrame=~0ull;static unsigned scene{},scopedFrames{},captures{},captureScenes{};
     static bool wasScoped{},capturing{};static unsigned lines{};
@@ -7340,21 +7374,26 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
     if(!ctx||!state){originalReplay(self,target,flags);return;}
     FILE* log{};
     if(scopeLensProbeLog && lines<1500 && !fopen_s(&log,"DeusExHRVR-scope-lens-probe.log",lines?"a":"w") && log && !lines)
-        fprintf(log,"# lens scope probe: one extra replay of each scene before the left eye while the immersive scope is up. Times are GPU milliseconds per frame, summed over the scenes.\n");
+        fprintf(log,"# lens scope probe mode %d: one extra replay of each scene before the left eye %s. Times are GPU milliseconds per frame, summed over the scenes.\n",
+            scopeLensProbeMode,gun?"from the gun's scope while a scoped gun is held outside the scope":"while the immersive scope is up");
     const uint64_t frame=frameId.load();
     if(frame!=lastFrame) {
         if(!wasScoped){scopedFrames=0;if(log){fprintf(log,"scope entered frame=%llu\n",frame);++lines;}}
         wasScoped=true;lastFrame=frame;scene=0;++scopedFrames;
         if(capturing&&log){fprintf(log,"capture %u done: %u scenes\n",captures,captureScenes);++lines;}
-        capturing=scopeLensProbeImages && captures<2 && scopedFrames==45;
-        if(capturing){++captures;captureScenes=0;}
+        // Mode 2 takes its second picture about four seconds into the same hold.
+        capturing=scopeLensProbeImages && captures<2 && (scopedFrames==45 || (gun && scopedFrames==405));
+        if(capturing){
+            ++captures;captureScenes=0;
+            if(log&&gun){fprintf(log,"capture %u gun view turned %.1f deg from the head's, scope %.2f m from the head\n",captures,turnedDegrees,offsetMetres);++lines;}
+        }
         runtime.BeginFrame(ctx,frame,log);
         if(log)++lines;
     }
     const unsigned index=scene++;
     // The eye flag is already 1 (the game set it just before this call).
     runtime.Mark(true,index,false);
-    scopeLensPass=true;originalReplay(self,target,flags);scopeLensPass=false;
+    scopeLensPass=true;scopeLensGun=gun;originalReplay(self,target,flags);scopeLensPass=false;scopeLensGun=false;
     runtime.Mark(true,index,true);
     ID3D11Resource* drawn{};
     using Get=void*(__thiscall*)(void*);
@@ -7602,7 +7641,9 @@ void Install() {
     // [VR] ScopeLensProbe=1 (default 0, DEV only): lens scope step 1 probe (ScopeLensProbe.h).
     // Off: the replay hook is not installed at all. Its own checks: the left-eye call
     // site, the set-eye function and the eye copy's object layout it relies on.
-    scopeLensProbe=enabled && GetPrivateProfileIntW(L"VR",L"ScopeLensProbe",0,config)!=0;
+    scopeLensProbeMode=enabled?GetPrivateProfileIntW(L"VR",L"ScopeLensProbe",0,config):0;
+    if(scopeLensProbeMode!=1&&scopeLensProbeMode!=2)scopeLensProbeMode=0;
+    scopeLensProbe=scopeLensProbeMode!=0;
     scopeLensProbeLog=scopeLensProbe && GetPrivateProfileIntW(L"VR",L"ScopeLensProbeLog",1,config)!=0;
     scopeLensProbeImages=scopeLensProbe && GetPrivateProfileIntW(L"VR",L"ScopeLensProbeImages",1,config)!=0;
     if(scopeLensProbe) {
@@ -7613,8 +7654,8 @@ void Install() {
             !memcmp(reinterpret_cast<void*>(VA(replay[0].address)),replay[0].bytes,replay[0].length);
         if(ok)ok=MH_CreateHook((void*)VA(replay[0].address),replay[0].hook,replay[0].original)==MH_OK;
         if(ok && MH_EnableHook((void*)VA(replay[0].address))!=MH_OK){MH_RemoveHook((void*)VA(replay[0].address));ok=false;}
-        if(!ok)scopeLensProbe=scopeLensProbeLog=scopeLensProbeImages=false;
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s log=%d images=%d\n",ok?"hooked":"skipped",int(scopeLensProbeLog),int(scopeLensProbeImages));fclose(f);}
+        if(!ok){scopeLensProbe=scopeLensProbeLog=scopeLensProbeImages=false;scopeLensProbeMode=0;}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).
