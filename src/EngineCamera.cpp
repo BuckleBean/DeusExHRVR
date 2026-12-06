@@ -7097,6 +7097,9 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     originalDraw(self,pass,other);
     if(drawing.active && drawnEyes) {
         lastWorld=drawing;
+        // The lens scope probe's extra replay records the view for its own HUD pieces
+        // (PrimitiveHook) but is not an eye of the pair.
+        if(scopeLensPass){drawing=previous;drawnEyes=previousEyes;return;}
         std::lock_guard lock(stateMutex);
         if(pairInfo.mode==0){pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;ExportThrowMarker(pairInfo,drawing);ExportCoverTarget(pairInfo,drawing);ExportHandPointers(pairInfo,drawing);}
         if(pairInfo.tracking.id!=drawing.tracking.id)pairInfo.mode=2;
@@ -7309,8 +7312,8 @@ void __cdecl StereoHook(float* projection,bool firstEye,float width,float plane)
         unsigned eye=firstEye?0:1;
         auto source=CameraMath::Load(projection);
         auto p=effectsFix&&eyeViewFix?CameraMath::EyeFrustum(source,drawing.tracking,eye):CameraMath::EyeProjection(source,drawing.tracking,eye,drawing.scale);
-        memcpy(projection,p.m,64);
-        if(!scopeLensPass){drawnEyes|=1u<<eye;std::lock_guard lock(stateMutex);++stereoCalls;}
+        memcpy(projection,p.m,64);drawnEyes|=1u<<eye;
+        if(!scopeLensPass){std::lock_guard lock(stateMutex);++stereoCalls;}
     } else originalStereo(projection,firstEye,width,plane);
 }
 // Lens scope probe. Before the left eye's replay of each scene, while the immersive
