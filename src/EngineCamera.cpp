@@ -48,6 +48,7 @@
 #include "LumaSettingsCB.h"
 #include "DisplaySettings.h"
 #include "ScreenMode.h"
+#include "ScopeLensProbe.h"
 #include <windows.h>
 #include <MinHook.h>
 #include <atomic>
@@ -1743,6 +1744,13 @@ Draw originalDraw{};Stereo originalStereo{};
 Primitive originalPrimitive{};Update originalMatrices{};
 Update originalUniforms{};
 Update originalRenderState{};
+// Lens scope probe (ScopeLensProbe.h; [VR] ScopeLensProbe=1, default 0, DEV only).
+// 0x521a90 replays one recorded scene; the eye loop calls it for the left eye
+// (returning to 0x53a4ad) and again for the right. Hooked only when the probe is on.
+using Replay = void(__thiscall*)(void*,void*,uint32_t);
+Replay originalReplay{};
+bool scopeLensProbe{},scopeLensProbeLog{},scopeLensProbeImages{};
+thread_local bool scopeLensPass{}; // inside the probe's extra replay: not an eye
 using WeaponMuzzle=uintptr_t(__thiscall*)(void*,CameraMath::Matrix*,int,bool);
 using WeaponAim=CameraMath::Matrix*(__thiscall*)(void*,CameraMath::Matrix*,bool,bool);
 using WeaponDraw=void(__thiscall*)(void*,void*,void*);
@@ -7301,9 +7309,79 @@ void __cdecl StereoHook(float* projection,bool firstEye,float width,float plane)
         unsigned eye=firstEye?0:1;
         auto source=CameraMath::Load(projection);
         auto p=effectsFix&&eyeViewFix?CameraMath::EyeFrustum(source,drawing.tracking,eye):CameraMath::EyeProjection(source,drawing.tracking,eye,drawing.scale);
-        memcpy(projection,p.m,64);drawnEyes|=1u<<eye;
-        {std::lock_guard lock(stateMutex);++stereoCalls;}
+        memcpy(projection,p.m,64);
+        if(!scopeLensPass){drawnEyes|=1u<<eye;std::lock_guard lock(stateMutex);++stereoCalls;}
     } else originalStereo(projection,firstEye,width,plane);
+}
+// Lens scope probe. Before the left eye's replay of each scene, while the immersive
+// scope is up: replay the scene once more (the left eye's projection, so with
+// today's scope camera it is the view along the gun), keep what it drew, then let
+// the game's own left-eye replay run as usual. The game already replays a scene
+// over whatever the previous replay left in the eye target (the right eye of the
+// scene before), so an extra replay ahead of it leaves the same kind of leftovers.
+// The game copies the eye from the texture behind [renderer+0x10cec]+0x14
+// (0x54cb20: CopySubresourceRegion's source), read here the same way.
+void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
+    if(reinterpret_cast<uintptr_t>(_ReturnAddress())!=VA(0x53a4ad)){originalReplay(self,target,flags);return;}
+    bool scoped;{std::lock_guard lock(stateMutex);scoped=immersiveScopeActive;}
+    static auto& runtime=*new ScopeLensProbe::Runtime; // never destroyed: the device may be gone at exit
+    static uint64_t lastFrame=~0ull;static unsigned scene{},scopedFrames{},captures{},captureScenes{};
+    static bool wasScoped{},capturing{};static unsigned lines{};
+    if(!scoped){wasScoped=false;originalReplay(self,target,flags);return;}
+    // 0x54cb20 runs on this object (ecx=[renderer+0x10cec]) and uses the context at [[object+0x68]+0x111580].
+    auto object=*reinterpret_cast<unsigned char**>(static_cast<unsigned char*>(target)-0xc14+0x10cec);
+    auto owner=object?*reinterpret_cast<unsigned char**>(object+0x68):nullptr;
+    auto ctx=owner?*reinterpret_cast<ID3D11DeviceContext**>(owner+0x111580):nullptr;
+    auto device=*reinterpret_cast<unsigned char**>(VA(0x12ab940));
+    auto state=device?*reinterpret_cast<unsigned char**>(device+0x150):nullptr;
+    if(!ctx||!state){originalReplay(self,target,flags);return;}
+    FILE* log{};
+    if(scopeLensProbeLog && lines<1500 && !fopen_s(&log,"DeusExHRVR-scope-lens-probe.log",lines?"a":"w") && log && !lines)
+        fprintf(log,"# lens scope probe: one extra replay of each scene before the left eye while the immersive scope is up. Times are GPU milliseconds per frame, summed over the scenes.\n");
+    const uint64_t frame=frameId.load();
+    if(frame!=lastFrame) {
+        if(!wasScoped){scopedFrames=0;if(log){fprintf(log,"scope entered frame=%llu\n",frame);++lines;}}
+        wasScoped=true;lastFrame=frame;scene=0;++scopedFrames;
+        if(capturing&&log){fprintf(log,"capture %u done: %u scenes\n",captures,captureScenes);++lines;}
+        capturing=scopeLensProbeImages && captures<2 && scopedFrames==45;
+        if(capturing){++captures;captureScenes=0;}
+        runtime.BeginFrame(ctx,frame,log);
+        if(log)++lines;
+    }
+    const unsigned index=scene++;
+    // The eye flag is already 1 (the game set it just before this call).
+    runtime.Mark(true,index,false);
+    scopeLensPass=true;originalReplay(self,target,flags);scopeLensPass=false;
+    runtime.Mark(true,index,true);
+    ID3D11Resource* drawn{};
+    using Get=void*(__thiscall*)(void*);
+    if(auto eyeTarget=*reinterpret_cast<void**>(object+0x14)) {
+        auto wrapper=static_cast<unsigned char*>(reinterpret_cast<Get>((*reinterpret_cast<void***>(eyeTarget))[0])(eyeTarget));
+        if(wrapper)drawn=static_cast<ID3D11Resource*>(reinterpret_cast<Get>((*reinterpret_cast<void***>(wrapper+4))[0])(wrapper+4));
+    }
+    if(capturing && drawn) {
+        if(log && index==0) {
+            ID3D11RenderTargetView* rtv{};ctx->OMGetRenderTargets(1,&rtv,nullptr);
+            ID3D11Resource* bound{};if(rtv){rtv->GetResource(&bound);rtv->Release();}
+            fprintf(log,"capture %u frame=%llu eyeSource=%p boundTarget0=%p same=%d\n",captures,frame,(void*)drawn,(void*)bound,int(drawn==bound));++lines;
+            if(bound)bound->Release();
+        }
+        char path[96];snprintf(path,sizeof(path),"DeusExHRVR-scope-lens-probe-%u-%02u.bmp",captures,index);
+        runtime.Save(drawn,path,log);if(log)++lines;
+        ++captureScenes;
+    }
+    // Make the game rebuild the left eye's projection, as its own SetEye(1) did.
+    using SetEye=void(__thiscall*)(void*,uint32_t);
+    reinterpret_cast<SetEye>(VA(0x5507a0))(state,1);
+    runtime.Mark(false,index,false);
+    originalReplay(self,target,flags);
+    runtime.Mark(false,index,true);
+    if(capturing && drawn && captures==1) {
+        // The first capture also keeps each scene's own left eye, to compare with the extra replay.
+        char path[96];snprintf(path,sizeof(path),"DeusExHRVR-scope-lens-probe-%u-%02u-eye.bmp",captures,index);
+        runtime.Save(drawn,path,nullptr);
+    }
+    if(log)fclose(log);
 }
 // Local patch (level in-game menu): while the in-game menu or a loading/briefing
 // screen is up the game stops updating its camera, so every frame reuses the last
@@ -7517,6 +7595,23 @@ void Install() {
             if(!dofOk)MH_RemoveHook(dof);
         }
         if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"dialogue DOF hook: %s\n",dofOk?"hooked":"skipped");fclose(f);}
+    }
+    // [VR] ScopeLensProbe=1 (default 0, DEV only): lens scope step 1 probe (ScopeLensProbe.h).
+    // Off: the replay hook is not installed at all. Its own checks: the left-eye call
+    // site, the set-eye function and the eye copy's object layout it relies on.
+    scopeLensProbe=enabled && GetPrivateProfileIntW(L"VR",L"ScopeLensProbe",0,config)!=0;
+    scopeLensProbeLog=scopeLensProbe && GetPrivateProfileIntW(L"VR",L"ScopeLensProbeLog",1,config)!=0;
+    scopeLensProbeImages=scopeLensProbe && GetPrivateProfileIntW(L"VR",L"ScopeLensProbeImages",1,config)!=0;
+    if(scopeLensProbe) {
+        const Hook replay[]={{0x521a90,(void*)&ReplayHook,(void**)&originalReplay,"\x56\x8b\x71\x04\x33\xc0\x85\xf6",8}};
+        bool ok=!memcmp(reinterpret_cast<void*>(VA(0x53a4a5)),"\x83\xc1\x18\xe8\xe3\x75\xfe\xff\x8b\x8e\xec\x0c\x01\x00",14) &&
+            !memcmp(reinterpret_cast<void*>(VA(0x5507a0)),"\x8a\x44\x24\x04\x56\x8b\xf1\x88\x86\xea\x05\x00\x00",13) &&
+            !memcmp(reinterpret_cast<void*>(VA(0x54cb47)),"\x8b\x46\x68\x8b\x4e\x14\x8b\x11\x8b\xb8\x80\x15\x11\x00",14) &&
+            !memcmp(reinterpret_cast<void*>(VA(replay[0].address)),replay[0].bytes,replay[0].length);
+        if(ok)ok=MH_CreateHook((void*)VA(replay[0].address),replay[0].hook,replay[0].original)==MH_OK;
+        if(ok && MH_EnableHook((void*)VA(replay[0].address))!=MH_OK){MH_RemoveHook((void*)VA(replay[0].address));ok=false;}
+        if(!ok)scopeLensProbe=scopeLensProbeLog=scopeLensProbeImages=false;
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s log=%d images=%d\n",ok?"hooked":"skipped",int(scopeLensProbeLog),int(scopeLensProbeImages));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).

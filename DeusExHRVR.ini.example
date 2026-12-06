@@ -93,6 +93,15 @@ ScopeGestureBarrel=1
 ; The scope picture follows your head's roll, so tilting your head does not tilt the world
 ; in the scope. 0 keeps the gun's own roll. Default 1.
 ScopeLevelWithHead=1
+; Development only, not headset tested: lens scope probe. 1 draws each scene one extra time
+; while the immersive scope is up and keeps that picture (nothing changes in the headset;
+; frame time goes up while scoped). 0 (default) leaves the game's code untouched.
+ScopeLensProbe=0
+; With the probe: GPU time log DeusExHRVR-scope-lens-probe.log (at most 1,500 lines). 0 turns it off.
+ScopeLensProbeLog=1
+; With the probe: saves the extra pictures as DeusExHRVR-scope-lens-probe-*.bmp in the first two
+; scope entries (the saving frame stalls briefly). 0 turns it off.
+ScopeLensProbeImages=1
 ; Scope zoom, 1-12. The VR settings menu (Scope zoom) offers 3-12: below 3 the
 ; game's black scope surround leaves the edges of the view uncovered.
 ScopeMagnification=4

@@ -439,6 +439,20 @@ running. Each defaults to 0. `HandWeaponMotionLog` remains separately opt-in.
 `MovementResponseLog` is retired and has no effect. Rendering, hand validation,
 calibration, startup/error messages and explicitly requested captures remain.
 
+**Lens scope probe** (`ScopeLensProbe=1`, default 0; development only, not headset
+tested). A first step toward a scope whose picture sits in the lens. While the
+immersive scope is up, the game draws each scene one extra time before the left eye
+and the probe keeps that extra picture. Nothing changes in the headset, but frame
+time goes up while scoped. `ScopeLensProbeLog=1` (default, only with the probe; `0`
+turns it off) writes `DeusExHRVR-scope-lens-probe.log`: the GPU time of the extra
+pictures and of the left eye's own, per frame, at most 1,500 lines.
+`ScopeLensProbeImages=1` (default, only with the probe; `0` turns it off) saves the
+extra picture of every scene as `DeusExHRVR-scope-lens-probe-<n>-<scene>.bmp`
+(quarter size) about half a second into the first two scope entries. The first
+entry also saves the left eye's own picture of each scene (`...-eye.bmp`) for
+comparison, and the frame that saves them stalls briefly. With
+`ScopeLensProbe=0` the probe's game hook is not installed.
+
 ### Walking response
 
 The VR menu offers **Normal / Gentle / Gentler**. Gentler gives the middle stick range more room: 20% through 80% processed input produces 20% through 55% output, with smooth joins and a deliberate rise to full output over the outer 20%. This replaces the earlier squared curve; it is less sluggish at low input and flatter through the middle. The outer range still accelerates more sharply to preserve maximum speed. Gentle retains its previous curve; Normal passes input through unchanged. These are continuous input curves, not measured walking speeds or four speed tiers. Full input and the sprint binding remain unchanged. Choose Save & Back to apply and persist; Discard keeps the previous setting. `[VR] MovementResponse=0/1/2` selects Normal/Gentle/Gentler; missing or invalid values use Normal.
