@@ -127,19 +127,21 @@ inline bool LensUv(const LensMap& m,float u,float v,float& su,float& sv,float& e
 // (build-current/scope-lens-eyepiece/findings.md, December 6, 2026). Key: the number the
 // mod reads at weapon+0x58 (found at offset 292 of each weapon file's object section;
 // four of them match numbers in the mod's own logs). Offset: from the barrel-tip marker
-// (id 50; marker 1 for the tranquilizer rifle, which has no 50) to the glass's centre, in
-// the model's x (side), y (back) and z (up) units; radius in the same units.
+// (id 50; marker 1 for the tranquilizer rifle, which has no 50) to the centre of the eyepiece's
+// back opening (the eye cup's rim; middle of the laser rifle's slanted cup), in the model's x
+// (side), y (back) and z (up) units; radius: the glass's, in the same units. December 6, Mark:
+// at the glass (inside the cup) the lens sat "a tiny bit toward the barrel".
 // Not verified: that this marker is the game's muzzle, and that a model unit is a game unit.
 struct Eyepiece {uint32_t key;const char* name;float offset[3];float radius;};
 inline const Eyepiece* FindEyepiece(uint32_t key){
     static const Eyepiece table[]={
-        {0x52b8,"sniper rifle",{0,332.2f,20.51f},3.28f},
-        {0x72a2,"silenced sniper rifle",{0,362.9f,22.93f},3.25f},
-        {0x734d,"tranquilizer rifle",{-.08f,279.9f,17.19f},3.0f},
-        {0x9a01,"tranquilizer rifle (upgraded)",{-.08f,279.9f,17.19f},3.0f},
-        {0xd6b6,"crossbow",{0,129.3f,16.89f},3.26f},
-        {0xd6b5,"crossbow (upgraded)",{0,129.3f,16.89f},3.26f},
-        {0xb04e,"laser rifle",{-11.73f,256.6f,31.15f},4.26f},
+        {0x52b8,"sniper rifle",{0,339.4f,20.51f},3.28f},
+        {0x72a2,"silenced sniper rifle",{0,370.1f,22.93f},3.25f},
+        {0x734d,"tranquilizer rifle",{-.08f,280.4f,17.19f},3.0f},
+        {0x9a01,"tranquilizer rifle (upgraded)",{-.08f,280.4f,17.19f},3.0f},
+        {0xd6b6,"crossbow",{0,129.6f,16.89f},3.26f},
+        {0xd6b5,"crossbow (upgraded)",{0,129.6f,16.89f},3.26f},
+        {0xb04e,"laser rifle",{-11.73f,263.75f,31.15f},4.26f},
     };
     for(const auto& e:table)if(e.key==key)return &e;
     return nullptr;

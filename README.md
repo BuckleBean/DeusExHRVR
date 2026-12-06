@@ -452,8 +452,8 @@ the lens cannot be drawn, `DeusExHRVR-camera.log` says why once ("scope lens: no
 
 *In the eyepiece* (`ScopeLensEyepiece=1`, default 1, only with `ScopeLens=1`; not headset
 tested). For the guns whose eyepiece was measured from the game's models (sniper rifle,
-silenced sniper rifle, tranquilizer rifle, crossbow, laser rifle), the lens is the
-eyepiece's glass: it stays on the gun, and you see the magnified view through it, as
+silenced sniper rifle, tranquilizer rifle, crossbow, laser rifle), the lens sits in the
+eyepiece's back opening (the eye cup's rim), the size of its glass: it stays on the gun, and you see the magnified view through it, as
 through a real scope. It is enlarged as it comes to your eye: true size from 30 cm away,
 `ScopeLensEnlarge` times (default 2.5; 1 to 6, 1 = true size) at 10 cm or closer. Other
 scoped guns, and `ScopeLensEyepiece=0`, keep the lens floating where the barrel points.
