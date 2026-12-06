@@ -171,6 +171,36 @@ inline bool GlassOffset(const float* skin,const float* glass,const float* muzzle
     }
     return true;
 }
+// Steadying (ScopeLensSteady): the scope picture's direction follows the gun through a
+// speed-adaptive low-pass filter (a "one euro" filter). Slow movement, such as hand shake
+// while holding still, is smoothed strongly; fast swings follow with little lag. Only the
+// direction is filtered; the eyepiece stays where the gun is. A gap of more than 0.2 s,
+// or Reset(), starts again from the gun's own direction.
+inline float SteadyAlpha(float hz,float dt){const float tau=1/(2*3.14159265f*hz);return 1/(1+tau/dt);}
+inline float AngleDegrees(Transport::Quaternion a,Transport::Quaternion b){
+    float d=std::fabs(a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w);if(d>1)d=1;
+    return 2*std::acos(d)*57.29578f;
+}
+struct Steady {
+    float minHz=1.5f;   // smoothing when still (lower = steadier, more lag)
+    float beta=.05f;    // extra Hz per degree a second of movement
+    float speedHz=1.f;  // smoothing of the speed estimate
+    bool valid{};Transport::Quaternion q{0,0,0,1};float speed{};
+    void Reset(){valid=false;speed=0;}
+    Transport::Quaternion Update(Transport::Quaternion raw,float dt){
+        const float n=std::sqrt(raw.x*raw.x+raw.y*raw.y+raw.z*raw.z+raw.w*raw.w);
+        if(!(n>0))return raw;
+        raw={raw.x/n,raw.y/n,raw.z/n,raw.w/n};
+        if(!valid||!(dt>0)||dt>.2f){valid=true;q=raw;speed=0;return q;}
+        if(q.x*raw.x+q.y*raw.y+q.z*raw.z+q.w*raw.w<0)raw={-raw.x,-raw.y,-raw.z,-raw.w};
+        speed+=SteadyAlpha(speedHz,dt)*(AngleDegrees(q,raw)/dt-speed);
+        const float k=SteadyAlpha(minHz+beta*speed,dt);
+        Transport::Quaternion m{q.x+k*(raw.x-q.x),q.y+k*(raw.y-q.y),q.z+k*(raw.z-q.z),q.w+k*(raw.w-q.w)};
+        const float l=std::sqrt(m.x*m.x+m.y*m.y+m.z*m.z+m.w*m.w);
+        q={m.x/l,m.y/l,m.z/l,m.w/l};
+        return q;
+    }
+};
 // How much the eyepiece is enlarged at a distance (metres) from the eye: 1 (true size) at
 // 30 cm or more, most at 10 cm or less, smoothly between. most below 1 counts as 1.
 inline float Enlargement(float distance,float most){

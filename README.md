@@ -461,6 +461,9 @@ scoped guns, and `ScopeLensEyepiece=0`, keep the lens floating where the barrel 
 gun's own placement data: where the gun as drawn puts its eyepiece glass, relative to the
 gun's muzzle. `0` uses the offsets measured from the gun's muzzle marker instead (the
 placement of the December 6 build).
+`ScopeLensSteady=1` (default 1; not headset tested) steadies the magnified picture against hand
+shake: slow, small movement of the gun is smoothed, fast swings follow almost at once. Only the
+picture is steadied; the shots still go where the gun points. `0` turns it off.
 `ScopeLensLog=1` (default, only with `ScopeLens=1`; `0` turns it off) writes
 `DeusExHRVR-scope-lens.log`: a line when the lens appears or goes and every half second
 while it shows (which gun, whether its eyepiece was used and placed from the drawn gun or

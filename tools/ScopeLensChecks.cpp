@@ -185,6 +185,28 @@ int main() {
             Check(ScopeLens::FindEyepiece(0x52b8)->bone==0&&ScopeLens::FindEyepiece(0xd6b5)->bone==0&&ScopeLens::FindEyepiece(0x734d)->bone==1&&ScopeLens::FindEyepiece(0xb04e)->bone==1
                 &&Near(ScopeLens::FindEyepiece(0x72a2)->glass[1]-ScopeLens::FindEyepiece(0x72a2)->offset[1],-359.4f,.05f),"eyepiece table: glass bones and points as measured from the meshes");
         }
+        // Steadying: a gun turning about its up axis, 90 updates a second.
+        {
+            auto turn=[](float deg){const float h=deg*.5f/57.29578f;return Transport::Quaternion{0,std::sin(h),0,std::cos(h)};};
+            const float dt=1.f/90;
+            ScopeLens::Steady s;
+            bool first=SameRotation(s.Update(turn(10),dt),turn(10));
+            // Held still with a 0.2-degree, 9 Hz shake: the picture moves much less.
+            float most=0;
+            for(int i=0;i<450;i++){const float a=.2f*std::sin(2*3.14159265f*9*i*dt);const auto q=s.Update(turn(10+a),dt);if(i>180)most=std::max(most,std::fabs(ScopeLens::AngleDegrees(q,turn(10))));}
+            Check(first&&most<.08f,"steadying: starts on the gun; a 0.2-degree 9 Hz shake moves the picture under 0.08 degrees");
+            // Then a 2-degree move, held: settled within a second.
+            for(int i=0;i<90;i++)s.Update(turn(12),dt);
+            Check(ScopeLens::AngleDegrees(s.q,turn(12))<.05f,"steadying: a 2-degree move is followed within a second");
+            // A 90-degree-a-second swing: the picture keeps up within 3 degrees.
+            float lag=0;
+            for(int i=0;i<90;i++){const auto q=s.Update(turn(12+90.f*(i+1)*dt),dt);lag=ScopeLens::AngleDegrees(q,turn(12+90.f*(i+1)*dt));}
+            Check(lag<3,"steadying: a fast swing (90 degrees a second) lags under 3 degrees");
+            // A pause longer than 0.2 s, or a reset, starts from the gun again.
+            const bool gap=SameRotation(s.Update(turn(-40),.5f),turn(-40));
+            s.Update(turn(-40),dt);s.Reset();
+            Check(gap&&SameRotation(s.Update(turn(30),dt),turn(30)),"steadying: after a pause or a reset the picture starts on the gun");
+        }
         // Enlargement and the picture's angle.
         Check(Near(ScopeLens::Enlargement(.3f,2.5f),1,1e-6f)&&Near(ScopeLens::Enlargement(.5f,2.5f),1,1e-6f)&&Near(ScopeLens::Enlargement(.1f,2.5f),2.5f,1e-6f)&&Near(ScopeLens::Enlargement(.05f,2.5f),2.5f,1e-6f)&&Near(ScopeLens::Enlargement(.2f,2.5f),1.75f,1e-6f),"enlargement: true size from 30 cm, full at 10 cm, halfway at 20 cm");
         Check(Near(ScopeLens::Enlargement(.1f,.5f),1,1e-6f)&&Near(ScopeLens::Enlargement(NAN,2.5f),1,1e-6f),"enlargement below 1 or an unknown distance counts as true size");

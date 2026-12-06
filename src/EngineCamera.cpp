@@ -1780,6 +1780,10 @@ float scopeLensEnlarge{2.5f};
 bool scopeLensPlacement{true};
 // parts/each/size: for the log only, the same glass point placed by each of the drawn gun's
 // first 8 parts (bones), and each part matrix's first row length (1 = drawn at true size).
+// Steadying ([VR] ScopeLensSteady=1, default 1; 0 = off): the lens picture's direction is
+// filtered against hand shake (ScopeLens::Steady). Camera update thread only.
+bool scopeLensSteady{true};
+ScopeLens::Steady scopeSteady;
 struct ScopeGlassCapture {void* instance{};uint32_t key{};float offset[3]{};uint64_t tick{};bool valid{};uint32_t parts{};float each[8][3]{};float size[8]{};};
 std::mutex scopeGlassMutex;ScopeGlassCapture scopeGlass;
 std::atomic<uint32_t> scopeLensDrawn{}; // lens frames drawn at Present, for the log
@@ -1789,7 +1793,7 @@ std::mutex lensMutex;LensFrame lensFrame; // kept picture's eyes, until the next
 ScopeLensDraw lensDraw;
 // Step 2c log (camera update thread only): a line when the lens appears or goes, and every
 // half second while it shows; at most 400 lines a launch.
-void LogScopeLens(bool shown,uint32_t key,const ScopeLens::Eyepiece* e,float distance,Transport::Vector rel,float enlarge,float radius,float degrees,float worldScale,const char* source="table",const float* offset=nullptr,const ScopeGlassCapture* parts=nullptr){
+void LogScopeLens(bool shown,uint32_t key,const ScopeLens::Eyepiece* e,float distance,Transport::Vector rel,float enlarge,float radius,float degrees,float worldScale,const char* source="table",const float* offset=nullptr,const ScopeGlassCapture* parts=nullptr,float steadied=NAN){
     static bool was{};static uint64_t last{};static unsigned lines{};static uint32_t drawnBefore{};
     const uint64_t now=GetTickCount64();
     if(!shown&&!was)return;
@@ -1797,11 +1801,12 @@ void LogScopeLens(bool shown,uint32_t key,const ScopeLens::Eyepiece* e,float dis
     if(lines>=400)return;
     FILE* f{};
     if(fopen_s(&f,"DeusExHRVR-scope-lens.log",lines?"a":"w")||!f)return;
-    if(!lines)fprintf(f,"# lens scope step 2c (ScopeLensLog=0 turns this off). key: the held gun's number (weapon+0x58). eyepiece: the measured eyepiece used, or none (the lens floats on the scope's axis as before). distance: middle of the eyes to the eyepiece; offAxis: the eyepiece's centre from the line along the scope through the eyes; radius: the lens after enlarging; view: angle the scope picture covers; drawn: lens frames drawn at Present since the last line; place: drawn = the drawn gun's placement data (ScopeLensPlacement), table = the measured muzzle-marker offset; offset: the glass from the muzzle (side, along, up; game units). A 'parts' line follows each 'shown' line: the eyepiece table's offset and bone, then the same glass point as each of the drawn gun's parts (bones 0-7) would place it, with that part's drawn size (1 = true size)\n");
+    if(!lines)fprintf(f,"# lens scope step 2c (ScopeLensLog=0 turns this off). key: the held gun's number (weapon+0x58). eyepiece: the measured eyepiece used, or none (the lens floats on the scope's axis as before). distance: middle of the eyes to the eyepiece; offAxis: the eyepiece's centre from the line along the scope through the eyes; radius: the lens after enlarging; view: angle the scope picture covers; drawn: lens frames drawn at Present since the last line; place: drawn = the drawn gun's placement data (ScopeLensPlacement), table = the measured muzzle-marker offset; offset: the glass from the muzzle (side, along, up; game units); steady: how far the steadied picture points from the gun at that moment (ScopeLensSteady; off = steadying off). A 'parts' line follows each 'shown' line: the eyepiece table's offset and bone, then the same glass point as each of the drawn gun's parts (bones 0-7) would place it, with that part's drawn size (1 = true size)\n");
     const uint32_t drawn=scopeLensDrawn.load();
     const float zero[3]{};const float* o=offset?offset:zero;
-    if(shown)fprintf(f,"%llu lens %s key=%08x eyepiece=%s place=%s offset=%.1f,%.1f,%.1f distance=%.1fcm offAxis=%.1fcm enlarge=%.2f radius=%.1fmm view=%.1fdeg magnification=%g scale=%g drawn=%u\n",
+    if(shown)fprintf(f,"%llu lens %s key=%08x eyepiece=%s place=%s offset=%.1f,%.1f,%.1f distance=%.1fcm offAxis=%.1fcm enlarge=%.2f radius=%.1fmm view=%.1fdeg magnification=%g scale=%g drawn=%u",
         now,was?"showing":"shown",key,e?e->name:"none",e?source:"none",o[0],o[1],o[2],distance*100,std::sqrt(rel.x*rel.x+rel.y*rel.y)*100,enlarge,radius*1000,degrees,scopeMagnification.load(),worldScale,drawn-drawnBefore);
+    if(shown){if(steadied==steadied)fprintf(f," steady=%.2fdeg\n",steadied);else fprintf(f," steady=off\n");}
     else fprintf(f,"%llu lens hidden drawn=%u\n",now,drawn-drawnBefore);
     if(shown&&!was&&e) {
         fprintf(f,"%llu parts table=%.1f,%.1f,%.1f bone=%d",now,e->offset[0],e->offset[1],e->offset[2],e->bone);
@@ -6952,6 +6957,18 @@ void __fastcall UpdateHook(void* self,void*) {
                 const auto relative=ScopeLens::Relative(WeaponCalibration::Camera(muzzle),current.world);
                 current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(scopeLensDegrees,scopeMagnification.load()));
                 current.scopeValid=true;
+                // Steadying: filter the picture's direction (the lens only, not the shots).
+                float steadied=NAN;
+                if(scopeLensSteady&&lensWanted) {
+                    static std::chrono::steady_clock::time_point last{};static void* lastInstance{};
+                    const auto now=std::chrono::steady_clock::now();
+                    const float dt=last.time_since_epoch().count()?std::chrono::duration<float>(now-last).count():0;
+                    last=now;
+                    if(weaponPose.instance!=lastInstance){scopeSteady.Reset();lastInstance=weaponPose.instance;}
+                    const auto raw=current.scopeEye.pose.orientation;
+                    current.scopeEye.pose.orientation=scopeSteady.Update(raw,dt);
+                    steadied=ScopeLens::AngleDegrees(raw,current.scopeEye.pose.orientation);
+                }
                 current.scopeWindow={};current.scopeDegrees=scopeLensDegrees;
                 // Step 2c: put the lens in the held gun's eyepiece, if it was measured.
                 const uint32_t key=weaponPose.weapon?*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(weaponPose.weapon)+0x58):~0u;
@@ -6976,9 +6993,11 @@ void __fastcall UpdateHook(void* self,void*) {
                     enlarge=ScopeLens::Enlargement(distance,scopeLensEnlarge);
                     current.scopeWindow={centre,eyepiece->radius/worldScale*enlarge};
                     current.scopeDegrees=ScopeLens::CoverDegrees(rel,current.scopeWindow.radius);
+                    const auto kept=current.scopeEye.pose.orientation;
                     current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(current.scopeDegrees,scopeMagnification.load()));
+                    current.scopeEye.pose.orientation=kept;
                 }
-                if(scopeLensLog&&lensWanted)LogScopeLens(true,key,eyepiece,distance,rel,enlarge,current.scopeWindow.radius,current.scopeDegrees,worldScale,place,eyepiece?placed.offset:nullptr,&seen);
+                if(scopeLensLog&&lensWanted)LogScopeLens(true,key,eyepiece,distance,rel,enlarge,current.scopeWindow.radius,current.scopeDegrees,worldScale,place,eyepiece?placed.offset:nullptr,&seen,steadied);
             }
             if(scopeLensLog&&!(current.scopeValid&&lensWanted))LogScopeLens(false,0,nullptr,NAN,{},1,0,0,worldScale);
             if(immersiveScopeActive) {
@@ -7761,6 +7780,7 @@ void Install() {
     scopeLensOn=enabled && GetPrivateProfileIntW(L"VR",L"ScopeLens",0,config)!=0;
     scopeLensEyepiece=GetPrivateProfileIntW(L"VR",L"ScopeLensEyepiece",1,config)!=0;
     scopeLensPlacement=GetPrivateProfileIntW(L"VR",L"ScopeLensPlacement",1,config)!=0;
+    scopeLensSteady=GetPrivateProfileIntW(L"VR",L"ScopeLensSteady",1,config)!=0;
     scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",1,config)!=0;
     {wchar_t text[32]{};GetPrivateProfileStringW(L"VR",L"ScopeLensEnlarge",L"2.5",text,32,config);
      const float value=static_cast<float>(_wtof(text));scopeLensEnlarge=std::isfinite(value)&&value>=1&&value<=6?value:2.5f;}
@@ -7773,7 +7793,7 @@ void Install() {
         if(ok)ok=MH_CreateHook((void*)VA(replay[0].address),replay[0].hook,replay[0].original)==MH_OK;
         if(ok && MH_EnableHook((void*)VA(replay[0].address))!=MH_OK){MH_RemoveHook((void*)VA(replay[0].address));ok=false;}
         if(!ok){scopeLensProbe=scopeLensProbeLog=scopeLensProbeImages=scopeLensOn=false;scopeLensProbeMode=0;}
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).

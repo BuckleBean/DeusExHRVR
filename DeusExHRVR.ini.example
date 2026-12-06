@@ -105,6 +105,9 @@ ScopeLensEyepiece=1
 ; Not headset tested, only with ScopeLensEyepiece=1: 1 (default) places the eyepiece from the drawn
 ; gun's own placement data; 0 uses the offsets measured from the gun's muzzle marker.
 ScopeLensPlacement=1
+; Not headset tested, only with ScopeLens=1: 1 (default) steadies the magnified picture against hand
+; shake (the shots still go where the gun points); 0 turns it off.
+ScopeLensSteady=1
 ; How many times the eyepiece is enlarged when it is 10 cm or closer to your eye (true size from
 ; 30 cm away). 1 to 6; 1 = true size. Default 2.5.
 ScopeLensEnlarge=2.5
