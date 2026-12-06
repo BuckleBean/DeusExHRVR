@@ -1607,6 +1607,9 @@ struct Snapshot {
     // Lens scope probe mode 2 (ScopeLens.h): the gun's scope as a third eye, for the
     // probe's extra replay only. Valid while a scoped gun is held outside the scope.
     Transport::Eye scopeEye{};bool scopeValid{};
+    // Where that view starts (ScopeLens::NearestToEye), for the probe's log: the eye used,
+    // its distance from the barrel line and how far the start moved, in headset metres.
+    unsigned scopeEyeIndex{};float scopeOffLine{},scopeMoved{};
 };
 Snapshot current;
 // Local patch (level in-game menu): the game stops updating its camera while the
@@ -6872,9 +6875,16 @@ void __fastcall UpdateHook(void* self,void*) {
                 auto muzzle=weaponPose.muzzle;CameraMath::Matrix c{};
                 if(leftHanded&&leftHandedScopeMirror&&!weaponPose.nativeCover&&ModelHandAlignment::MirrorGun(muzzle,weaponPose.mirrorTarget,c))
                     muzzle=CameraMath::Multiply(muzzle,c);
-                const auto relative=ScopeLens::Relative(WeaponCalibration::Camera(muzzle),current.world);
-                current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(scopeLensDegrees,scopeMagnification.load()));
-                current.scopeValid=true;
+                // Start the view on the barrel line nearest the looking eye, not at the barrel tip.
+                float eyes[2][3];
+                for(unsigned e=0;e<2;e++){const auto w=CameraMath::HeadWorld(renderBase,reference,t.eyes[e].pose,worldScale);for(int j=0;j<3;j++)eyes[e][j]=w.m[12+j];}
+                const auto start=ScopeLens::NearestToEye(WeaponCalibration::Camera(muzzle),eyes);
+                if(start.valid) {
+                    const auto relative=ScopeLens::Relative(start.camera,current.world);
+                    current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(scopeLensDegrees,scopeMagnification.load()));
+                    current.scopeEyeIndex=start.eye;current.scopeOffLine=start.offLine/worldScale;current.scopeMoved=start.moved/worldScale;
+                    current.scopeValid=true;
+                }
             }
             if(immersiveScopeActive) {
                 // Use the same calibrated firing line as the rendered rifle and shots.
@@ -7349,7 +7359,7 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
     // Mode 1: while the immersive scope is up. Mode 2: while a scoped gun is held outside
     // the scope, the extra replay is drawn from the gun's scope (ScopeLens.h).
     const bool gun=scopeLensProbeMode==2;
-    bool scoped;float turnedDegrees{},offsetMetres{};
+    bool scoped;float turnedDegrees{},offsetMetres{},offLine{},moved{};unsigned lookingEye{};
     {
         std::lock_guard lock(stateMutex);
         scoped=gun?current.scopeValid:immersiveScopeActive;
@@ -7359,6 +7369,7 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
             turnedDegrees=2*std::acos(std::min(1.f,std::abs(r.w)))*57.29578f;
             const float dx=s.position.x-h.position.x,dy=s.position.y-h.position.y,dz=s.position.z-h.position.z;
             offsetMetres=std::sqrt(dx*dx+dy*dy+dz*dz);
+            offLine=current.scopeOffLine;moved=current.scopeMoved;lookingEye=current.scopeEyeIndex;
         }
     }
     static auto& runtime=*new ScopeLensProbe::Runtime; // never destroyed: the device may be gone at exit
@@ -7385,7 +7396,8 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
         capturing=scopeLensProbeImages && captures<2 && (scopedFrames==45 || (gun && scopedFrames==405));
         if(capturing){
             ++captures;captureScenes=0;
-            if(log&&gun){fprintf(log,"capture %u gun view turned %.1f deg from the head's, scope %.2f m from the head\n",captures,turnedDegrees,offsetMetres);++lines;}
+            if(log&&gun){fprintf(log,"capture %u gun view turned %.1f deg from the head's, view starts %.2f m from the head, %.1f cm from the barrel line to the %s eye, moved %.2f m along the barrel from the muzzle\n",
+                captures,turnedDegrees,offsetMetres,offLine*100,lookingEye?"right":"left",moved);++lines;}
         }
         runtime.BeginFrame(ctx,frame,log);
         if(log)++lines;

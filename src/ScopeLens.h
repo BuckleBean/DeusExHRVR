@@ -52,6 +52,31 @@ inline Transport::Eye Eye(const Transport::Tracking& t,const Matrix& relative,fl
     return e;
 }
 
+// Where along the barrel the scope view starts. The game's muzzle point is the barrel tip,
+// more than a metre ahead of the eye with a rifle, and a view from there leaves out
+// everything between the scope and the tip. The view starts instead at the point on the
+// barrel line (the camera's position and its forward row 2) nearest the looking eye: the
+// eye of the two nearest that line. eyes are world positions in the camera's units.
+struct Start {Matrix camera;unsigned eye{};float offLine{},moved{};bool valid{};};
+inline Start NearestToEye(const Matrix& camera,const float eyes[2][3]){
+    Start s{camera};
+    const float* f=camera.m+8;
+    const float fn=std::sqrt(f[0]*f[0]+f[1]*f[1]+f[2]*f[2]);
+    if(!(fn>1e-6f))return s;
+    float best=INFINITY,along=0;
+    for(unsigned e=0;e<2;e++){
+        float d[3],t=0;
+        for(int j=0;j<3;j++){d[j]=eyes[e][j]-camera.m[12+j];t+=d[j]*f[j]/fn;}
+        float off=0;for(int j=0;j<3;j++){const float r=d[j]-t*f[j]/fn;off+=r*r;}
+        off=std::sqrt(off);
+        if(std::isfinite(off)&&std::isfinite(t)&&off<best){best=off;along=t;s.eye=e;}
+    }
+    if(!std::isfinite(best))return s;
+    for(int j=0;j<3;j++)s.camera.m[12+j]+=along*f[j]/fn;
+    s.offLine=best;s.moved=along;s.valid=true;
+    return s;
+}
+
 // Half the scope view's angle: a lens seen at lensDegrees across (whole angle) from the
 // eye, magnified. Kept between 0.25 and 30 degrees.
 inline float TanHalf(float lensDegrees,float magnification){

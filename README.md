@@ -455,7 +455,9 @@ comparison, and the frame that saves them stalls briefly. With
 `ScopeLensProbe=2` instead draws the extra picture from the gun's scope (a narrow view
 along the barrel, magnified by the scope magnification setting) while a scoped gun is
 held outside the scope, and saves it about half a second and four seconds into the
-hold. The log also says how far the gun's view was turned from the head's.
+hold. The view starts on the barrel's line at the point nearest the eye that is closest
+to that line, not at the barrel tip. The log also says how far the gun's view was turned
+from the head's and where it started.
 
 ### Walking response
 
