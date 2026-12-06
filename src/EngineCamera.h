@@ -2,6 +2,8 @@
 #include <cstdint>
 #include "SharedPair.h"
 struct ID3D11Device;
+struct ID3D11DeviceContext;
+struct ID3D11Texture2D;
 namespace EngineCamera {
 bool DialogueEnabled();
 bool DialogueAvailable();
@@ -12,6 +14,8 @@ bool HandHudConfigured();
 bool HandHudActive();
 void SetHandHudConfigured(bool enabled);
 Transport::RenderInfo OnPresent(uint64_t frame, bool capture);
+// Lens scope ([VR] ScopeLens=1): draws the scope's lens into the headset's copy of the pair.
+void DrawScopeLens(ID3D11DeviceContext* ctx, ID3D11Texture2D* target, unsigned eyeHeight, bool swap);
 void SetChannel(Transport::Header* header);
 bool SnapTurnView(float& yaw);
 // Separate from gameplay classification: cover retains gameplay button bindings.

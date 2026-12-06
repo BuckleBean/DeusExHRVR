@@ -127,7 +127,9 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     HRESULT hr=p.keyed->AcquireSync(0,100);
     if(hr==WAIT_TIMEOUT)return; // Drop the WHOLE pair if companion has not consumed it.
     if(hr!=S_OK){Log("Producer keyed mutex failed=%08lx",hr);p.Reset();p.retry=GetTickCount64()+5000;return;}
-    p.context->CopyResource(p.shared.Get(),pair);p.context->Flush();
+    p.context->CopyResource(p.shared.Get(),pair);
+    EngineCamera::DrawScopeLens(p.context.Get(),p.shared.Get(),h,swap);
+    p.context->Flush();
     p.header->frameId=p.frame;p.header->swapEyes=swap;
     p.header->rendered=rendered;
     MemoryBarrier();hr=p.keyed->ReleaseSync(1);

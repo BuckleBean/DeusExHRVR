@@ -99,5 +99,50 @@ int main() {
     Check(Near(ScopeLens::TanHalf(20,4),std::tan(10.f*3.14159265f/180)/4,1e-6f),"20-degree lens at 4x");
     Check(Near(ScopeLens::TanHalf(20,0),std::tan(10.f*3.14159265f/180),1e-6f)&&Near(ScopeLens::TanHalf(20,NAN),std::tan(10.f*3.14159265f/180),1e-6f),"magnification below 1 or not a number counts as 1");
     Check(Near(ScopeLens::TanHalf(20,1000),std::tan(.25f*3.14159265f/180),1e-7f)&&Near(ScopeLens::TanHalf(170,1),std::tan(30.f*3.14159265f/180),1e-6f),"kept between 0.25 and 30 degrees");
+    // 6. The lens in each eye (ScopeLens::Map / LensUv, mirrored by ScopeLensDraw.h's shader).
+    // Each picture's pixel for a far world point comes from the game's own path (the scene
+    // view from the head camera, then the eye-view matrices), for both eyes and the scope.
+    {
+        auto t=Tracked();const float scale=1.f;
+        const Matrix head=Camera(Q(.05f,.2f,-.3f,.9f),100,-50,20);
+        const Matrix scope=Camera(CameraMath::Multiply(Q(.05f,.2f,-.3f,.9f),Q(.02f,.03f,.01f,1)),104,-46,23);
+        Matrix depth{};depth.m[10]=1;depth.m[11]=1;depth.m[14]=-10;
+        const Matrix rel=ScopeLens::Relative(scope,head);
+        auto Picture=[&](const Transport::Tracking& s,int eye,const float p[3],float& u,float& v){
+            const Matrix f=CameraMath::Multiply(CameraMath::InverseRigid(CameraMath::EyeWorld(s,eye,scale)),CameraMath::EyeFrustum(depth,s,eye));
+            float x,y;if(!Ndc(head,f,p,x,y))return false;u=(x+1)*.5f;v=(1-y)*.5f;return true;
+        };
+        // A point far ahead of the scope, tx right and ty down of its axis (tangents).
+        auto Far=[&](float tx,float ty,float p[3]){const float D=1e5f;for(int j=0;j<3;j++)p[j]=scope.m[12+j]+D*(scope.m[8+j]+tx*scope.m[j]+ty*scope.m[4+j]);};
+        for(float magnification:{1.f,4.f}) {
+            const float tanHalf=ScopeLens::TanHalf(20,magnification);
+            auto s=t;s.eyes[0]=ScopeLens::Eye(t,rel,scale,tanHalf);
+            Check(Near(std::tan(s.eyes[0].right),tanHalf,1e-6f),"the scope eye's own field gives back its tangent (what DrawScopeLens passes)");
+            int good=0,tried=0;
+            for(int eye=0;eye<2;eye++) {
+                const auto map=ScopeLens::Map(t.eyes[eye],s.eyes[0],20,magnification,tanHalf);
+                const float offsets[][2]={{0,0},{.08f,0},{0,.06f},{-.1f,-.07f},{.05f,.12f}};
+                for(auto& o:offsets) {
+                    ++tried;
+                    float p[3],q[3],u,v,su,sv,edge,pu,pv;Far(o[0],o[1],p);Far(o[0]/magnification,o[1]/magnification,q);
+                    // The eye sees p; the lens there must show the scope picture's pixel of q
+                    // (p's direction about the axis, its angle divided by the magnification).
+                    if(Picture(t,eye,p,u,v)&&ScopeLens::LensUv(map,u,v,su,sv,edge)&&Picture(s,0,q,pu,pv)&&Near(su,pu,2e-3f)&&Near(sv,pv,2e-3f))++good;
+                }
+            }
+            char what[160];std::snprintf(what,sizeof(what),"%gx: in both eyes the lens shows the scope picture's pixel for the magnified direction (%d of %d points)",magnification,good,tried);
+            Check(good==tried,what);
+            const auto map=ScopeLens::Map(t.eyes[1],s.eyes[0],20,magnification,tanHalf);
+            float p[3],u,v,su,sv,edge;Far(0,0,p);
+            Check(Picture(t,1,p,u,v)&&ScopeLens::LensUv(map,u,v,su,sv,edge)&&Near(su,.5f,1e-3f)&&Near(sv,.5f,1e-3f)&&edge<.01f,"the scope's axis is the lens centre");
+            Far(.2f,0,p);
+            Check(Picture(t,1,p,u,v)&&!ScopeLens::LensUv(map,u,v,su,sv,edge),"11 degrees off the axis is outside a 20-degree lens");
+            Far(.17f,0,p);
+            Check(Picture(t,1,p,u,v)&&ScopeLens::LensUv(map,u,v,su,sv,edge)&&edge>.9f&&edge<1.f&&su>.95f,"just inside the rim: near the picture's right edge");
+        }
+        float su,sv,edge;ScopeLens::LensMap behind{};behind.rows[0][0]=1;behind.rows[1][1]=1;behind.rows[2][2]=-1;behind.lensTan=1;behind.pictureScale=1;
+        behind.tangents[0]=-1;behind.tangents[1]=1;behind.tangents[2]=1;behind.tangents[3]=-1;
+        Check(!ScopeLens::LensUv(behind,.5f,.5f,su,sv,edge),"a ray pointing away from the scope is outside the lens");
+    }
     return 0;
 }

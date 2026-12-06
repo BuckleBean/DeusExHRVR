@@ -439,6 +439,17 @@ running. Each defaults to 0. `HandWeaponMotionLog` remains separately opt-in.
 `MovementResponseLog` is retired and has no effect. Rendering, hand validation,
 calibration, startup/error messages and explicitly requested captures remain.
 
+**Lens scope** (`ScopeLens=1`, default 0; work in progress, not headset tested). With
+the immersive scope on, raising a scoped gun to your eye no longer switches to the
+game's full-screen scope. Instead the game draws the view along the gun once more each
+frame (magnified by the scope magnification setting) and it appears as a round lens,
+about 20 degrees across, in both eyes, centred where the barrel points. Not done yet:
+the lens is not fitted to each weapon's scope, there is no reticle or scope shadow, and
+the extra picture is drawn at full eye resolution (frame time goes up while the lens is
+shown, about 2.5-3 ms on the developer's machine). With `ScopeLens=0` the immersive scope
+works as before, and the game hook is not installed unless the probe below is on. If
+the lens cannot be drawn, `DeusExHRVR-camera.log` says why once ("scope lens: not drawn").
+
 **Lens scope probe** (`ScopeLensProbe=1`, default 0; development only, not headset
 tested). A first step toward a scope whose picture sits in the lens. While the
 immersive scope is up, the game draws each scene one extra time before the left eye

@@ -62,4 +62,40 @@ inline float TanHalf(float lensDegrees,float magnification){
     if(!(t>=lo))t=lo;if(t>hi)t=hi;
     return t;
 }
+
+// Step 2b: the scope picture shown in each eye as a round lens (ScopeLensDraw.h).
+// A real scope shows its picture focused at infinity: an eye ray that runs within the
+// lens's half angle of the scope's axis sees the world magnified about that axis. So
+// for each pixel of an eye image, turn the eye's ray into the scope's axes; inside the
+// lens, its tangents (divided by the magnification) say where in the scope picture to
+// look. Both eyes are Transport::Eye in the same tracking space (the scope from Eye()).
+struct LensMap {
+    float rows[3][4]{};        // eye axes to scope axes (rows; w unused)
+    float tangents[4]{};       // the eye image's left, right, up, down tangents
+    float lensTan{},pictureScale{},pad[2]{};
+};
+inline LensMap Map(const Transport::Eye& eye,const Transport::Eye& scope,float lensDegrees,float magnification,float tanHalfScope){
+    LensMap m;
+    const auto r=CameraMath::Multiply(CameraMath::Inverse(scope.pose.orientation),eye.pose.orientation);
+    const Transport::Vector x=CameraMath::Rotate(r,{1,0,0}),y=CameraMath::Rotate(r,{0,1,0}),z=CameraMath::Rotate(r,{0,0,1});
+    const float c[3][3]={{x.x,y.x,z.x},{x.y,y.y,z.y},{x.z,y.z,z.z}};
+    for(int i=0;i<3;i++)for(int j=0;j<3;j++)m.rows[i][j]=c[i][j];
+    m.tangents[0]=std::tan(eye.left);m.tangents[1]=std::tan(eye.right);m.tangents[2]=std::tan(eye.up);m.tangents[3]=std::tan(eye.down);
+    m.lensTan=std::tan(lensDegrees*.5f*3.14159265f/180.f);
+    if(!(magnification>=1))magnification=1;
+    m.pictureScale=tanHalfScope>0?1.f/(magnification*tanHalfScope):0.f;
+    return m;
+}
+// CPU mirror of the lens shader. u, v: 0-1 across the eye image (v down). Returns false
+// outside the lens; otherwise su, sv are where in the scope picture to read (0-1, v down)
+// and edge is how far out from the centre (0 centre, 1 the lens's rim).
+inline bool LensUv(const LensMap& m,float u,float v,float& su,float& sv,float& edge){
+    const float d[3]={m.tangents[0]+(m.tangents[1]-m.tangents[0])*u,m.tangents[2]+(m.tangents[3]-m.tangents[2])*v,-1};
+    float s[3];for(int i=0;i<3;i++)s[i]=m.rows[i][0]*d[0]+m.rows[i][1]*d[1]+m.rows[i][2]*d[2];
+    if(!(s[2]<0))return false;
+    const float tx=s[0]/-s[2],ty=s[1]/-s[2],r=std::sqrt(tx*tx+ty*ty);
+    if(!(r<=m.lensTan))return false;
+    su=.5f+.5f*tx*m.pictureScale;sv=.5f-.5f*ty*m.pictureScale;edge=r/m.lensTan;
+    return true;
+}
 } // namespace ScopeLens

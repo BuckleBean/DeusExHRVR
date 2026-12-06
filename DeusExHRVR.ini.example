@@ -93,6 +93,11 @@ ScopeGestureBarrel=1
 ; The scope picture follows your head's roll, so tilting your head does not tilt the world
 ; in the scope. 0 keeps the gun's own roll. Default 1.
 ScopeLevelWithHead=1
+; Work in progress, not headset tested: lens scope. 1 shows the gun's magnified view as a round
+; lens in both eyes while a scoped gun is raised to the eye (with ImmersiveScope=1), instead of
+; the game's full-screen scope. Frame time goes up while it is shown. 0 (default) leaves the
+; immersive scope as before.
+ScopeLens=0
 ; Development only, not headset tested: lens scope probe. 1 draws each scene one extra time
 ; while the immersive scope is up and keeps that picture (nothing changes in the headset;
 ; frame time goes up while scoped). 2 instead draws it from the gun's scope while a scoped gun is

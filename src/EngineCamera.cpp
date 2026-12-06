@@ -75,6 +75,7 @@
 #include "GamepadBridge.h"
 #include "MuzzleQueryDiagnostic.h"
 #include "HandWeaponMotionDiagnostic.h"
+#include "ScopeLensDraw.h"
 
 // Supported executable only. All preferred addresses are rebased for ASLR.
 // F6 toggles tracking. Camera poses are attached to the scene and then to the
@@ -1758,6 +1759,15 @@ int scopeLensProbeMode{}; // 1 while the immersive scope is up, 2 the gun's view
 constexpr float scopeLensDegrees=20; // mode 2: assumed angle the lens covers from the eye
 thread_local bool scopeLensPass{}; // inside the probe's extra replay: not an eye
 thread_local bool scopeLensGun{};  // and drawn from the gun's scope (mode 2)
+// Lens scope step 2b ([VR] ScopeLens=1, default 0; ScopeLensDraw.h). While a scoped gun is
+// raised to the eye (the immersive scope's gesture), the game's scope is not entered:
+// the extra replay draws the gun's view and it is shown as a round lens in both eyes.
+bool scopeLensOn{};
+std::atomic<bool> scopeLensNearEye{};
+struct LensFrame {Transport::Eye eyes[2]{},scope{};bool ready{};};
+LensFrame lensPending; // render thread: the eyes of the scene the extra replay drew
+std::mutex lensMutex;LensFrame lensFrame; // kept picture's eyes, until the next Present
+ScopeLensDraw lensDraw;
 using WeaponMuzzle=uintptr_t(__thiscall*)(void*,CameraMath::Matrix*,int,bool);
 using WeaponAim=CameraMath::Matrix*(__thiscall*)(void*,CameraMath::Matrix*,bool,bool);
 using WeaponDraw=void(__thiscall*)(void*,void*,void*);
@@ -6246,7 +6256,8 @@ void __fastcall UpdateHook(void* self,void*) {
                 }
             }
         }
-        if(scopeAllowed && !calibrating && now>=scopeToggleAfter && ((nearEye&&!nativeScope)||(!nearEye&&nativeScope&&autoScopeOwned))) {
+        scopeLensNearEye.store(scopeLensOn && scopeAllowed && !calibrating && nearEye);
+        if(scopeAllowed && !calibrating && now>=scopeToggleAfter && ((nearEye&&!nativeScope&&!scopeLensOn)||(!nearEye&&nativeScope&&autoScopeOwned))) {
             scopePulseUntil=now+120;scopeToggleAfter=now+650;
             autoScopeOwned=nearEye;
         }
@@ -6867,7 +6878,8 @@ void __fastcall UpdateHook(void* self,void*) {
             current.controllerBase=renderBase;
             current.world=CameraMath::HeadWorld(renderBase,reference,t.head,worldScale);
             current.scopeValid=false;
-            if(scopeLensProbeMode==2 && scopeWeapon && !immersiveScopeActive && weaponPose.active && (!weaponPose.nativeRequested || weaponPose.nativeValid)) {
+            const bool lensWanted=scopeLensOn && scopeLensNearEye.load() && !scopeScreen;
+            if((scopeLensProbeMode==2 || lensWanted) && scopeWeapon && !immersiveScopeActive && weaponPose.active && (!weaponPose.nativeRequested || weaponPose.nativeValid)) {
                 // The same firing line and left-handed mirror as the immersive scope below.
                 auto muzzle=weaponPose.muzzle;CameraMath::Matrix c{};
                 if(leftHanded&&leftHandedScopeMirror&&!weaponPose.nativeCover&&ModelHandAlignment::MirrorGun(muzzle,weaponPose.mirrorTarget,c))
@@ -7105,7 +7117,10 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
         std::lock_guard lock(stateMutex);auto scene=static_cast<unsigned char*>(self)-4;drawing=scenes.Find(scene);
         // Probe mode 2: every per-eye calculation (projection, lighting, sky, HUD) reads
         // eye 0 of drawing.tracking during the extra replay; make that eye the gun's scope.
-        if(scopeLensPass && scopeLensGun && drawing.scopeValid)drawing.tracking.eyes[0]=drawing.scopeEye;
+        if(scopeLensPass && scopeLensGun && drawing.scopeValid) {
+            lensPending={{drawing.tracking.eyes[0],drawing.tracking.eyes[1]},drawing.scopeEye,true};
+            drawing.tracking.eyes[0]=drawing.scopeEye;
+        }
         auto v=reinterpret_cast<float*>(scene+0x10);
         if(v[8]>0 && v[7]>1000){
             SceneTrace trace{};trace.frame=frameId.load()+1;trace.tick=GetTickCount64();trace.pose=drawing.tracking.id;trace.scene=reinterpret_cast<uintptr_t>(scene);
@@ -7348,7 +7363,7 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
     if(reinterpret_cast<uintptr_t>(_ReturnAddress())!=VA(0x53a4ad)){originalReplay(self,target,flags);return;}
     // Mode 1: while the immersive scope is up. Mode 2: while a scoped gun is held outside
     // the scope, the extra replay is drawn from the gun's scope (ScopeLens.h).
-    const bool gun=scopeLensProbeMode==2;
+    const bool gun=scopeLensOn||scopeLensProbeMode==2;const bool probe=scopeLensProbe;
     bool scoped;float turnedDegrees{},offsetMetres{};
     {
         std::lock_guard lock(stateMutex);
@@ -7387,19 +7402,22 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
             ++captures;captureScenes=0;
             if(log&&gun){fprintf(log,"capture %u gun view turned %.1f deg from the head's, scope %.2f m from the head\n",captures,turnedDegrees,offsetMetres);++lines;}
         }
-        runtime.BeginFrame(ctx,frame,log);
-        if(log)++lines;
+        if(probe){runtime.BeginFrame(ctx,frame,log);if(log)++lines;}
     }
     const unsigned index=scene++;
     // The eye flag is already 1 (the game set it just before this call).
-    runtime.Mark(true,index,false);
+    if(probe)runtime.Mark(true,index,false);
+    lensPending.ready=false;
     scopeLensPass=true;scopeLensGun=gun;originalReplay(self,target,flags);scopeLensPass=false;scopeLensGun=false;
-    runtime.Mark(true,index,true);
+    if(probe)runtime.Mark(true,index,true);
     ID3D11Resource* drawn{};
     using Get=void*(__thiscall*)(void*);
     if(auto eyeTarget=*reinterpret_cast<void**>(object+0x14)) {
         auto wrapper=static_cast<unsigned char*>(reinterpret_cast<Get>((*reinterpret_cast<void***>(eyeTarget))[0])(eyeTarget));
         if(wrapper)drawn=static_cast<ID3D11Resource*>(reinterpret_cast<Get>((*reinterpret_cast<void***>(wrapper+4))[0])(wrapper+4));
+    }
+    if(scopeLensOn && drawn && lensPending.ready && lensDraw.Keep(ctx,drawn)) {
+        std::lock_guard lock(lensMutex);lensFrame=lensPending;
     }
     if(capturing && drawn) {
         if(log && index==0) {
@@ -7415,9 +7433,9 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
     // Make the game rebuild the left eye's projection, as its own SetEye(1) did.
     using SetEye=void(__thiscall*)(void*,uint32_t);
     reinterpret_cast<SetEye>(VA(0x5507a0))(state,1);
-    runtime.Mark(false,index,false);
+    if(probe)runtime.Mark(false,index,false);
     originalReplay(self,target,flags);
-    runtime.Mark(false,index,true);
+    if(probe)runtime.Mark(false,index,true);
     if(capturing && drawn && captures==1) {
         // The first capture also keeps each scene's own left eye, to compare with the extra replay.
         char path[96];snprintf(path,sizeof(path),"DeusExHRVR-scope-lens-probe-%u-%02u-eye.bmp",captures,index);
@@ -7646,7 +7664,9 @@ void Install() {
     scopeLensProbe=scopeLensProbeMode!=0;
     scopeLensProbeLog=scopeLensProbe && GetPrivateProfileIntW(L"VR",L"ScopeLensProbeLog",1,config)!=0;
     scopeLensProbeImages=scopeLensProbe && GetPrivateProfileIntW(L"VR",L"ScopeLensProbeImages",1,config)!=0;
-    if(scopeLensProbe) {
+    // [VR] ScopeLens=1 (default 0): lens scope step 2b (ScopeLensDraw.h), on the same hook.
+    scopeLensOn=enabled && GetPrivateProfileIntW(L"VR",L"ScopeLens",0,config)!=0;
+    if(scopeLensProbe||scopeLensOn) {
         const Hook replay[]={{0x521a90,(void*)&ReplayHook,(void**)&originalReplay,"\x56\x8b\x71\x04\x33\xc0\x85\xf6",8}};
         bool ok=!memcmp(reinterpret_cast<void*>(VA(0x53a4a5)),"\x83\xc1\x18\xe8\xe3\x75\xfe\xff\x8b\x8e\xec\x0c\x01\x00",14) &&
             !memcmp(reinterpret_cast<void*>(VA(0x5507a0)),"\x8a\x44\x24\x04\x56\x8b\xf1\x88\x86\xea\x05\x00\x00",13) &&
@@ -7654,8 +7674,8 @@ void Install() {
             !memcmp(reinterpret_cast<void*>(VA(replay[0].address)),replay[0].bytes,replay[0].length);
         if(ok)ok=MH_CreateHook((void*)VA(replay[0].address),replay[0].hook,replay[0].original)==MH_OK;
         if(ok && MH_EnableHook((void*)VA(replay[0].address))!=MH_OK){MH_RemoveHook((void*)VA(replay[0].address));ok=false;}
-        if(!ok){scopeLensProbe=scopeLensProbeLog=scopeLensProbeImages=false;scopeLensProbeMode=0;}
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages));fclose(f);}
+        if(!ok){scopeLensProbe=scopeLensProbeLog=scopeLensProbeImages=scopeLensOn=false;scopeLensProbeMode=0;}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).
@@ -7958,6 +7978,18 @@ void Install() {
             int(nativeLookPitchLock),int(nativeLookHeading),int(nativeCameraPosition),nativeHeadingMaxDeg);fclose(f);
     }
 }
+}
+// Lens scope step 2b: called at Present with the copy of the pair that goes to the headset.
+// Half k of it is shown as eye (swap ? 1-k : k), with that eye's pose (the companion).
+void DrawScopeLens(ID3D11DeviceContext* ctx,ID3D11Texture2D* target,unsigned eyeHeight,bool swap) {
+    if(!scopeLensOn||!ctx||!target)return;
+    LensFrame f;{std::lock_guard lock(lensMutex);f=lensFrame;lensFrame.ready=false;}
+    if(!f.ready)return;
+    const float tanHalf=std::tan(f.scope.right),magnification=scopeMagnification.load();
+    for(unsigned half=0;half<2;half++)
+        lensDraw.Draw(ctx,target,eyeHeight,half,ScopeLens::Map(f.eyes[swap?1-half:half],f.scope,scopeLensDegrees,magnification,tanHalf));
+    static bool reported{};
+    if(!reported&&lensDraw.Failure()){reported=true;FILE* l{};if(!fopen_s(&l,"DeusExHRVR-camera.log","a")){fprintf(l,"scope lens: not drawn (%s)\n",lensDraw.Failure());fclose(l);}}
 }
 Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     static std::once_flag once;std::call_once(once,Install);
