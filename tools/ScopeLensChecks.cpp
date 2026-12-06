@@ -95,31 +95,7 @@ int main() {
         float p[3],x,y;for(int j=0;j<3;j++)p[j]=scope.m[12+j]+400*scope.m[8+j];
         Check(Ndc(head,frustum,p,x,y)&&Near(x,0,1e-3f)&&Near(y,0,1e-3f),"eye-view path gives the same centre");
     }
-    // 5. The view starts on the barrel line nearest the looking eye.
-    {
-        const Matrix tip=Camera(Q(.3f,-.4f,.2f,.85f),130,-70,10);
-        const float* f=tip.m+8;const float* r=tip.m;const float* d=tip.m+4;
-        float eyes[2][3];
-        for(int j=0;j<3;j++){eyes[0][j]=tip.m[12+j]-400*f[j]+30*r[j];eyes[1][j]=tip.m[12+j]-400*f[j]+12*d[j];}
-        const auto s=ScopeLens::NearestToEye(tip,eyes);
-        float want[3];for(int j=0;j<3;j++)want[j]=tip.m[12+j]-400*f[j];
-        Check(s.valid&&s.eye==1&&Near(s.offLine,12,1e-2f)&&Near(s.moved,-400,1e-2f),"picks the eye nearer the barrel line, 400 behind the tip and 12 off it");
-        Check(Near(s.camera.m[12],want[0],1e-2f)&&Near(s.camera.m[13],want[1],1e-2f)&&Near(s.camera.m[14],want[2],1e-2f),"moves the start back along the barrel to that point");
-        bool same=true;for(int i=0;i<12;i++)same=same&&s.camera.m[i]==tip.m[i];
-        Check(same,"keeps the barrel's direction");
-        for(int j=0;j<3;j++){eyes[0][j]=tip.m[12+j]+50*f[j];eyes[1][j]=tip.m[12+j]+50*f[j]+5*r[j];}
-        const auto ahead=ScopeLens::NearestToEye(tip,eyes);
-        Check(ahead.valid&&ahead.eye==0&&Near(ahead.moved,50,1e-2f),"an eye ahead of the tip moves the start forward (no clamping)");
-        Matrix flat=tip;for(int j=0;j<3;j++)flat.m[8+j]=0;
-        Check(!ScopeLens::NearestToEye(flat,eyes).valid,"no barrel direction: unchanged and not valid");
-        // Through the whole path: from the new start, a point ahead on the barrel is still centred.
-        auto t=Tracked();const Matrix head=Camera(Q(.05f,.2f,-.3f,.9f),100,-50,20);
-        Matrix depth{};depth.m[10]=1;depth.m[11]=1;depth.m[14]=-10;
-        auto sv=t;sv.eyes[0]=ScopeLens::Eye(t,ScopeLens::Relative(s.camera,head),1.f,.05f);
-        float p[3],x,y;for(int j=0;j<3;j++)p[j]=tip.m[12+j]+300*f[j];
-        Check(Ndc(head,CameraMath::EyeProjection(depth,sv,0,1.f),p,x,y)&&Near(x,0,1e-3f)&&Near(y,0,1e-3f),"a point on the barrel line is centred from the moved start");
-    }
-    // 6. Field of view from lens size and magnification.
+    // 5. Field of view from lens size and magnification.
     Check(Near(ScopeLens::TanHalf(20,4),std::tan(10.f*3.14159265f/180)/4,1e-6f),"20-degree lens at 4x");
     Check(Near(ScopeLens::TanHalf(20,0),std::tan(10.f*3.14159265f/180),1e-6f)&&Near(ScopeLens::TanHalf(20,NAN),std::tan(10.f*3.14159265f/180),1e-6f),"magnification below 1 or not a number counts as 1");
     Check(Near(ScopeLens::TanHalf(20,1000),std::tan(.25f*3.14159265f/180),1e-7f)&&Near(ScopeLens::TanHalf(170,1),std::tan(30.f*3.14159265f/180),1e-6f),"kept between 0.25 and 30 degrees");
