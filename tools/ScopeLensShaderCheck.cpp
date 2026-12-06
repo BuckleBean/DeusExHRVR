@@ -59,11 +59,14 @@ int main() {
     Check(count==1&&after.TopLeftX==1&&after.TopLeftY==2&&after.Width==3&&after.Height==4,"the game's viewport is set again afterwards");
 
     D3D11_TEXTURE2D_DESC rd{};pair->GetDesc(&rd);rd.Usage=D3D11_USAGE_STAGING;rd.BindFlags=0;rd.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
-    ComPtr<ID3D11Texture2D> staging;device->CreateTexture2D(&rd,nullptr,&staging);context->CopyResource(staging.Get(),pair.Get());
-    D3D11_MAPPED_SUBRESOURCE m{};if(FAILED(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&m))){std::printf("FAIL readback\n");return 1;}
+    ComPtr<ID3D11Texture2D> staging;device->CreateTexture2D(&rd,nullptr,&staging);
     auto Texel=[&](int x,int y,int c)->float{if(x<0||y<0||x>=int(PW)||y>=int(PH))return 0;return pic[(y*PW+x)*4+c];};
     auto Bilinear=[&](float u,float v,int c){float x=u*PW-.5f,y=v*PH-.5f;int x0=int(std::floor(x)),y0=int(std::floor(y));float fx=x-x0,fy=y-y0;
         return (Texel(x0,y0,c)*(1-fx)+Texel(x0+1,y0,c)*fx)*(1-fy)+(Texel(x0,y0+1,c)*(1-fx)+Texel(x0+1,y0+1,c)*fx)*fy;};
+    // Compares both eyes of the pair with the CPU mirror for these maps.
+    auto Compare=[&](const ScopeLens::LensMap* maps,const char* name,unsigned least) {
+    context->CopyResource(staging.Get(),pair.Get());
+    D3D11_MAPPED_SUBRESOURCE m{};if(FAILED(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&m))){std::printf("FAIL readback\n");++failures;return;}
     for(UINT half=0;half<2;half++) {
         unsigned inside=0,outside=0,wrong=0,skipped=0;
         for(UINT y=0;y<H;y++)for(UINT x=0;x<W;x++) {
@@ -73,7 +76,7 @@ int main() {
             if(!in) {
                 ++outside;if(px[0]!=10||px[1]!=200||px[2]!=30){
                     // Just outside the rim, for the same reason: recheck with a slightly larger lens.
-                    auto big=maps[half];big.lensTan*=1.03f;if(ScopeLens::LensUv(big,(x+.5f)/W,(y+.5f)/H,su,sv,edge)){--outside;++skipped;continue;}
+                    auto big=maps[half];big.lensTan*=1.03f;big.window[3]*=1.03f;if(ScopeLens::LensUv(big,(x+.5f)/W,(y+.5f)/H,su,sv,edge)){--outside;++skipped;continue;}
                     ++wrong;}
                 continue;
             }
@@ -81,10 +84,24 @@ int main() {
             const float dark=1-(edge<=.9f?0.f:edge>=1?1.f:[&]{float t=(edge-.9f)/.1f;return t*t*(3-2*t);}());
             for(int c=0;c<3;c++)if(std::abs(px[c]-Bilinear(su,sv,c)*dark)>3.f){++wrong;break;}
         }
-        char what[200];std::snprintf(what,sizeof(what),"eye %u: %u pixels inside the lens and %u outside as the CPU mirror says, %u wrong (%u on the rim not compared)",half,inside,outside,wrong,skipped);
-        Check(wrong==0&&inside>500&&outside>500,what);
+        char what[240];std::snprintf(what,sizeof(what),"%s, eye %u: %u pixels inside the lens and %u outside as the CPU mirror says, %u wrong (%u on the rim not compared)",name,half,inside,outside,wrong,skipped);
+        Check(wrong==0&&inside>least&&outside>500,what);
     }
     context->Unmap(staging.Get(),0);
+    };
+    Compare(maps,"lens on the scope's axis",500);
+    // Step 2c: the lens in an eyepiece 12 cm in front, a little right and below, radius
+    // 1.5 cm; eyes 6.4 cm apart. Rays outside the scope picture read black (border).
+    {
+        for(int e=0;e<2;e++)eyes[e].pose.position={e?.032f:-.032f,0,0};
+        ScopeLens::Window w{{.005f,-.01f,-.12f},.015f};
+        const Transport::Vector rel=CameraMath::Rotate(CameraMath::Inverse(scope.pose.orientation),w.centre);
+        const float degrees=ScopeLens::CoverDegrees(rel,w.radius),tan2=ScopeLens::TanHalf(degrees,magnification);
+        context->ClearRenderTargetView(pairView.Get(),marker);
+        ScopeLens::LensMap windowMaps[2];
+        for(UINT half=0;half<2;half++){windowMaps[half]=ScopeLens::Map(eyes[half],scope,degrees,magnification,tan2,w);Check(lens.Draw(context.Get(),pair.Get(),H,half,windowMaps[half]),"draws one eye (eyepiece)");}
+        Compare(windowMaps,"lens in the eyepiece",300);
+    }
     // An unsupported picture format is refused and reported, not drawn.
     ScopeLensDraw refused;sd.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;ComPtr<ID3D11Texture2D> wide;device->CreateTexture2D(&sd,nullptr,&wide);
     Check(!refused.Keep(context.Get(),wide.Get())&&refused.Failure()!=nullptr&&!refused.Draw(context.Get(),pair.Get(),H,0,maps[0]),"an unsupported picture format is refused and reported");

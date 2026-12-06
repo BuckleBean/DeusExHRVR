@@ -7,6 +7,7 @@ cbuffer Lens:register(b0) {
     float4 row0,row1,row2; // eye axes to scope axes
     float4 tangents;       // the eye image's left, right, up, down tangents
     float4 lens;           // x tangent of the lens's half angle, y picture scale
+    float4 window;         // eyepiece centre from this eye in scope axes, w radius (0 = none)
     float4 area;           // x first row of this eye in the image, y width, z height
 };
 float4 VS(uint id:SV_VertexID):SV_POSITION {
@@ -19,10 +20,18 @@ float4 PS(float4 position:SV_POSITION):SV_TARGET {
     float3 s=float3(dot(row0.xyz,d),dot(row1.xyz,d),dot(row2.xyz,d));
     if(!(s.z<0))discard;
     float2 t=s.xy/-s.z;
-    float r=length(t);
-    if(!(r<=lens.x))discard;
+    float edge;
+    if(window.w>0) {
+        // The eyepiece's disc: where this eye's ray crosses its plane (ScopeLens::LensUv).
+        if(!(window.z<0))discard;
+        float2 h=(window.z/s.z)*s.xy-window.xy;
+        edge=length(h)/window.w;
+    } else {
+        edge=length(t)/lens.x;
+    }
+    if(!(edge<=1))discard;
     float2 uv=float2(.5+.5*t.x*lens.y,.5-.5*t.y*lens.y);
-    float3 c=picture.SampleLevel(smooth,uv,0).rgb;
-    c*=1-smoothstep(.9,1,r/lens.x); // darkened rim
+    float3 c=picture.SampleLevel(smooth,uv,0).rgb; // past the picture's edge: border, black
+    c*=1-smoothstep(.9,1,edge); // darkened rim
     return float4(c,1);
 }

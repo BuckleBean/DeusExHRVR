@@ -3,6 +3,8 @@
 // does, with the same projection path the game uses for the eyes (scene view from the
 // head camera, then EyeProjection). Runs as 32- and 64-bit.
 #include "ScopeLens.h"
+#include "WeaponCalibration.h"
+#include "ThrowAim.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -143,6 +145,56 @@ int main() {
         float su,sv,edge;ScopeLens::LensMap behind{};behind.rows[0][0]=1;behind.rows[1][1]=1;behind.rows[2][2]=-1;behind.lensTan=1;behind.pictureScale=1;
         behind.tangents[0]=-1;behind.tangents[1]=1;behind.tangents[2]=1;behind.tangents[3]=-1;
         Check(!ScopeLens::LensUv(behind,.5f,.5f,su,sv,edge),"a ray pointing away from the scope is outside the lens");
+    }
+    // 7. Step 2c: the lens in the held gun's eyepiece.
+    {
+        // The eyepiece's place: the scope eye made from the muzzle (as the camera code does),
+        // then EyepieceCentre, must be where the game's own world-to-tracking path
+        // (ThrowAim::WorldToTracking, used for the throw marker) puts the model point
+        // muzzle + x row0 + y row1 + z row2.
+        auto t=Tracked();const float scale=300;
+        const Matrix head=Camera(Q(.05f,.2f,-.3f,.9f),1000,-500,200);
+        Matrix muzzle=CameraMath::Rotation(Q(.3f,-.1f,.2f,.9f));muzzle.m[12]=1100;muzzle.m[13]=-420;muzzle.m[14]=260;
+        const Matrix rel=ScopeLens::Relative(WeaponCalibration::Camera(muzzle),head);
+        const auto scope=ScopeLens::Eye(t,rel,scale,.05f);
+        const ScopeLens::Eyepiece e{1,"test",{-11.73f,256.6f,31.15f},4.26f};
+        const auto got=ScopeLens::EyepieceCentre(scope,e,scale);
+        float w[3];for(int j=0;j<3;j++)w[j]=muzzle.m[12+j]+e.offset[0]*muzzle.m[j]+e.offset[1]*muzzle.m[4+j]+e.offset[2]*muzzle.m[8+j];
+        const auto want=ThrowAim::WorldToTracking(w,head.m,{t.head.position.x,t.head.position.y,t.head.position.z},{t.head.orientation.x,t.head.orientation.y,t.head.orientation.z,t.head.orientation.w},scale);
+        Check(Near(got.x,want.x,1e-4f)&&Near(got.y,want.y,1e-4f)&&Near(got.z,want.z,1e-4f),"eyepiece centre: the muzzle's axes and the game's world-to-tracking path agree (side, back and up offsets)");
+        // The table.
+        Check(ScopeLens::FindEyepiece(0x52b8)&&ScopeLens::FindEyepiece(0x52b8)->radius==3.28f&&ScopeLens::FindEyepiece(0x9a01)&&ScopeLens::FindEyepiece(0xd6b5)&&!ScopeLens::FindEyepiece(0x1ef1)&&!ScopeLens::FindEyepiece(~0u),"eyepiece table: scoped guns found, a pistol and no gun not");
+        // Enlargement and the picture's angle.
+        Check(Near(ScopeLens::Enlargement(.3f,2.5f),1,1e-6f)&&Near(ScopeLens::Enlargement(.5f,2.5f),1,1e-6f)&&Near(ScopeLens::Enlargement(.1f,2.5f),2.5f,1e-6f)&&Near(ScopeLens::Enlargement(.05f,2.5f),2.5f,1e-6f)&&Near(ScopeLens::Enlargement(.2f,2.5f),1.75f,1e-6f),"enlargement: true size from 30 cm, full at 10 cm, halfway at 20 cm");
+        Check(Near(ScopeLens::Enlargement(.1f,.5f),1,1e-6f)&&Near(ScopeLens::Enlargement(NAN,2.5f),1,1e-6f),"enlargement below 1 or an unknown distance counts as true size");
+        Check(Near(ScopeLens::CoverDegrees({0,0,-.1f},.01f),2*std::atan(.105f)*57.29578f,1e-3f)&&ScopeLens::CoverDegrees({0,0,.1f},.01f)==20&&ScopeLens::CoverDegrees({0,0,-1},.0001f)==4,"picture angle covers the eyepiece with 5% to spare; 20 if it is behind; at least 4");
+        // The window: an eye looking straight along the scope at an eyepiece 10 cm ahead, radius 1 cm.
+        Transport::Eye eye{};eye.pose.orientation=Q(.1f,.2f,0,1);eye.pose.position={.3f,1.5f,-.2f};eye.left=-.5f;eye.right=.5f;eye.up=.5f;eye.down=-.5f;
+        Transport::Eye sc=eye;sc.pose.position={1,1,1}; // the scope's own position does not matter, only its axes
+        const auto ahead=CameraMath::Rotate(eye.pose.orientation,{0,0,-.1f});
+        const ScopeLens::Window win{{eye.pose.position.x+ahead.x,eye.pose.position.y+ahead.y,eye.pose.position.z+ahead.z},.01f};
+        const auto map=ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4),win);
+        auto UvFor=[&](float tx,float ty,float& u,float& v){u=(tx-std::tan(eye.left))/(std::tan(eye.right)-std::tan(eye.left));v=(ty-std::tan(eye.up))/(std::tan(eye.down)-std::tan(eye.up));};
+        float u,v,su,sv,edge;UvFor(0,0,u,v);
+        Check(ScopeLens::LensUv(map,u,v,su,sv,edge)&&Near(edge,0,1e-4f)&&Near(su,.5f,1e-4f)&&Near(sv,.5f,1e-4f),"eyepiece: looking at its centre along the scope's axis shows the picture's centre");
+        UvFor(.095f,0,u,v);
+        Check(ScopeLens::LensUv(map,u,v,su,sv,edge)&&Near(edge,.95f,1e-3f)&&su>.5f,"eyepiece: 9.5 mm right of its centre at 10 cm is inside, near the rim, right of the picture's centre");
+        UvFor(0,.105f,u,v);
+        Check(!ScopeLens::LensUv(map,u,v,su,sv,edge),"eyepiece: 10.5 mm above its centre is outside");
+        // The same eyepiece 3 cm to the right of the eye's line: the lens moves with it, and
+        // shows the direction of the ray (tangent .3), not the picture's centre.
+        const auto side=CameraMath::Rotate(eye.pose.orientation,{.03f,0,-.1f});
+        const ScopeLens::Window moved{{eye.pose.position.x+side.x,eye.pose.position.y+side.y,eye.pose.position.z+side.z},.01f};
+        const auto map2=ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4),moved);
+        UvFor(0,0,u,v);Check(!ScopeLens::LensUv(map2,u,v,su,sv,edge),"eyepiece moved 3 cm right: straight ahead is no longer in it");
+        UvFor(.3f,0,u,v);
+        Check(ScopeLens::LensUv(map2,u,v,su,sv,edge)&&Near(edge,0,1e-3f)&&Near(su,.5f+.5f*.3f*map2.pictureScale,1e-3f),"eyepiece moved 3 cm right: its centre shows the ray's own direction, magnified");
+        ScopeLens::Window behindEye{{eye.pose.position.x-ahead.x,eye.pose.position.y-ahead.y,eye.pose.position.z-ahead.z},.01f};
+        const auto map3=ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4),behindEye);
+        bool none=true;for(float a=.05f;a<1;a+=.1f)for(float b=.05f;b<1;b+=.1f)none=none&&!ScopeLens::LensUv(map3,a,b,su,sv,edge);
+        Check(none,"eyepiece behind the eye: no lens anywhere");
+        const auto plain=ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4));
+        Check(plain.window[3]==0,"no eyepiece: the lens is the step 2b one");
     }
     return 0;
 }

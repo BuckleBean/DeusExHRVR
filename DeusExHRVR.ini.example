@@ -98,6 +98,16 @@ ScopeLevelWithHead=1
 ; the game's full-screen scope. Frame time goes up while it is shown. 0 (default) leaves the
 ; immersive scope as before.
 ScopeLens=0
+; Not headset tested, only with ScopeLens=1: 1 (default) puts the lens in the held gun's eyepiece
+; for the guns whose eyepiece was measured (sniper, silenced sniper, tranquilizer rifle, crossbow,
+; laser rifle); 0 keeps it floating where the barrel points.
+ScopeLensEyepiece=1
+; How many times the eyepiece is enlarged when it is 10 cm or closer to your eye (true size from
+; 30 cm away). 1 to 6; 1 = true size. Default 2.5.
+ScopeLensEnlarge=2.5
+; Only with ScopeLens=1: 1 (default) writes DeusExHRVR-scope-lens.log (lens shown or hidden, which
+; gun, distance to the eyepiece, lens size; at most 400 lines a launch). 0 turns it off.
+ScopeLensLog=1
 ; Development only, not headset tested: lens scope probe. 1 draws each scene one extra time
 ; while the immersive scope is up and keeps that picture (nothing changes in the headset;
 ; frame time goes up while scoped). 2 instead draws it from the gun's scope while a scoped gun is

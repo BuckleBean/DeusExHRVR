@@ -450,6 +450,18 @@ shown, about 2.5-3 ms on the developer's machine). With `ScopeLens=0` the immers
 works as before, and the game hook is not installed unless the probe below is on. If
 the lens cannot be drawn, `DeusExHRVR-camera.log` says why once ("scope lens: not drawn").
 
+*In the eyepiece* (`ScopeLensEyepiece=1`, default 1, only with `ScopeLens=1`; not headset
+tested). For the guns whose eyepiece was measured from the game's models (sniper rifle,
+silenced sniper rifle, tranquilizer rifle, crossbow, laser rifle), the lens is the
+eyepiece's glass: it stays on the gun, and you see the magnified view through it, as
+through a real scope. It is enlarged as it comes to your eye: true size from 30 cm away,
+`ScopeLensEnlarge` times (default 2.5; 1 to 6, 1 = true size) at 10 cm or closer. Other
+scoped guns, and `ScopeLensEyepiece=0`, keep the lens floating where the barrel points.
+`ScopeLensLog=1` (default, only with `ScopeLens=1`; `0` turns it off) writes
+`DeusExHRVR-scope-lens.log`: a line when the lens appears or goes and every half second
+while it shows (which gun, whether its eyepiece was used, distance to it, lens size),
+at most 400 lines a launch.
+
 **Lens scope probe** (`ScopeLensProbe=1`, default 0; development only, not headset
 tested). A first step toward a scope whose picture sits in the lens. While the
 immersive scope is up, the game draws each scene one extra time before the left eye

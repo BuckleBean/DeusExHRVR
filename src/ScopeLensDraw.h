@@ -13,7 +13,7 @@
 class ScopeLensDraw {
     template<class T> using Ptr=Microsoft::WRL::ComPtr<T>;
     struct Constants {ScopeLens::LensMap map;float offsetY,width,height,pad;};
-    static_assert(sizeof(ScopeLens::LensMap)==80&&sizeof(Constants)==96);
+    static_assert(sizeof(ScopeLens::LensMap)==96&&sizeof(Constants)==112);
     Ptr<ID3D11Device> device;
     Ptr<ID3D11Texture2D> picture;Ptr<ID3D11ShaderResourceView> pictureView;
     Ptr<ID3D11VertexShader> vs;Ptr<ID3D11PixelShader> ps;Ptr<ID3D11Buffer> constants;

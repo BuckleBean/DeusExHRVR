@@ -1608,6 +1608,9 @@ struct Snapshot {
     // Lens scope probe mode 2 (ScopeLens.h): the gun's scope as a third eye, for the
     // probe's extra replay only. Valid while a scoped gun is held outside the scope.
     Transport::Eye scopeEye{};bool scopeValid{};
+    // Step 2c: the held gun's eyepiece (radius 0 = not known) and the angle the scope
+    // picture covers (ScopeLens::CoverDegrees; scopeLensDegrees without an eyepiece).
+    ScopeLens::Window scopeWindow{};float scopeDegrees{};
 };
 Snapshot current;
 // Local patch (level in-game menu): the game stops updating its camera while the
@@ -1764,10 +1767,34 @@ thread_local bool scopeLensGun{};  // and drawn from the gun's scope (mode 2)
 // the extra replay draws the gun's view and it is shown as a round lens in both eyes.
 bool scopeLensOn{};
 std::atomic<bool> scopeLensNearEye{};
-struct LensFrame {Transport::Eye eyes[2]{},scope{};bool ready{};};
+// Step 2c ([VR] ScopeLensEyepiece=1, default 1): for a gun whose eyepiece was measured
+// (ScopeLens::FindEyepiece), the lens is the eyepiece's glass, enlarged up to
+// ScopeLensEnlarge times (default 2.5; 1 = true size) as it comes close to the eye.
+// Log: DeusExHRVR-scope-lens.log ([VR] ScopeLensLog=1, default 1; 0 = off).
+bool scopeLensEyepiece{true},scopeLensLog{true};
+float scopeLensEnlarge{2.5f};
+std::atomic<uint32_t> scopeLensDrawn{}; // lens frames drawn at Present, for the log
+struct LensFrame {Transport::Eye eyes[2]{},scope{};ScopeLens::Window window{};float degrees{};bool ready{};};
 LensFrame lensPending; // render thread: the eyes of the scene the extra replay drew
 std::mutex lensMutex;LensFrame lensFrame; // kept picture's eyes, until the next Present
 ScopeLensDraw lensDraw;
+// Step 2c log (camera update thread only): a line when the lens appears or goes, and every
+// half second while it shows; at most 400 lines a launch.
+void LogScopeLens(bool shown,uint32_t key,const ScopeLens::Eyepiece* e,float distance,Transport::Vector rel,float enlarge,float radius,float degrees,float worldScale){
+    static bool was{};static uint64_t last{};static unsigned lines{};static uint32_t drawnBefore{};
+    const uint64_t now=GetTickCount64();
+    if(!shown&&!was)return;
+    if(shown&&was&&now<last+500)return;
+    if(lines>=400)return;
+    FILE* f{};
+    if(fopen_s(&f,"DeusExHRVR-scope-lens.log",lines?"a":"w")||!f)return;
+    if(!lines)fprintf(f,"# lens scope step 2c (ScopeLensLog=0 turns this off). key: the held gun's number (weapon+0x58). eyepiece: the measured eyepiece used, or none (the lens floats on the scope's axis as before). distance: middle of the eyes to the eyepiece; offAxis: the eyepiece's centre from the line along the scope through the eyes; radius: the lens after enlarging; view: angle the scope picture covers; drawn: lens frames drawn at Present since the last line\n");
+    const uint32_t drawn=scopeLensDrawn.load();
+    if(shown)fprintf(f,"%llu lens %s key=%08x eyepiece=%s distance=%.1fcm offAxis=%.1fcm enlarge=%.2f radius=%.1fmm view=%.1fdeg magnification=%g scale=%g drawn=%u\n",
+        now,was?"showing":"shown",key,e?e->name:"none",distance*100,std::sqrt(rel.x*rel.x+rel.y*rel.y)*100,enlarge,radius*1000,degrees,scopeMagnification.load(),worldScale,drawn-drawnBefore);
+    else fprintf(f,"%llu lens hidden drawn=%u\n",now,drawn-drawnBefore);
+    fclose(f);++lines;last=now;was=shown;drawnBefore=drawn;
+}
 using WeaponMuzzle=uintptr_t(__thiscall*)(void*,CameraMath::Matrix*,int,bool);
 using WeaponAim=CameraMath::Matrix*(__thiscall*)(void*,CameraMath::Matrix*,bool,bool);
 using WeaponDraw=void(__thiscall*)(void*,void*,void*);
@@ -6887,7 +6914,25 @@ void __fastcall UpdateHook(void* self,void*) {
                 const auto relative=ScopeLens::Relative(WeaponCalibration::Camera(muzzle),current.world);
                 current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(scopeLensDegrees,scopeMagnification.load()));
                 current.scopeValid=true;
+                current.scopeWindow={};current.scopeDegrees=scopeLensDegrees;
+                // Step 2c: put the lens in the held gun's eyepiece, if it was measured.
+                const uint32_t key=weaponPose.weapon?*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(weaponPose.weapon)+0x58):~0u;
+                const auto* eyepiece=scopeLensEyepiece&&lensWanted?ScopeLens::FindEyepiece(key):nullptr;
+                float distance=NAN,enlarge=1;Transport::Vector rel{};
+                if(eyepiece) {
+                    const auto centre=ScopeLens::EyepieceCentre(current.scopeEye,*eyepiece,worldScale);
+                    const auto& a=t.eyes[0].pose.position;const auto& b=t.eyes[1].pose.position;
+                    const Transport::Vector middle{(a.x+b.x)*.5f,(a.y+b.y)*.5f,(a.z+b.z)*.5f};
+                    rel=CameraMath::Rotate(CameraMath::Inverse(current.scopeEye.pose.orientation),{centre.x-middle.x,centre.y-middle.y,centre.z-middle.z});
+                    distance=std::sqrt(rel.x*rel.x+rel.y*rel.y+rel.z*rel.z);
+                    enlarge=ScopeLens::Enlargement(distance,scopeLensEnlarge);
+                    current.scopeWindow={centre,eyepiece->radius/worldScale*enlarge};
+                    current.scopeDegrees=ScopeLens::CoverDegrees(rel,current.scopeWindow.radius);
+                    current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(current.scopeDegrees,scopeMagnification.load()));
+                }
+                if(scopeLensLog&&lensWanted)LogScopeLens(true,key,eyepiece,distance,rel,enlarge,current.scopeWindow.radius,current.scopeDegrees,worldScale);
             }
+            if(scopeLensLog&&!(current.scopeValid&&lensWanted))LogScopeLens(false,0,nullptr,NAN,{},1,0,0,worldScale);
             if(immersiveScopeActive) {
                 // Use the same calibrated firing line as the rendered rifle and shots.
                 if(weaponPose.active && (!weaponPose.nativeRequested || weaponPose.nativeValid)) {
@@ -7118,7 +7163,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
         // Probe mode 2: every per-eye calculation (projection, lighting, sky, HUD) reads
         // eye 0 of drawing.tracking during the extra replay; make that eye the gun's scope.
         if(scopeLensPass && scopeLensGun && drawing.scopeValid) {
-            lensPending={{drawing.tracking.eyes[0],drawing.tracking.eyes[1]},drawing.scopeEye,true};
+            lensPending={{drawing.tracking.eyes[0],drawing.tracking.eyes[1]},drawing.scopeEye,drawing.scopeWindow,drawing.scopeDegrees,true};
             drawing.tracking.eyes[0]=drawing.scopeEye;
         }
         auto v=reinterpret_cast<float*>(scene+0x10);
@@ -7666,6 +7711,10 @@ void Install() {
     scopeLensProbeImages=scopeLensProbe && GetPrivateProfileIntW(L"VR",L"ScopeLensProbeImages",1,config)!=0;
     // [VR] ScopeLens=1 (default 0): lens scope step 2b (ScopeLensDraw.h), on the same hook.
     scopeLensOn=enabled && GetPrivateProfileIntW(L"VR",L"ScopeLens",0,config)!=0;
+    scopeLensEyepiece=GetPrivateProfileIntW(L"VR",L"ScopeLensEyepiece",1,config)!=0;
+    scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",1,config)!=0;
+    {wchar_t text[32]{};GetPrivateProfileStringW(L"VR",L"ScopeLensEnlarge",L"2.5",text,32,config);
+     const float value=static_cast<float>(_wtof(text));scopeLensEnlarge=std::isfinite(value)&&value>=1&&value<=6?value:2.5f;}
     if(scopeLensProbe||scopeLensOn) {
         const Hook replay[]={{0x521a90,(void*)&ReplayHook,(void**)&originalReplay,"\x56\x8b\x71\x04\x33\xc0\x85\xf6",8}};
         bool ok=!memcmp(reinterpret_cast<void*>(VA(0x53a4a5)),"\x83\xc1\x18\xe8\xe3\x75\xfe\xff\x8b\x8e\xec\x0c\x01\x00",14) &&
@@ -7675,7 +7724,7 @@ void Install() {
         if(ok)ok=MH_CreateHook((void*)VA(replay[0].address),replay[0].hook,replay[0].original)==MH_OK;
         if(ok && MH_EnableHook((void*)VA(replay[0].address))!=MH_OK){MH_RemoveHook((void*)VA(replay[0].address));ok=false;}
         if(!ok){scopeLensProbe=scopeLensProbeLog=scopeLensProbeImages=scopeLensOn=false;scopeLensProbeMode=0;}
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn));fclose(f);}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).
@@ -7986,8 +8035,10 @@ void DrawScopeLens(ID3D11DeviceContext* ctx,ID3D11Texture2D* target,unsigned eye
     LensFrame f;{std::lock_guard lock(lensMutex);f=lensFrame;lensFrame.ready=false;}
     if(!f.ready)return;
     const float tanHalf=std::tan(f.scope.right),magnification=scopeMagnification.load();
+    bool drawn=true;
     for(unsigned half=0;half<2;half++)
-        lensDraw.Draw(ctx,target,eyeHeight,half,ScopeLens::Map(f.eyes[swap?1-half:half],f.scope,scopeLensDegrees,magnification,tanHalf));
+        drawn=lensDraw.Draw(ctx,target,eyeHeight,half,ScopeLens::Map(f.eyes[swap?1-half:half],f.scope,f.degrees>0?f.degrees:scopeLensDegrees,magnification,tanHalf,f.window))&&drawn;
+    if(drawn)scopeLensDrawn.fetch_add(1);
     static bool reported{};
     if(!reported&&lensDraw.Failure()){reported=true;FILE* l{};if(!fopen_s(&l,"DeusExHRVR-camera.log","a")){fprintf(l,"scope lens: not drawn (%s)\n",lensDraw.Failure());fclose(l);}}
 }
