@@ -4494,6 +4494,39 @@ uintptr_t __fastcall WeaponMuzzleHook(void* self,void*,CameraMath::Matrix* out,i
     }
     return result;
 }
+// Shot log (December 6; under ScopeLensLog, DeusExHRVR-scope-shots.log, at most 300 lines).
+// Mark: shots miss the lens's crosshair unless his eye is right at the lens. Each player shot
+// takes its direction from 0x762E80 (called from the hit calculation 0x763370, return address
+// 0x7633E3): the aim matrix from 0x750DC0 (WeaponAimHook) plus a random cone (0x761AA0 gives its
+// angle). Logged per shot: the angle between the shot's direction and the aim's forward row
+// (the game's random spread), between that aim and the last aim the mod gave (is the shot
+// using the gun's line?), whether the lens showed, and each eye's distance and offset from the
+// eyepiece at that moment.
+std::mutex shotAimMutex;CameraMath::Matrix shotAim{};uint64_t shotAimTick{};
+using ShotSpread=float*(__cdecl*)(float*,const float*,float,int,int);
+ShotSpread originalShotSpread{};
+float ShotAngle(const float* a,const float* b) {
+    const float la=std::sqrt(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]),lb=std::sqrt(b[0]*b[0]+b[1]*b[1]+b[2]*b[2]);
+    if(!(la>1e-9f&&lb>1e-9f))return NAN;
+    return std::acos(std::clamp((a[0]*b[0]+a[1]*b[1]+a[2]*b[2])/(la*lb),-1.f,1.f))*57.29578f;
+}
+float* __cdecl ShotSpreadHook(float* out,const float* aim,float a,int b,int flag) {
+    float* result=originalShotSpread(out,aim,a,b,flag);
+    if(!scopeLensLog||reinterpret_cast<uintptr_t>(_ReturnAddress())!=VA(0x7633e3)||!out||!aim)return result;
+    static unsigned lines{};if(lines>=300)return result;
+    CameraMath::Matrix given;uint64_t givenTick;{std::lock_guard lock(shotAimMutex);given=shotAim;givenTick=shotAimTick;}
+    const uint64_t now=GetTickCount64();
+    bool lens;{std::lock_guard lock(stateMutex);lens=current.scopeValid;}
+    const float spread=ShotAngle(out,aim+8);
+    const float fromGiven=givenTick&&now<givenTick+1000?ShotAngle(aim+8,given.m+8):NAN;
+    FILE* f{};
+    if(fopen_s(&f,"DeusExHRVR-scope-shots.log",lines?"a":"w")||!f)return result;
+    if(!lines)fprintf(f,"# one line per player shot (ScopeLensLog=0 turns this off). spread: degrees between the shot's direction and the aim's forward (the game's random cone); aimVsMod: degrees between that aim and the last aim the mod gave the game (0 = the gun's line); lens: the lens showed; eye0/eye1: distance to the eyepiece and offset from the scope's line (the last lens log values); args: the cone function's inputs; dir: the shot's direction\n");
+    fprintf(f,"%llu shot spread=%.3fdeg aimVsMod=%.3fdeg lens=%d eye0 dist=%.1fcm off=%.1fcm eye1 dist=%.1fcm off=%.1fcm args=%g,%d,%d dir=%.4f,%.4f,%.4f\n",
+        now,spread,fromGiven,int(lens),scopeEyeDist[0]*100,scopeEyeOff[0]*100,scopeEyeDist[1]*100,scopeEyeOff[1]*100,a,b,flag,out[0],out[1],out[2]);
+    fclose(f);++lines;
+    return result;
+}
 CameraMath::Matrix* __fastcall WeaponAimHook(void* self,void*,CameraMath::Matrix* out,bool firstPerson,bool forceCamera) {
     auto result=originalWeaponAim(self,out,firstPerson,forceCamera);
     // DXSense may also ask the weapon for an aim ray. Interaction selection
@@ -4508,7 +4541,10 @@ CameraMath::Matrix* __fastcall WeaponAimHook(void* self,void*,CameraMath::Matrix
         // Player hit calculation 0x763370 and aim-ray getter 0x750ef0 both
         // use this matrix, bypassing WeaponMuzzle for ordinary player shots.
         // Keep the game's spread, collision and damage calculation intact.
-        if(pose.active && !pose.nativeCover && pose.weapon==self){*out=CameraMath::FiringFromMuzzle(pose.muzzle);++controllerAimQueries;}
+        if(pose.active && !pose.nativeCover && pose.weapon==self) {
+            *out=CameraMath::FiringFromMuzzle(pose.muzzle);++controllerAimQueries;
+            if(scopeLensLog){std::lock_guard lock(shotAimMutex);shotAim=*out;shotAimTick=GetTickCount64();}
+        }
         // Cover: Jensen's gun, mesh and muzzle effects stay native; the shot
         // ray (spread, collision and damage still the game's) is the
         // controller's pointing ray, the same one the cover crosshair uses.
@@ -8167,6 +8203,14 @@ void Install() {
             if(lensOnlyHooked && MH_EnableHook((void*)VA(0x805230))!=MH_OK){MH_RemoveHook((void*)VA(0x805230));lensOnlyHooked=false;}
         }
         if(!lensOnlyHooked)scopeLensMarkingsLensOnly=false;
+        // Shot log: the shot direction function 0x762E80 (cdecl; its first bytes must match).
+        if(scopeLensLog) {
+            bool shotHooked=!memcmp(reinterpret_cast<void*>(VA(0x762e80)),"\x53\x8b\xdc\x51\x83\xe4\xf0",7) &&
+                !memcmp(reinterpret_cast<void*>(VA(0x7633de)),"\xe8\x9d\xfa\xff\xff",5) &&
+                MH_CreateHook((void*)VA(0x762e80),(void*)&ShotSpreadHook,(void**)&originalShotSpread)==MH_OK;
+            if(shotHooked && MH_EnableHook((void*)VA(0x762e80))!=MH_OK){MH_RemoveHook((void*)VA(0x762e80));shotHooked=false;}
+            FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope shot log: %s\n",shotHooked?"hooked":"not hooked");fclose(f);}
+        }
         FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenFill=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),int(scopeLensScreenFill),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;

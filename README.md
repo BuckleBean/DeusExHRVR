@@ -490,6 +490,9 @@ the measured offset, distance to it, lens size; each eye's distance to the eyepi
 off the scope's line it is; the game's near clipping plane; the time between frames and the lens
 view's own CPU time; when the lens appears, one more line with
 the eyepiece as each part of the drawn gun would place it). The same switch writes
+`DeusExHRVR-scope-shots.log`: one line per shot you fire (how far the game's random spread turned
+it from the aim, whether that aim was the gun's line, whether the lens showed, and each eye's
+distance to the eyepiece; at most 300 lines a launch), and
 `DeusExHRVR-scope-reticle.log`: the reticle type the game asks for with each gun, in and out of
 its own scope (a line when that changes; at most 300 lines a launch),
 at most 400 lines a launch.
