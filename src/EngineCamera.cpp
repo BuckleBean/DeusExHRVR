@@ -1787,6 +1787,16 @@ bool scopeLensPlacement{true};
 // filtered against hand shake (ScopeLens::Steady). Camera update thread only.
 bool scopeLensSteady{true};
 ScopeLens::Steady scopeSteady;
+// December 7 (Mark: "aim stabilization could use a user setting. I find it a little shaky
+// still"): [VR] ScopeLensSteadyStrength, percent 0-400, default 200. 100 is the steadying
+// accepted on December 6 (1.5 Hz when still); 200 halves that (twice as steady, a little more
+// lag on slow movement); fast swings still follow (the speed term is unchanged). 0 = off.
+// [VR] ScopeLensSteadyShots=1 (default; 0 = off): with ScopeLensNoSpread, shots fired while the
+// lens shows follow the steadied picture (the crosshair), not the gun's unsteadied line.
+float scopeLensSteadyStrength{2};bool scopeLensSteadyShots{true};
+// The scope's rotation (PlayerCamera rows) unsteadied and steadied at the last camera update:
+// a shot's direction is carried from the first to the second. Under shotAimMutex.
+float shotSteadyRaw[9]{},shotSteadyHeld[9]{};uint64_t shotSteadyTick{};
 struct ScopeGlassCapture {void* instance{};uint32_t key{};float offset[3]{};uint64_t tick{};bool valid{};uint32_t parts{};float each[8][3]{};float size[8]{};};
 std::mutex scopeGlassMutex;ScopeGlassCapture scopeGlass;
 std::atomic<uint32_t> scopeLensDrawn{}; // lens frames drawn at Present, for the log
@@ -4534,19 +4544,29 @@ float* __cdecl ShotSpreadHook(float* out,const float* aim,float a,int b,int flag
     // Straight shots (ScopeLensNoSpread): only while the lens shows, and only for a shot that uses
     // the aim the mod just gave the player's gun (so no other shooter's shot is changed). The
     // direction keeps its length and becomes the aim's forward row (the scope's line).
-    bool straight=false;
+    bool straight=false;float steadyShift=NAN;
     if(scopeLensNoSpread&&lens&&fromGiven<.01f) {
         const float lo=std::sqrt(out[0]*out[0]+out[1]*out[1]+out[2]*out[2]);
         const float la=std::sqrt(aim[8]*aim[8]+aim[9]*aim[9]+aim[10]*aim[10]);
         if(lo>1e-6f&&la>1e-6f){for(int i=0;i<3;i++)out[i]=aim[8+i]/la*lo;straight=true;}
+        // Follow the steadied crosshair: the aim's forward in the unsteadied scope's axes, then
+        // the same in the steadied scope's axes (ScopeLensSteadyShots).
+        float raw[9],held[9];uint64_t tick;{std::lock_guard lock(shotAimMutex);memcpy(raw,shotSteadyRaw,sizeof raw);memcpy(held,shotSteadyHeld,sizeof held);tick=shotSteadyTick;}
+        if(straight&&scopeLensSteadyShots&&scopeLensSteady&&tick&&now<tick+250) {
+            float local[3],v[3]{};
+            for(int i=0;i<3;i++)local[i]=(raw[i*3]*aim[8]+raw[i*3+1]*aim[9]+raw[i*3+2]*aim[10])/la;
+            for(int i=0;i<3;i++)for(int j=0;j<3;j++)v[j]+=local[i]*held[i*3+j];
+            const float lv=std::sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
+            if(lv>1e-6f){steadyShift=ShotAngle(v,aim+8);for(int i=0;i<3;i++)out[i]=v[i]/lv*lo;}
+        }
     }
     if(!scopeLensLog)return result;
     static unsigned lines{};if(lines>=300)return result;
     FILE* f{};
     if(fopen_s(&f,"DeusExHRVR-scope-shots.log",lines?"a":"w")||!f)return result;
-    if(!lines)fprintf(f,"# one line per player shot (ScopeLensLog=0 turns this off). spread: degrees between the shot's direction and the aim's forward (the game's random cone); aimVsMod: degrees between that aim and the last aim the mod gave the game (0 = the gun's line); lens: the lens showed; straight: the spread was removed (ScopeLensNoSpread; dir is then the scope's line); eye0/eye1: distance to the eyepiece and offset from the scope's line (the last lens log values); args: the cone function's inputs; dir: the shot's direction\n");
-    fprintf(f,"%llu shot spread=%.3fdeg aimVsMod=%.3fdeg lens=%d straight=%d eye0 dist=%.1fcm off=%.1fcm eye1 dist=%.1fcm off=%.1fcm args=%g,%d,%d dir=%.4f,%.4f,%.4f\n",
-        now,spread,fromGiven,int(lens),int(straight),scopeEyeDist[0]*100,scopeEyeOff[0]*100,scopeEyeDist[1]*100,scopeEyeOff[1]*100,a,b,flag,out[0],out[1],out[2]);
+    if(!lines)fprintf(f,"# one line per player shot (ScopeLensLog=0 turns this off). spread: degrees between the shot's direction and the aim's forward (the game's random cone); aimVsMod: degrees between that aim and the last aim the mod gave the game (0 = the gun's line); lens: the lens showed; straight: the spread was removed (ScopeLensNoSpread; dir is then the scope's line); steadied: degrees the shot was turned to follow the steadied crosshair (ScopeLensSteadyShots; nan = not); eye0/eye1: distance to the eyepiece and offset from the scope's line (the last lens log values); args: the cone function's inputs; dir: the shot's direction\n");
+    fprintf(f,"%llu shot spread=%.3fdeg aimVsMod=%.3fdeg lens=%d straight=%d steadied=%.3fdeg eye0 dist=%.1fcm off=%.1fcm eye1 dist=%.1fcm off=%.1fcm args=%g,%d,%d dir=%.4f,%.4f,%.4f\n",
+        now,spread,fromGiven,int(lens),int(straight),steadyShift,scopeEyeDist[0]*100,scopeEyeOff[0]*100,scopeEyeDist[1]*100,scopeEyeOff[1]*100,a,b,flag,out[0],out[1],out[2]);
     fclose(f);++lines;
     return result;
 }
@@ -7400,6 +7420,14 @@ void __fastcall UpdateHook(void* self,void*) {
                     current.scopeEye.pose.orientation=kept;
                 }
                 if(scopeLensLog&&lensWanted)LogScopeLens(true,key,eyepiece,distance,rel,enlarge,current.scopeWindow.radius,current.scopeDegrees,worldScale,place,eyepiece?placed.offset:nullptr,&seen,steadied);
+                if(lensWanted&&scopeLensSteadyShots&&scopeLensSteady) {
+                    // Both through the same reverse of Eye(), so with no steadying they are equal.
+                    const auto a=ScopeLens::CameraRows(t.head.orientation,current.world,gunEye.pose.orientation);
+                    const auto b=ScopeLens::CameraRows(t.head.orientation,current.world,current.scopeEye.pose.orientation);
+                    std::lock_guard lock(shotAimMutex);
+                    for(int i=0;i<3;i++)for(int j=0;j<3;j++){shotSteadyRaw[i*3+j]=a.m[i*4+j];shotSteadyHeld[i*3+j]=b.m[i*4+j];}
+                    shotSteadyTick=GetTickCount64();
+                }
             }
             if(scopeLensLog&&!(current.scopeValid&&lensWanted))LogScopeLens(false,0,nullptr,NAN,{},1,0,0,worldScale);
             if(immersiveScopeActive) {
@@ -8224,6 +8252,10 @@ void Install() {
     scopeLensEyepiece=GetPrivateProfileIntW(L"VR",L"ScopeLensEyepiece",1,config)!=0;
     scopeLensPlacement=GetPrivateProfileIntW(L"VR",L"ScopeLensPlacement",1,config)!=0;
     scopeLensSteady=GetPrivateProfileIntW(L"VR",L"ScopeLensSteady",1,config)!=0;
+    {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensSteadyStrength",200,config);scopeLensSteadyStrength=(percent>=0&&percent<=400?percent:200)/100.f;}
+    if(scopeLensSteadyStrength<=0)scopeLensSteady=false;
+    else scopeSteady.minHz=1.5f/scopeLensSteadyStrength;
+    scopeLensSteadyShots=GetPrivateProfileIntW(L"VR",L"ScopeLensSteadyShots",1,config)!=0;
     scopeLensMarkings=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkings",0,config)!=0;
     scopeLensMarkingsImages=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsImages",1,config)!=0;
     scopeLensMarkingsLensOnly=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsLensOnly",1,config)!=0;
@@ -8282,7 +8314,7 @@ void Install() {
             if(shotHooked && MH_EnableHook((void*)VA(0x762e80))!=MH_OK){MH_RemoveHook((void*)VA(0x762e80));shotHooked=false;}
             FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope shot hook: %s (log=%d noSpread=%d)\n",shotHooked?"hooked":"not hooked",int(scopeLensLog),int(scopeLensNoSpread));fclose(f);}
         }
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),scopeLensShadow,scopeLensEnlarge,int(scopeLensLog));fclose(f);}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g steadyStrength=%g steadyShots=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),scopeLensShadow,scopeLensSteadyStrength,int(scopeLensSteadyShots),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).

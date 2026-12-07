@@ -493,8 +493,12 @@ when you lower the gun. `0` keeps them. Logged in `DeusExHRVR-scope-markings.log
 `ScopeLensLog`).
 `ScopeLensSteady=1` (default 1; not headset tested) steadies the magnified picture against hand
 shake: slow, small movement of the gun is smoothed, fast swings follow almost at once. Only the
-picture inside the eyepiece is steadied; the eyepiece circle stays on the gun and the shots
-still go where the gun points. `0` turns it off.
+picture inside the eyepiece is steadied; the eyepiece circle stays on the gun. `0` turns it off.
+`ScopeLensSteadyStrength` (percent, 0-400, default 200; not headset tested) sets how much:
+100 is the steadying first accepted, 200 is about twice as steady (a little more delay on slow
+movement), 0 turns it off. With `ScopeLensSteadyShots=1` (default 1; not headset tested; `0` =
+off) and `ScopeLensNoSpread=1`, shots fired while the lens shows follow the steadied picture, so
+they land on the crosshair's centre; with `0` they go along the gun's own line.
 `ScopeLensLog=1` (default, only with `ScopeLens=1`; `0` turns it off) writes
 `DeusExHRVR-scope-lens.log`: a line when the lens appears or goes and every half second
 while it shows (which gun, whether its eyepiece was used and placed from the drawn gun or

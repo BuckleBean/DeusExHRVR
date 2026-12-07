@@ -55,6 +55,29 @@ int main() {
         Check(NearM(CameraMath::EyeWorld(s,0,scale),turned,1e-3f),"Eye(): a pose turned far from the head and 50 units away");
         Check(Near(s.eyes[0].left,-std::atan(.1f),1e-6f)&&Near(s.eyes[0].up,std::atan(.1f),1e-6f)&&s.eyes[0].right==-s.eyes[0].left&&s.eyes[0].down==-s.eyes[0].up,"Eye(): symmetric field of view from the tangent");
     }
+    // CameraRows() reverses Eye()'s orientation (December 7: shots follow the steadied crosshair).
+    {
+        auto t=Tracked();
+        const Matrix head=Camera(Q(.05f,.2f,-.3f,.9f),100,-50,20);
+        bool same=true;
+        for(const auto& scope:{Camera(Q(.3f,-.4f,.2f,.85f),130,-70,10),Camera(Q(-.6f,.1f,.7f,.3f),90,-20,60),head}) {
+            const auto e=ScopeLens::Eye(t,ScopeLens::Relative(scope,head),1.3f,.1f);
+            const auto rows=ScopeLens::CameraRows(t.head.orientation,head,e.pose.orientation);
+            for(int i=0;i<3;i++)for(int j=0;j<3;j++)same=same&&Near(rows.m[i*4+j],scope.m[i*4+j],1e-4f);
+        }
+        Check(same,"CameraRows(): gives back the scope camera's rows that Eye() was made from");
+        // A steadied picture turned 2 degrees: the shot forward carried by the two rotations
+        // turns by the same 2 degrees.
+        const auto scope=Camera(Q(.3f,-.4f,.2f,.85f),130,-70,10);
+        const auto e=ScopeLens::Eye(t,ScopeLens::Relative(scope,head),1.f,.1f);
+        const auto turned=CameraMath::Multiply(e.pose.orientation,Q(0,std::sin(.5f*2*3.14159265f/180),0,std::cos(.5f*2*3.14159265f/180)));
+        const auto a=ScopeLens::CameraRows(t.head.orientation,head,e.pose.orientation),b=ScopeLens::CameraRows(t.head.orientation,head,turned);
+        float local[3],v[3]{};
+        for(int i=0;i<3;i++)local[i]=a.m[i*4]*scope.m[8]+a.m[i*4+1]*scope.m[9]+a.m[i*4+2]*scope.m[10];
+        for(int i=0;i<3;i++)for(int j=0;j<3;j++)v[j]+=local[i]*b.m[i*4+j];
+        const float c=(v[0]*scope.m[8]+v[1]*scope.m[9]+v[2]*scope.m[10])/std::sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
+        Check(Near(std::acos(std::min(1.f,c))*57.29578f,2,1e-2f),"steadied shots: a picture turned 2 degrees turns the shot by 2 degrees");
+    }
     // 3. Relative().
     {
         const Matrix head=Camera(Q(.05f,.2f,-.3f,.9f),100,-50,20);

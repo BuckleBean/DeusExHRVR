@@ -53,6 +53,19 @@ inline Transport::Eye Eye(const Transport::Tracking& t,const Matrix& relative,fl
     return e;
 }
 
+// The reverse of Eye()'s orientation: the scope camera's rotation (PlayerCamera rows; no
+// position) that Eye() turns into orientation, for this head orientation and head camera
+// (world). December 7: carries the steadied picture's direction back to the game, so shots
+// follow the steadied crosshair (checked against Eye() in tools/ScopeLensChecks.cpp).
+inline Matrix CameraRows(const Transport::Quaternion& head,const Matrix& world,const Transport::Quaternion& orientation){
+    const auto q=CameraMath::Multiply(CameraMath::Inverse(head),orientation);
+    const Transport::Quaternion r{-q.x,-q.y,q.z,q.w};
+    auto w=FlipUp(world);w.m[3]=w.m[7]=w.m[11]=w.m[12]=w.m[13]=w.m[14]=0;w.m[15]=1;
+    auto c=FlipUp(CameraMath::Multiply(CameraMath::Rotation(r),w));
+    c.m[3]=c.m[7]=c.m[11]=c.m[12]=c.m[13]=c.m[14]=0;c.m[15]=1;
+    return c;
+}
+
 // Half the scope view's angle: a lens seen at lensDegrees across (whole angle) from the
 // eye, magnified. Kept between 0.25 and 30 degrees.
 inline float TanHalf(float lensDegrees,float magnification){
