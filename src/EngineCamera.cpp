@@ -1790,6 +1790,17 @@ ScopeLens::Steady scopeSteady;
 struct ScopeGlassCapture {void* instance{};uint32_t key{};float offset[3]{};uint64_t tick{};bool valid{};uint32_t parts{};float each[8][3]{};float size[8]{};};
 std::mutex scopeGlassMutex;ScopeGlassCapture scopeGlass;
 std::atomic<uint32_t> scopeLensDrawn{}; // lens frames drawn at Present, for the log
+// Lens log extras for the later steps (ScopeLensLog), December 6: each eye's distance from the
+// eyepiece and how far it is off the scope's line (step 3: which eye is behind the lens, how
+// closely; dominant eye), the game's near clipping plane (the scope clipping at the face), the
+// time between frames and the lens's extra view's own CPU time (the lens resolution setting).
+std::atomic<float> scopeSceneNear{NAN};
+std::atomic<uint64_t> scopeFrameTicks{},scopeFrames{},scopeReplayTicks{},scopeReplays{};
+float scopeEyeOff[2]{NAN,NAN},scopeEyeDist[2]{NAN,NAN}; // game thread, set before LogScopeLens
+double ScopeTicksToMs(uint64_t ticks,uint64_t count) {
+    static LARGE_INTEGER f{};if(!f.QuadPart)QueryPerformanceFrequency(&f);
+    return count&&f.QuadPart?double(ticks)*1000.0/double(f.QuadPart)/double(count):NAN;
+}
 struct LensFrame {Transport::Eye eyes[2]{},scope{};ScopeLens::Window window{};float degrees{};bool ready{};};
 LensFrame lensPending; // render thread: the eyes of the scene the extra replay drew
 std::mutex lensMutex;LensFrame lensFrame; // kept picture's eyes, until the next Present
@@ -1804,13 +1815,18 @@ void LogScopeLens(bool shown,uint32_t key,const ScopeLens::Eyepiece* e,float dis
     if(lines>=400)return;
     FILE* f{};
     if(fopen_s(&f,"DeusExHRVR-scope-lens.log",lines?"a":"w")||!f)return;
-    if(!lines)fprintf(f,"# lens scope step 2c (ScopeLensLog=0 turns this off). key: the held gun's number (weapon+0x58). eyepiece: the measured eyepiece used, or none (the lens floats on the scope's axis as before). distance: middle of the eyes to the eyepiece; offAxis: the eyepiece's centre from the line along the scope through the eyes; radius: the lens after enlarging; view: angle the scope picture covers; drawn: lens frames drawn at Present since the last line; place: drawn = the drawn gun's placement data (ScopeLensPlacement), table = the measured muzzle-marker offset; offset: the glass from the muzzle (side, along, up; game units); steady: how far the steadied picture points from the gun at that moment (ScopeLensSteady; off = steadying off). A 'parts' line follows each 'shown' line: the eyepiece table's offset and bone, then the same glass point as each of the drawn gun's parts (bones 0-7) would place it, with that part's drawn size (1 = true size)\n");
+    if(!lines)fprintf(f,"# lens scope step 2c (ScopeLensLog=0 turns this off). key: the held gun's number (weapon+0x58). eyepiece: the measured eyepiece used, or none (the lens floats on the scope's axis as before). distance: middle of the eyes to the eyepiece; offAxis: the eyepiece's centre from the line along the scope through the eyes; radius: the lens after enlarging; view: angle the scope picture covers; drawn: lens frames drawn at Present since the last line; place: drawn = the drawn gun's placement data (ScopeLensPlacement), table = the measured muzzle-marker offset; offset: the glass from the muzzle (side, along, up; game units); steady: how far the steadied picture points from the gun at that moment (ScopeLensSteady; off = steadying off). eye0/eye1: each eye's distance to the eyepiece and how far the eyepiece's centre is off the scope's line through that eye (eye 0 is the game's first eye); near: the game's near clipping plane; frame: average time between frames since the previous line (on a 'shown' line: while the lens was down); lensView: CPU time of the lens's extra view per frame. A 'parts' line follows each 'shown' line: the eyepiece table's offset and bone, then the same glass point as each of the drawn gun's parts (bones 0-7) would place it, with that part's drawn size (1 = true size)\n");
     const uint32_t drawn=scopeLensDrawn.load();
     const float zero[3]{};const float* o=offset?offset:zero;
     if(shown)fprintf(f,"%llu lens %s key=%08x eyepiece=%s place=%s offset=%.1f,%.1f,%.1f distance=%.1fcm offAxis=%.1fcm enlarge=%.2f radius=%.1fmm view=%.1fdeg magnification=%g scale=%g drawn=%u",
         now,was?"showing":"shown",key,e?e->name:"none",e?source:"none",o[0],o[1],o[2],distance*100,std::sqrt(rel.x*rel.x+rel.y*rel.y)*100,enlarge,radius*1000,degrees,scopeMagnification.load(),worldScale,drawn-drawnBefore);
+    const uint64_t frameTicks=scopeFrameTicks.exchange(0),frames=scopeFrames.exchange(0),replayTicks=scopeReplayTicks.exchange(0),replays=scopeReplays.exchange(0);
+    const float nearPlane=scopeSceneNear.load();
+    if(shown)fprintf(f," eye0 off=%.1fcm dist=%.1fcm eye1 off=%.1fcm dist=%.1fcm near=%.1fcm frame=%.2fms lensView=%.2fms",
+        scopeEyeOff[0]*100,scopeEyeDist[0]*100,scopeEyeOff[1]*100,scopeEyeDist[1]*100,nearPlane/worldScale*100,
+        ScopeTicksToMs(frameTicks,frames),ScopeTicksToMs(replayTicks,replays));
     if(shown){if(steadied==steadied)fprintf(f," steady=%.2fdeg\n",steadied);else fprintf(f," steady=off\n");}
-    else fprintf(f,"%llu lens hidden drawn=%u\n",now,drawn-drawnBefore);
+    else fprintf(f,"%llu lens hidden drawn=%u frame=%.2fms\n",now,drawn-drawnBefore,ScopeTicksToMs(frameTicks,frames));
     if(shown&&!was&&e) {
         fprintf(f,"%llu parts table=%.1f,%.1f,%.1f bone=%d",now,e->offset[0],e->offset[1],e->offset[2],e->bone);
         if(parts&&parts->valid){fprintf(f," count=%u",parts->parts);for(uint32_t i=0;i<parts->parts&&i<8;i++)fprintf(f," p%u=%.1f,%.1f,%.1f size=%.3f",i,parts->each[i][0],parts->each[i][1],parts->each[i][2],parts->size[i]);}
@@ -7212,6 +7228,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     steadied=ScopeLens::AngleDegrees(raw,current.scopeEye.pose.orientation);
                 }
                 current.scopeWindow={};current.scopeDegrees=scopeLensDegrees;
+                scopeEyeOff[0]=scopeEyeOff[1]=scopeEyeDist[0]=scopeEyeDist[1]=NAN;
                 current.scopeMarkTan=std::tan(scopeLensDegrees*.5f*3.14159265f/180.f)/std::max(1.f,scopeMagnification.load());
                 // Step 2c: put the lens in the held gun's eyepiece, if it was measured.
                 const uint32_t key=weaponPose.weapon?*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(weaponPose.weapon)+0x58):~0u;
@@ -7229,6 +7246,11 @@ void __fastcall UpdateHook(void* self,void*) {
                         }
                     }
                     const auto centre=ScopeLens::EyepieceCentre(gunEye,placed,worldScale);
+                    for(int j=0;j<2;j++) {
+                        const auto& q=t.eyes[j].pose.position;
+                        const auto r=CameraMath::Rotate(CameraMath::Inverse(current.scopeEye.pose.orientation),{centre.x-q.x,centre.y-q.y,centre.z-q.z});
+                        scopeEyeOff[j]=std::sqrt(r.x*r.x+r.y*r.y);scopeEyeDist[j]=std::sqrt(r.x*r.x+r.y*r.y+r.z*r.z);
+                    }
                     const auto& a=t.eyes[0].pose.position;const auto& b=t.eyes[1].pose.position;
                     const Transport::Vector middle{(a.x+b.x)*.5f,(a.y+b.y)*.5f,(a.z+b.z)*.5f};
                     rel=CameraMath::Rotate(CameraMath::Inverse(current.scopeEye.pose.orientation),{centre.x-middle.x,centre.y-middle.y,centre.z-middle.z});
@@ -7478,6 +7500,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
             drawing.tracking.eyes[0]=drawing.scopeEye;
         }
         auto v=reinterpret_cast<float*>(scene+0x10);
+        if(v[8]>0 && v[7]>1000 && !scopeLensPass)scopeSceneNear.store(v[6],std::memory_order_relaxed);
         if(v[8]>0 && v[7]>1000){
             SceneTrace trace{};trace.frame=frameId.load()+1;trace.tick=GetTickCount64();trace.pose=drawing.tracking.id;trace.scene=reinterpret_cast<uintptr_t>(scene);
             trace.event=2;trace.reason=drawing.active?5:1;trace.cached=uint32_t(scenes.Size());trace.fov=v[8];trace.nearZ=v[6];trace.farZ=v[7];
@@ -7789,7 +7812,9 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
     // The eye flag is already 1 (the game set it just before this call).
     if(probe)runtime.Mark(true,index,false);
     lensPending.ready=false;
+    LARGE_INTEGER replayStart{},replayEnd{};QueryPerformanceCounter(&replayStart);
     scopeLensPass=true;scopeLensGun=gun;originalReplay(self,target,flags);scopeLensPass=false;scopeLensGun=false;
+    QueryPerformanceCounter(&replayEnd);scopeReplayTicks.fetch_add(uint64_t(replayEnd.QuadPart-replayStart.QuadPart));scopeReplays.fetch_add(1);
     if(probe)runtime.Mark(true,index,true);
     ID3D11Resource* drawn{};
     using Get=void*(__thiscall*)(void*);
@@ -8405,6 +8430,11 @@ void Install() {
 // Half k of it is shown as eye (swap ? 1-k : k), with that eye's pose (the companion).
 void DrawScopeLens(ID3D11DeviceContext* ctx,ID3D11Texture2D* target,unsigned eyeHeight,bool swap) {
     if(!scopeLensOn||!ctx||!target)return;
+    if(scopeLensLog) {
+        static LARGE_INTEGER last{};LARGE_INTEGER now{};QueryPerformanceCounter(&now);
+        if(last.QuadPart&&now.QuadPart-last.QuadPart>0){scopeFrameTicks.fetch_add(uint64_t(now.QuadPart-last.QuadPart));scopeFrames.fetch_add(1);}
+        last=now;
+    }
     LensFrame f;{std::lock_guard lock(lensMutex);f=lensFrame;lensFrame.ready=false;}
     if(!f.ready)return;
     const float tanHalf=std::tan(f.scope.right),magnification=scopeMagnification.load();
