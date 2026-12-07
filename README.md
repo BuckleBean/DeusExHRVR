@@ -482,6 +482,11 @@ one picture of the image sent to the headset, 2.5 s after the rectangle first sh
 while the lens shows go exactly along the scope's line, without the game's random spread (the lens
 does not use the game's own scope, so the game would otherwise keep its unscoped spread). Only your
 own shots are changed. `0` keeps the game's spread.
+`ScopeLensShadow` (percent, 0-100, default 0; not headset tested): with your eye off the scope's
+line, a real scope shows its dark housing (the "tube"). At `0` the lens always shows the scope
+picture as if your eye were on the scope's line; `100` shows the housing as a real scope does
+(the lens as it was before this setting); values between blend the two. Only the eyepiece lens:
+the floating round lens and the rocket launcher's rectangle have no shadow.
 `ScopeLensHideObjectives=1` (default 1, only with `ScopeLens=1`; not headset tested): the
 objective markers (the game's objective locators) are hidden while the lens shows and come back
 when you lower the gun. `0` keeps them. Logged in `DeusExHRVR-scope-markings.log` (under

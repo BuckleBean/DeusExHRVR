@@ -1804,6 +1804,11 @@ constexpr float rocketFrameX=.349f,rocketFrameY=.306f,rocketFrameRatio=rocketFra
 // game keeps its unscoped spread (up to 11.6 degrees in the December 7 shot log; Mark: "Yes,
 // remove it").
 bool scopeLensNoSpread{true};
+// Scope shadow ([VR] ScopeLensShadow, percent 0-100, default 0; December 7, Mark: "Let's do the
+// scope shadow setting"): 100 = an eye off the scope's line sees the dark housing as in a real
+// scope (the lens as accepted before); 0 = the lens always shows the picture as if the eye were on
+// the scope's line (ScopeLens::Map). Only the eyepiece lens; the floating ones have no shadow.
+float scopeLensShadow{0};
 // Lens log extras for the later steps (ScopeLensLog), December 6: each eye's distance from the
 // eyepiece and how far it is off the scope's line (step 3: which eye is behind the lens, how
 // closely; dominant eye), the game's near clipping plane (the scope clipping at the face), the
@@ -8226,6 +8231,7 @@ void Install() {
     {const int degrees=GetPrivateProfileIntW(L"VR",L"ScopeLensScreenDegrees",30,config);scopeLensScreenDegrees=float(degrees>=10&&degrees<=60?degrees:30);}
     scopeLensNoSpread=scopeLensOn&&GetPrivateProfileIntW(L"VR",L"ScopeLensNoSpread",1,config)!=0;
     scopeLensHideObjectives=scopeLensOn&&GetPrivateProfileIntW(L"VR",L"ScopeLensHideObjectives",1,config)!=0;
+    {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensShadow",0,config);scopeLensShadow=(percent>=0&&percent<=100?percent:0)/100.f;}
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsScale",100,config);scopeLensMarkingsScale=(percent>=10&&percent<=400?percent:100)/100.f;}
     scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",1,config)!=0;
     {wchar_t text[32]{};GetPrivateProfileStringW(L"VR",L"ScopeLensEnlarge",L"2.5",text,32,config);
@@ -8276,7 +8282,7 @@ void Install() {
             if(shotHooked && MH_EnableHook((void*)VA(0x762e80))!=MH_OK){MH_RemoveHook((void*)VA(0x762e80));shotHooked=false;}
             FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope shot hook: %s (log=%d noSpread=%d)\n",shotHooked?"hooked":"not hooked",int(scopeLensLog),int(scopeLensNoSpread));fclose(f);}
         }
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),scopeLensShadow,scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).
@@ -8594,7 +8600,7 @@ void DrawScopeLens(ID3D11DeviceContext* ctx,ID3D11Texture2D* target,unsigned eye
     const float tanHalf=std::tan(f.scope.right),magnification=scopeMagnification.load();
     bool drawn=true;
     for(unsigned half=0;half<2;half++)
-        drawn=lensDraw.Draw(ctx,target,eyeHeight,half,ScopeLens::Map(f.eyes[swap?1-half:half],f.scope,f.degrees>0?f.degrees:scopeLensDegrees,magnification,tanHalf,f.window))&&drawn;
+        drawn=lensDraw.Draw(ctx,target,eyeHeight,half,ScopeLens::Map(f.eyes[swap?1-half:half],f.scope,f.degrees>0?f.degrees:scopeLensDegrees,magnification,tanHalf,f.window,scopeLensShadow))&&drawn;
     if(drawn)scopeLensDrawn.fetch_add(1);
     // Rocket launcher rectangle: one picture of the image sent to the headset (both eyes), 2.5 s
     // after it first shows (ScopeLensMarkingsImages; once a launch).

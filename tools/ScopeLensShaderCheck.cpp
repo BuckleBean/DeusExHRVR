@@ -101,6 +101,10 @@ int main() {
         ScopeLens::LensMap windowMaps[2];
         for(UINT half=0;half<2;half++){windowMaps[half]=ScopeLens::Map(eyes[half],scope,degrees,magnification,tan2,w);Check(lens.Draw(context.Get(),pair.Get(),H,half,windowMaps[half]),"draws one eye (eyepiece)");}
         Compare(windowMaps,"lens in the eyepiece",300);
+        // The same with the scope shadow off (December 7).
+        context->ClearRenderTargetView(pairView.Get(),marker);
+        for(UINT half=0;half<2;half++){windowMaps[half]=ScopeLens::Map(eyes[half],scope,degrees,magnification,tan2,w,0);Check(lens.Draw(context.Get(),pair.Get(),H,half,windowMaps[half]),"draws one eye (eyepiece, no shadow)");}
+        Compare(windowMaps,"lens in the eyepiece, scope shadow off",300);
     }
     // The rocket launcher's rectangle (December 7): 30 degrees wide, half as tall, on the scope's axis.
     {

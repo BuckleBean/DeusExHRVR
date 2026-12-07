@@ -6,7 +6,7 @@ SamplerState smooth:register(s0);
 cbuffer Lens:register(b0) {
     float4 row0,row1,row2; // eye axes to scope axes
     float4 tangents;       // the eye image's left, right, up, down tangents
-    float4 lens;           // x tangent of the lens's half angle, y picture scale, z rectangle half height (0 = round)
+    float4 lens;           // x tangent of the lens's half angle, y picture scale, z rectangle half height (0 = round), w scope shadow (0-1)
     float4 window;         // eyepiece centre from this eye in scope axes, w radius (0 = none)
     float4 area;           // x first row of this eye in the image, y width, z height
 };
@@ -26,6 +26,7 @@ float4 PS(float4 position:SV_POSITION):SV_TARGET {
         if(!(window.z<0))discard;
         float2 h=(window.z/s.z)*s.xy-window.xy;
         edge=length(h)/window.w;
+        t=lerp(h/-window.z,t,lens.w); // scope shadow off: as from an eye on the scope's line
     } else {
         edge=lens.z>0?max(abs(t.x)/lens.x,abs(t.y)/lens.z):length(t)/lens.x; // the rocket launcher: a rectangle
     }

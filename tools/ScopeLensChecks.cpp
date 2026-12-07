@@ -236,6 +236,19 @@ int main() {
         const auto map3=ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4),behindEye);
         bool none=true;for(float a=.05f;a<1;a+=.1f)for(float b=.05f;b<1;b+=.1f)none=none&&!ScopeLens::LensUv(map3,a,b,su,sv,edge);
         Check(none,"eyepiece behind the eye: no lens anywhere");
+        // Scope shadow off (0): the eyepiece moved 3 cm right shows the picture's centre at its own
+        // centre, and its rim shows what an eye on the scope's line would see there.
+        const auto calm=ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4),moved,0);
+        UvFor(.3f,0,u,v);
+        Check(ScopeLens::LensUv(calm,u,v,su,sv,edge)&&Near(edge,0,1e-3f)&&Near(su,.5f,1e-3f)&&Near(sv,.5f,1e-3f),"scope shadow off: an eyepiece off the eye's line still shows the picture's centre at its centre");
+        UvFor(.3f+.095f,0,u,v);
+        Check(ScopeLens::LensUv(calm,u,v,su,sv,edge)&&Near(edge,.95f,1e-3f)&&Near(su,.5f+.5f*.095f*calm.pictureScale,1e-3f),"scope shadow off: near its rim, what an eye on the scope's line sees there");
+        const auto half=ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4),moved,.5f);
+        UvFor(.3f,0,u,v);
+        Check(ScopeLens::LensUv(half,u,v,su,sv,edge)&&Near(su,.5f+.5f*.15f*half.pictureScale,1e-3f),"scope shadow 50%: halfway between the two");
+        Check(ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4),moved).shadow==1&&ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4),moved,7).shadow==1,"scope shadow: full unless given; out of range counts as full");
+        UvFor(0,0,u,v);
+        Check(ScopeLens::LensUv(ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4),win,0),u,v,su,sv,edge)&&Near(su,.5f,1e-4f),"scope shadow off: an eye on the scope's line sees the same as before");
         const auto plain=ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4));
         Check(plain.window[3]==0,"no eyepiece: the lens is the step 2b one");
         // The rocket launcher's rectangle: 30 degrees wide (half width tan 15 = 0.268), half as tall.

@@ -79,11 +79,17 @@ struct Window {Transport::Vector centre{};float radius{};float rect{};};
 struct LensMap {
     float rows[3][4]{};        // eye axes to scope axes (rows; w unused)
     float tangents[4]{};       // the eye image's left, right, up, down tangents
-    float lensTan{},pictureScale{},rectHalf{},pad{}; // rectHalf > 0: the floating lens is a rectangle (half height tangent)
+    float lensTan{},pictureScale{},rectHalf{},shadow{1}; // rectHalf > 0: the floating lens is a rectangle (half height tangent); shadow: see Map
     float window[4]{};         // eyepiece centre from this eye in scope axes (metres), radius (0 = none)
 };
-inline LensMap Map(const Transport::Eye& eye,const Transport::Eye& scope,float lensDegrees,float magnification,float tanHalfScope,const Window& w={}){
+// Scope shadow (December 7; [VR] ScopeLensShadow, percent): with an eyepiece, 1 shows the
+// direction the eye's ray takes through it, as a real scope does, so an eye off the scope's line
+// sees the off-centre part of the picture (the game's dark housing: the "tube", Mark); 0 shows
+// the picture as an eye on the scope's line would see it, wherever the eye is: the point of the
+// disc decides what it shows. Values between blend the two.
+inline LensMap Map(const Transport::Eye& eye,const Transport::Eye& scope,float lensDegrees,float magnification,float tanHalfScope,const Window& w={},float shadow=1){
     LensMap m;
+    m.shadow=shadow>=0&&shadow<=1?shadow:1.f;
     const auto inverse=CameraMath::Inverse(scope.pose.orientation);
     const auto r=CameraMath::Multiply(inverse,eye.pose.orientation);
     const Transport::Vector x=CameraMath::Rotate(r,{1,0,0}),y=CameraMath::Rotate(r,{0,1,0}),z=CameraMath::Rotate(r,{0,0,1});
@@ -110,13 +116,16 @@ inline bool LensUv(const LensMap& m,float u,float v,float& su,float& sv,float& e
     const float d[3]={m.tangents[0]+(m.tangents[1]-m.tangents[0])*u,m.tangents[2]+(m.tangents[3]-m.tangents[2])*v,-1};
     float s[3];for(int i=0;i<3;i++)s[i]=m.rows[i][0]*d[0]+m.rows[i][1]*d[1]+m.rows[i][2]*d[2];
     if(!(s[2]<0))return false;
-    const float tx=s[0]/-s[2],ty=s[1]/-s[2],r=std::sqrt(tx*tx+ty*ty);
+    float tx=s[0]/-s[2],ty=s[1]/-s[2];const float r=std::sqrt(tx*tx+ty*ty);
     if(m.window[3]>0) {
         if(!(m.window[2]<0))return false; // the eyepiece is not in front of this eye
         const float k=m.window[2]/s[2];   // along the ray to the eyepiece's plane
         const float hx=k*s[0]-m.window[0],hy=k*s[1]-m.window[1];
         edge=std::sqrt(hx*hx+hy*hy)/m.window[3];
         if(!(edge<=1))return false;
+        // Scope shadow off: the direction from an eye on the scope's line through this point.
+        const float cx=hx/-m.window[2],cy=hy/-m.window[2];
+        tx=cx+(tx-cx)*m.shadow;ty=cy+(ty-cy)*m.shadow;
     } else if(m.rectHalf>0) {
         edge=std::max(std::abs(tx)/m.lensTan,std::abs(ty)/m.rectHalf);
         if(!(edge<=1))return false;
