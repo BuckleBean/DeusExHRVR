@@ -472,6 +472,13 @@ back where the game draws them for that raise (as with `ScopeLensMarkingsLensOnl
 `DeusExHRVR-scope-markings.log` (under `ScopeLensLog`) and, with `ScopeLensMarkingsImages=1`
 (default 1; 0 = none), one picture of the lens view per gun, 2.5 s after its markings were first
 shown (`DeusExHRVR-scope-markings-<gun>.bmp`, at most 8 a launch).
+`ScopeLensScreen=1` (default 1; not headset tested): the rocket launcher's sight is a flat plate,
+not a lens, so its scope picture is shown on that plate like a display, at the plate's true size,
+and does not shift as your eye moves; `0` gives it the floating round lens as before. The game's
+rocket targeting frame is fitted across the plate's width (`ScopeLensScreenFill=0`, default) or
+fills its height with the frame's sides cut off (`1`). With `ScopeLensMarkingsImages=1` it also
+saves one picture of the image sent to the headset, 2.5 s after the screen first shows
+(`DeusExHRVR-scope-screen.bmp`, once a launch).
 `ScopeLensSteady=1` (default 1; not headset tested) steadies the magnified picture against hand
 shake: slow, small movement of the gun is smoothed, fast swings follow almost at once. Only the
 picture inside the eyepiece is steadied; the eyepiece circle stays on the gun and the shots

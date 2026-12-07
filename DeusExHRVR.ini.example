@@ -116,6 +116,11 @@ ScopeLensMarkings=0
 ScopeLensMarkingsLensOnly=1
 ; Size of the markings in the lens, percent (default 100: their height reaches the lens rim).
 ScopeLensMarkingsScale=100
+; Not headset tested, only with ScopeLens=1: 1 (default) shows the rocket launcher's scope picture on
+; its sight's flat plate like a display; 0 gives it the floating round lens.
+ScopeLensScreen=1
+; The rocket targeting frame on that plate: 0 (default) fits it across the width; 1 fills the height.
+ScopeLensScreenFill=0
 ; With ScopeLensMarkings=1: 1 (default) saves one picture of the lens view per gun; 0 = none.
 ScopeLensMarkingsImages=1
 ; How many times the eyepiece is enlarged when it is 10 cm or closer to your eye (true size from

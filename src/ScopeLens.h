@@ -73,11 +73,14 @@ inline float TanHalf(float lensDegrees,float magnification){
 // Step 2c: the lens sits in the held gun's eyepiece. Window is that eyepiece's glass as a
 // disc across the scope's axis, in tracking space (metres); radius 0 = no eyepiece known,
 // and the lens is the step 2b one (an angle about the scope's axis, wherever it points).
-struct Window {Transport::Vector centre{};float radius{};};
+// Rocket launcher (December 6): its sight is a flat rectangular plate, not a lens. A window
+// with halfHeight > 0 is that plate: radius is then its half width, and the picture is laid
+// flat on it like a display (it does not shift with the eye).
+struct Window {Transport::Vector centre{};float radius{};float halfHeight{};};
 struct LensMap {
     float rows[3][4]{};        // eye axes to scope axes (rows; w unused)
     float tangents[4]{};       // the eye image's left, right, up, down tangents
-    float lensTan{},pictureScale{},pad[2]{};
+    float lensTan{},pictureScale{},screenHalfHeight{},pad{}; // screenHalfHeight > 0: a flat screen (window[3] its half width)
     float window[4]{};         // eyepiece centre from this eye in scope axes (metres), radius (0 = none)
 };
 inline LensMap Map(const Transport::Eye& eye,const Transport::Eye& scope,float lensDegrees,float magnification,float tanHalfScope,const Window& w={}){
@@ -95,6 +98,7 @@ inline LensMap Map(const Transport::Eye& eye,const Transport::Eye& scope,float l
         const auto& e=eye.pose.position;
         const auto d=CameraMath::Rotate(inverse,{w.centre.x-e.x,w.centre.y-e.y,w.centre.z-e.z});
         m.window[0]=d.x;m.window[1]=d.y;m.window[2]=d.z;m.window[3]=w.radius;
+        m.screenHalfHeight=w.halfHeight>0?w.halfHeight:0.f;
     }
     return m;
 }
@@ -113,6 +117,15 @@ inline bool LensUv(const LensMap& m,float u,float v,float& su,float& sv,float& e
         if(!(m.window[2]<0))return false; // the eyepiece is not in front of this eye
         const float k=m.window[2]/s[2];   // along the ray to the eyepiece's plane
         const float hx=k*s[0]-m.window[0],hy=k*s[1]-m.window[1];
+        if(m.screenHalfHeight>0) {
+            // A flat screen: the picture is laid on the rectangle, its longer side spanning the
+            // whole picture (the shorter side shows the middle of it).
+            edge=std::max(std::abs(hx)/m.window[3],std::abs(hy)/m.screenHalfHeight);
+            if(!(edge<=1))return false;
+            const float most=std::max(m.window[3],m.screenHalfHeight);
+            su=.5f+.5f*hx/most;sv=.5f-.5f*hy/most;
+            return true;
+        }
         edge=std::sqrt(hx*hx+hy*hy)/m.window[3];
         if(!(edge<=1))return false;
     } else {
@@ -133,7 +146,8 @@ inline bool LensUv(const LensMap& m,float u,float v,float& su,float& sv,float& e
 // offset: the glass centre from the gun's muzzle marker (model x, y, z). bone and glass: the
 // model bone that carries the glass and the glass centre in model coordinates (game units),
 // read from the gun's mesh (its vertices' bone index through the batch's bone map).
-struct Eyepiece {uint32_t key;const char* name;float offset[3];float radius;int bone;float glass[3];};
+// halfHeight > 0: the sight is a flat rectangular screen (radius is then its half width).
+struct Eyepiece {uint32_t key;const char* name;float offset[3];float radius;int bone;float glass[3];float halfHeight{};};
 inline const Eyepiece* FindEyepiece(uint32_t key){
     static const Eyepiece table[]={
         {0x52b8,"sniper rifle",{0,332.2f,20.51f},3.28f,0,{0,3.5f,44.85f}},
@@ -143,6 +157,13 @@ inline const Eyepiece* FindEyepiece(uint32_t key){
         {0xd6b6,"crossbow",{0,129.3f,16.89f},3.26f,0,{0,21.8f,35.89f}},
         {0xd6b5,"crossbow (upgraded)",{0,129.3f,16.89f},3.26f,0,{0,21.8f,35.89f}},
         {0xb04e,"laser rifle",{-11.73f,256.6f,31.15f},4.26f,1,{-11.73f,16.4f,70.15f}},
+        // Rocket launcher (normal 0x4b0b, upgraded 0x4b0a, DLC 0xf95c; numbers from offset 292 of each
+        // file): a flat plate 10.76 x 13.92 at y 4.0 inside the sight's hood, facing the shooter,
+        // centre (0, 4.0, 72.52), on the gun's bone 0 (its vertices' bone index 0, like the sniper
+        // rifle's glass); the same in all three files. Offset from marker 50 (0, -101.1, 49.3).
+        {0x4b0b,"rocket launcher",{0,105.1f,23.22f},5.38f,0,{0,4.0f,72.52f},6.96f},
+        {0x4b0a,"rocket launcher (upgraded)",{0,105.1f,23.22f},5.38f,0,{0,4.0f,72.52f},6.96f},
+        {0xf95c,"rocket launcher (DLC)",{0,105.1f,23.22f},5.38f,0,{0,4.0f,72.52f},6.96f},
     };
     for(const auto& e:table)if(e.key==key)return &e;
     return nullptr;
