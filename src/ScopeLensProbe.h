@@ -139,6 +139,8 @@ public:
         if(q)ctx->End(q);
         if(end)s.scenes=std::max(s.scenes,scene+1);
     }
+    // Gives Save a device without starting the probe's timing (lens markings pictures).
+    void Attach(ID3D11DeviceContext* context){if(context&&context!=ctx){Release();ctx=context;ctx->GetDevice(&device);}}
     // Saves what the given texture holds now. Stalls until the GPU has drawn it.
     bool Save(ID3D11Resource* resource,const char* path,FILE* log) {
         if(!device||!resource)return false;

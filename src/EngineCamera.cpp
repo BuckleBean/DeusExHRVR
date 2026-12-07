@@ -4753,6 +4753,65 @@ uint32_t __fastcall ReticleTypeHook(void* self,void*,void* descriptor) {
     return hide?0u:originalReticleType(self,descriptor);
 }
 
+// Lens scope step 4 test ([VR] ScopeLensMarkings=1, default 0; development only, not headset
+// tested). The reticle controller's update (0x805230) asks the held gun's reticle selector
+// (0x761940) which reticle to show; the selector picks from the gun's settings
+// (primaryweaponsettings_database: [weapon+0x7C]+0x114, entries 0x2C4 bytes from +0x2B8, count
+// +0x2BC, reticle at entry+0x50, on/off byte entry+0x2C0). While the lens shows, the controller's
+// own call (return address 0x805299) gets the gun's scope entry instead: the enabled entry whose
+// condition is "in state 0x68" (the state the game's scope tests). Every other caller of
+// 0x761940 gets the game's own answer. Log: DeusExHRVR-scope-markings.log (ScopeLensLog);
+// pictures of the lens view: ScopeLensMarkingsImages=1 (default 1; 0 = none).
+bool scopeLensMarkings{},scopeLensMarkingsImages{true};
+std::atomic<uint32_t> markingsKey{};std::atomic<uint64_t> markingsSince{};
+using ReticleSelect=void*(__thiscall*)(void*);
+ReticleSelect originalReticleSelect{};
+std::mutex markingsLogMutex;
+void MarkingsLog(const char* format,...) {
+    if(!scopeLensLog)return;
+    std::lock_guard lock(markingsLogMutex);
+    static unsigned lines{};if(lines>=300)return;
+    FILE* f{};if(fopen_s(&f,"DeusExHRVR-scope-markings.log",lines?"a":"w")||!f)return;
+    if(!lines)fprintf(f,"# lens scope step 4 test (ScopeLensMarkings=1; ScopeLensLog=0 turns this log off). key: the gun's number (weapon+0x58). lens: the lens shows. game: the reticle the game chose (type/update format). given: what the reticle controller got (the scope entry while the lens shows). scope: the gun's scope entry (none = not found). Types: 5 default scope, 6 crossbow-style scope, 9 distance metering, 10 rocket launcher, 11 laser\n");
+    va_list a;va_start(a,format);vfprintf(f,format,a);va_end(a);
+    fclose(f);++lines;
+}
+const unsigned char* ScopeMarkingsDescriptor(const unsigned char* weapon) {
+    if(*reinterpret_cast<const uintptr_t*>(weapon)!=VA(0xab1944))return nullptr; // PrimaryWeapon
+    auto data=*reinterpret_cast<const unsigned char* const*>(weapon+0x7c);if(!data)return nullptr;
+    auto block=data+0x114;
+    auto list=*reinterpret_cast<const unsigned char* const*>(block+0x2b8);
+    const uint32_t count=*reinterpret_cast<const uint32_t*>(block+0x2bc);
+    if(!list||count>64)return nullptr;
+    for(uint32_t i=0;i<count;i++) {
+        auto e=list+i*0x2c4;
+        if(e[0]==0&&e[1]==0&&*reinterpret_cast<const int32_t*>(e+4)==0x68&&e[0x2c0])return e+0x50;
+    }
+    return nullptr;
+}
+void* __fastcall ReticleSelectHook(void* weapon,void*) {
+    void* chosen=originalReticleSelect(weapon);
+    if(!scopeLensMarkings||!weapon||!chosen||reinterpret_cast<uintptr_t>(_ReturnAddress())!=VA(0x805299))return chosen;
+    auto w=static_cast<unsigned char*>(weapon);
+    bool lens;{std::lock_guard lock(stateMutex);lens=current.scopeValid;}
+    const auto scope=ScopeMarkingsDescriptor(w);
+    const uint32_t key=*reinterpret_cast<uint32_t*>(w+0x58);
+    void* given=chosen;
+    if(lens&&scope) {
+        given=const_cast<unsigned char*>(scope);
+        if(markingsKey.load()!=key){markingsKey=key;markingsSince=GetTickCount64();}
+    } else markingsKey=0;
+    static uint32_t lastKey=~0u;static void* lastChosen{};static void* lastGiven{};static int lastLens=-1;
+    if(key!=lastKey||chosen!=lastChosen||given!=lastGiven||int(lens)!=lastLens) {
+        lastKey=key;lastChosen=chosen;lastGiven=given;lastLens=int(lens);
+        auto d=static_cast<const uint32_t*>(chosen);auto g=static_cast<const uint32_t*>(given);
+        if(scope)MarkingsLog("%llu key=%08x lens=%d game=%u/%u given=%u/%u scope=%u/%u\n",GetTickCount64(),key,int(lens),d[0],d[1],g[0],g[1],
+            reinterpret_cast<const uint32_t*>(scope)[0],reinterpret_cast<const uint32_t*>(scope)[1]);
+        else MarkingsLog("%llu key=%08x lens=%d game=%u/%u given=%u/%u scope=none\n",GetTickCount64(),key,int(lens),d[0],d[1],g[0],g[1]);
+    }
+    return given;
+}
+
 void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
     {
         // Riding along in a takedown: draw only his arms, and not his weapon. Only while the
@@ -7553,6 +7612,19 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
     if(scopeLensOn && drawn && lensPending.ready && lensDraw.Keep(ctx,drawn)) {
         std::lock_guard lock(lensMutex);lensFrame=lensPending;
     }
+    // Step 4 test: one picture of the lens view per gun, 1.5 s after its scope markings were
+    // first given while the lens showed (at most 8 a launch).
+    if(scopeLensMarkings && scopeLensMarkingsImages && drawn) {
+        static unsigned saved{};static uint32_t savedKeys[8]{};
+        const uint32_t k=markingsKey.load();bool seen=false;
+        for(unsigned i=0;i<saved;i++)seen=seen||savedKeys[i]==k;
+        if(k && !seen && saved<8 && GetTickCount64()>markingsSince.load()+1500) {
+            savedKeys[saved++]=k;runtime.Attach(ctx);
+            char path[96];snprintf(path,sizeof(path),"DeusExHRVR-scope-markings-%04x.bmp",k);
+            const bool ok=runtime.Save(drawn,path,nullptr);
+            MarkingsLog("%llu picture %s ok=%d\n",GetTickCount64(),path,int(ok));
+        }
+    }
     if(capturing && drawn) {
         if(log && index==0) {
             ID3D11RenderTargetView* rtv{};ctx->OMGetRenderTargets(1,&rtv,nullptr);
@@ -7803,6 +7875,8 @@ void Install() {
     scopeLensEyepiece=GetPrivateProfileIntW(L"VR",L"ScopeLensEyepiece",1,config)!=0;
     scopeLensPlacement=GetPrivateProfileIntW(L"VR",L"ScopeLensPlacement",1,config)!=0;
     scopeLensSteady=GetPrivateProfileIntW(L"VR",L"ScopeLensSteady",1,config)!=0;
+    scopeLensMarkings=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkings",0,config)!=0;
+    scopeLensMarkingsImages=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsImages",1,config)!=0;
     scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",1,config)!=0;
     {wchar_t text[32]{};GetPrivateProfileStringW(L"VR",L"ScopeLensEnlarge",L"2.5",text,32,config);
      const float value=static_cast<float>(_wtof(text));scopeLensEnlarge=std::isfinite(value)&&value>=1&&value<=6?value:2.5f;}
@@ -7815,7 +7889,17 @@ void Install() {
         if(ok)ok=MH_CreateHook((void*)VA(replay[0].address),replay[0].hook,replay[0].original)==MH_OK;
         if(ok && MH_EnableHook((void*)VA(replay[0].address))!=MH_OK){MH_RemoveHook((void*)VA(replay[0].address));ok=false;}
         if(!ok){scopeLensProbe=scopeLensProbeLog=scopeLensProbeImages=scopeLensOn=false;scopeLensProbeMode=0;}
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
+        // Step 4 test: the reticle selector, only with the lens. Its own first bytes and the
+        // reticle controller's call to it (0x805294, returning to 0x805299) must match.
+        bool markingsHooked=false;
+        if(scopeLensMarkings && scopeLensOn) {
+            markingsHooked=!memcmp(reinterpret_cast<void*>(VA(0x761940)),"\x51\x8b\x01\x8b\x50\x20",6) &&
+                !memcmp(reinterpret_cast<void*>(VA(0x805294)),"\xe8\xa7\xc6\xf5\xff\x89\x44\x24\x24",9) &&
+                MH_CreateHook((void*)VA(0x761940),(void*)&ReticleSelectHook,(void**)&originalReticleSelect)==MH_OK;
+            if(markingsHooked && MH_EnableHook((void*)VA(0x761940))!=MH_OK){MH_RemoveHook((void*)VA(0x761940));markingsHooked=false;}
+        }
+        if(!markingsHooked)scopeLensMarkings=false;
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).

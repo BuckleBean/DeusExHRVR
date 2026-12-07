@@ -461,6 +461,12 @@ scoped guns, and `ScopeLensEyepiece=0`, keep the lens floating where the barrel 
 gun's own placement data: where the gun as drawn puts its eyepiece glass, relative to the
 gun's muzzle. `0` uses the offsets measured from the gun's muzzle marker instead (the
 placement of the December 6 build).
+`ScopeLensMarkings=1` (default 0; development test for step 4, not headset tested) gives the
+game's reticle the held gun's own scope markings while the lens shows, without entering the
+game's scope; the markings may also show in your eyes in this test. It writes
+`DeusExHRVR-scope-markings.log` (under `ScopeLensLog`) and, with `ScopeLensMarkingsImages=1`
+(default 1; 0 = none), one picture of the lens view per gun (`DeusExHRVR-scope-markings-<gun>.bmp`,
+at most 8 a launch).
 `ScopeLensSteady=1` (default 1; not headset tested) steadies the magnified picture against hand
 shake: slow, small movement of the gun is smoothed, fast swings follow almost at once. Only the
 picture inside the eyepiece is steadied; the eyepiece circle stays on the gun and the shots
