@@ -27,12 +27,12 @@ class SettingsPersistence {
     std::mutex mutex;std::condition_variable wake;
     std::chrono::steady_clock::time_point saveAfter{};
     std::wstring path;bool pending{},anglePending{};float angle{};double counts{};uint32_t sequence{};int snapMode{-1},movementMode{-1},responseMode{-1},interactionMode{-1};bool resetPending{};float pendingScale{-1};int pendingDialogue{-1};float pendingZoom{-1};int pendingHandHud{-1};int pendingThrowAim{-1},pendingThrowMarker{-1},pendingCoverFollow{-1},pendingScope{-1},pendingCrosshair{-1},pendingHandPointers{-1},pendingQuickBar{-1};uint32_t pendingBrightness{},pendingContrast{};
-    int pendingLeftHanded{-1},pendingSwapSticks{-1};std::array<uint32_t,8> pendingHolds{};uint32_t pendingHoldMask{};int pendingHudSize{-1},pendingSprint{-1},pendingHandHit{-1},pendingWeaponHit{-1},pendingHitSpeed{-1},pendingHitSound{-1},pendingObjectSound{-1};
+    int pendingLeftHanded{-1},pendingSwapSticks{-1};std::array<uint32_t,8> pendingHolds{};uint32_t pendingHoldMask{};int pendingHudSize{-1},pendingSprint{-1},pendingHandHit{-1},pendingWeaponHit{-1},pendingHitSpeed{-1},pendingHitSound{-1},pendingObjectSound{-1},pendingScopeStyle{-1},pendingScopeSteady{-1},pendingScopeShadow{-1};
     ButtonBindings::Layout bindings{};uint32_t bindingMask{};
 public:
     std::atomic<uint32_t> completed{},failed{};
     static bool Save(const std::wstring& path,bool angle,float degrees,double count,int snap=-1,int movement=-1,const ButtonBindings::Layout& bindings={},uint32_t mask=0,int response=-1,int interaction=-1,bool reset=false,float worldScale=-1,int dialogue=-1,float scopeZoom=-1,int handHud=-1,int throwAim=-1,int throwMarker=-1,int coverFollow=-1,int immersiveScope=-1,int crosshair=-1,int quickBar=-1,uint32_t brightness=0,uint32_t contrast=0,int handPointers=-1,
-                     int leftHanded=-1,int swapSticks=-1,const std::array<uint32_t,8>& holds={},uint32_t holdMask=0,int hudSize=-1,int sprint=-1,int handHit=-1,int weaponHit=-1,int hitSpeed=-1,int hitSound=-1,int objectSound=-1) {
+                     int leftHanded=-1,int swapSticks=-1,const std::array<uint32_t,8>& holds={},uint32_t holdMask=0,int hudSize=-1,int sprint=-1,int handHit=-1,int weaponHit=-1,int hitSpeed=-1,int hitSound=-1,int objectSound=-1,int scopeStyle=-1,int scopeSteady=-1,int scopeShadow=-1) {
         std::lock_guard fileLock(DeveloperSettings::FileMutex());
         if(dialogue < -1 || dialogue > 1)return false;
         if(hudSize!=-1&&(hudSize<50||hudSize>100))return false;
@@ -42,6 +42,7 @@ public:
         if(hitSpeed!=-1&&(hitSpeed<10||hitSpeed>140))return false;
         if(hitSound!=-1&&!HandHitSound::ValidWire(unsigned(hitSound)))return false;
         if(objectSound!=-1&&!ObjectHitSound::ValidWire(unsigned(objectSound)))return false;
+        if(scopeStyle<-1||scopeStyle>1||scopeSteady<-1||scopeSteady>400||scopeShadow<-1||scopeShadow>100)return false;
         if(sprint!=-1&&(sprint<1||sprint>int(DirectionConfig::SprintWalking)))return false;
         if(leftHanded < -1 || leftHanded > 1 || swapSticks < -1 || swapSticks > 1 || (holdMask>>8))return false;
         for(size_t i=0;i<8;++i)if((holdMask&(1u<<i))&&holds[i]>5000)return false;
@@ -75,6 +76,9 @@ public:
         if(angle&&hitSound>int(HandHitSound::WireOff)){swprintf_s(text,L"%d",hitSound*10);if(!WritePrivateProfileStringW(L"VR",L"HandHitSoundVolume",text,path.c_str()))return false;}
         if(angle&&objectSound>=0&&!WritePrivateProfileStringW(L"VR",L"ObjectHitSound",objectSound==int(ObjectHitSound::WireOff)?L"0":L"1",path.c_str()))return false;
         if(angle&&objectSound>int(ObjectHitSound::WireOff)){swprintf_s(text,L"%d",objectSound*10);if(!WritePrivateProfileStringW(L"VR",L"ObjectHitSoundStrength",text,path.c_str()))return false;}
+        if(angle&&scopeStyle>=0&&!WritePrivateProfileStringW(L"VR",L"ScopeStyle",scopeStyle?L"Lens":L"FullView",path.c_str()))return false;
+        if(angle&&scopeSteady>=0){swprintf_s(text,L"%d",scopeSteady);if(!WritePrivateProfileStringW(L"VR",L"ScopeLensSteadyStrength",text,path.c_str()))return false;}
+        if(angle&&scopeShadow>=0){swprintf_s(text,L"%d",scopeShadow);if(!WritePrivateProfileStringW(L"VR",L"ScopeLensShadow",text,path.c_str()))return false;}
         if(angle&&sprint>=0&&!WritePrivateProfileStringW(L"VR",L"SprintDirection",DirectionConfig::SprintValue(unsigned(sprint)),path.c_str()))return false;
         if(angle&&dialogue>=0&&!WritePrivateProfileStringW(L"VR",L"FixedDialogueCamera",dialogue?L"1":L"0",path.c_str()))return false;
         if(angle&&handHud>=0&&!WritePrivateProfileStringW(L"VR",L"HandHud",handHud?L"1":L"0",path.c_str()))return false;
@@ -120,6 +124,9 @@ public:
         if(angle&&hitSound>int(HandHitSound::WireOff)&&GetPrivateProfileIntW(L"VR",L"HandHitSoundVolume",0,path.c_str())!=unsigned(hitSound*10))return false;
         if(angle&&objectSound>=0&&GetPrivateProfileIntW(L"VR",L"ObjectHitSound",2,path.c_str())!=unsigned(objectSound!=int(ObjectHitSound::WireOff)))return false;
         if(angle&&objectSound>int(ObjectHitSound::WireOff)&&GetPrivateProfileIntW(L"VR",L"ObjectHitSoundStrength",0,path.c_str())!=unsigned(objectSound*10))return false;
+        if(angle&&scopeStyle>=0){GetPrivateProfileStringW(L"VR",L"ScopeStyle",L"",text,40,path.c_str());if(_wcsicmp(text,scopeStyle?L"Lens":L"FullView"))return false;}
+        if(angle&&scopeSteady>=0&&GetPrivateProfileIntW(L"VR",L"ScopeLensSteadyStrength",-1,path.c_str())!=unsigned(scopeSteady))return false;
+        if(angle&&scopeShadow>=0&&GetPrivateProfileIntW(L"VR",L"ScopeLensShadow",-1,path.c_str())!=unsigned(scopeShadow))return false;
         if(angle&&hitSpeed>=0){wchar_t saved[32]{};GetPrivateProfileStringW(L"VR",L"HandPunchSpeed",L"0",saved,32,path.c_str());if(std::lround(_wtof(saved)*10)!=hitSpeed)return false;}
         if(angle&&sprint>=0&&DirectionConfig::ReadSprint(path.c_str())!=unsigned(sprint))return false;
         if(angle&&dialogue>=0&&GetPrivateProfileIntW(L"VR",L"FixedDialogueCamera",2,path.c_str())!=unsigned(dialogue))return false;
@@ -143,17 +150,17 @@ public:
             // Coalesce rapid adjustments without holding the producer lock during IO.
             while(std::chrono::steady_clock::now()<saveAfter){auto deadline=saveAfter;wake.wait_until(lock,deadline);}
             auto file=path;auto a=angle;auto c=counts;auto seq=sequence;bool saveAngle=anglePending;auto snap=snapMode;auto movement=movementMode;auto response=responseMode;auto interaction=interactionMode;auto scale=pendingScale;auto dialogue=pendingDialogue;auto zoom=pendingZoom;auto handHud=pendingHandHud;auto throwAimMode=pendingThrowAim;auto marker=pendingThrowMarker;auto follow=pendingCoverFollow;auto scope=pendingScope;auto crosshair=pendingCrosshair;auto pointers=pendingHandPointers;auto quickBarMode=pendingQuickBar;auto brightnessWire=pendingBrightness;auto contrastWire=pendingContrast;auto reset=resetPending;resetPending=false;
-            auto leftHandedMode=pendingLeftHanded;auto swapMode=pendingSwapSticks;auto holds=pendingHolds;auto holdMask=pendingHoldMask;pendingHoldMask=0;auto hudSizeValue=pendingHudSize;auto sprintValue=pendingSprint;auto handHitValue=pendingHandHit;auto weaponHitValue=pendingWeaponHit;auto hitSpeedValue=pendingHitSpeed;auto hitSoundValue=pendingHitSound;auto objectSoundValue=pendingObjectSound;
+            auto leftHandedMode=pendingLeftHanded;auto swapMode=pendingSwapSticks;auto holds=pendingHolds;auto holdMask=pendingHoldMask;pendingHoldMask=0;auto hudSizeValue=pendingHudSize;auto sprintValue=pendingSprint;auto handHitValue=pendingHandHit;auto weaponHitValue=pendingWeaponHit;auto hitSpeedValue=pendingHitSpeed;auto hitSoundValue=pendingHitSound;auto objectSoundValue=pendingObjectSound;auto scopeStyleValue=pendingScopeStyle;auto scopeSteadyValue=pendingScopeSteady;auto scopeShadowValue=pendingScopeShadow;
             auto layout=bindings;auto mask=bindingMask;bindingMask=0;
             pending=anglePending=false;lock.unlock();
-            bool ok=Save(file,saveAngle,a,c,snap,movement,layout,mask,response,interaction,reset,scale,dialogue,zoom,handHud,throwAimMode,marker,follow,scope,crosshair,quickBarMode,brightnessWire,contrastWire,pointers,leftHandedMode,swapMode,holds,holdMask,hudSizeValue,sprintValue,handHitValue,weaponHitValue,hitSpeedValue,hitSoundValue,objectSoundValue);
+            bool ok=Save(file,saveAngle,a,c,snap,movement,layout,mask,response,interaction,reset,scale,dialogue,zoom,handHud,throwAimMode,marker,follow,scope,crosshair,quickBarMode,brightnessWire,contrastWire,pointers,leftHandedMode,swapMode,holds,holdMask,hudSizeValue,sprintValue,handHitValue,weaponHitValue,hitSpeedValue,hitSoundValue,objectSoundValue,scopeStyleValue,scopeSteadyValue,scopeShadowValue);
             if(saveAngle){if(!ok)failed=seq;completed=seq;}
         }}).detach();
     }
     void Queue(const wchar_t* file,double count,uint32_t seq=0,float degrees=0,int snap=-1,int movement=-1,const ButtonBindings::Layout& layout={},uint32_t mask=0,int response=-1,int interaction=-1,bool reset=false,float worldScale=-1,int dialogue=-1,float scopeZoom=-1,int handHud=-1,int throwAim=-1,int throwMarker=-1,int coverFollow=-1,int immersiveScope=-1,int crosshair=-1,int quickBar=-1,uint32_t brightness=0,uint32_t contrast=0,int handPointers=-1,
-               int leftHanded=-1,int swapSticks=-1,const std::array<uint32_t,8>& holds={},uint32_t holdMask=0,int hudSize=-1,int sprint=-1,int handHit=-1,int weaponHit=-1,int hitSpeed=-1,int hitSound=-1,int objectSound=-1) {
+               int leftHanded=-1,int swapSticks=-1,const std::array<uint32_t,8>& holds={},uint32_t holdMask=0,int hudSize=-1,int sprint=-1,int handHit=-1,int weaponHit=-1,int hitSpeed=-1,int hitSound=-1,int objectSound=-1,int scopeStyle=-1,int scopeSteady=-1,int scopeShadow=-1) {
         std::lock_guard lock(mutex);path=file;counts=count;pending=true;
-        if(seq){pendingObjectSound=objectSound;pendingHitSound=hitSound;pendingHandHit=handHit;pendingWeaponHit=weaponHit;pendingHitSpeed=hitSpeed;pendingSprint=sprint;pendingHudSize=hudSize;pendingLeftHanded=leftHanded;pendingSwapSticks=swapSticks;for(size_t i=0;i<8;++i)if(holdMask&(1u<<i))pendingHolds[i]=holds[i];pendingHoldMask|=holdMask;}
+        if(seq){pendingScopeStyle=scopeStyle;pendingScopeSteady=scopeSteady;pendingScopeShadow=scopeShadow;pendingObjectSound=objectSound;pendingHitSound=hitSound;pendingHandHit=handHit;pendingWeaponHit=weaponHit;pendingHitSpeed=hitSpeed;pendingSprint=sprint;pendingHudSize=hudSize;pendingLeftHanded=leftHanded;pendingSwapSticks=swapSticks;for(size_t i=0;i<8;++i)if(holdMask&(1u<<i))pendingHolds[i]=holds[i];pendingHoldMask|=holdMask;}
         if(seq){sequence=seq;angle=degrees;anglePending=true;snapMode=snap;movementMode=movement;responseMode=response;interactionMode=interaction;resetPending|=reset;pendingScale=worldScale;pendingDialogue=dialogue;pendingZoom=scopeZoom;pendingHandHud=handHud;pendingThrowAim=throwAim;pendingThrowMarker=throwMarker;pendingCoverFollow=coverFollow;pendingScope=immersiveScope;pendingCrosshair=crosshair;pendingHandPointers=handPointers;pendingQuickBar=quickBar;pendingBrightness=brightness;pendingContrast=contrast;
             for(size_t i=0;i<ButtonBindings::Count;++i)if(mask&(1u<<i))bindings[i]=layout[i];bindingMask|=mask;}
         saveAfter=std::chrono::steady_clock::now()+std::chrono::milliseconds(500);

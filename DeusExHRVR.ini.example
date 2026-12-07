@@ -73,7 +73,7 @@ NativeLookHeadingMaxDeg=5
 ; Headset VR and Headset direction settings still work. Restart to apply.
 MotionControls=1
 ; Optional full-headset scope with right-controller aiming; requires weapon motion.
-; Also available in VR Settings > View > Immersive scope.
+; Also available in VR Settings > View & HUD > Camera & scope > Scope (OFF, FULL VIEW or LENS).
 ImmersiveScope=0
 ; With the hands on (ControllerHandsModelAlignment=1), the immersive scope keeps the gun where
 ; the hand held it just before the scope, so the view neither jumps nor tilts. 0 uses the
@@ -93,11 +93,13 @@ ScopeGestureBarrel=1
 ; The scope picture follows your head's roll, so tilting your head does not tilt the world
 ; in the scope. 0 keeps the gun's own roll. Default 1.
 ScopeLevelWithHead=1
-; Work in progress, not headset tested: lens scope. 1 shows the gun's magnified view as a round
-; lens in both eyes while a scoped gun is raised to the eye (with ImmersiveScope=1), instead of
-; the game's full-screen scope. Frame time goes up while it is shown. 0 (default) leaves the
-; immersive scope as before.
-ScopeLens=0
+; Lens scope (not headset tested as a default). 1 (default) makes the lens available: the gun's
+; magnified view in the scope on the gun while a scoped gun is raised to the eye (with
+; ImmersiveScope=1). Frame time goes up while it is shown. 0 = no lens, full view only.
+ScopeLens=1
+; With ScopeLens=1: Lens (default) or FullView (the scope fills the headset). Also in
+; VR Settings > View & HUD > Camera & scope > Scope.
+ScopeStyle=Lens
 ; Not headset tested, only with ScopeLens=1: 1 (default) puts the lens in the held gun's eyepiece
 ; for the guns whose eyepiece was measured (sniper, silenced sniper, tranquilizer rifle, crossbow,
 ; laser rifle); 0 keeps it floating where the barrel points.
@@ -108,16 +110,17 @@ ScopeLensPlacement=1
 ; Not headset tested, only with ScopeLens=1: 1 (default) steadies the magnified picture against hand
 ; shake (the shots still go where the gun points); 0 turns it off.
 ScopeLensSteady=1
-; Not headset tested, only with ScopeLens=1: 1 gives the game's reticle the held gun's scope
-; markings while the lens shows. Default 0.
-ScopeLensMarkings=0
+; Only with ScopeLens=1: 1 (default) gives the game's reticle the held gun's scope markings while
+; the lens shows; 0 = no markings in the lens.
+ScopeLensMarkings=1
 ; With ScopeLensMarkings=1: 1 (default) shows the markings only in the lens, centred on the aim
 ; line; 0 leaves them where the game draws them (also in your normal view).
 ScopeLensMarkingsLensOnly=1
 ; Size of the markings in the lens, percent (default 100: their height reaches the lens rim).
 ScopeLensMarkingsScale=100
-; With ScopeLensMarkings=1: 1 (default) saves one picture of the lens view per gun; 0 = none.
-ScopeLensMarkingsImages=1
+; With ScopeLensMarkings=1: 1 saves one picture of the lens view per gun (for diagnosis); 0
+; (default) = none.
+ScopeLensMarkingsImages=0
 ; Not headset tested, only with ScopeLens=1: 1 (default) makes the rocket launcher's floating lens a
 ; rectangle shaped like the game's targeting frame, with the frame fitted to it; 0 = round lens.
 ScopeLensScreen=1
@@ -126,10 +129,11 @@ ScopeLensScreenDegrees=30
 ; Not headset tested, only with ScopeLens=1: 1 (default) fires your shots exactly along the scope's
 ; line while the lens shows (no random spread); 0 keeps the game's spread.
 ScopeLensNoSpread=1
-; Not headset tested: scope shadow, percent 0-100. 0 (default) shows the scope picture as if your
+; Not headset tested: scope shadow, percent 0-100 (also in VR Settings > Camera & scope > Lens shadow). 0 (default) shows the scope picture as if your
 ; eye were on the scope's line; 100 shows the dark housing when your eye is off it, as a real scope.
 ScopeLensShadow=0
-; Not headset tested: how strongly the lens picture is steadied, percent 0-400 (default 200;
+; Not headset tested: how strongly the lens picture is steadied, percent 0-400 (default 200; also
+; in VR Settings > Camera & scope > Lens steadying;
 ; 100 = the steadying first accepted; 0 = off).
 ScopeLensSteadyStrength=200
 ; Not headset tested: 1 (default) makes lens shots follow the steadied crosshair (with

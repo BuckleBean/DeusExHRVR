@@ -115,6 +115,15 @@ unsigned HandPointerSetting();
 void SetHandPointers(unsigned mode);
 unsigned ImmersiveScopeSetting();
 void SetImmersiveScope(bool enabled);
+// Scope style (transport 40): 0 = lens unavailable (ScopeLens=0), 1 full view, 2 lens.
+unsigned ScopeStyleSetting();
+void SetScopeStyle(bool lens);
+// Lens steadying strength as wire (percent/5 + 1; 0 = unavailable) and its setter in percent (0-400).
+unsigned ScopeSteadySetting();
+void SetScopeSteady(unsigned percent);
+// Lens shadow as wire (percent + 1; 0 = unavailable) and its setter in percent (0-100).
+unsigned ScopeShadowSetting();
+void SetScopeShadow(unsigned percent);
 void SetInteractionAim(unsigned value);
 void SetMovementResponse(unsigned value);
 void SetMovementDirection(unsigned value);

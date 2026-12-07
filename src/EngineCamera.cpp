@@ -1769,6 +1769,12 @@ thread_local bool scopeLensGun{};  // and drawn from the gun's scope (mode 2)
 // raised to the eye (the immersive scope's gesture), the game's scope is not entered:
 // the extra replay draws the gun's view and it is shown as a round lens in both eyes.
 bool scopeLensOn{};
+// Scope style (December 7, plan step 6): with ScopeLens=1 (the lens available), [VR]
+// ScopeStyle=Lens (default) or FullView picks the lens or the full-view immersive scope; also
+// VR Settings > View & HUD > Camera & scope > Scope (transport 40). ScopeLens=0 stays the
+// off switch: no lens hooks, full view only.
+std::atomic<bool> scopeLensStyle{true};
+inline bool LensStyle(){return scopeLensOn&&scopeLensStyle.load();}
 std::atomic<bool> scopeLensNearEye{};
 // Step 2c ([VR] ScopeLensEyepiece=1, default 1): for a gun whose eyepiece was measured
 // (ScopeLens::FindEyepiece), the lens is the eyepiece's glass, enlarged up to
@@ -1785,7 +1791,7 @@ bool scopeLensPlacement{true};
 // first 8 parts (bones), and each part matrix's first row length (1 = drawn at true size).
 // Steadying ([VR] ScopeLensSteady=1, default 1; 0 = off): the lens picture's direction is
 // filtered against hand shake (ScopeLens::Steady). Camera update thread only.
-bool scopeLensSteady{true};
+std::atomic<bool> scopeLensSteady{true};bool scopeLensSteadyIni{true};
 ScopeLens::Steady scopeSteady;
 // December 7 (Mark: "aim stabilization could use a user setting. I find it a little shaky
 // still"): [VR] ScopeLensSteadyStrength, percent 0-400, default 200. 100 is the steadying
@@ -1793,7 +1799,7 @@ ScopeLens::Steady scopeSteady;
 // lag on slow movement); fast swings still follow (the speed term is unchanged). 0 = off.
 // [VR] ScopeLensSteadyShots=1 (default; 0 = off): with ScopeLensNoSpread, shots fired while the
 // lens shows follow the steadied picture (the crosshair), not the gun's unsteadied line.
-float scopeLensSteadyStrength{2};bool scopeLensSteadyShots{true};
+std::atomic<float> scopeLensSteadyStrength{2};bool scopeLensSteadyShots{true}; // also set from the VR settings menu
 // The scope's rotation (PlayerCamera rows) unsteadied and steadied at the last camera update:
 // a shot's direction is carried from the first to the second. Under shotAimMutex.
 float shotSteadyRaw[9]{},shotSteadyHeld[9]{};uint64_t shotSteadyTick{};
@@ -1818,7 +1824,7 @@ bool scopeLensNoSpread{true};
 // scope shadow setting"): 100 = an eye off the scope's line sees the dark housing as in a real
 // scope (the lens as accepted before); 0 = the lens always shows the picture as if the eye were on
 // the scope's line (ScopeLens::Map). Only the eyepiece lens; the floating ones have no shadow.
-float scopeLensShadow{0};
+std::atomic<float> scopeLensShadow{0}; // also set from the VR settings menu
 // Lens log extras for the later steps (ScopeLensLog), December 6: each eye's distance from the
 // eyepiece and how far it is off the scope's line (step 3: which eye is behind the lens, how
 // closely; dominant eye), the game's near clipping plane (the scope clipping at the face), the
@@ -6451,7 +6457,7 @@ void __cdecl SkeletonHook(void* model,void* bones,uint32_t flags,uint32_t count,
     for(uint32_t i=0;i<n;i++)matrices[i]=CameraMath::MoveSkinMatrix(matrices[i],controllerDelta);
     // Placement data for the lens: where this drawn gun puts its eyepiece glass, relative
     // to the muzzle it was drawn from. Reads the palette only; writes nothing to it.
-    if(scopeLensOn&&scopeLensEyepiece&&scopeLensPlacement&&motionDrawPose.weapon) {
+    if(LensStyle()&&scopeLensEyepiece&&scopeLensPlacement&&motionDrawPose.weapon) {
         const uint32_t key=*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(motionDrawPose.weapon)+0x58);
         if(const auto* e=ScopeLens::FindEyepiece(key); e&&e->bone>=0&&uint32_t(e->bone)<n) {
             float o[3];
@@ -6737,8 +6743,8 @@ void __fastcall UpdateHook(void* self,void*) {
                 }
             }
         }
-        scopeLensNearEye.store(scopeLensOn && scopeAllowed && !calibrating && nearEye);
-        if(scopeAllowed && !calibrating && now>=scopeToggleAfter && ((nearEye&&!nativeScope&&!scopeLensOn)||(!nearEye&&nativeScope&&autoScopeOwned))) {
+        scopeLensNearEye.store(LensStyle() && scopeAllowed && !calibrating && nearEye);
+        if(scopeAllowed && !calibrating && now>=scopeToggleAfter && ((nearEye&&!nativeScope&&!LensStyle())||(!nearEye&&nativeScope&&autoScopeOwned))) {
             scopePulseUntil=now+120;scopeToggleAfter=now+650;
             autoScopeOwned=nearEye;
         }
@@ -7359,7 +7365,7 @@ void __fastcall UpdateHook(void* self,void*) {
             current.controllerBase=renderBase;
             current.world=CameraMath::HeadWorld(renderBase,reference,t.head,worldScale);
             current.scopeValid=false;
-            const bool lensWanted=scopeLensOn && scopeLensNearEye.load() && !scopeScreen;
+            const bool lensWanted=LensStyle() && scopeLensNearEye.load() && !scopeScreen;
             if((scopeLensProbeMode==2 || lensWanted) && scopeWeapon && !immersiveScopeActive && weaponPose.active && (!weaponPose.nativeRequested || weaponPose.nativeValid)) {
                 // The same firing line and left-handed mirror as the immersive scope below.
                 auto muzzle=weaponPose.muzzle;CameraMath::Matrix c{};
@@ -7379,6 +7385,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     const float dt=last.time_since_epoch().count()?std::chrono::duration<float>(now-last).count():0;
                     last=now;
                     if(weaponPose.instance!=lastInstance){scopeSteady.Reset();lastInstance=weaponPose.instance;}
+                    scopeSteady.minHz=1.5f/std::max(.01f,scopeLensSteadyStrength.load());
                     const auto raw=current.scopeEye.pose.orientation;
                     current.scopeEye.pose.orientation=scopeSteady.Update(raw,dt);
                     steadied=ScopeLens::AngleDegrees(raw,current.scopeEye.pose.orientation);
@@ -8259,16 +8266,16 @@ void Install() {
     scopeLensProbeLog=scopeLensProbe && GetPrivateProfileIntW(L"VR",L"ScopeLensProbeLog",1,config)!=0;
     scopeLensProbeImages=scopeLensProbe && GetPrivateProfileIntW(L"VR",L"ScopeLensProbeImages",1,config)!=0;
     // [VR] ScopeLens=1 (default 0): lens scope step 2b (ScopeLensDraw.h), on the same hook.
-    scopeLensOn=enabled && GetPrivateProfileIntW(L"VR",L"ScopeLens",0,config)!=0;
+    scopeLensOn=enabled && GetPrivateProfileIntW(L"VR",L"ScopeLens",1,config)!=0;
+    {wchar_t text[32]{};GetPrivateProfileStringW(L"VR",L"ScopeStyle",L"Lens",text,32,config);scopeLensStyle=_wcsicmp(text,L"FullView")!=0;}
     scopeLensEyepiece=GetPrivateProfileIntW(L"VR",L"ScopeLensEyepiece",1,config)!=0;
     scopeLensPlacement=GetPrivateProfileIntW(L"VR",L"ScopeLensPlacement",1,config)!=0;
-    scopeLensSteady=GetPrivateProfileIntW(L"VR",L"ScopeLensSteady",1,config)!=0;
+    scopeLensSteadyIni=GetPrivateProfileIntW(L"VR",L"ScopeLensSteady",1,config)!=0;
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensSteadyStrength",200,config);scopeLensSteadyStrength=(percent>=0&&percent<=400?percent:200)/100.f;}
-    if(scopeLensSteadyStrength<=0)scopeLensSteady=false;
-    else scopeSteady.minHz=1.5f/scopeLensSteadyStrength;
+    scopeLensSteady=scopeLensSteadyIni&&scopeLensSteadyStrength.load()>0;
     scopeLensSteadyShots=GetPrivateProfileIntW(L"VR",L"ScopeLensSteadyShots",1,config)!=0;
-    scopeLensMarkings=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkings",0,config)!=0;
-    scopeLensMarkingsImages=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsImages",1,config)!=0;
+    scopeLensMarkings=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkings",1,config)!=0;
+    scopeLensMarkingsImages=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsImages",0,config)!=0;
     scopeLensMarkingsLensOnly=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsLensOnly",1,config)!=0;
     scopeLensScreen=GetPrivateProfileIntW(L"VR",L"ScopeLensScreen",1,config)!=0;
     {const int degrees=GetPrivateProfileIntW(L"VR",L"ScopeLensScreenDegrees",30,config);scopeLensScreenDegrees=float(degrees>=10&&degrees<=60?degrees:30);}
@@ -8326,7 +8333,7 @@ void Install() {
             if(shotHooked && MH_EnableHook((void*)VA(0x762e80))!=MH_OK){MH_RemoveHook((void*)VA(0x762e80));shotHooked=false;}
             FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope shot hook: %s (log=%d noSpread=%d)\n",shotHooked?"hooked":"not hooked",int(scopeLensLog),int(scopeLensNoSpread));fclose(f);}
         }
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g steadyStrength=%g steadyShots=%d keepMarkings=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),scopeLensShadow,scopeLensSteadyStrength,int(scopeLensSteadyShots),int(scopeLensKeepMarkings),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g steadyStrength=%g steadyShots=%d keepMarkings=%d style=%s enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),double(scopeLensShadow.load()),double(scopeLensSteadyStrength.load()),int(scopeLensSteadyShots),int(scopeLensKeepMarkings),scopeLensStyle.load()?"lens":"fullView",scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).
@@ -8853,6 +8860,19 @@ unsigned CoverFollowSetting(){return coverFollowReady.load()?(coverFollowWanted.
 void SetCoverFollow(bool value){if(coverFollowReady.load()){coverFollowWanted.store(value);coverCameraFollow.store(value);}}
 unsigned ImmersiveScopeSetting(){return immersiveScopeReady.load()?(immersiveScope.load()?2:1):0;}
 void SetImmersiveScope(bool value){if(immersiveScopeReady.load())immersiveScope.store(value);}
+unsigned ScopeStyleSetting(){return scopeLensOn?(scopeLensStyle.load()?2:1):0;}
+void SetScopeStyle(bool lens){if(scopeLensOn)scopeLensStyle.store(lens);}
+unsigned ScopeSteadySetting(){
+    if(!scopeLensOn||!scopeLensSteadyIni)return 0;
+    const float percent=scopeLensSteady.load()?scopeLensSteadyStrength.load()*100.f:0.f;
+    return unsigned(std::clamp(percent,0.f,400.f)/5.f+.5f)+1;
+}
+void SetScopeSteady(unsigned percent){
+    if(!scopeLensOn||!scopeLensSteadyIni||percent>400)return;
+    scopeLensSteadyStrength.store(percent/100.f);scopeLensSteady.store(percent>0);
+}
+unsigned ScopeShadowSetting(){return scopeLensOn?unsigned(std::clamp(scopeLensShadow.load(),0.f,1.f)*100.f+.5f)+1:0;}
+void SetScopeShadow(unsigned percent){if(scopeLensOn&&percent<=100)scopeLensShadow.store(percent/100.f);}
 void SetThrowAiming(bool aiming){throwAiming=aiming;}
 void NoteThrowRelease(uint64_t heldMs){throwHeldMs=heldMs;}
 bool DetonateReady(){return detonateReady.load();}

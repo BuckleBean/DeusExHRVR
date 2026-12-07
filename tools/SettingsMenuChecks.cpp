@@ -468,6 +468,22 @@ int wmain(int argc,wchar_t** argv) {
     s.tab=SettingsMenu::TabCamera;s.draftScope=true;game.scopeZoom=4;s.draftZoom=s.originalZoom=3;assert(draw.Save((out/L"menu-scope-zoom.bmp").c_str(),s,game));
     pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
     assert(bright({720,SettingsMenu::MainRowY(1),250,52})>100&&bright(SettingsMenu::ZoomMinus)>5&&bright(SettingsMenu::ZoomPlus)>20); // "3x", "-", "+" (measured 299/14/52)
+    // Scope style, lens steadying and shadow (transport 40): the row cycles OFF -> FULL VIEW -> LENS;
+    // the lens rows step and submit as wire values (steadying percent/5 + 1, shadow percent + 1).
+    {SettingsMenu::State t;t.scopeAvailable=t.lensAvailable=t.steadyAvailable=t.shadowAvailable=true;
+     t.draftScope=t.originalScope=false;t.draftLens=t.originalLens=true;t.draftSteady=t.originalSteady=200;t.draftShadow=t.originalShadow=0;
+     t.NextScopeStyle();assert(t.draftScope&&!t.draftLens&&!t.LensDrafted());
+     t.NextScopeStyle();assert(t.LensDrafted());
+     t.NextScopeStyle();assert(!t.draftScope&&t.draftLens==t.originalLens);
+     t.lensAvailable=false;t.NextScopeStyle();t.NextScopeStyle();assert(!t.draftScope); // no lens: OFF <-> FULL VIEW
+     t.lensAvailable=true;t.draftScope=true;t.draftLens=false;t.draftSteady=125;t.draftShadow=50;t.Submit();
+     assert(t.requestedImmersiveScope==2&&t.requestedScopeStyle==1&&t.requestedSteady==26&&t.requestedShadow==51);}
+    s.draftScope=s.originalScope=s.scopeAvailable=true;s.lensAvailable=s.steadyAvailable=s.shadowAvailable=true;s.draftLens=s.originalLens=true;
+    s.draftSteady=s.originalSteady=200;s.draftShadow=s.originalShadow=0;
+    assert(draw.Save((out/L"menu-scope-lens.bmp").c_str(),s,game));
+    pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
+    assert(bright({720,SettingsMenu::MainRowY(2),250,52})>100&&bright({720,SettingsMenu::MainRowY(3),250,52})>20); // "200%", "0"
+    s.lensAvailable=s.steadyAvailable=s.shadowAvailable=s.draftLens=s.originalLens=false;s.draftSteady=s.originalSteady=s.draftShadow=s.originalShadow=0;
     s.tab=SettingsMenu::TabView;game.handHud=game.activeHandHud=2;s.handHudAvailable=true;s.draftHandHud=s.originalHandHud=true;
     assert(draw.Save((out/L"menu-hand-hud.bmp").c_str(),s,game));pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
     assert(bright(SettingsMenu::HandHud)>100&&bright({240,SettingsMenu::MainRowY(0),470,52})>100); // "HANDS" and its label

@@ -439,7 +439,15 @@ running. Each defaults to 0. `HandWeaponMotionLog` remains separately opt-in.
 `MovementResponseLog` is retired and has no effect. Rendering, hand validation,
 calibration, startup/error messages and explicitly requested captures remain.
 
-**Lens scope** (`ScopeLens=1`, default 0; work in progress, not headset tested). With
+**Scope style** (VR Settings > View & HUD > Camera & scope > Scope: OFF, FULL VIEW or LENS;
+`ScopeStyle=Lens` by default, or `FullView`; needs `ImmersiveScope=1` for the raise-to-eye scope,
+which the same row switches; not headset tested). LENS is the lens scope below; FULL VIEW is the
+immersive scope that fills the headset. The same page has **Lens steadying** (0-400%, steps of 25,
+`ScopeLensSteadyStrength`) and **Lens shadow** (0-100, steps of 10, `ScopeLensShadow`), both
+described below; they apply when saved. With `ScopeLens=0` the lens is not available and the
+row offers OFF and FULL VIEW only.
+
+**Lens scope** (`ScopeLens=1`, default 1 since December 7; not headset tested as a default). With
 the immersive scope on, raising a scoped gun to your eye no longer switches to the
 game's full-screen scope. Instead the game draws the view along the gun once more each
 frame (magnified by the scope magnification setting) and it appears as a round lens,
@@ -461,7 +469,7 @@ scoped guns, and `ScopeLensEyepiece=0`, keep the lens floating where the barrel 
 gun's own placement data: where the gun as drawn puts its eyepiece glass, relative to the
 gun's muzzle. `0` uses the offsets measured from the gun's muzzle marker instead (the
 placement of the December 6 build).
-`ScopeLensMarkings=1` (default 0; development test for step 4, not headset tested) gives the
+`ScopeLensMarkings=1` (default 1 since December 7; not headset tested as a default; `0` = no markings in the lens) gives the
 game's reticle the held gun's own scope markings while the lens shows, without entering the
 game's scope. With `ScopeLensMarkingsLensOnly=1` (default 1; not headset tested) the markings
 are kept out of your normal view and drawn only in the lens, centred on the gun's aim line, their
@@ -470,7 +478,7 @@ larger or smaller. For about the first second after the lens is first raised in 
 shows no markings while the mod measures them. If they cannot be found or measured, they are put
 back where the game draws them for that raise (as with `ScopeLensMarkingsLensOnly=0`). It writes
 `DeusExHRVR-scope-markings.log` (under `ScopeLensLog`) and, with `ScopeLensMarkingsImages=1`
-(default 1; 0 = none), one picture of the lens view per gun, 2.5 s after its markings were first
+(default 0 since December 7; 1 = save pictures for diagnosis), one picture of the lens view per gun, 2.5 s after its markings were first
 shown (`DeusExHRVR-scope-markings-<gun>.bmp`, at most 8 a launch).
 `ScopeLensScreen=1` (default 1; not headset tested): the rocket launcher, which has no eyepiece,
 gets the floating lens on the scope's line as a rectangle shaped like the game's targeting frame,

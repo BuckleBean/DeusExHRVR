@@ -22,6 +22,11 @@ unsigned crosshairSetting=3;unsigned CrosshairSetting(){return crosshairSetting;
 unsigned handPointerSetting=4;unsigned HandPointerSetting(){return handPointerSetting;}void SetHandPointers(unsigned v){handPointerSetting=v;}
 unsigned CoverFollowSetting(){return coverFollowSetting;}void SetCoverFollow(bool v){if(coverFollowSetting)coverFollowSetting=v?2:1;}
 unsigned ImmersiveScopeSetting(){return scopeSetting;}void SetImmersiveScope(bool v){if(scopeSetting)scopeSetting=v?2:1;}
+// Transport 40: scope style (0 unavailable, 1 full view, 2 lens), steadying and shadow in percent.
+unsigned styleSetting=2,steadyPercent=200,shadowPercent=0;bool lensAvailable=true;
+unsigned ScopeStyleSetting(){return lensAvailable?styleSetting:0;}void SetScopeStyle(bool v){if(lensAvailable)styleSetting=v?2:1;}
+unsigned ScopeSteadySetting(){return lensAvailable?steadyPercent/5+1:0;}void SetScopeSteady(unsigned v){if(lensAvailable&&v<=400)steadyPercent=v;}
+unsigned ScopeShadowSetting(){return lensAvailable?shadowPercent+1:0;}void SetScopeShadow(unsigned v){if(lensAvailable&&v<=100)shadowPercent=v;}
 LiveWorldScale scale;
 float ConfiguredWorldScale(){return scale.Configured();}
 float ActiveWorldScale(){return scale.Active();}
@@ -404,6 +409,21 @@ int wmain(int argc,wchar_t** argv) {
         EngineCamera::coverFollowSetting=0;GamepadBridge::MenuTick(2);assert(h.menu.coverFollow==0);
         h.menu.requestedCoverFollow=2;request(118,30);assert(h.menu.result==2&&EngineCamera::coverFollowSetting==0); // unavailable: refused
         h.menu.requestedCoverFollow=0;EngineCamera::coverFollowSetting=2;
+        // Scope style, lens steadying and lens shadow (transport 40): reported, applied, saved; bad values refused.
+        GamepadBridge::MenuTick(2);assert(h.menu.scopeStyle==2&&h.menu.scopeSteady==41&&h.menu.scopeShadow==1);
+        assert(text(L"ScopeStyle").empty()&&text(L"ScopeLensSteadyStrength").empty()&&text(L"ScopeLensShadow").empty());
+        h.menu.requestedScopeStyle=1;h.menu.requestedScopeSteady=26;h.menu.requestedScopeShadow=51;request(120,30);
+        assert(h.menu.result!=2&&EngineCamera::styleSetting==1&&EngineCamera::steadyPercent==125&&EngineCamera::shadowPercent==50);
+        wait(120);assert(text(L"ScopeStyle")==L"FullView"&&text(L"ScopeLensSteadyStrength")==L"125"&&text(L"ScopeLensShadow")==L"50");
+        h.menu.requestedScopeStyle=2;h.menu.requestedScopeSteady=1;h.menu.requestedScopeShadow=0;request(121,30);
+        wait(121);assert(EngineCamera::styleSetting==2&&EngineCamera::steadyPercent==0&&text(L"ScopeStyle")==L"Lens"&&text(L"ScopeLensSteadyStrength")==L"0"&&text(L"ScopeLensShadow")==L"50");
+        h.menu.requestedScopeStyle=h.menu.requestedScopeSteady=0;
+        h.menu.requestedScopeStyle=3;request(122,30);assert(h.menu.result==2);h.menu.requestedScopeStyle=0;
+        h.menu.requestedScopeSteady=82;request(123,30);assert(h.menu.result==2);h.menu.requestedScopeSteady=0;
+        h.menu.requestedScopeShadow=102;request(124,30);assert(h.menu.result==2);h.menu.requestedScopeShadow=0;
+        EngineCamera::lensAvailable=false;GamepadBridge::MenuTick(2);assert(h.menu.scopeStyle==0&&h.menu.scopeSteady==0&&h.menu.scopeShadow==0);
+        h.menu.requestedScopeStyle=1;request(125,30);assert(h.menu.result==2&&EngineCamera::styleSetting==2); // unavailable: refused
+        h.menu.requestedScopeStyle=0;EngineCamera::lensAvailable=true;
         // Crosshair (transport 26): reported, applied at once, saved; 0 keeps; bad values refused.
         GamepadBridge::MenuTick(2);assert(h.menu.crosshair==3);
         h.menu.requestedCrosshair=4;request(130,30);assert(h.menu.result!=2&&EngineCamera::crosshairSetting==4&&h.menu.crosshair==4);

@@ -5,7 +5,7 @@
 #include <cstddef>
 #include "ButtonBindings.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=39;
+inline constexpr uint32_t Magic=0x52485844, Version=40;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;
@@ -56,7 +56,9 @@ struct alignas(8) MenuState {
     // Transport 35: hand-hit sound (HandHitSound::Wire): 1 off, 5-200 volume in tens of percent.
     uint8_t hitSound,requestedHitSound;
     // Transport 36: object hit sound (ObjectHitSound::Wire): 1 off, 2-100 strength in tens of percent.
-    uint8_t objectSound,requestedObjectSound,reserved36[2];
+    uint8_t objectSound,requestedObjectSound;
+    // Transport 40: scope style. 0 unavailable (ScopeLens=0) or keep, 1 full view, 2 lens.
+    uint8_t scopeStyle,requestedScopeStyle;
     // Independent developer mailbox: optional diagnostics are next-launch only.
     uint32_t devEnabled,devStartup,devConfigured,devRequest,devAcknowledged,devSaved,devResult;
     uint32_t devMask,devValues,devHitSound,devObjectSound;
@@ -64,8 +66,12 @@ struct alignas(8) MenuState {
     uint32_t cursorRequest,cursorAck;
     uint64_t cursorFrame;
     uint32_t pointerEligible; // Transport 39: native pointing also works on GameOver.
+    // Transport 40, in former tail padding (size unchanged): lens steadying strength as
+    // percent/5 + 1 (1 = off, 81 = 400%) and lens shadow as percent + 1 (1-101).
+    // 0 unavailable, or in a request keep.
+    uint8_t scopeSteady,requestedScopeSteady,scopeShadow,requestedScopeShadow;
 };
-static_assert(sizeof(MenuState)==592 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
+static_assert(sizeof(MenuState)==592 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};
 struct Vector {float x,y,z;};
 struct Pose {Quaternion orientation;Vector position;};
