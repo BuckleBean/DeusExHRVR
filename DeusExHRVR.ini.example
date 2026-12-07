@@ -105,6 +105,10 @@ ScopeTrackingGrace=250
 ScopeLensHideCrosshair=1
 ; Diagnostic: log the player's facing around menu open/close to DeusExHRVR-menu-facing.log. 0 = off.
 MenuFacingLog=1
+; Not headset tested: keep the player's facing through the game menu and for MenuTurnGuardMs after
+; (0-1000, default 300); the VR menu pointer's mouse moves turned the player on leaving it. 0 = off.
+MenuTurnGuard=1
+MenuTurnGuardMs=300
 ; With ScopeLens=1: Lens (default) or FullView (the scope fills the headset). Also in
 ; VR Settings > View & HUD > Camera & scope > Scope.
 ScopeStyle=Lens

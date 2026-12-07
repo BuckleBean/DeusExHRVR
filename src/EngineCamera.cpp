@@ -67,6 +67,7 @@
 #include "ImmersiveScope.h"
 #include "ScopeState.h"
 #include "NativeMenuPointer.h"
+#include "MenuTurnGuard.h"
 #include "WeaponCalibration.h"
 #include "HandMeshDiagnostic.h"
 #include "HandDrawDiagnostic.h"
@@ -124,6 +125,8 @@ bool scopeLensHideCrosshair{true};
 // frames after, each with the game camera's heading, the VR body heading the view is built on, the
 // final view's heading, the headset's own yaw and the game's aiming yaw (degrees). At most 800 lines.
 bool menuFacingLog{true};
+// [VR] MenuTurnGuard (default 1) and MenuTurnGuardMs (0-1000, default 300): see MenuTurnGuard.h.
+bool menuTurnGuardOn{true};unsigned menuTurnGuardMs{300};MenuTurnGuard::Guard menuTurnGuard; // stateMutex
 inline bool CrosshairPausedForLens(){return scopeLensHideCrosshair&&scopeFrame.mode==ScopeState::Lens;}
 std::atomic<uint64_t> scopePulseUntil{};
 uint64_t scopeToggleAfter{};
@@ -2102,7 +2105,18 @@ float* __fastcall NativeLookInputHook(void* self,void*,float* out,void* context)
         auto now=GetTickCount64();
         if(!motionControls || !requested || !current.active || screenReasons || gameMenuOpen ||
            wheelOpen || conversationCamera.load() || !current.tracking.rightController.valid ||
-           now<current.tracking.tick || now-current.tracking.tick>=250){directSnapRequest.Clear();return result;}
+           now<current.tracking.tick || now-current.tracking.tick>=250){
+            directSnapRequest.Clear();
+            if(menuTurnGuardOn && ((screenReasons&2u) || gameMenuOpen) && current.playerInstance &&
+               std::isfinite(result[2])) {
+                alignas(16) float back[4];memcpy(back,result,sizeof(back));
+                if(menuTurnGuard.Menu(self,current.playerInstance,now,back[2])) {
+                    reinterpret_cast<NativeLookSet>(base+0x7a90a0-0x400000)(self,back);
+                    memcpy(result,back,sizeof(back));
+                }
+            }
+            return result;
+        }
         instance=current.playerInstance;manager=current.managerAddress;
     }
     if(!NativeLookOwner(self,context,instance,manager)){
@@ -2132,8 +2146,16 @@ float* __fastcall NativeLookInputHook(void* self,void*,float* out,void* context)
     // components not intentionally changed. Consume snaps only on this game thread.
     alignas(16) float angles[4];memcpy(angles,result,sizeof(angles));
     if(nativeLookPitchLock){nativeLookBefore=angles[0];nativeLookYaw=angles[2];angles[0]=0;}
-    if(snapDegrees!=0)angles[2]=DirectSnap::Turn(angles[2],snapDegrees);
-    if(nativeLookPitchLock || snapDegrees!=0){
+    bool menuTurnUndone=false;
+    if(menuTurnGuardOn) {
+        std::lock_guard lock(stateMutex);
+        menuTurnUndone=menuTurnGuard.Play(self,instance,GetTickCount64(),menuTurnGuardMs,angles[2]);
+    }
+    if(snapDegrees!=0) {
+        angles[2]=DirectSnap::Turn(angles[2],snapDegrees);
+        std::lock_guard lock(stateMutex);menuTurnGuard.Release(self,instance,angles[2]);
+    }
+    if(nativeLookPitchLock || snapDegrees!=0 || menuTurnUndone){
         reinterpret_cast<NativeLookSet>(base+0x7a90a0-0x400000)(self,angles);
         memcpy(result,angles,sizeof(angles));
     }
@@ -6683,20 +6705,20 @@ void Matrix(FILE* f,const char* name,const void* data) {
 }
 inline float HeadingDeg(const CameraMath::Matrix& m){const auto h=CameraMath::HorizontalDirection(m,m);return std::atan2(h.m[8],h.m[9])*57.2957795f;}
 void LogMenuFacing(uint64_t now,const CameraMath::Matrix& base,const Transport::Tracking& t) { // stateMutex held, UpdateHook
-    struct Row{uint64_t tick;unsigned menu;float game,body,view,head,aim;bool aimValid;uint32_t moves,path;POINT cursor;};
+    struct Row{uint64_t tick;unsigned menu;float game,body,view,head,aim;bool aimValid;uint32_t moves,path;POINT cursor;unsigned undone,menuCalls;};
     static Row last{};static bool haveLast{};static unsigned after{},lines{};
     if(lines>=800)return;
     const auto f=CameraMath::Rotate(t.head.orientation,{0,0,-1});
     Row r{now,screenReasons|(gameMenuOpen?32u:0u)|(wheelOpen?64u:0u),HeadingDeg(current.originalWorld),HeadingDeg(base),HeadingDeg(current.world),
         std::atan2(-f.x,-f.z)*57.2957795f,nativeHeadingSample.yaw*57.2957795f,nativeHeadingSample.valid,
-        NativeMenuPointer::sentMoves.load(),NativeMenuPointer::sentPath.load(),{}};
+        NativeMenuPointer::sentMoves.load(),NativeMenuPointer::sentPath.load(),{},menuTurnGuard.corrections,menuTurnGuard.menuCalls};
     if(!GetCursorPos(&r.cursor))r.cursor={-1,-1};
     FILE* file{};
     auto write=[&](const Row& x,const char* what){
         if(lines>=800)return;
         if(!file&&(fopen_s(&file,"DeusExHRVR-menu-facing.log",lines?"a":"w")||!file)){file=nullptr;return;}
-        if(!lines)std::fprintf(file,"# MenuFacingLog=0 turns this off. Degrees. menu: bits 1 interaction screen, 2 game menu screen, 4 video, 8 game over, 16 flat scope, 32 in-game menu, 64 wheel. game: the game camera's heading; body: the VR body heading the view is built on; view: the final view; head: the headset's own yaw (tracking space); aim: the game's aiming yaw (valid=0: not read this frame). moves/path: totals since launch of mouse moves the VR menu pointer has sent and their path (1/100 screen width); cursor: the Windows cursor in pixels\n");
-        std::fprintf(file,"%llu %s menu=%u game=%.2f body=%.2f view=%.2f head=%.2f aim=%.2f valid=%d moves=%u path=%u cursor=%ld,%ld\n",x.tick,what,x.menu,x.game,x.body,x.view,x.head,x.aim,int(x.aimValid),x.moves,x.path,x.cursor.x,x.cursor.y);++lines;
+        if(!lines)std::fprintf(file,"# MenuFacingLog=0 turns this off. Degrees. menu: bits 1 interaction screen, 2 game menu screen, 4 video, 8 game over, 16 flat scope, 32 in-game menu, 64 wheel. game: the game camera's heading; body: the VR body heading the view is built on; view: the final view; head: the headset's own yaw (tracking space); aim: the game's aiming yaw (valid=0: not read this frame). moves/path: totals since launch of mouse moves the VR menu pointer has sent and their path (1/100 screen width); cursor: the Windows cursor in pixels; undone/menuCalls: totals since launch of MenuTurnGuard yaw corrections and of look-hook calls it saw while the game menu was up\n");
+        std::fprintf(file,"%llu %s menu=%u game=%.2f body=%.2f view=%.2f head=%.2f aim=%.2f valid=%d moves=%u path=%u cursor=%ld,%ld undone=%u menuCalls=%u\n",x.tick,what,x.menu,x.game,x.body,x.view,x.head,x.aim,int(x.aimValid),x.moves,x.path,x.cursor.x,x.cursor.y,x.undone,x.menuCalls);++lines;
     };
     const bool changed=haveLast&&(r.menu!=last.menu||now-last.tick>200);
     if(changed){write(last,"before");after=12;}
@@ -8350,6 +8372,8 @@ void Install() {
     scopeLensKeepMarkings=GetPrivateProfileIntW(L"VR",L"ScopeLensKeepMarkings",1,config)!=0;
     scopeLensHideCrosshair=GetPrivateProfileIntW(L"VR",L"ScopeLensHideCrosshair",1,config)!=0;
     menuFacingLog=GetPrivateProfileIntW(L"VR",L"MenuFacingLog",1,config)!=0;
+    menuTurnGuardOn=GetPrivateProfileIntW(L"VR",L"MenuTurnGuard",1,config)!=0;
+    menuTurnGuardMs=std::min(1000u,unsigned(std::max(0,int(GetPrivateProfileIntW(L"VR",L"MenuTurnGuardMs",300,config)))));
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensShadow",0,config);scopeLensShadow=(percent>=0&&percent<=100?percent:0)/100.f;}
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsScale",100,config);scopeLensMarkingsScale=(percent>=10&&percent<=400?percent:100)/100.f;}
     scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",1,config)!=0;
@@ -8401,7 +8425,7 @@ void Install() {
             if(shotHooked && MH_EnableHook((void*)VA(0x762e80))!=MH_OK){MH_RemoveHook((void*)VA(0x762e80));shotHooked=false;}
             FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope shot hook: %s (log=%d noSpread=%d)\n",shotHooked?"hooked":"not hooked",int(scopeLensLog),int(scopeLensNoSpread));fclose(f);}
         }
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g steadyStrength=%g steadyShots=%d keepMarkings=%d style=%s trackingGrace=%u hideCrosshair=%d menuFacingLog=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),double(scopeLensShadow.load()),double(scopeLensSteadyStrength.load()),int(scopeLensSteadyShots),int(scopeLensKeepMarkings),scopeLensStyle.load()?"lens":"fullView",scopeControl.graceMs,int(scopeLensHideCrosshair),int(menuFacingLog),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g steadyStrength=%g steadyShots=%d keepMarkings=%d style=%s trackingGrace=%u hideCrosshair=%d menuFacingLog=%d menuTurnGuard=%d/%u enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),double(scopeLensShadow.load()),double(scopeLensSteadyStrength.load()),int(scopeLensSteadyShots),int(scopeLensKeepMarkings),scopeLensStyle.load()?"lens":"fullView",scopeControl.graceMs,int(scopeLensHideCrosshair),int(menuFacingLog),int(menuTurnGuardOn),menuTurnGuardMs,scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).

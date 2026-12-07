@@ -462,12 +462,19 @@ it does not sit beside the scope's crosshair. The mod's crosshair marks where th
 lens steadying, while the lens and the shots follow the steadied aim, so the two did not line up.
 The scope's own crosshair inside the lens is the accurate one. The full-view scope is unchanged.
 
+**Facing kept through game menus** (`MenuTurnGuard=1`, default 1; `0` = as before; not headset
+tested; `MenuTurnGuardMs`, 0-1000, default 300). Leaving the game's menu used to turn the player
+whenever the VR menu pointer had moved the mouse while the menu was up (shown by the menu facing log,
+December 7). The game is paused while its menu is up, so the mod now keeps the player's facing as it
+was before the menu, while the menu is up and for `MenuTurnGuardMs` after it closes. A snap turn in
+that time is kept. Turning with a stick or the mouse is held back for those 0.3 seconds.
+
 **Menu facing log** (`MenuFacingLog=1`, default 1 for now; `0` = off; a diagnostic). Writes
 `DeusExHRVR-menu-facing.log` in the game folder: the player's facing just before a game menu or
 the weapon wheel opens or closes, or the camera stops updating for over 0.2 s, and for 12 frames after, at most 800 lines a
 launch. Each line also gives how many mouse moves the VR menu pointer has sent since launch, their
 path (in 1/100 of the screen width) and the Windows cursor position, to test whether the pointer's
-mouse movement is what turns the player. It is there to find why leaving a menu sometimes turns the
+mouse movement is what turns the player, plus how many turns `MenuTurnGuard` has undone. It is there to find why leaving a menu sometimes turns the
 player; it changes nothing.
 
 **Lens scope** (`ScopeLens=1`, default 1 since December 7; not headset tested as a default). With
