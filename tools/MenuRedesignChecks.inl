@@ -1,3 +1,24 @@
+    // Combined options retain custom INI pairs until explicitly changed.
+    {
+        using namespace SettingsMenu;
+        State ui;Transport::MenuState gm{};GamepadMapping::Input input{};input.active=true;
+        gm.menuPointer=3;gm.menuScroll=2;gm.handPointers=HandPointer::Both;
+        gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;
+        auto click=[&](Rect r){input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);};
+        click(Entry);click(Tab(TabView));click(Pointers);assert(ui.tab==TabPointers&&ui.HelpRows()==3&&!ui.Dirty());
+        ui.Submit();assert(!ui.requestedMenuPointer&&!ui.requestedMenuScroll);ui.saving=ui.committed=false;
+        click(MenuPointerRow);click(MenuScrollRow);assert(ui.draftMenuPointer==1&&ui.draftMenuScroll==1&&ui.Changes()==2);
+        click(Back);assert(ui.tab==TabView&&ui.Changes()==2);click(Pointers);click(Discard);
+        assert(ui.draftMenuPointer==3&&ui.draftMenuScroll==2&&!ui.Dirty());
+        click(MenuPointerRow);click(MenuPointerRow);click(MenuScrollRow);click(Save);
+        assert(ui.requestedMenuPointer==2&&ui.requestedMenuScroll==1&&ui.saving);
+        gm.acknowledged=ui.request;gm.result=3;input.rightTrigger=0;ui.Update(true,true,true,0,0,input,gm);
+        assert(!ui.saving&&ui.committed&&ui.Dirty());click(Save);assert(ui.saving&&ui.requestedMenuPointer==2);
+        gm.acknowledged=gm.saved=ui.request;gm.result=0;input.rightTrigger=0;ui.Update(true,true,true,0,0,input,gm);assert(!ui.open&&!ui.saving);
+        ui={};gm.menuPointer=gm.menuScroll=0;click(Entry);click(Tab(TabView));click(Pointers);click(MenuPointerRow);click(MenuScrollRow);
+        assert(!ui.Dirty()&&!ui.draftMenuPointer&&!ui.draftMenuScroll);
+        printf("PASS pointer options: parent/subpage navigation, custom values, unavailable rows, discard, shared save, failure and retry\n");
+    }
     // Use real pointer events against the new navigation, independent draft stores and save mailboxes.
     {
         using namespace SettingsMenu;
@@ -23,7 +44,7 @@
         click(ThrowMarkerRow);assert(ui.draftThrowMarker); // inactive for native aim
         click(ThrowAimRow);click(ThrowMarkerRow);assert(ui.draftThrowAim==3&&!ui.draftThrowMarker);
         click(Back);assert(ui.tab==TabControls&&ui.draftHold[0]==50);
-        click(Tab(TabView));click(HudSizeMinus);click(QuickBarRow);click(HandPointerRow);click(CrosshairRow);
+        click(Tab(TabView));click(HudSizeMinus);click(QuickBarRow);click(Pointers);assert(ui.tab==TabPointers);click(HandPointerRow);click(Back);click(CrosshairRow);
         assert(ui.draftHudSize==95&&ui.draftQuickBar==2&&ui.draftHandPointers==HandPointer::Off&&ui.draftCrosshair==CoverCrosshair::Both);
         click(Camera);assert(ui.tab==TabCamera);click(ZoomPlus);assert(ui.draftZoom==4); // disabled scope
         click(ScopeRow);click(ZoomPlus);click(CoverFollowRow);click(Dialogue);

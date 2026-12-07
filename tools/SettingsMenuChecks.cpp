@@ -478,6 +478,16 @@ int wmain(int argc,wchar_t** argv) {
     draw.Draw(s,game);
     assert(SettingsMenu::Panel.x==SettingsMenu::ListPanel.x&&SettingsMenu::Panel.w==SettingsMenu::ListPanel.w);s.open=true;s.pointer=true;s.x=PX;s.y=PY;
     game.dialogueAvailable=1;assert(draw.Save((out/L"menu-panel.bmp").c_str(),s,game));
+    {
+        auto preview=s;auto live=game;live.menuPointer=live.menuScroll=2;live.handPointers=HandPointer::Both;
+        preview.LoadTabDrafts(live);preview.pointer=false;preview.tab=SettingsMenu::TabPointers;preview.helpRow=1;
+        assert(draw.Save((out/L"menu-pointers-menus.bmp").c_str(),preview,live));
+        preview.helpRow=2;assert(draw.Save((out/L"menu-pointers-scroll.bmp").c_str(),preview,live));
+        preview.draftMenuPointer=preview.originalMenuPointer=3;preview.helpRow=1;
+        assert(draw.Save((out/L"menu-pointers-custom.bmp").c_str(),preview,live));
+        preview.tab=SettingsMenu::TabView;preview.helpRow=4;
+        assert(draw.Save((out/L"menu-pointers-parent.bmp").c_str(),preview,live));
+    }
     s.draftResponse=2;assert(draw.Save((out/L"menu-gentler.bmp").c_str(),s,game));s.draftResponse=0;
     s.draftDialogue=true;assert(draw.Save((out/L"menu-dialogue.bmp").c_str(),s,game));s.draftDialogue=false;
     auto pixels=static_cast<const uint32_t*>(draw.Draw(s,game));
@@ -507,6 +517,16 @@ int wmain(int argc,wchar_t** argv) {
         }else assert(bright(SettingsMenu::Entry)>500);
     }
     s.open=true;s.draftScale=s.originalScale=game.worldScale=game.activeWorldScale=300;s.draftInteraction=s.originalInteraction=2;game.dialogueAvailable=1;assert(draw.Save((out/L"menu-panel.bmp").c_str(),s,game));
+    {
+        auto preview=s;auto live=game;live.menuPointer=live.menuScroll=2;live.handPointers=HandPointer::Both;
+        preview.LoadTabDrafts(live);preview.pointer=false;preview.tab=SettingsMenu::TabPointers;preview.helpRow=1;
+        assert(draw.Save((out/L"menu-pointers-menus.bmp").c_str(),preview,live));
+        preview.helpRow=2;assert(draw.Save((out/L"menu-pointers-scroll.bmp").c_str(),preview,live));
+        preview.draftMenuPointer=preview.originalMenuPointer=3;preview.helpRow=1;
+        assert(draw.Save((out/L"menu-pointers-custom.bmp").c_str(),preview,live));
+        preview.tab=SettingsMenu::TabView;preview.helpRow=4;
+        assert(draw.Save((out/L"menu-pointers-parent.bmp").c_str(),preview,live));
+    }
     s.draftResponse=2;assert(draw.Save((out/L"menu-gentler.bmp").c_str(),s,game));s.draftResponse=0;
     s.draftDialogue=true;assert(draw.Save((out/L"menu-dialogue.bmp").c_str(),s,game));s.draftDialogue=false;
     s.scalePage=true;assert(draw.Save((out/L"menu-world-scale.bmp").c_str(),s,game));s.scalePage=false;

@@ -114,15 +114,18 @@ MenuTurnGuardMs=300
 ; Controller buttons work while the pointer is still. 0 = as before.
 MenuPointerCursor=1
 MenuPointerDeadZone=2
-; Not headset tested: the right controller's pointer on the inventory, map and objectives. 0 = off.
+; VR Settings > View & HUD > Pointers & menus: Menu pointer sets GameMenuPointer and TerminalPointer together.
+; Right stick scrolls sets StickScroll and StickScrollTerminal together. Save applies immediately.
+; Different INI pairs display Custom and are kept until that option is changed. All default to 1.
+; The right controller's pointer on the inventory, map and objectives. 0 = off.
 GameMenuPointer=1
-; Not headset tested: on the inventory, map and objectives, right stick up/down sends mouse-wheel steps
+; On the inventory, map and objectives, right stick up/down sends mouse-wheel steps
 ; (scroll, map zoom). 0 = off.
 StickScroll=1
-; Not headset tested: the same on computers, keypads and hacking; there the right stick no longer moves
+; With StickScroll=1: the same on computers, keypads and hacking; there the right stick no longer moves
 ; the view. 0 = as before.
 StickScrollTerminal=1
-; Not headset tested: the pointer on computers, keypads and hacking. 0 = off.
+; The pointer on computers, keypads and hacking. 0 = off.
 TerminalPointer=1
 ; With ScopeLens=1: Lens (default) or FullView (the scope fills the headset). Also in
 ; VR Settings > View & HUD > Camera & scope > Scope.

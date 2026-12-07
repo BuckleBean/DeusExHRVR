@@ -31,17 +31,17 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     auto choice=[&](Rect r,const wchar_t* value,bool enabled=true){Choice(r,value,!s.saving&&enabled&&hover(r),enabled&&!s.saving);};
     const wchar_t* help=L"Select a setting to see what it changes.";
     const wchar_t* heading=L"SELECTED SETTING";const wchar_t* timing=L"APPLIES AFTER SAVE";
-    Text(s.tab==TabGrenades?L"CONTROLS / GRENADES":s.tab==TabCamera?L"VIEW & HUD / CAMERA & SCOPE":L"VR SETTINGS",240,60,760,55,true,true);
+    Text(s.tab==TabPointers?L"VIEW & HUD / POINTERS & MENUS":s.tab==TabGrenades?L"CONTROLS / GRENADES":s.tab==TabCamera?L"VIEW & HUD / CAMERA & SCOPE":L"VR SETTINGS",240,60,760,55,true,true);
     Flat(Recenter,L"RECENTER",hover(Recenter)&&!s.saving,!s.saving);
     if(game.devEnabled)Flat(DeveloperEntry,L"DEV >",hover(DeveloperEntry)&&!s.saving,!s.saving);
     const wchar_t* names[]={L"MOVEMENT",L"CONTROLS",L"COMBAT",L"VIEW & HUD",L"IMAGE"};
-    int active=s.tab==TabCamera?TabView:s.tab==TabGrenades?TabControls:s.tab;
+    int active=(s.tab==TabCamera||s.tab==TabPointers)?TabView:s.tab==TabGrenades?TabControls:s.tab;
     for(int i=0;i<Tabs;++i){const auto r=Tab(i);Flat(r,names[i],active==i||(!s.saving&&hover(r)));if(active==i)Accent(r,names[i]);}
     const bool changedTabs[]={
         s.draftSnap!=s.originalSnap||s.draft!=s.original||s.draftMovement!=s.originalMovement||s.draftSprint!=s.originalSprint||s.draftResponse!=s.originalResponse||s.draftScale!=s.originalScale,
         s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
         s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
-        s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
+        s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
         s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
     };
     for(int i=0;i<Tabs;++i)if(changedTabs[i]){auto r=Tab(i);Fill(r.x+r.w-9,r.y+5,5,5,active==i?RGB(20,24,16):RGB(233,185,79));}
@@ -79,8 +79,12 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(1,L"HUD size",L"Size of the HUD in front of you. Wrist pieces, scope and in-game menus are unchanged.",s.draftHudSize!=s.originalHudSize);swprintf_s(value,L"%u%%",s.draftHudSize);number(HudSizeMinus,HudSizePlus,s.originalHudSize?value:L"UNAVAILABLE",s.originalHudSize!=0);
         row(2,L"Quickbar",L"Keep the game's quickbar visible or let it hide automatically.",s.draftQuickBar!=s.originalQuickBar);choice(QuickBarRow,s.originalQuickBar?(s.draftQuickBar==2?L"AUTO-HIDE":L"ALWAYS SHOWN"):L"UNAVAILABLE",s.originalQuickBar!=0);
         row(3,L"Crosshair",L"Choose when the cover / third-person aiming crosshair is shown.",s.draftCrosshair!=s.originalCrosshair);choice(CrosshairRow,s.originalCrosshair?CoverCrosshair::Label(s.draftCrosshair):L"UNAVAILABLE",s.originalCrosshair!=0);
-        row(4,L"Hand pointers",L"Show where the selected hands' interaction lines land.",s.draftHandPointers!=s.originalHandPointers);choice(HandPointerRow,s.originalHandPointers?HandPointer::Label(s.draftHandPointers):L"UNAVAILABLE",s.originalHandPointers!=0);
+        row(4,L"Pointers & menus",L"Hand interaction markers, menu pointing and right-stick scrolling.",s.draftHandPointers!=s.originalHandPointers||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll);control(Pointers,L"CONFIGURE  >");
         row(5,L"Camera & scope",L"Scope style, zoom, steadying and shadow, cover camera and conversation camera.",s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue);control(Camera,L"CONFIGURE  >");
+    }else if(s.tab==TabPointers){
+        row(0,L"Hand pointers",L"Show where the selected hands' interaction lines land in the world.",s.draftHandPointers!=s.originalHandPointers);choice(HandPointerRow,s.originalHandPointers?HandPointer::Label(s.draftHandPointers):L"UNAVAILABLE",s.originalHandPointers!=0);
+        row(1,L"Menu pointer",s.draftMenuPointer==3?L"The INI has different settings for menus and terminals. Choose On or Off to set both together.":L"Point and click in inventory, map, objectives, computers, keypads and hacking. Off keeps pointing in VR Settings, title, pause and game-over menus.",s.draftMenuPointer!=s.originalMenuPointer);choice(MenuPointerRow,State::MenuOptionLabel(s.draftMenuPointer),s.originalMenuPointer!=0);
+        row(2,L"Right stick scrolls",s.draftMenuScroll==3?L"The INI has different scrolling settings. Choose On or Off to set menus and terminals together.":L"Right stick up/down scrolls notes and computers, and zooms maps and hacking. On also stops right-stick view movement at terminals. Off restores normal stick behavior.",s.draftMenuScroll!=s.originalMenuScroll);choice(MenuScrollRow,State::MenuOptionLabel(s.draftMenuScroll),s.originalMenuScroll!=0);
     }else if(s.tab==TabCamera){
         row(0,L"Scope",L"Raise the gun to your eye to scope. Lens: the magnified picture sits in the scope on the gun. Full view: the scope fills the headset. Off: no raise-to-eye scope.",s.draftScope!=s.originalScope||s.draftLens!=s.originalLens);choice(ScopeRow,s.scopeAvailable?(!s.draftScope?L"OFF":s.LensDrafted()?L"LENS":L"FULL VIEW"):L"UNAVAILABLE",s.scopeAvailable);
         row(1,L"Scope zoom",s.draftScope?L"Magnification of the scope. The menu minimum avoids exposed screen edges in full view.":L"Inactive while Scope is Off.",s.draftZoom!=s.originalZoom);swprintf_s(value,L"%.6gx",double(s.draftZoom));number(ZoomMinus,ZoomPlus,game.scopeZoom>=1?value:L"UNAVAILABLE",s.draftScope&&game.scopeZoom>=1);
@@ -105,7 +109,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     else if(game.worldScale!=game.activeWorldScale)status=L"World scale saved. Resume to apply it.";
     else if(game.handHud&&game.activeHandHud&&game.handHud!=game.activeHandHud)status=L"HUD saved; not active. Restart the game to retry.";
     Text(status,240,StatusY,1120,40,false,true);
-    const wchar_t* backLabel=s.tab==TabGrenades?L"CONTROLS":s.tab==TabCamera?L"VIEW & HUD":L"CLOSE";
+    const wchar_t* backLabel=s.tab==TabGrenades?L"CONTROLS":(s.tab==TabCamera||s.tab==TabPointers)?L"VIEW & HUD":L"CLOSE";
     Flat(Back,backLabel,hover(Back)&&!s.saving,!s.saving);
     Flat(Discard,s.committed?L"CLOSE":L"DISCARD CHANGES",hover(Discard)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);
     Flat(SettingsMenu::Save,s.saving?L"SAVING...":L"SAVE & BACK",hover(SettingsMenu::Save)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);

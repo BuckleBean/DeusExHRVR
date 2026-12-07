@@ -424,6 +424,26 @@ int wmain(int argc,wchar_t** argv) {
         EngineCamera::lensAvailable=false;GamepadBridge::MenuTick(2);assert(h.menu.scopeStyle==0&&h.menu.scopeSteady==0&&h.menu.scopeShadow==0);
         h.menu.requestedScopeStyle=1;request(125,30);assert(h.menu.result==2&&EngineCamera::styleSetting==2); // unavailable: refused
         h.menu.requestedScopeStyle=0;EngineCamera::lensAvailable=true;
+        // Combined pointer/scroll options: real consumer, async writer, existing INI keys.
+        GamepadBridge::MenuTick(2);assert(h.menu.menuPointer==2&&h.menu.menuScroll==2);
+        h.menu.requestedMenuPointer=h.menu.requestedMenuScroll=1;GamepadBridge::scroller.held=true;request(126,30);wait(126);
+        assert(!GamepadBridge::gameMenuPointer&&!GamepadBridge::terminalPointer&&!GamepadBridge::stickScroll&&!GamepadBridge::stickScrollTerminal&&!GamepadBridge::scroller.held);
+        for(auto key:{L"GameMenuPointer",L"TerminalPointer",L"StickScroll",L"StickScrollTerminal"})assert(text(key)==L"0");
+        h.menu.requestedMenuPointer=h.menu.requestedMenuScroll=2;request(127,30);wait(127);
+        assert(GamepadBridge::gameMenuPointer&&GamepadBridge::terminalPointer&&GamepadBridge::stickScroll&&GamepadBridge::stickScrollTerminal);
+        for(auto key:{L"GameMenuPointer",L"TerminalPointer",L"StickScroll",L"StickScrollTerminal"})assert(text(key)==L"1");
+        GamepadBridge::gameMenuPointer=false;GamepadBridge::stickScrollTerminal=false;
+        WritePrivateProfileStringW(L"VR",L"GameMenuPointer",L"0",path.c_str());WritePrivateProfileStringW(L"VR",L"StickScrollTerminal",L"0",path.c_str());
+        h.menu.requestedMenuPointer=h.menu.requestedMenuScroll=0;request(128,30);wait(128);
+        assert(h.menu.menuPointer==3&&h.menu.menuScroll==3&&text(L"GameMenuPointer")==L"0"&&text(L"TerminalPointer")==L"1"&&text(L"StickScroll")==L"1"&&text(L"StickScrollTerminal")==L"0");
+        for(unsigned bad:{3u,255u}){
+            h.menu.requestedMenuPointer=uint8_t(bad);request(129,30);assert(h.menu.result==2&&!GamepadBridge::gameMenuPointer&&GamepadBridge::terminalPointer);h.menu.requestedMenuPointer=0;
+            h.menu.requestedMenuScroll=uint8_t(bad);request(126,30);assert(h.menu.result==2&&GamepadBridge::stickScroll&&!GamepadBridge::stickScrollTerminal);h.menu.requestedMenuScroll=0;
+        }
+        h.menu.requestedMenuPointer=1;h.menu.requestedMenuScroll=2;request(127,30);wait(127);
+        assert(text(L"GameMenuPointer")==L"0"&&text(L"TerminalPointer")==L"0"&&text(L"StickScroll")==L"1"&&text(L"StickScrollTerminal")==L"1");
+        h.menu.requestedMenuPointer=h.menu.requestedMenuScroll=0;
+        printf("PASS combined menu options: live switches, scroll reset, async four-key saving, custom preservation and invalid requests\n");
         // Crosshair (transport 26): reported, applied at once, saved; 0 keeps; bad values refused.
         GamepadBridge::MenuTick(2);assert(h.menu.crosshair==3);
         h.menu.requestedCrosshair=4;request(130,30);assert(h.menu.result!=2&&EngineCamera::crosshairSetting==4&&h.menu.crosshair==4);

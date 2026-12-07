@@ -472,23 +472,24 @@ moves past the dead zone (one tiny back-and-forth move that adds up to nothing) 
 controller button or pushing a stick hands the menu back to the buttons until the pointer moves past
 the dead zone again.
 
-**Pointer on the in-game menu** (`GameMenuPointer=1`, default 1; `0` = off; not headset tested).
+**Headset controls:** open **VR Settings > View & HUD > Pointers & menus**. This page groups the existing Hand pointers setting with **Menu pointer** and **Right stick scrolls**. Each new switch covers both the in-game menu and computers/keypads/hacking; Save & Back applies it immediately and saves both existing INI keys. Discard Changes restores the draft. Turning Menu pointer off leaves VR Settings, title, pause and game-over pointing available. If the paired INI keys differ, the row shows **Custom** and preserves that configuration until you choose On or Off. The new panel controls are untested in the headset; the underlying pointer and scrolling features were accepted by Mark on December 7. DLL and companion must be updated together (transport 41).
+
+**Pointer on the in-game menu** (`GameMenuPointer=1`, default 1; `0` = off).
 The right controller's pointer also works on the inventory, map and objectives screens, which are
 drawn in 3D: aim at the screen to move the game's cursor and pull the right trigger to click. The
 trigger is kept from the game while this menu is open. Controller buttons and sticks work as on the
 other menus (see `MenuPointerCursor`). Not on readable notes or the weapon wheel. Scrolling with the
 trigger is not supported.
 
-**Right stick scrolls the in-game menu** (`StickScroll=1`, default 1; `0` = off; not headset tested).
+**Right stick scrolls the in-game menu** (`StickScroll=1`, default 1; `0` = off).
 On the inventory, map and objectives screens, pushing the right stick up or down sends mouse-wheel
-steps: up scrolls up (and should zoom the map in), down scrolls down. Holding it repeats, faster when
+steps: up scrolls up (and zooms the map in), down scrolls down. Holding it repeats, faster when
 pushed all the way. That up/down push is not passed to the game as a stick movement.
-`StickScrollTerminal=1` (default 1; `0` = as before; not headset tested) does the same on computers,
+`StickScrollTerminal=1` (default 1; `0` = as before; requires `StickScroll=1`) does the same on computers,
 keypads and hacking, and there the right stick no longer moves the view at all (the mod cannot tell
 those three screens apart).
 
-**Pointer on computers, keypads and hacking** (`TerminalPointer=1`, default 1; `0` = off; not headset
-tested). The pointer that works on the title and pause menus also works on the virtual screen used for
+**Pointer on computers, keypads and hacking** (`TerminalPointer=1`, default 1; `0` = off). The pointer that works on the title and pause menus also works on the virtual screen used for
 computers, keypads and hacking. As on those menus, pulling the right trigger while pointing at the
 screen is a click and is kept from the game.
 
