@@ -111,6 +111,19 @@ ImmersiveScope::Gesture scopeGesture;
 // handsAsideForScope and scopeLensNearEye are derived from it in one place (UpdateHook).
 // [VR] ScopeTrackingGrace (ms, 0-1000, default 250; 0 = as before) sets its tracking-loss rule.
 ScopeState::Controller scopeControl;ScopeState::Result scopeFrame;
+// [VR] ScopeLensHideCrosshair (default 1; December 7, Mark: "The mod's crosshair doesn't line up with
+// the scope crosshair. The scope's is the accurate one."): the mod's first-person crosshair marks the
+// gun's unsteadied line, the lens and the shots the steadied one, so it is hidden while the lens
+// shows, as in the full-view scope. 0 = shown as before. stateMutex held.
+bool scopeLensHideCrosshair{true};
+// [VR] MenuFacingLog (default 1; 0 = off; December 7, Mark: "Exiting menus sometimes (if not always)
+// changes the direction the player is facing", already so before December 7). Writes
+// DeusExHRVR-menu-facing.log: around each menu, wheel or screen change, and after each pause of the
+// camera update (the game stops it while its menu is open), the last frame before and the next 12
+// frames after, each with the game camera's heading, the VR body heading the view is built on, the
+// final view's heading, the headset's own yaw and the game's aiming yaw (degrees). At most 800 lines.
+bool menuFacingLog{true};
+inline bool CrosshairPausedForLens(){return scopeLensHideCrosshair&&scopeFrame.mode==ScopeState::Lens;}
 std::atomic<uint64_t> scopePulseUntil{};
 uint64_t scopeToggleAfter{};
 bool autoScopeOwned{};
@@ -4668,7 +4681,7 @@ void UpdateCoverTarget() {
     const auto mode=crosshairMode.load();
     const bool coverShown=cover&&CoverCrosshair::ShowsThird(mode);
     bool firstShown=false;
-    if(!cover&&CoverCrosshair::ShowsFirst(mode)){std::lock_guard lock(stateMutex);firstShown=FirstPersonAimLocked();}
+    if(!cover&&CoverCrosshair::ShowsFirst(mode)){std::lock_guard lock(stateMutex);firstShown=FirstPersonAimLocked()&&!CrosshairPausedForLens();}
     if(coverShown||firstShown) {
         {std::lock_guard lock(stateMutex);owner=current.playerInstance;}
         CameraMath::Matrix aim;
@@ -6667,6 +6680,27 @@ void Matrix(FILE* f,const char* name,const void* data) {
     for(int i=0;i<16;i++)fprintf(f," %.7g",m[i]);
     fputc('\n',f);
 }
+inline float HeadingDeg(const CameraMath::Matrix& m){const auto h=CameraMath::HorizontalDirection(m,m);return std::atan2(h.m[8],h.m[9])*57.2957795f;}
+void LogMenuFacing(uint64_t now,const CameraMath::Matrix& base,const Transport::Tracking& t) { // stateMutex held, UpdateHook
+    struct Row{uint64_t tick;unsigned menu;float game,body,view,head,aim;bool aimValid;};
+    static Row last{};static bool haveLast{};static unsigned after{},lines{};
+    if(lines>=800)return;
+    const auto f=CameraMath::Rotate(t.head.orientation,{0,0,-1});
+    Row r{now,screenReasons|(gameMenuOpen?32u:0u)|(wheelOpen?64u:0u),HeadingDeg(current.originalWorld),HeadingDeg(base),HeadingDeg(current.world),
+        std::atan2(-f.x,-f.z)*57.2957795f,nativeHeadingSample.yaw*57.2957795f,nativeHeadingSample.valid};
+    FILE* file{};
+    auto write=[&](const Row& x,const char* what){
+        if(lines>=800)return;
+        if(!file&&(fopen_s(&file,"DeusExHRVR-menu-facing.log",lines?"a":"w")||!file)){file=nullptr;return;}
+        if(!lines)std::fprintf(file,"# MenuFacingLog=0 turns this off. Degrees. menu: bits 1 interaction screen, 2 game menu screen, 4 video, 8 game over, 16 flat scope, 32 in-game menu, 64 wheel. game: the game camera's heading; body: the VR body heading the view is built on; view: the final view; head: the headset's own yaw (tracking space); aim: the game's aiming yaw (valid=0: not read this frame)\n");
+        std::fprintf(file,"%llu %s menu=%u game=%.2f body=%.2f view=%.2f head=%.2f aim=%.2f valid=%d\n",x.tick,what,x.menu,x.game,x.body,x.view,x.head,x.aim,int(x.aimValid));++lines;
+    };
+    const bool changed=haveLast&&(r.menu!=last.menu||now-last.tick>200);
+    if(changed){write(last,"before");after=12;}
+    if(after){write(r,changed?(now-last.tick>200?"resumed":"changed"):"after");--after;}
+    if(file)fclose(file);
+    last=r;haveLast=true;
+}
 void __fastcall UpdateHook(void* self,void*) {
     insideUpdate=true;
     originalUpdate(self);
@@ -7386,6 +7420,7 @@ void __fastcall UpdateHook(void* self,void*) {
             }
             current.controllerBase=renderBase;
             current.world=CameraMath::HeadWorld(renderBase,reference,t.head,worldScale);
+            if(menuFacingLog)LogMenuFacing(now,renderBase,t);
             current.scopeValid=false;
             const bool lensWanted=scopeFrame.mode==ScopeState::Lens; // plan step 5: the one scope result
             // Tracking-loss rule (ScopeState.h): while a dropout is held the gun controller has no pose, so
@@ -7649,7 +7684,7 @@ void ExportCoverTarget(Transport::RenderInfo& info,const Snapshot& frame) {
     // Called with stateMutex held. A cached scene must not keep the crosshair
     // alive after cover, tracking, a menu or a scope transition.
     const auto mode=crosshairMode.load();
-    const bool wanted=NativeCoverActiveLocked()?CoverCrosshair::ShowsThird(mode):(CoverCrosshair::ShowsFirst(mode)&&FirstPersonAimLocked());
+    const bool wanted=NativeCoverActiveLocked()?CoverCrosshair::ShowsThird(mode):(CoverCrosshair::ShowsFirst(mode)&&FirstPersonAimLocked()&&!CrosshairPausedForLens());
     if(!wanted || !frame.coverTargetValid || frame.immersiveScoped ||
        frame.playerInstance!=current.playerInstance || !frame.tracking.valid || !(frame.scale>0))return;
     const auto& h=frame.tracking.head;
@@ -8310,6 +8345,8 @@ void Install() {
     scopeLensNoSpread=scopeLensOn&&GetPrivateProfileIntW(L"VR",L"ScopeLensNoSpread",1,config)!=0;
     scopeLensHideObjectives=scopeLensOn&&GetPrivateProfileIntW(L"VR",L"ScopeLensHideObjectives",1,config)!=0;
     scopeLensKeepMarkings=GetPrivateProfileIntW(L"VR",L"ScopeLensKeepMarkings",1,config)!=0;
+    scopeLensHideCrosshair=GetPrivateProfileIntW(L"VR",L"ScopeLensHideCrosshair",1,config)!=0;
+    menuFacingLog=GetPrivateProfileIntW(L"VR",L"MenuFacingLog",1,config)!=0;
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensShadow",0,config);scopeLensShadow=(percent>=0&&percent<=100?percent:0)/100.f;}
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsScale",100,config);scopeLensMarkingsScale=(percent>=10&&percent<=400?percent:100)/100.f;}
     scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",1,config)!=0;
@@ -8361,7 +8398,7 @@ void Install() {
             if(shotHooked && MH_EnableHook((void*)VA(0x762e80))!=MH_OK){MH_RemoveHook((void*)VA(0x762e80));shotHooked=false;}
             FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope shot hook: %s (log=%d noSpread=%d)\n",shotHooked?"hooked":"not hooked",int(scopeLensLog),int(scopeLensNoSpread));fclose(f);}
         }
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g steadyStrength=%g steadyShots=%d keepMarkings=%d style=%s trackingGrace=%u enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),double(scopeLensShadow.load()),double(scopeLensSteadyStrength.load()),int(scopeLensSteadyShots),int(scopeLensKeepMarkings),scopeLensStyle.load()?"lens":"fullView",scopeControl.graceMs,scopeLensEnlarge,int(scopeLensLog));fclose(f);}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g steadyStrength=%g steadyShots=%d keepMarkings=%d style=%s trackingGrace=%u hideCrosshair=%d menuFacingLog=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),double(scopeLensShadow.load()),double(scopeLensSteadyStrength.load()),int(scopeLensSteadyShots),int(scopeLensKeepMarkings),scopeLensStyle.load()?"lens":"fullView",scopeControl.graceMs,int(scopeLensHideCrosshair),int(menuFacingLog),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).

@@ -100,6 +100,11 @@ ScopeLens=1
 ; Not headset tested: how long (ms, 0-1000, default 250) the lens or full-view scope stays up
 ; through a gun-controller tracking dropout, using the gun's last tracked position. 0 = as before.
 ScopeTrackingGrace=250
+; Not headset tested: hide the mod's crosshair while the lens scope is shown (the scope's
+; own crosshair is the accurate one). 0 = show it as before.
+ScopeLensHideCrosshair=1
+; Diagnostic: log the player's facing around menu open/close to DeusExHRVR-menu-facing.log. 0 = off.
+MenuFacingLog=1
 ; With ScopeLens=1: Lens (default) or FullView (the scope fills the headset). Also in
 ; VR Settings > View & HUD > Camera & scope > Scope.
 ScopeStyle=Lens

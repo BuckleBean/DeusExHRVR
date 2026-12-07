@@ -456,6 +456,17 @@ falls back as before; opening a menu or changing weapon ends it at once. With `S
 each change of scope state is noted in `DeusExHRVR-camera.log` ("scope state ...", at most 200
 lines a launch).
 
+**Mod crosshair hidden while the lens is up** (`ScopeLensHideCrosshair=1`, default 1; `0` = as
+before; not headset tested). While the lens scope is shown, the mod's own crosshair is hidden so
+it does not sit beside the scope's crosshair. The mod's crosshair marks where the gun points before
+lens steadying, while the lens and the shots follow the steadied aim, so the two did not line up.
+The scope's own crosshair inside the lens is the accurate one. The full-view scope is unchanged.
+
+**Menu facing log** (`MenuFacingLog=1`, default 1 for now; `0` = off; a diagnostic). Writes
+`DeusExHRVR-menu-facing.log` in the game folder: the player's facing just before a game menu or
+the weapon wheel opens or closes, or the camera stops updating for over 0.2 s, and for 12 frames after, at most 800 lines a
+launch. It is there to find why leaving a menu sometimes turns the player; it changes nothing.
+
 **Lens scope** (`ScopeLens=1`, default 1 since December 7; not headset tested as a default). With
 the immersive scope on, raising a scoped gun to your eye no longer switches to the
 game's full-screen scope. Instead the game draws the view along the gun once more each
