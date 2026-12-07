@@ -283,6 +283,8 @@ int main() {
         UvFor(0,.15f,u,v);Check(!ScopeLens::LensUv(rect,u,v,su,sv,edge),"rectangle: above its top edge is outside (a round lens would include it)");
         UvFor(.2f,-.1f,u,v);Check(ScopeLens::LensUv(rect,u,v,su,sv,edge)&&sv>.5f,"rectangle: lower right is inside");
         UvFor(.28f,0,u,v);Check(!ScopeLens::LensUv(rect,u,v,su,sv,edge),"rectangle: past its side edge is outside");
+        Check(ScopeLens::IsScopeReticle(5)&&ScopeLens::IsScopeReticle(6)&&ScopeLens::IsScopeReticle(9)&&ScopeLens::IsScopeReticle(10)&&ScopeLens::IsScopeReticle(11)&&
+            !ScopeLens::IsScopeReticle(0)&&!ScopeLens::IsScopeReticle(1)&&!ScopeLens::IsScopeReticle(3)&&!ScopeLens::IsScopeReticle(7)&&!ScopeLens::IsScopeReticle(12),"lens keeps exactly the scope reticles 5, 6, 9, 10, 11");
         Check(ScopeLens::IsRocketLauncher(0x4b0b)&&ScopeLens::IsRocketLauncher(0x4b0a)&&ScopeLens::IsRocketLauncher(0xf95c)&&!ScopeLens::IsRocketLauncher(0x72a2)&&!ScopeLens::FindEyepiece(0x4b0a),"rocket launcher: its three numbers found, no eyepiece");
     }
     return 0;

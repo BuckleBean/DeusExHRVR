@@ -4810,6 +4810,12 @@ ReticleType originalReticleType{};
 // [VR] KeepScopeReticle (default 1): see CoverCrosshair::KeptWithReticleOff. 0 hides the
 // scope reticles too when the Crosshair setting hides the game's crosshair (v0.8.1).
 bool keepScopeReticle=true;
+// [VR] ScopeLensKeepMarkings (default 1, with ScopeLens=1; December 7): while the lens shows, the
+// scope reticles (5, 6, 9, 10, 11; ScopeLens::IsScopeReticle) are never hidden by the Crosshair
+// setting or by the mod's own crosshair. Without it, Crosshair 1st person or Both hid the lens
+// markings whenever the mod's crosshair showed (FirstPersonAimLocked pauses only for the
+// full-view scope). 0 = as before.
+bool scopeLensKeepMarkings=true;
 // Lens scope step 4 log (under [VR] ScopeLensLog, which needs ScopeLens=1): which reticle type
 // the game asks for with which gun, in and out of the game's own scope. A line in
 // DeusExHRVR-scope-reticle.log each time the gun, the type or the scope state changes; at most
@@ -4826,9 +4832,10 @@ void LogReticleType(uint32_t key,uint32_t type,const void* descriptor,bool gameS
     fclose(f);++lines;
 }
 uint32_t __fastcall ReticleTypeHook(void* self,void*,void* descriptor) {
-    bool hide{},keepScope{};
+    bool hide{},keepScope{},lens{};
     {
         std::lock_guard lock(stateMutex);
+        lens=current.scopeValid;
         if(scopeLensLog&&descriptor) {
             const uint32_t key=weaponPose.weapon?*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(weaponPose.weapon)+0x58):~0u;
             LogReticleType(key,*static_cast<const uint32_t*>(descriptor),descriptor,immersiveScopeActive||scopeScreen,current.scopeValid);
@@ -4844,6 +4851,10 @@ uint32_t __fastcall ReticleTypeHook(void* self,void*,void* descriptor) {
         hide=bySetting||byOurs;
         // Hidden only by the setting: keep what the game keeps with its own reticle off.
         keepScope=keepScopeReticle&&bySetting&&!byOurs;
+    }
+    if(hide&&lens&&scopeLensKeepMarkings) {
+        const uint32_t type=originalReticleType(self,descriptor);
+        if(ScopeLens::IsScopeReticle(type))return type;
     }
     if(hide&&keepScope) {
         const uint32_t type=originalReticleType(self,descriptor);
@@ -8263,6 +8274,7 @@ void Install() {
     {const int degrees=GetPrivateProfileIntW(L"VR",L"ScopeLensScreenDegrees",30,config);scopeLensScreenDegrees=float(degrees>=10&&degrees<=60?degrees:30);}
     scopeLensNoSpread=scopeLensOn&&GetPrivateProfileIntW(L"VR",L"ScopeLensNoSpread",1,config)!=0;
     scopeLensHideObjectives=scopeLensOn&&GetPrivateProfileIntW(L"VR",L"ScopeLensHideObjectives",1,config)!=0;
+    scopeLensKeepMarkings=GetPrivateProfileIntW(L"VR",L"ScopeLensKeepMarkings",1,config)!=0;
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensShadow",0,config);scopeLensShadow=(percent>=0&&percent<=100?percent:0)/100.f;}
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsScale",100,config);scopeLensMarkingsScale=(percent>=10&&percent<=400?percent:100)/100.f;}
     scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",1,config)!=0;
@@ -8314,7 +8326,7 @@ void Install() {
             if(shotHooked && MH_EnableHook((void*)VA(0x762e80))!=MH_OK){MH_RemoveHook((void*)VA(0x762e80));shotHooked=false;}
             FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope shot hook: %s (log=%d noSpread=%d)\n",shotHooked?"hooked":"not hooked",int(scopeLensLog),int(scopeLensNoSpread));fclose(f);}
         }
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g steadyStrength=%g steadyShots=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),scopeLensShadow,scopeLensSteadyStrength,int(scopeLensSteadyShots),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g steadyStrength=%g steadyShots=%d keepMarkings=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),scopeLensShadow,scopeLensSteadyStrength,int(scopeLensSteadyShots),int(scopeLensKeepMarkings),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).

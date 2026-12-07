@@ -491,6 +491,9 @@ the floating round lens and the rocket launcher's rectangle have no shadow.
 objective markers (the game's objective locators) are hidden while the lens shows and come back
 when you lower the gun. `0` keeps them. Logged in `DeusExHRVR-scope-markings.log` (under
 `ScopeLensLog`).
+`ScopeLensKeepMarkings=1` (default 1; not headset tested): while the lens shows, the scope
+markings are kept whatever the Crosshair setting is. Before, with Crosshair set to 1st person or
+Both, the markings disappeared from the lens whenever the mod's own crosshair showed. `0` = as before.
 `ScopeLensSteady=1` (default 1; not headset tested) steadies the magnified picture against hand
 shake: slow, small movement of the gun is smoothed, fast swings follow almost at once. Only the
 picture inside the eyepiece is steadied; the eyepiece circle stays on the gun. `0` turns it off.

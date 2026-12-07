@@ -163,6 +163,9 @@ inline bool LensUv(const LensMap& m,float u,float v,float& su,float& sv,float& e
 struct Eyepiece {uint32_t key;const char* name;float offset[3];float radius;int bone;float glass[3];};
 // The rocket launcher (normal 0x4b0b, upgraded 0x4b0a, DLC 0xf95c): its lens is a rectangle.
 inline bool IsRocketLauncher(uint32_t key){return key==0x4b0b||key==0x4b0a||key==0xf95c;}
+// The game's scope reticle types (reticle movie 87499): 5 default scope, 6 crossbow scope,
+// 9 metering scope, 10 rocket launcher, 11 laser. Kept while the lens shows.
+inline constexpr bool IsScopeReticle(uint32_t type){return type==5||type==6||type==9||type==10||type==11;}
 inline const Eyepiece* FindEyepiece(uint32_t key){
     static const Eyepiece table[]={
         {0x52b8,"sniper rifle",{0,332.2f,20.51f},3.28f,0,{0,3.5f,44.85f}},
