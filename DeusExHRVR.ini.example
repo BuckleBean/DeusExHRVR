@@ -116,19 +116,23 @@ ScopeLensMarkings=0
 ScopeLensMarkingsLensOnly=1
 ; Size of the markings in the lens, percent (default 100: their height reaches the lens rim).
 ScopeLensMarkingsScale=100
-; Not headset tested, only with ScopeLens=1: 1 (default) shows the rocket launcher's scope picture on
-; its sight's flat plate like a display; 0 gives it the floating round lens.
-ScopeLensScreen=1
-; The rocket targeting frame on that plate: 0 (default) fits it across the width; 1 fills the height.
-ScopeLensScreenFill=0
 ; With ScopeLensMarkings=1: 1 (default) saves one picture of the lens view per gun; 0 = none.
 ScopeLensMarkingsImages=1
+; Not headset tested, only with ScopeLens=1: 1 (default) makes the rocket launcher's floating lens a
+; rectangle shaped like the game's targeting frame, with the frame fitted to it; 0 = round lens.
+ScopeLensScreen=1
+; Width of that rectangle in degrees, 10 to 60 (default 30); its height is about half.
+ScopeLensScreenDegrees=30
+; Not headset tested, only with ScopeLens=1: 1 (default) fires your shots exactly along the scope's
+; line while the lens shows (no random spread); 0 keeps the game's spread.
+ScopeLensNoSpread=1
 ; How many times the eyepiece is enlarged when it is 10 cm or closer to your eye (true size from
 ; 30 cm away). 1 to 6; 1 = true size. Default 2.5.
 ScopeLensEnlarge=2.5
 ; Only with ScopeLens=1: 1 (default) writes DeusExHRVR-scope-lens.log (lens shown or hidden, which
 ; gun, distance to the eyepiece, lens size; at most 400 lines a launch) and
-; DeusExHRVR-scope-reticle.log (the reticle type the game asks for with each gun). 0 turns both off.
+; DeusExHRVR-scope-reticle.log (the reticle type the game asks for with each gun), plus the shots and
+; markings logs. 0 turns them off.
 ScopeLensLog=1
 ; Development only, not headset tested: lens scope probe. 1 draws each scene one extra time
 ; while the immersive scope is up and keeps that picture (nothing changes in the headset;

@@ -76,13 +76,12 @@ int main() {
             if(!in) {
                 ++outside;if(px[0]!=10||px[1]!=200||px[2]!=30){
                     // Just outside the rim, for the same reason: recheck with a slightly larger lens.
-                    auto big=maps[half];big.lensTan*=1.03f;big.window[3]*=1.03f;big.screenHalfHeight*=1.03f;if(ScopeLens::LensUv(big,(x+.5f)/W,(y+.5f)/H,su,sv,edge)){--outside;++skipped;continue;}
+                    auto big=maps[half];big.lensTan*=1.03f;big.window[3]*=1.03f;if(ScopeLens::LensUv(big,(x+.5f)/W,(y+.5f)/H,su,sv,edge)){--outside;++skipped;continue;}
                     ++wrong;}
                 continue;
             }
             ++inside;
-            // A screen darkens only its last 3% (.97-1), never compared here; a lens its last 10%.
-            const float dark=maps[half].screenHalfHeight>0?1.f:1-(edge<=.9f?0.f:edge>=1?1.f:[&]{float t=(edge-.9f)/.1f;return t*t*(3-2*t);}());
+            const float dark=1-(edge<=.9f?0.f:edge>=1?1.f:[&]{float t=(edge-.9f)/.1f;return t*t*(3-2*t);}());
             for(int c=0;c<3;c++)if(std::abs(px[c]-Bilinear(su,sv,c)*dark)>3.f){++wrong;break;}
         }
         char what[240];std::snprintf(what,sizeof(what),"%s, eye %u: %u pixels inside the lens and %u outside as the CPU mirror says, %u wrong (%u on the rim not compared)",name,half,inside,outside,wrong,skipped);
@@ -103,14 +102,14 @@ int main() {
         for(UINT half=0;half<2;half++){windowMaps[half]=ScopeLens::Map(eyes[half],scope,degrees,magnification,tan2,w);Check(lens.Draw(context.Get(),pair.Get(),H,half,windowMaps[half]),"draws one eye (eyepiece)");}
         Compare(windowMaps,"lens in the eyepiece",300);
     }
-    // The rocket launcher's flat screen: 2.4 x 3.1 cm, 12 cm in front, the picture laid on it.
+    // The rocket launcher's rectangle (December 7): 30 degrees wide, half as tall, on the scope's axis.
     {
-        ScopeLens::Window w{{.005f,-.01f,-.12f},.012f,.0155f};
-        const float tan2=ScopeLens::TanHalf(20,magnification);
+        ScopeLens::Window w{};w.rect=.5f;
+        const float tan3=ScopeLens::TanHalf(30,magnification);
         context->ClearRenderTargetView(pairView.Get(),marker);
-        ScopeLens::LensMap screenMaps[2];
-        for(UINT half=0;half<2;half++){screenMaps[half]=ScopeLens::Map(eyes[half],scope,20,magnification,tan2,w);Check(lens.Draw(context.Get(),pair.Get(),H,half,screenMaps[half]),"draws one eye (screen)");}
-        Compare(screenMaps,"flat screen",300);
+        ScopeLens::LensMap rectMaps[2];
+        for(UINT half=0;half<2;half++){rectMaps[half]=ScopeLens::Map(eyes[half],scope,30,magnification,tan3,w);Check(lens.Draw(context.Get(),pair.Get(),H,half,rectMaps[half]),"draws one eye (rectangle)");}
+        Compare(rectMaps,"rocket launcher rectangle",300);
     }
     // An unsupported picture format is refused and reported, not drawn.
     ScopeLensDraw refused;sd.Format=DXGI_FORMAT_R16G16B16A16_FLOAT;ComPtr<ID3D11Texture2D> wide;device->CreateTexture2D(&sd,nullptr,&wide);

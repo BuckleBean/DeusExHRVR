@@ -472,13 +472,16 @@ back where the game draws them for that raise (as with `ScopeLensMarkingsLensOnl
 `DeusExHRVR-scope-markings.log` (under `ScopeLensLog`) and, with `ScopeLensMarkingsImages=1`
 (default 1; 0 = none), one picture of the lens view per gun, 2.5 s after its markings were first
 shown (`DeusExHRVR-scope-markings-<gun>.bmp`, at most 8 a launch).
-`ScopeLensScreen=1` (default 1; not headset tested): the rocket launcher's sight is a flat plate,
-not a lens, so its scope picture is shown on that plate like a display, at the plate's true size,
-and does not shift as your eye moves; `0` gives it the floating round lens as before. The game's
-rocket targeting frame is fitted across the plate's width (`ScopeLensScreenFill=0`, default) or
-fills its height with the frame's sides cut off (`1`). With `ScopeLensMarkingsImages=1` it also
-saves one picture of the image sent to the headset, 2.5 s after the screen first shows
+`ScopeLensScreen=1` (default 1; not headset tested): the rocket launcher, which has no eyepiece,
+gets the floating lens on the scope's line as a rectangle shaped like the game's targeting frame,
+`ScopeLensScreenDegrees` wide (default 30, 10-60) and about half as tall, with the frame stretched
+to its edges. `0` gives it the round floating lens. With `ScopeLensMarkingsImages=1` it also saves
+one picture of the image sent to the headset, 2.5 s after the rectangle first shows
 (`DeusExHRVR-scope-screen.bmp`, once a launch).
+`ScopeLensNoSpread=1` (default 1, only with `ScopeLens=1`; not headset tested): shots you fire
+while the lens shows go exactly along the scope's line, without the game's random spread (the lens
+does not use the game's own scope, so the game would otherwise keep its unscoped spread). Only your
+own shots are changed. `0` keeps the game's spread.
 `ScopeLensSteady=1` (default 1; not headset tested) steadies the magnified picture against hand
 shake: slow, small movement of the gun is smoothed, fast swings follow almost at once. Only the
 picture inside the eyepiece is steadied; the eyepiece circle stays on the gun and the shots
@@ -492,7 +495,7 @@ view's own CPU time; when the lens appears, one more line with
 the eyepiece as each part of the drawn gun would place it). The same switch writes
 `DeusExHRVR-scope-shots.log`: one line per shot you fire (how far the game's random spread turned
 it from the aim, whether that aim was the gun's line, whether the lens showed, and each eye's
-distance to the eyepiece; at most 300 lines a launch), and
+distance to the eyepiece, and whether `ScopeLensNoSpread` removed the spread; at most 300 lines a launch), and
 `DeusExHRVR-scope-reticle.log`: the reticle type the game asks for with each gun, in and out of
 its own scope (a line when that changes; at most 300 lines a launch),
 at most 400 lines a launch.

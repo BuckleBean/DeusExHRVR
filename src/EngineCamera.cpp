@@ -1790,11 +1790,20 @@ ScopeLens::Steady scopeSteady;
 struct ScopeGlassCapture {void* instance{};uint32_t key{};float offset[3]{};uint64_t tick{};bool valid{};uint32_t parts{};float each[8][3]{};float size[8]{};};
 std::mutex scopeGlassMutex;ScopeGlassCapture scopeGlass;
 std::atomic<uint32_t> scopeLensDrawn{}; // lens frames drawn at Present, for the log
-// Rocket launcher screen ([VR] ScopeLensScreen=1, default 1; 0 = the floating round lens as
-// before): its sight's flat plate shows the scope picture like a display. ScopeLensScreenFill:
-// 0 (default) fits the game's whole targeting frame across the plate's width; 1 fills the
-// plate's height with it (the frame's sides are cut off).
-bool scopeLensScreen{true},scopeLensScreenFill{};
+// Rocket launcher lens (December 7; Mark: the floating lens was better, and the launcher has no
+// eyepiece). [VR] ScopeLensScreen=1 (default): its lens floats on the scope's axis like the round
+// one, but is a rectangle the shape of the game's targeting frame, ScopeLensScreenDegrees wide
+// (default 30, 10-60), with the frame fitted to its edges. 0 = the round floating lens.
+bool scopeLensScreen{true};float scopeLensScreenDegrees{30};
+// The game's type-10 targeting frame: 0.349 of the HUD's half width across and 0.306 of its half
+// height up (lens picture, December 6 ~10:08 PM run), on a 16:9 HUD. rocketFrameRatio: its
+// height over its width.
+constexpr float rocketFrameX=.349f,rocketFrameY=.306f,rocketFrameRatio=rocketFrameY/(rocketFrameX*16.f/9.f);
+// Shots fired while the lens shows go straight along the scope's line ([VR] ScopeLensNoSpread=1,
+// default; 0 keeps the game's random spread). The lens never enters the game's own scope, so the
+// game keeps its unscoped spread (up to 11.6 degrees in the December 7 shot log; Mark: "Yes,
+// remove it").
+bool scopeLensNoSpread{true};
 // Lens log extras for the later steps (ScopeLensLog), December 6: each eye's distance from the
 // eyepiece and how far it is off the scope's line (step 3: which eye is behind the lens, how
 // closely; dominant eye), the game's near clipping plane (the scope clipping at the face), the
@@ -1820,12 +1829,11 @@ void LogScopeLens(bool shown,uint32_t key,const ScopeLens::Eyepiece* e,float dis
     if(lines>=400)return;
     FILE* f{};
     if(fopen_s(&f,"DeusExHRVR-scope-lens.log",lines?"a":"w")||!f)return;
-    if(!lines)fprintf(f,"# lens scope step 2c (ScopeLensLog=0 turns this off). key: the held gun's number (weapon+0x58). eyepiece: the measured eyepiece used, or none (the lens floats on the scope's axis as before). distance: middle of the eyes to the eyepiece; offAxis: the eyepiece's centre from the line along the scope through the eyes; radius: the lens after enlarging (for a screen: its half width; screen: its width x height, fill: ScopeLensScreenFill); view: angle the scope picture covers; drawn: lens frames drawn at Present since the last line; place: drawn = the drawn gun's placement data (ScopeLensPlacement), table = the measured muzzle-marker offset; offset: the glass from the muzzle (side, along, up; game units); steady: how far the steadied picture points from the gun at that moment (ScopeLensSteady; off = steadying off). eye0/eye1: each eye's distance to the eyepiece and how far the eyepiece's centre is off the scope's line through that eye (eye 0 is the game's first eye); near: the game's near clipping plane; frame: average time between frames since the previous line (on a 'shown' line: while the lens was down); lensView: CPU time of the lens's extra view per frame. A 'parts' line follows each 'shown' line: the eyepiece table's offset and bone, then the same glass point as each of the drawn gun's parts (bones 0-7) would place it, with that part's drawn size (1 = true size)\n");
+    if(!lines)fprintf(f,"# lens scope step 2c (ScopeLensLog=0 turns this off). key: the held gun's number (weapon+0x58). eyepiece: the measured eyepiece used, or none (the lens floats on the scope's axis as before). distance: middle of the eyes to the eyepiece; offAxis: the eyepiece's centre from the line along the scope through the eyes; radius: the lens after enlarging; view: angle the scope picture covers; drawn: lens frames drawn at Present since the last line; place: drawn = the drawn gun's placement data (ScopeLensPlacement), table = the measured muzzle-marker offset; offset: the glass from the muzzle (side, along, up; game units); steady: how far the steadied picture points from the gun at that moment (ScopeLensSteady; off = steadying off). eye0/eye1: each eye's distance to the eyepiece and how far the eyepiece's centre is off the scope's line through that eye (eye 0 is the game's first eye); near: the game's near clipping plane; frame: average time between frames since the previous line (on a 'shown' line: while the lens was down); lensView: CPU time of the lens's extra view per frame. A 'parts' line follows each 'shown' line: the eyepiece table's offset and bone, then the same glass point as each of the drawn gun's parts (bones 0-7) would place it, with that part's drawn size (1 = true size)\n");
     const uint32_t drawn=scopeLensDrawn.load();
     const float zero[3]{};const float* o=offset?offset:zero;
     if(shown)fprintf(f,"%llu lens %s key=%08x eyepiece=%s place=%s offset=%.1f,%.1f,%.1f distance=%.1fcm offAxis=%.1fcm enlarge=%.2f radius=%.1fmm view=%.1fdeg magnification=%g scale=%g drawn=%u",
         now,was?"showing":"shown",key,e?e->name:"none",e?source:"none",o[0],o[1],o[2],distance*100,std::sqrt(rel.x*rel.x+rel.y*rel.y)*100,enlarge,radius*1000,degrees,scopeMagnification.load(),worldScale,drawn-drawnBefore);
-    if(shown&&e&&e->halfHeight>0)fprintf(f," screen=%.1fx%.1fmm fill=%d",2*radius*1000,2*e->halfHeight/worldScale*1000,int(scopeLensScreenFill));
     const uint64_t frameTicks=scopeFrameTicks.exchange(0),frames=scopeFrames.exchange(0),replayTicks=scopeReplayTicks.exchange(0),replays=scopeReplays.exchange(0);
     const float nearPlane=scopeSceneNear.load();
     if(shown)fprintf(f," eye0 off=%.1fcm dist=%.1fcm eye1 off=%.1fcm dist=%.1fcm near=%.1fcm frame=%.2fms lensView=%.2fms",
@@ -4512,18 +4520,28 @@ float ShotAngle(const float* a,const float* b) {
 }
 float* __cdecl ShotSpreadHook(float* out,const float* aim,float a,int b,int flag) {
     float* result=originalShotSpread(out,aim,a,b,flag);
-    if(!scopeLensLog||reinterpret_cast<uintptr_t>(_ReturnAddress())!=VA(0x7633e3)||!out||!aim)return result;
-    static unsigned lines{};if(lines>=300)return result;
+    if(reinterpret_cast<uintptr_t>(_ReturnAddress())!=VA(0x7633e3)||!out||!aim)return result;
     CameraMath::Matrix given;uint64_t givenTick;{std::lock_guard lock(shotAimMutex);given=shotAim;givenTick=shotAimTick;}
     const uint64_t now=GetTickCount64();
     bool lens;{std::lock_guard lock(stateMutex);lens=current.scopeValid;}
     const float spread=ShotAngle(out,aim+8);
     const float fromGiven=givenTick&&now<givenTick+1000?ShotAngle(aim+8,given.m+8):NAN;
+    // Straight shots (ScopeLensNoSpread): only while the lens shows, and only for a shot that uses
+    // the aim the mod just gave the player's gun (so no other shooter's shot is changed). The
+    // direction keeps its length and becomes the aim's forward row (the scope's line).
+    bool straight=false;
+    if(scopeLensNoSpread&&lens&&fromGiven<.01f) {
+        const float lo=std::sqrt(out[0]*out[0]+out[1]*out[1]+out[2]*out[2]);
+        const float la=std::sqrt(aim[8]*aim[8]+aim[9]*aim[9]+aim[10]*aim[10]);
+        if(lo>1e-6f&&la>1e-6f){for(int i=0;i<3;i++)out[i]=aim[8+i]/la*lo;straight=true;}
+    }
+    if(!scopeLensLog)return result;
+    static unsigned lines{};if(lines>=300)return result;
     FILE* f{};
     if(fopen_s(&f,"DeusExHRVR-scope-shots.log",lines?"a":"w")||!f)return result;
-    if(!lines)fprintf(f,"# one line per player shot (ScopeLensLog=0 turns this off). spread: degrees between the shot's direction and the aim's forward (the game's random cone); aimVsMod: degrees between that aim and the last aim the mod gave the game (0 = the gun's line); lens: the lens showed; eye0/eye1: distance to the eyepiece and offset from the scope's line (the last lens log values); args: the cone function's inputs; dir: the shot's direction\n");
-    fprintf(f,"%llu shot spread=%.3fdeg aimVsMod=%.3fdeg lens=%d eye0 dist=%.1fcm off=%.1fcm eye1 dist=%.1fcm off=%.1fcm args=%g,%d,%d dir=%.4f,%.4f,%.4f\n",
-        now,spread,fromGiven,int(lens),scopeEyeDist[0]*100,scopeEyeOff[0]*100,scopeEyeDist[1]*100,scopeEyeOff[1]*100,a,b,flag,out[0],out[1],out[2]);
+    if(!lines)fprintf(f,"# one line per player shot (ScopeLensLog=0 turns this off). spread: degrees between the shot's direction and the aim's forward (the game's random cone); aimVsMod: degrees between that aim and the last aim the mod gave the game (0 = the gun's line); lens: the lens showed; straight: the spread was removed (ScopeLensNoSpread; dir is then the scope's line); eye0/eye1: distance to the eyepiece and offset from the scope's line (the last lens log values); args: the cone function's inputs; dir: the shot's direction\n");
+    fprintf(f,"%llu shot spread=%.3fdeg aimVsMod=%.3fdeg lens=%d straight=%d eye0 dist=%.1fcm off=%.1fcm eye1 dist=%.1fcm off=%.1fcm args=%g,%d,%d dir=%.4f,%.4f,%.4f\n",
+        now,spread,fromGiven,int(lens),int(straight),scopeEyeDist[0]*100,scopeEyeOff[0]*100,scopeEyeDist[1]*100,scopeEyeOff[1]*100,a,b,flag,out[0],out[1],out[2]);
     fclose(f);++lines;
     return result;
 }
@@ -4543,7 +4561,7 @@ CameraMath::Matrix* __fastcall WeaponAimHook(void* self,void*,CameraMath::Matrix
         // Keep the game's spread, collision and damage calculation intact.
         if(pose.active && !pose.nativeCover && pose.weapon==self) {
             *out=CameraMath::FiringFromMuzzle(pose.muzzle);++controllerAimQueries;
-            if(scopeLensLog){std::lock_guard lock(shotAimMutex);shotAim=*out;shotAimTick=GetTickCount64();}
+            if(scopeLensLog||scopeLensNoSpread){std::lock_guard lock(shotAimMutex);shotAim=*out;shotAimTick=GetTickCount64();}
         }
         // Cover: Jensen's gun, mesh and muzzle effects stay native; the shot
         // ray (spread, collision and damage still the game's) is the
@@ -5025,23 +5043,15 @@ CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
     const float l=std::tan(e.left),r=std::tan(e.right),u=std::tan(e.up),d=std::tan(e.down);
     CameraMath::Matrix m;m.m[10]=1;m.m[15]=1;
     if(!(r-l>1e-6f)||!(u-d>1e-6f))return CameraMath::HiddenHudTransform();
-    m.m[12]=-(r+l)/(r-l);m.m[13]=-(u+d)/(u-d);
-    if(s.scopeWindow.halfHeight>0&&s.scopeWindow.radius>0) {
-        // The rocket launcher's screen shows the picture's middle: across, the plate's half width
-        // over its larger half size; up, its half height over it (ScopeLens::LensUv). The game's
-        // type-10 artwork has a targeting frame 0.349 of the HUD's half width across and 0.306
-        // of its half height up (lens picture, December 6 ~10:08 PM run); its black surround lies
-        // outside. The frame is fitted to the plate (keeping its shape): across its width
-        // (ScopeLensScreenFill=0) or up its height (1). Other types: the HUD's height fills it.
-        const float most=std::max(s.scopeWindow.radius,s.scopeWindow.halfHeight);
-        const float across=s.scopeWindow.radius/most,up=s.scopeWindow.halfHeight/most;
+    if(s.scopeWindow.rect>0&&s.scopeMarkTan>0) {
+        // The rocket launcher's rectangle: its half width is scopeMarkTan in the picture, its half
+        // height that times rect. The game's targeting frame is stretched to its edges (other types:
+        // the whole HUD).
         const bool frame=markingsType.load(std::memory_order_relaxed)==10;
-        const float fx=frame?.349f:1.f,fy=frame?.306f:1.f;
-        const float aspect=(16.f/9.f)*(u-d)/(r-l); // m[0] = m[5] * aspect keeps the HUD's shape
-        const float byWidth=across/fx/aspect,byHeight=up/fy;
-        float yScale=frame?(scopeLensScreenFill?std::max(byWidth,byHeight):std::min(byWidth,byHeight)):byHeight;
-        yScale*=scopeLensMarkingsScale;
-        m.m[5]=yScale;m.m[0]=yScale*aspect;
+        const float fx=frame?rocketFrameX:1.f,fy=frame?rocketFrameY:1.f;
+        m.m[0]=2*s.scopeMarkTan/(fx*(r-l))*scopeLensMarkingsScale;
+        m.m[5]=2*s.scopeMarkTan*s.scopeWindow.rect/(fy*(u-d))*scopeLensMarkingsScale;
+        m.m[12]=-(r+l)/(r-l);m.m[13]=-(u+d)/(u-d);
         return m;
     }
     float rim=s.scopeMarkTan>0?s.scopeMarkTan:.95f*(u-d)*.5f;
@@ -5056,6 +5066,7 @@ CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
     rim*=scopeLensMarkingsScale;
     m.m[5]=rim*2/(u-d);
     m.m[0]=rim*(16.f/9.f)*2/(r-l);
+    m.m[12]=-(r+l)/(r-l);m.m[13]=-(u+d)/(u-d);
     return m;
 }
 
@@ -7303,7 +7314,17 @@ void __fastcall UpdateHook(void* self,void*) {
                 // Step 2c: put the lens in the held gun's eyepiece, if it was measured.
                 const uint32_t key=weaponPose.weapon?*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(weaponPose.weapon)+0x58):~0u;
                 const auto* eyepiece=scopeLensEyepiece&&lensWanted?ScopeLens::FindEyepiece(key):nullptr;
-                if(eyepiece&&eyepiece->halfHeight>0&&!scopeLensScreen)eyepiece=nullptr;
+                if(scopeLensScreen&&lensWanted&&ScopeLens::IsRocketLauncher(key)) {
+                    // The rocket launcher: the floating lens as a rectangle shaped like the game's
+                    // targeting frame, ScopeLensScreenDegrees wide (it has no eyepiece).
+                    current.scopeDegrees=scopeLensScreenDegrees;
+                    current.scopeWindow.rect=rocketFrameRatio;
+                    current.scopeMarkTan=std::tan(scopeLensScreenDegrees*.5f*3.14159265f/180.f)/std::max(1.f,scopeMagnification.load());
+                    const auto kept=current.scopeEye.pose.orientation;
+                    current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(current.scopeDegrees,scopeMagnification.load()));
+                    current.scopeEye.pose.orientation=kept;
+                    eyepiece=nullptr;
+                }
                 float distance=NAN,enlarge=1;Transport::Vector rel{};
                 const char* place="table";ScopeLens::Eyepiece placed{};ScopeGlassCapture seen{};
                 if(eyepiece) {
@@ -7326,18 +7347,10 @@ void __fastcall UpdateHook(void* self,void*) {
                     const Transport::Vector middle{(a.x+b.x)*.5f,(a.y+b.y)*.5f,(a.z+b.z)*.5f};
                     rel=CameraMath::Rotate(CameraMath::Inverse(current.scopeEye.pose.orientation),{centre.x-middle.x,centre.y-middle.y,centre.z-middle.z});
                     distance=std::sqrt(rel.x*rel.x+rel.y*rel.y+rel.z*rel.z);
-                    if(eyepiece->halfHeight>0) {
-                        // The rocket launcher's screen: true size; it shows a fixed field, the
-                        // floating lens's (scopeLensDegrees, magnified), whatever the eye does.
-                        enlarge=1;
-                        current.scopeWindow={centre,eyepiece->radius/worldScale,eyepiece->halfHeight/worldScale};
-                        current.scopeDegrees=scopeLensDegrees;
-                    } else {
-                        enlarge=ScopeLens::Enlargement(distance,scopeLensEnlarge);
-                        current.scopeWindow={centre,eyepiece->radius/worldScale*enlarge};
-                        current.scopeDegrees=ScopeLens::CoverDegrees(rel,current.scopeWindow.radius);
-                        if(distance>1e-4f)current.scopeMarkTan=current.scopeWindow.radius/distance/std::max(1.f,scopeMagnification.load());
-                    }
+                    enlarge=ScopeLens::Enlargement(distance,scopeLensEnlarge);
+                    current.scopeWindow={centre,eyepiece->radius/worldScale*enlarge};
+                    current.scopeDegrees=ScopeLens::CoverDegrees(rel,current.scopeWindow.radius);
+                    if(distance>1e-4f)current.scopeMarkTan=current.scopeWindow.radius/distance/std::max(1.f,scopeMagnification.load());
                     const auto kept=current.scopeEye.pose.orientation;
                     current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(current.scopeDegrees,scopeMagnification.load()));
                     current.scopeEye.pose.orientation=kept;
@@ -8171,7 +8184,8 @@ void Install() {
     scopeLensMarkingsImages=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsImages",1,config)!=0;
     scopeLensMarkingsLensOnly=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsLensOnly",1,config)!=0;
     scopeLensScreen=GetPrivateProfileIntW(L"VR",L"ScopeLensScreen",1,config)!=0;
-    scopeLensScreenFill=GetPrivateProfileIntW(L"VR",L"ScopeLensScreenFill",0,config)!=0;
+    {const int degrees=GetPrivateProfileIntW(L"VR",L"ScopeLensScreenDegrees",30,config);scopeLensScreenDegrees=float(degrees>=10&&degrees<=60?degrees:30);}
+    scopeLensNoSpread=scopeLensOn&&GetPrivateProfileIntW(L"VR",L"ScopeLensNoSpread",1,config)!=0;
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsScale",100,config);scopeLensMarkingsScale=(percent>=10&&percent<=400?percent:100)/100.f;}
     scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",1,config)!=0;
     {wchar_t text[32]{};GetPrivateProfileStringW(L"VR",L"ScopeLensEnlarge",L"2.5",text,32,config);
@@ -8203,15 +8217,16 @@ void Install() {
             if(lensOnlyHooked && MH_EnableHook((void*)VA(0x805230))!=MH_OK){MH_RemoveHook((void*)VA(0x805230));lensOnlyHooked=false;}
         }
         if(!lensOnlyHooked)scopeLensMarkingsLensOnly=false;
-        // Shot log: the shot direction function 0x762E80 (cdecl; its first bytes must match).
-        if(scopeLensLog) {
+        // Shot log and straight lens shots: the shot direction function 0x762E80 (cdecl; its first
+        // bytes must match).
+        if(scopeLensLog||scopeLensNoSpread) {
             bool shotHooked=!memcmp(reinterpret_cast<void*>(VA(0x762e80)),"\x53\x8b\xdc\x51\x83\xe4\xf0",7) &&
                 !memcmp(reinterpret_cast<void*>(VA(0x7633de)),"\xe8\x9d\xfa\xff\xff",5) &&
                 MH_CreateHook((void*)VA(0x762e80),(void*)&ShotSpreadHook,(void**)&originalShotSpread)==MH_OK;
             if(shotHooked && MH_EnableHook((void*)VA(0x762e80))!=MH_OK){MH_RemoveHook((void*)VA(0x762e80));shotHooked=false;}
-            FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope shot log: %s\n",shotHooked?"hooked":"not hooked");fclose(f);}
+            FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope shot hook: %s (log=%d noSpread=%d)\n",shotHooked?"hooked":"not hooked",int(scopeLensLog),int(scopeLensNoSpread));fclose(f);}
         }
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenFill=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),int(scopeLensScreenFill),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).
@@ -8531,9 +8546,9 @@ void DrawScopeLens(ID3D11DeviceContext* ctx,ID3D11Texture2D* target,unsigned eye
     for(unsigned half=0;half<2;half++)
         drawn=lensDraw.Draw(ctx,target,eyeHeight,half,ScopeLens::Map(f.eyes[swap?1-half:half],f.scope,f.degrees>0?f.degrees:scopeLensDegrees,magnification,tanHalf,f.window))&&drawn;
     if(drawn)scopeLensDrawn.fetch_add(1);
-    // Rocket launcher screen: one picture of the image sent to the headset (both eyes), 2.5 s
-    // after the screen first shows (ScopeLensMarkingsImages; once a launch).
-    if(drawn&&scopeLensMarkingsImages&&f.window.halfHeight>0) {
+    // Rocket launcher rectangle: one picture of the image sent to the headset (both eyes), 2.5 s
+    // after it first shows (ScopeLensMarkingsImages; once a launch).
+    if(drawn&&scopeLensMarkingsImages&&f.window.rect>0) {
         static uint64_t since{};static bool saved{};const uint64_t now=GetTickCount64();
         if(!since)since=now;
         if(!saved&&now>since+2500) {

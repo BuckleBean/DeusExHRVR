@@ -146,22 +146,6 @@ int main() {
         behind.tangents[0]=-1;behind.tangents[1]=1;behind.tangents[2]=1;behind.tangents[3]=-1;
         Check(!ScopeLens::LensUv(behind,.5f,.5f,su,sv,edge),"a ray pointing away from the scope is outside the lens");
     }
-    // Rocket launcher: a flat screen 4 x 5.2 cm, 10 cm ahead on the axis. The picture is laid on
-    // the plate (its taller side spans the whole picture) and does not move with the eye.
-    {
-        ScopeLens::LensMap m{};m.rows[0][0]=1;m.rows[1][1]=1;m.rows[2][2]=1;m.lensTan=1;m.pictureScale=1;
-        m.tangents[0]=-1;m.tangents[1]=1;m.tangents[2]=1;m.tangents[3]=-1;
-        m.window[0]=0;m.window[1]=0;m.window[2]=-.1f;m.window[3]=.02f;m.screenHalfHeight=.026f;
-        float su,sv,edge;
-        Check(ScopeLens::LensUv(m,.5f,.5f,su,sv,edge)&&Near(su,.5f,1e-5f)&&Near(sv,.5f,1e-5f)&&edge<1e-5f,"screen: straight ahead is the picture's centre");
-        Check(ScopeLens::LensUv(m,.595f,.375f,su,sv,edge)&&Near(su,.5f+.5f*.019f/.026f,1e-4f)&&Near(sv,.5f-.5f*.025f/.026f,1e-4f)&&edge>.95f&&edge<1,"screen: a point near its upper right corner reads that part of the picture");
-        Check(!ScopeLens::LensUv(m,.605f,.5f,su,sv,edge)&&!ScopeLens::LensUv(m,.5f,.36f,su,sv,edge),"screen: past its side or top is outside");
-        auto moved=m;moved.window[0]=.01f; // the eye 1 cm to the left of the plate's axis
-        Check(ScopeLens::LensUv(moved,.55f,.5f,su,sv,edge)&&Near(su,.5f,1e-4f),"screen: the plate's centre shows the picture's centre from an eye off to one side");
-        const auto* r=ScopeLens::FindEyepiece(0x4b0a);
-        Check(r&&r->halfHeight==6.96f&&r->radius==5.38f&&r->bone==0&&ScopeLens::FindEyepiece(0x4b0b)&&ScopeLens::FindEyepiece(0xf95c)&&ScopeLens::FindEyepiece(0x72a2)->halfHeight==0,
-            "eyepiece table: the three rocket launchers are screens 10.76 x 13.92 on bone 0; the rifles are round");
-    }
     // 7. Step 2c: the lens in the held gun's eyepiece.
     {
         // The eyepiece's place: the scope eye made from the muzzle (as the camera code does),
@@ -254,6 +238,16 @@ int main() {
         Check(none,"eyepiece behind the eye: no lens anywhere");
         const auto plain=ScopeLens::Map(eye,sc,20,4,ScopeLens::TanHalf(20,4));
         Check(plain.window[3]==0,"no eyepiece: the lens is the step 2b one");
+        // The rocket launcher's rectangle: 30 degrees wide (half width tan 15 = 0.268), half as tall.
+        ScopeLens::Window rw{};rw.rect=.5f;
+        const auto rect=ScopeLens::Map(eye,sc,30,3,ScopeLens::TanHalf(30,3),rw);
+        Check(Near(rect.rectHalf,.5f*std::tan(15*3.14159265f/180),1e-5f)&&rect.window[3]==0,"rectangle: half height is the half width times rect");
+        UvFor(0,0,u,v);Check(ScopeLens::LensUv(rect,u,v,su,sv,edge)&&Near(su,.5f,1e-4f)&&Near(sv,.5f,1e-4f),"rectangle: the scope's axis shows the picture's centre");
+        UvFor(.25f,0,u,v);Check(ScopeLens::LensUv(rect,u,v,su,sv,edge)&&edge>.9f&&edge<1&&su>.5f,"rectangle: near its side edge is inside");
+        UvFor(0,.15f,u,v);Check(!ScopeLens::LensUv(rect,u,v,su,sv,edge),"rectangle: above its top edge is outside (a round lens would include it)");
+        UvFor(.2f,-.1f,u,v);Check(ScopeLens::LensUv(rect,u,v,su,sv,edge)&&sv>.5f,"rectangle: lower right is inside");
+        UvFor(.28f,0,u,v);Check(!ScopeLens::LensUv(rect,u,v,su,sv,edge),"rectangle: past its side edge is outside");
+        Check(ScopeLens::IsRocketLauncher(0x4b0b)&&ScopeLens::IsRocketLauncher(0x4b0a)&&ScopeLens::IsRocketLauncher(0xf95c)&&!ScopeLens::IsRocketLauncher(0x72a2)&&!ScopeLens::FindEyepiece(0x4b0a),"rocket launcher: its three numbers found, no eyepiece");
     }
     return 0;
 }
