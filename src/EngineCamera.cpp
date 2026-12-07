@@ -66,6 +66,7 @@
 #include <intrin.h>
 #include "ImmersiveScope.h"
 #include "ScopeState.h"
+#include "NativeMenuPointer.h"
 #include "WeaponCalibration.h"
 #include "HandMeshDiagnostic.h"
 #include "HandDrawDiagnostic.h"
@@ -6682,18 +6683,20 @@ void Matrix(FILE* f,const char* name,const void* data) {
 }
 inline float HeadingDeg(const CameraMath::Matrix& m){const auto h=CameraMath::HorizontalDirection(m,m);return std::atan2(h.m[8],h.m[9])*57.2957795f;}
 void LogMenuFacing(uint64_t now,const CameraMath::Matrix& base,const Transport::Tracking& t) { // stateMutex held, UpdateHook
-    struct Row{uint64_t tick;unsigned menu;float game,body,view,head,aim;bool aimValid;};
+    struct Row{uint64_t tick;unsigned menu;float game,body,view,head,aim;bool aimValid;uint32_t moves,path;POINT cursor;};
     static Row last{};static bool haveLast{};static unsigned after{},lines{};
     if(lines>=800)return;
     const auto f=CameraMath::Rotate(t.head.orientation,{0,0,-1});
     Row r{now,screenReasons|(gameMenuOpen?32u:0u)|(wheelOpen?64u:0u),HeadingDeg(current.originalWorld),HeadingDeg(base),HeadingDeg(current.world),
-        std::atan2(-f.x,-f.z)*57.2957795f,nativeHeadingSample.yaw*57.2957795f,nativeHeadingSample.valid};
+        std::atan2(-f.x,-f.z)*57.2957795f,nativeHeadingSample.yaw*57.2957795f,nativeHeadingSample.valid,
+        NativeMenuPointer::sentMoves.load(),NativeMenuPointer::sentPath.load(),{}};
+    if(!GetCursorPos(&r.cursor))r.cursor={-1,-1};
     FILE* file{};
     auto write=[&](const Row& x,const char* what){
         if(lines>=800)return;
         if(!file&&(fopen_s(&file,"DeusExHRVR-menu-facing.log",lines?"a":"w")||!file)){file=nullptr;return;}
-        if(!lines)std::fprintf(file,"# MenuFacingLog=0 turns this off. Degrees. menu: bits 1 interaction screen, 2 game menu screen, 4 video, 8 game over, 16 flat scope, 32 in-game menu, 64 wheel. game: the game camera's heading; body: the VR body heading the view is built on; view: the final view; head: the headset's own yaw (tracking space); aim: the game's aiming yaw (valid=0: not read this frame)\n");
-        std::fprintf(file,"%llu %s menu=%u game=%.2f body=%.2f view=%.2f head=%.2f aim=%.2f valid=%d\n",x.tick,what,x.menu,x.game,x.body,x.view,x.head,x.aim,int(x.aimValid));++lines;
+        if(!lines)std::fprintf(file,"# MenuFacingLog=0 turns this off. Degrees. menu: bits 1 interaction screen, 2 game menu screen, 4 video, 8 game over, 16 flat scope, 32 in-game menu, 64 wheel. game: the game camera's heading; body: the VR body heading the view is built on; view: the final view; head: the headset's own yaw (tracking space); aim: the game's aiming yaw (valid=0: not read this frame). moves/path: totals since launch of mouse moves the VR menu pointer has sent and their path (1/100 screen width); cursor: the Windows cursor in pixels\n");
+        std::fprintf(file,"%llu %s menu=%u game=%.2f body=%.2f view=%.2f head=%.2f aim=%.2f valid=%d moves=%u path=%u cursor=%ld,%ld\n",x.tick,what,x.menu,x.game,x.body,x.view,x.head,x.aim,int(x.aimValid),x.moves,x.path,x.cursor.x,x.cursor.y);++lines;
     };
     const bool changed=haveLast&&(r.menu!=last.menu||now-last.tick>200);
     if(changed){write(last,"before");after=12;}

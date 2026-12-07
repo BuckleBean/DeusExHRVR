@@ -1,6 +1,7 @@
 #pragma once
 #include "SharedPair.h"
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 
 // Coordinates are normalized on the same full-screen quad as the game image.
@@ -27,6 +28,8 @@ struct State {
     }
 };
 inline State state;
+// For MenuFacingLog: mouse moves this pointer has sent, and their path in 1/100 of the screen width.
+inline std::atomic<uint32_t> sentMoves{},sentPath{};inline LONG pathX{-1},pathY{-1};
 inline void Update(const Transport::MenuState& m,bool eligible,uint64_t now) {
     HWND window=GetForegroundWindow();DWORD pid{};GetWindowThreadProcessId(window,&pid);
     bool active=eligible&&Transport::Fresh(m.hostTick,now)&&m.pointerActive&&pid==GetCurrentProcessId();
@@ -42,7 +45,12 @@ inline void Update(const Transport::MenuState& m,bool eligible,uint64_t now) {
     }
     state.Update(active,m.pointerDown!=0,x,y,[](LONG dx,LONG dy,DWORD flags){
         INPUT input{};input.type=INPUT_MOUSE;input.mi.dx=dx;input.mi.dy=dy;input.mi.dwFlags=flags;
-        return SendInput(1,&input,sizeof(input))==1;
+        const bool sent=SendInput(1,&input,sizeof(input))==1;
+        if(sent){
+            if(pathX>=0)sentPath+=uint32_t(std::hypot(double(dx-pathX),double(dy-pathY))*100./65535.+.5);
+            pathX=dx;pathY=dy;++sentMoves;
+        }
+        return sent;
     });
 }
 }

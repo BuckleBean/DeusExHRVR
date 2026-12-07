@@ -465,7 +465,10 @@ The scope's own crosshair inside the lens is the accurate one. The full-view sco
 **Menu facing log** (`MenuFacingLog=1`, default 1 for now; `0` = off; a diagnostic). Writes
 `DeusExHRVR-menu-facing.log` in the game folder: the player's facing just before a game menu or
 the weapon wheel opens or closes, or the camera stops updating for over 0.2 s, and for 12 frames after, at most 800 lines a
-launch. It is there to find why leaving a menu sometimes turns the player; it changes nothing.
+launch. Each line also gives how many mouse moves the VR menu pointer has sent since launch, their
+path (in 1/100 of the screen width) and the Windows cursor position, to test whether the pointer's
+mouse movement is what turns the player. It is there to find why leaving a menu sometimes turns the
+player; it changes nothing.
 
 **Lens scope** (`ScopeLens=1`, default 1 since December 7; not headset tested as a default). With
 the immersive scope on, raising a scoped gun to your eye no longer switches to the
