@@ -4,6 +4,7 @@
 #include "ControllerInput.h"
 #include "DirectionConfig.h"
 #include "SettingsMenuDraw.h"
+#include "GameMenuPointer.h"
 #include "MenuCursorPolicy.h"
 #include "MenuCursorExtract.h"
 #include "ThrowMarker.h"
@@ -67,6 +68,7 @@ struct Bridge {
     // Controller profiles and binding log (IndexControllerProfile, FrameControllerProfile, ControllerBindingLog).
     ControllerInput::Profiles profiles;bool bindingLog=true;unsigned profileLines{};
     SettingsMenu::State menuUI;
+    GameMenuPointer::State gamePointer;bool gamePointerWasActive{},gamePointerWasDown{};
     uint32_t menuRecenterRequest{};
     SettingsMenuDraw menuDraw;
     bool menuTranslucencyRequested{},cursorSuppressionRequested{},cursorWanted{};
@@ -228,13 +230,30 @@ struct Bridge {
     }
     void MenuInput(Transport::Tracking& t) {
         Transport::ReadMenu(trackingChannel,menuGame);
-        bool eligible=Transport::Fresh(menuGame.gameTick,t.tick)&&menuGame.pointerEligible&&renderInfo.mode==0&&anchorValid;
+        bool eligible=Transport::Fresh(menuGame.gameTick,t.tick)&&(menuGame.pointerEligible&GameMenuPointer::FlatScreen)&&renderInfo.mode==0&&anchorValid;
         if(!menuUI.request)menuUI.request=menuGame.acknowledged;
         if(!menuUI.devRequest)menuUI.devRequest=menuGame.devAcknowledged;
         if(!menuRecenterRequest)menuRecenterRequest=menuGame.recenterAck;
         float x{},y{};Transport::Pose panel{};memcpy(&panel,&anchor,sizeof(panel));panel=SettingsMenu::PanelPose(panel);
         bool ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,panel,x,y);
         menuUI.Update(eligible&&EnsureMenu(),state==XR_SESSION_STATE_FOCUSED,ray,x,y,controller.raw,menuGame,GetTickCount64(),!menuGame.eligible);
+        // The in-game menu (inventory, map, objectives) is drawn in 3D on the HUD plane of the rendered head.
+        const bool gameMenu=Transport::Fresh(menuGame.gameTick,t.tick)&&(menuGame.pointerEligible&GameMenuPointer::InGameMenu)&&
+            renderInfo.mode==1&&renderInfo.eyeMask==3&&renderInfo.tracking.valid&&t.valid&&
+            state==XR_SESSION_STATE_FOCUSED&&!menuUI.visible&&!menuUI.blocked;
+        float gx{},gy{};bool gameRay=false;
+        if(gameMenu) {
+            auto hud=GameMenuPointer::Plane(renderInfo.tracking.head);
+            if(frozenShift){XrPosef pose{};memcpy(&pose,&hud,sizeof(pose));pose=Shift(pose);memcpy(&hud,&pose,sizeof(hud));}
+            gameRay=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,hud,gx,gy);
+        }
+        gamePointer.Update(gameMenu,gameRay,controller.raw.rightTrigger);
+        gamePointer.Filter(t.gamepad,gameMenu);
+        if(gameMenu!=gamePointerWasActive||gamePointer.down!=gamePointerWasDown) {
+            Log("Game-menu pointer active=%d down=%d ray=%d mode=%u eligible=%u renderedPose=%llu xy=%.0f/%.0f",int(gameMenu),int(gamePointer.down),
+                int(gameRay),renderInfo.mode,menuGame.pointerEligible,static_cast<unsigned long long>(renderInfo.tracking.id),gx,gy);
+            gamePointerWasActive=gameMenu;gamePointerWasDown=gamePointer.down;
+        }
         const bool wantsCursor=cursorSuppressionRequested&&menuUI.visible&&menuUI.open;
         if(wantsCursor&&!cursorWanted){if(!++cursorEpoch)++cursorEpoch;}
         cursorWanted=wantsCursor;
@@ -268,6 +287,7 @@ struct Bridge {
             for(size_t i=0;i<8;++i)m.requestedHoldMs[i]=menuUI.requestedHold[i];m.holdMask=menuUI.requestedHoldMask;
             m.pointerX=menuUI.x/SettingsMenu::Width;m.pointerY=menuUI.y/SettingsMenu::Height;
             m.pointerActive=menuUI.nativePointer;m.pointerDown=menuUI.nativeDown;
+            if(gameMenu){m.pointerX=gx/SettingsMenu::Width;m.pointerY=gy/SettingsMenu::Height;m.pointerActive=gamePointer.pointer;m.pointerDown=gamePointer.down;}
             m.cursorRequest=cursorWanted?cursorEpoch:0;
             Transport::UnlockMenu(trackingChannel);
         }
@@ -360,7 +380,7 @@ struct Bridge {
         if(markerChain)xrDestroySwapchain(markerChain);markerChain=XR_NULL_HANDLE;markerReady=markerFailed=markerWasShown=false;
         if(pointerChain)xrDestroySwapchain(pointerChain);pointerChain=XR_NULL_HANDLE;pointerReady=pointerFailed=false;
         if(crosshairChain)xrDestroySwapchain(crosshairChain);crosshairChain=XR_NULL_HANDLE;crosshairReady=crosshairFailed=crosshairWasShown=false;
-        menuDraw.Reset();menuUI={};menuGame={};menuRecenterRequest=0;menuReady=menuFailed=false;
+        menuDraw.Reset();menuUI={};menuGame={};gamePointer={};gamePointerWasActive=gamePointerWasDown=false;menuRecenterRequest=0;menuReady=menuFailed=false;
         menuFormat=DXGI_FORMAT_UNKNOWN;menuPixels.clear();menuWasVisible=menuWasOpen=false;
         menuLastRequest=menuLastAck=menuLastResult=menuLastSaved=0;
         controller.Reset();

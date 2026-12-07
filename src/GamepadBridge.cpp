@@ -5,6 +5,7 @@
 #include "SettingsPersistence.h"
 #include "SettingsMenu.h"
 #include "NativeMenuPointer.h"
+#include "GameMenuPointer.h"
 #include "ThrowAim.h"
 #include "HandHitSound.h"
 #include "ObjectHitSound.h"
@@ -525,6 +526,7 @@ bool InteractionHeld(uint64_t now){auto tick=interactionPress.load(std::memory_o
 bool InteractionVisualHeld(uint64_t now){auto tick=interactionVisualPress.load(std::memory_order_relaxed);return tick&&now>=tick&&now-tick<250;}
 namespace {
 bool developerEnabled{};uint32_t developerStartup{},developerConfigured{};
+bool gameMenuPointer=true; // [VR] GameMenuPointer: the controller pointer on the in-game menu (GameMenuPointer.h)
 DeveloperSettings::Writer& DeveloperWriter(){static auto* w=new DeveloperSettings::Writer;return *w;}
 }
 void SetChannel(Transport::Header* header) {
@@ -536,8 +538,9 @@ void SetChannel(Transport::Header* header) {
         developerEnabled=GetPrivateProfileIntW(L"VR",L"DeveloperMenu",0,configPath)!=0;
         developerConfigured=developerStartup=DeveloperSettings::Read(configPath);
         NativeMenuPointer::cursorMode=GetPrivateProfileIntW(L"VR",L"MenuPointerCursor",1,configPath)!=0;
+        gameMenuPointer=GetPrivateProfileIntW(L"VR",L"GameMenuPointer",1,configPath)!=0;
         NativeMenuPointer::deadZone=float(std::clamp(int(GetPrivateProfileIntW(L"VR",L"MenuPointerDeadZone",2,configPath)),0,20))/100.f;
-        InputLog("menuPointer cursor=%d deadZone=%.0f%%",int(NativeMenuPointer::cursorMode),NativeMenuPointer::deadZone*100.f);
+        InputLog("menuPointer cursor=%d deadZone=%.0f%% gameMenu=%d",int(NativeMenuPointer::cursorMode),NativeMenuPointer::deadZone*100.f,int(gameMenuPointer));
         enabled=DirectionConfig::MotionEnabled(configPath);configured=true;
         if(enabled){LoadButtons();LoadSnap();}
     }
@@ -549,7 +552,8 @@ void MenuTick(unsigned screenReasons) {
     auto& m=channel->menu;auto now=GetTickCount64();
     // Bit 2 is ScreenMode::Menu (TitleMenu/PauseMenu), not the inventory bit 32.
     m.eligible=SettingsMenu::Eligible(screenReasons);m.gameTick=now;
-    m.pointerEligible=SettingsMenu::PointerEligible(screenReasons);
+    m.pointerEligible=(SettingsMenu::PointerEligible(screenReasons)?GameMenuPointer::FlatScreen:0u)|
+        (gameMenuPointer&&GameMenuPointer::Eligible(screenReasons)?GameMenuPointer::InGameMenu:0u);
     m.dialogue=EngineCamera::DialogueEnabled();m.dialogueAvailable=EngineCamera::DialogueAvailable();
     m.handHud=EngineCamera::HandHudConfigured()?2:1;m.activeHandHud=EngineCamera::HandHudActive()?2:1;
     m.throwAim=EngineCamera::ThrowAimSetting();m.throwMarker=EngineCamera::ThrowMarkerSetting();

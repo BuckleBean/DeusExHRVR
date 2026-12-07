@@ -7,6 +7,7 @@
 #include "InteractionDiagnostics.h"
 #include "SettingsPersistence.h"
 #include "NativeMenuPointer.h"
+#include "GameMenuPointer.h"
 #include "MenuCursorExtract.h"
 #include <cassert>
 #include <filesystem>
@@ -365,6 +366,29 @@ int wmain(int argc,wchar_t** argv) {
         ok=true;c.Update(false,false,0,0,0,0,false,.02f,place,nudge,button);assert(!c.down&&last==MOUSEEVENTF_LEFTUP);
         at(.64f,true);assert(!c.down);                                                   // held at entry: no click
         std::puts("PASS menu pointer: cursor without raw moves, nudge only past the dead zone, controller takes over");
+    }
+    {
+        // In-game menu pointer: exactly the in-game menu; hits on the HUD plane 2 m ahead of the rendered head.
+        assert(GameMenuPointer::Eligible(32)&&!GameMenuPointer::Eligible(32|64)&&!GameMenuPointer::Eligible(32|128)&&!GameMenuPointer::Eligible(2)&&!GameMenuPointer::Eligible(0));
+        const float h=std::sin(.6f),c=std::cos(.6f); // head turned 69 degrees about +Y, at 1, 1.6, -3
+        Transport::Pose head{{0,h,0,c},{1,1.6f,-3}};
+        auto plane=GameMenuPointer::Plane(head);float px{},py{};
+        Transport::Pose aim=head;assert(SettingsMenu::Hit(aim,plane,px,py)&&std::abs(px-800)<.5f&&std::abs(py-450)<.5f);
+        // Aim at the plane point of UI clip (-0.5, +0.5): head frame (-0.8, 0.45, -2) -> pixel (400, 225).
+        const auto target=SettingsMenu::Rotate(head.orientation,{-.8f,.45f,-2});
+        const Transport::Vector dir{target.x,target.y,target.z};const float len=std::sqrt(dir.x*dir.x+dir.y*dir.y+dir.z*dir.z);
+        // Orientation whose -Z is dir: rotate -Z onto dir about their cross product.
+        const Transport::Vector f{0,0,-1},d{dir.x/len,dir.y/len,dir.z/len};
+        Transport::Vector axis{f.y*d.z-f.z*d.y,f.z*d.x-f.x*d.z,f.x*d.y-f.y*d.x};const float dot=f.x*d.x+f.y*d.y+f.z*d.z;
+        Transport::Quaternion q{axis.x,axis.y,axis.z,1+dot};const float n=std::sqrt(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w);q={q.x/n,q.y/n,q.z/n,q.w/n};
+        aim.orientation=q;assert(SettingsMenu::Hit(aim,plane,px,py)&&std::abs(px-400)<1.f&&std::abs(py-225)<1.f);
+        GameMenuPointer::State g;Transport::Gamepad pad{};pad.rightTrigger=200;
+        g.Update(true,true,.8f);assert(g.pointer&&!g.down);            // held on entry: no click
+        g.Update(true,true,0);g.Update(true,true,.8f);assert(g.down);   // released, then pressed: click
+        g.Filter(pad,true);assert(pad.rightTrigger==0);                 // the trigger stays off the game
+        g.Update(false,false,.8f);pad.rightTrigger=200;g.Filter(pad,false);assert(!g.down&&pad.rightTrigger==0); // held on exit stays filtered
+        g.Update(false,false,0);pad.rightTrigger=200;g.Filter(pad,false);assert(pad.rightTrigger==200);         // released: back to the game
+        std::puts("PASS in-game menu pointer: eligibility, HUD-plane hits on a turned head, click and trigger gates");
     }
     // Existing mappings retain their calibration and menu chords.
     GamepadMapping::Mapper mapper;in={};in.active=true;in.leftClick=in.rightClick=true;auto pad=mapper.Update(in,1);assert(!pad.buttons&&!pad.leftTrigger&&!pad.rightTrigger);

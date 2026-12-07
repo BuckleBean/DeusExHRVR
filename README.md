@@ -472,6 +472,13 @@ moves past the dead zone (one tiny back-and-forth move that adds up to nothing) 
 controller button or pushing a stick hands the menu back to the buttons until the pointer moves past
 the dead zone again.
 
+**Pointer on the in-game menu** (`GameMenuPointer=1`, default 1; `0` = off; not headset tested).
+The right controller's pointer also works on the inventory, map and objectives screens, which are
+drawn in 3D: aim at the screen to move the game's cursor and pull the right trigger to click. The
+trigger is kept from the game while this menu is open. Controller buttons and sticks work as on the
+other menus (see `MenuPointerCursor`). Not on readable notes, the weapon wheel or hacking and
+computer screens. Scrolling with the trigger is not supported.
+
 **Facing kept through game menus** (`MenuTurnGuard=1`, default 1; `0` = as before; not headset
 tested; `MenuTurnGuardMs`, 0-1000, default 300). Leaving the game's menu used to turn the player
 whenever the VR menu pointer had moved the mouse while the menu was up (shown by the menu facing log,
