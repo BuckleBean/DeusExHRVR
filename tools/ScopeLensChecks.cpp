@@ -3,6 +3,7 @@
 // does, with the same projection path the game uses for the eyes (scene view from the
 // head camera, then EyeProjection). Runs as 32- and 64-bit.
 #include "ScopeLens.h"
+#include "ScopeState.h"
 #include "WeaponCalibration.h"
 #include "ThrowAim.h"
 #include <cstdio>
@@ -283,6 +284,41 @@ int main() {
         UvFor(0,.15f,u,v);Check(!ScopeLens::LensUv(rect,u,v,su,sv,edge),"rectangle: above its top edge is outside (a round lens would include it)");
         UvFor(.2f,-.1f,u,v);Check(ScopeLens::LensUv(rect,u,v,su,sv,edge)&&sv>.5f,"rectangle: lower right is inside");
         UvFor(.28f,0,u,v);Check(!ScopeLens::LensUv(rect,u,v,su,sv,edge),"rectangle: past its side edge is outside");
+        {   // Plan step 5: the one scope result and its tracking-loss rule (ScopeState.h).
+            using namespace ScopeState;
+            auto At=[](uint64_t now,bool tracked,bool atEye,bool native,bool lens){Input i;i.eligible=true;i.tracked=tracked;i.gestureNear=atEye;i.nativeScope=native;i.scopeWeapon=true;i.lensStyle=lens;i.now=now;return i;};
+            // Lens: at the eye -> lens, never the game's scope button.
+            Controller c;auto r=c.Update(At(1000,true,true,false,true));
+            Check(r.mode==Lens&&!r.pulse&&r.allowed,"scope state: lens at the eye, no scope button");
+            // A dropout shorter than the grace keeps the lens; a longer one drops it.
+            r=c.Update(At(1100,false,false,false,true));Check(r.mode==Lens&&r.held&&r.untracked==0,"scope state: lens kept through a tracking dropout");
+            r=c.Update(At(1300,false,false,false,true));Check(r.mode==Lens&&r.held&&r.untracked==200,"scope state: lens kept 200 ms into a dropout");
+            r=c.Update(At(1351,false,false,false,true));Check(r.mode==None&&!r.held,"scope state: lens dropped after the 250 ms grace");
+            r=c.Update(At(1400,true,true,false,true));Check(r.mode==Lens&&!r.held&&r.untracked==0,"scope state: lens back when tracked");
+            // Grace 0: the old behaviour (one untracked frame drops it).
+            Controller old;old.graceMs=0;old.Update(At(1000,true,true,false,true));r=old.Update(At(1010,false,false,false,true));
+            Check(r.mode==None&&!r.held,"scope state: grace 0 drops the lens at once (as before)");
+            // A menu or anything ineligible ends a hold at once.
+            Controller m;m.Update(At(1000,true,true,false,true));auto i=At(1010,false,false,false,true);i.eligible=false;r=m.Update(i);
+            Check(r.mode==None&&!r.held&&!r.allowed,"scope state: ineligible ends the hold at once");
+            // Nothing to hold when no scope was showing.
+            Controller n;n.Update(At(1000,true,false,false,true));r=n.Update(At(1010,false,false,false,true));
+            Check(r.mode==None&&!r.held,"scope state: no hold without a scope showing");
+            // Full view: the gesture presses the game's scope button, owns it, and leaves it.
+            Controller f;r=f.Update(At(1000,true,true,false,false));Check(r.pulse&&f.Owned()&&r.mode==None,"scope state: full view entry presses the scope button");
+            auto g=At(1100,true,true,true,false);g.toggleAfter=1650;r=f.Update(g);Check(r.mode==FullView&&!r.pulse,"scope state: full view while the game's scope is on");
+            // A dropout keeps the full view (not the flat screen) and presses nothing.
+            g=At(1200,false,false,true,false);g.toggleAfter=1650;r=f.Update(g);Check(r.mode==FullView&&r.held&&!r.pulse,"scope state: full view kept through a dropout, no button");
+            g.now=1500;r=f.Update(g);Check(r.mode==Screen&&!r.held,"scope state: flat screen after the grace, as before");
+            g=At(1700,true,false,true,false);g.toggleAfter=1650;r=f.Update(g);Check(r.pulse&&!f.Owned(),"scope state: lowering the gun leaves the scope it opened");
+            // A scope opened by the player is not left by the gesture.
+            Controller p;g=At(1000,true,false,true,false);r=p.Update(g);Check(r.mode==FullView&&!r.pulse,"scope state: the player's own scope is not left by the gesture");
+            // Weapon change clears ownership and any press.
+            Controller w;w.Update(At(1000,true,true,false,false));auto x=At(2000,true,false,true,false);x.scopeWeapon=false;r=w.Update(x);
+            Check(!w.Owned()&&!r.pulse,"scope state: weapon change clears ownership");
+            // Calibrating: no press, no lens.
+            Controller k;auto y=At(1000,true,true,false,true);y.calibrating=true;r=k.Update(y);Check(r.mode==None&&!r.pulse,"scope state: calibrating shows no scope");
+        }
         Check(ScopeLens::IsScopeReticle(5)&&ScopeLens::IsScopeReticle(6)&&ScopeLens::IsScopeReticle(9)&&ScopeLens::IsScopeReticle(10)&&ScopeLens::IsScopeReticle(11)&&
             !ScopeLens::IsScopeReticle(0)&&!ScopeLens::IsScopeReticle(1)&&!ScopeLens::IsScopeReticle(3)&&!ScopeLens::IsScopeReticle(7)&&!ScopeLens::IsScopeReticle(12),"lens keeps exactly the scope reticles 5, 6, 9, 10, 11");
         Check(ScopeLens::IsRocketLauncher(0x4b0b)&&ScopeLens::IsRocketLauncher(0x4b0a)&&ScopeLens::IsRocketLauncher(0xf95c)&&!ScopeLens::IsRocketLauncher(0x72a2)&&!ScopeLens::FindEyepiece(0x4b0a),"rocket launcher: its three numbers found, no eyepiece");

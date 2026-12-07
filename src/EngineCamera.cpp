@@ -65,6 +65,7 @@
 #include <fstream>
 #include <intrin.h>
 #include "ImmersiveScope.h"
+#include "ScopeState.h"
 #include "WeaponCalibration.h"
 #include "HandMeshDiagnostic.h"
 #include "HandDrawDiagnostic.h"
@@ -106,6 +107,10 @@ std::atomic<float> scopeMagnification{4.f}; // also set from the VR settings men
 // in-game menu and wheel. Also set from VR Settings > Image > HUD size (transport 31).
 std::atomic<unsigned> hudSizePercent{100};
 ImmersiveScope::Gesture scopeGesture;
+// Plan step 5: the one per-frame scope result (ScopeState.h). immersiveScopeActive, scopeScreen,
+// handsAsideForScope and scopeLensNearEye are derived from it in one place (UpdateHook).
+// [VR] ScopeTrackingGrace (ms, 0-1000, default 250; 0 = as before) sets its tracking-loss rule.
+ScopeState::Controller scopeControl;ScopeState::Result scopeFrame;
 std::atomic<uint64_t> scopePulseUntil{};
 uint64_t scopeToggleAfter{};
 bool autoScopeOwned{};
@@ -6716,14 +6721,32 @@ void __fastcall UpdateHook(void* self,void*) {
         // controller. The gesture (ImmersiveScope::Gesture) reads rightController; give it
         // the left one in this local copy only. Its limits are symmetric left/right.
         if(scopeRead&&leftHanded)std::swap(scopeTracking.leftController,scopeTracking.rightController);
-        const bool scopeAllowed=immersiveScope && motionControls && experimentalMotionControls && requested &&
-            scopeWeapon && !(screenReasons&~16u) && !gameMenuOpen && scopeRead && scopeTracking.rightController.valid;
+        const bool scopeEligible=immersiveScope && motionControls && experimentalMotionControls && requested &&
+            scopeWeapon && !(screenReasons&~16u) && !gameMenuOpen;
+        const bool scopeTracked=scopeRead && scopeTracking.valid && scopeTracking.rightController.valid &&
+            now>=scopeTracking.tick && now-scopeTracking.tick<250;
         const bool calibrating=scopeTracking.controllerButtons==3 || calibration.Busy();
         if(calibrating)scopePulseUntil=0;
         const bool wasEngaged=scopeGesture.Engaged();
         const bool barrelKnown=scopeGestureBarrel&&gestureBarrelTick&&now>=gestureBarrelTick&&now-gestureBarrelTick<250;
         const CameraMath::Vector* barrel=barrelKnown?&gestureBarrel:nullptr;
-        const bool nearEye=scopeGesture.Update(scopeTracking,scopeAllowed&&!calibrating,now,barrel);
+        // The gesture runs only on tracked frames; through a held dropout it keeps its state.
+        const bool gestureNear=scopeTracked&&scopeGesture.Update(scopeTracking,scopeEligible&&!calibrating,now,barrel);
+        {
+            const auto before=scopeFrame;
+            scopeFrame=scopeControl.Update({scopeEligible,scopeTracked,nativeScope,scopeWeapon,LensStyle(),calibrating,gestureNear,now,scopeToggleAfter});
+            if(!scopeTracked&&!scopeFrame.held)scopeGesture.Reset();
+            if(scopeLensLog&&(before.held!=scopeFrame.held||before.mode!=scopeFrame.mode)) {
+                static unsigned lines{};
+                if(lines<200) {
+                    FILE* f{};
+                    if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope state %s -> %s held=%d untracked=%llums grace=%u\n",ScopeState::Name(before.mode),
+                        ScopeState::Name(scopeFrame.mode),int(scopeFrame.held),scopeFrame.untracked,scopeControl.graceMs);fclose(f);++lines;}
+                }
+            }
+        }
+        const bool scopeAllowed=scopeFrame.allowed;
+        const bool nearEye=scopeFrame.nearEye;
         if(scopeGestureLog && scopeRead && scopeTracking.valid && scopeTracking.rightController.valid) {
             static unsigned lines{};static uint64_t last{};
             const auto m=ImmersiveScope::Measured(scopeTracking,wasEngaged,barrel);
@@ -6743,15 +6766,14 @@ void __fastcall UpdateHook(void* self,void*) {
                 }
             }
         }
-        scopeLensNearEye.store(LensStyle() && scopeAllowed && !calibrating && nearEye);
-        if(scopeAllowed && !calibrating && now>=scopeToggleAfter && ((nearEye&&!nativeScope&&!LensStyle())||(!nearEye&&nativeScope&&autoScopeOwned))) {
-            scopePulseUntil=now+120;scopeToggleAfter=now+650;
-            autoScopeOwned=nearEye;
-        }
-        if(!scopeWeapon){autoScopeOwned=false;scopePulseUntil=0;}
-        immersiveScopeActive=scopeAllowed && nativeScope;
+        // Everything below reads the one result (scopeFrame).
+        if(scopeFrame.pulse){scopePulseUntil=now+120;scopeToggleAfter=now+650;}
+        if(!scopeWeapon)scopePulseUntil=0;
+        autoScopeOwned=scopeControl.Owned();
+        scopeLensNearEye.store(scopeFrame.mode==ScopeState::Lens);
+        immersiveScopeActive=scopeFrame.mode==ScopeState::FullView;
         handsAsideForScope.store(controllerHands && immersiveScopeActive);
-        scopeScreen=nativeScope&&!immersiveScopeActive;
+        scopeScreen=scopeFrame.mode==ScopeState::Screen;
         // Supported build: PlayerCamera embeds CameraMode_Hacking at +0x430.
         // Its enter/leave methods (0x6a1c50 / 0x6a1dc0) set/clear +0x104.
         // Check the exact class before reading its active flag.
@@ -7365,11 +7387,16 @@ void __fastcall UpdateHook(void* self,void*) {
             current.controllerBase=renderBase;
             current.world=CameraMath::HeadWorld(renderBase,reference,t.head,worldScale);
             current.scopeValid=false;
-            const bool lensWanted=LensStyle() && scopeLensNearEye.load() && !scopeScreen;
-            if((scopeLensProbeMode==2 || lensWanted) && scopeWeapon && !immersiveScopeActive && weaponPose.active && (!weaponPose.nativeRequested || weaponPose.nativeValid)) {
+            const bool lensWanted=scopeFrame.mode==ScopeState::Lens; // plan step 5: the one scope result
+            // Tracking-loss rule (ScopeState.h): while a dropout is held the gun controller has no pose, so
+            // the lens and the full view keep the gun pose of the last tracked frame (scopePoseKept).
+            static WeaponPose scopePoseKept{};
+            const WeaponPose& scopePose=scopeFrame.held&&!weaponPose.active&&scopePoseKept.active?scopePoseKept:weaponPose;
+            if(!scopeFrame.held)scopePoseKept=weaponPose.active&&scopeFrame.mode!=ScopeState::None?weaponPose:WeaponPose{};
+            if((scopeLensProbeMode==2 || lensWanted) && scopeWeapon && !immersiveScopeActive && scopePose.active && (!scopePose.nativeRequested || scopePose.nativeValid)) {
                 // The same firing line and left-handed mirror as the immersive scope below.
-                auto muzzle=weaponPose.muzzle;CameraMath::Matrix c{};
-                if(leftHanded&&leftHandedScopeMirror&&!weaponPose.nativeCover&&ModelHandAlignment::MirrorGun(muzzle,weaponPose.mirrorTarget,c))
+                auto muzzle=scopePose.muzzle;CameraMath::Matrix c{};
+                if(leftHanded&&leftHandedScopeMirror&&!scopePose.nativeCover&&ModelHandAlignment::MirrorGun(muzzle,scopePose.mirrorTarget,c))
                     muzzle=CameraMath::Multiply(muzzle,c);
                 const auto relative=ScopeLens::Relative(WeaponCalibration::Camera(muzzle),current.world);
                 current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(scopeLensDegrees,scopeMagnification.load()));
@@ -7384,7 +7411,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     const auto now=std::chrono::steady_clock::now();
                     const float dt=last.time_since_epoch().count()?std::chrono::duration<float>(now-last).count():0;
                     last=now;
-                    if(weaponPose.instance!=lastInstance){scopeSteady.Reset();lastInstance=weaponPose.instance;}
+                    if(scopePose.instance!=lastInstance){scopeSteady.Reset();lastInstance=scopePose.instance;}
                     scopeSteady.minHz=1.5f/std::max(.01f,scopeLensSteadyStrength.load());
                     const auto raw=current.scopeEye.pose.orientation;
                     current.scopeEye.pose.orientation=scopeSteady.Update(raw,dt);
@@ -7394,7 +7421,7 @@ void __fastcall UpdateHook(void* self,void*) {
                 scopeEyeOff[0]=scopeEyeOff[1]=scopeEyeDist[0]=scopeEyeDist[1]=NAN;
                 current.scopeMarkTan=std::tan(scopeLensDegrees*.5f*3.14159265f/180.f)/std::max(1.f,scopeMagnification.load());
                 // Step 2c: put the lens in the held gun's eyepiece, if it was measured.
-                const uint32_t key=weaponPose.weapon?*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(weaponPose.weapon)+0x58):~0u;
+                const uint32_t key=scopePose.weapon?*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(scopePose.weapon)+0x58):~0u;
                 const auto* eyepiece=scopeLensEyepiece&&lensWanted?ScopeLens::FindEyepiece(key):nullptr;
                 if(scopeLensScreen&&lensWanted&&ScopeLens::IsRocketLauncher(key)) {
                     // The rocket launcher: the floating lens as a rectangle shaped like the game's
@@ -7413,7 +7440,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     placed=*eyepiece;
                     if(scopeLensPlacement) {
                         std::lock_guard<std::mutex> lock(scopeGlassMutex);
-                        if(scopeGlass.valid&&scopeGlass.key==key&&scopeGlass.instance==weaponPose.instance&&GetTickCount64()<scopeGlass.tick+1000) {
+                        if(scopeGlass.valid&&scopeGlass.key==key&&scopeGlass.instance==scopePose.instance&&GetTickCount64()<scopeGlass.tick+1000) {
                             for(int j=0;j<3;j++)placed.offset[j]=scopeGlass.offset[j];
                             seen=scopeGlass;
                             place="drawn";
@@ -7450,11 +7477,11 @@ void __fastcall UpdateHook(void* self,void*) {
             if(scopeLensLog&&!(current.scopeValid&&lensWanted))LogScopeLens(false,0,nullptr,NAN,{},1,0,0,worldScale);
             if(immersiveScopeActive) {
                 // Use the same calibrated firing line as the rendered rifle and shots.
-                if(weaponPose.active && (!weaponPose.nativeRequested || weaponPose.nativeValid)) {
+                if(scopePose.active && (!scopePose.nativeRequested || scopePose.nativeValid)) {
                     // Left-handed mode: the scope looks along the mirrored gun, like the shots
                     // (ReadWeaponPose), so two-handed steering turns the view the right way.
-                    auto muzzle=weaponPose.muzzle;CameraMath::Matrix c{};
-                    if(leftHanded&&leftHandedScopeMirror&&!weaponPose.nativeCover&&ModelHandAlignment::MirrorGun(muzzle,weaponPose.mirrorTarget,c))
+                    auto muzzle=scopePose.muzzle;CameraMath::Matrix c{};
+                    if(leftHanded&&leftHandedScopeMirror&&!scopePose.nativeCover&&ModelHandAlignment::MirrorGun(muzzle,scopePose.mirrorTarget,c))
                         muzzle=CameraMath::Multiply(muzzle,c);
                     const auto scope=WeaponCalibration::Camera(muzzle);
                     // current.world is still the head's camera here.
@@ -8267,6 +8294,7 @@ void Install() {
     scopeLensProbeImages=scopeLensProbe && GetPrivateProfileIntW(L"VR",L"ScopeLensProbeImages",1,config)!=0;
     // [VR] ScopeLens=1 (default 0): lens scope step 2b (ScopeLensDraw.h), on the same hook.
     scopeLensOn=enabled && GetPrivateProfileIntW(L"VR",L"ScopeLens",1,config)!=0;
+    {const int ms=GetPrivateProfileIntW(L"VR",L"ScopeTrackingGrace",250,config);scopeControl.graceMs=uint32_t(ms>=0&&ms<=1000?ms:250);}
     {wchar_t text[32]{};GetPrivateProfileStringW(L"VR",L"ScopeStyle",L"Lens",text,32,config);scopeLensStyle=_wcsicmp(text,L"FullView")!=0;}
     scopeLensEyepiece=GetPrivateProfileIntW(L"VR",L"ScopeLensEyepiece",1,config)!=0;
     scopeLensPlacement=GetPrivateProfileIntW(L"VR",L"ScopeLensPlacement",1,config)!=0;
@@ -8333,7 +8361,7 @@ void Install() {
             if(shotHooked && MH_EnableHook((void*)VA(0x762e80))!=MH_OK){MH_RemoveHook((void*)VA(0x762e80));shotHooked=false;}
             FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope shot hook: %s (log=%d noSpread=%d)\n",shotHooked?"hooked":"not hooked",int(scopeLensLog),int(scopeLensNoSpread));fclose(f);}
         }
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g steadyStrength=%g steadyShots=%d keepMarkings=%d style=%s enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),double(scopeLensShadow.load()),double(scopeLensSteadyStrength.load()),int(scopeLensSteadyShots),int(scopeLensKeepMarkings),scopeLensStyle.load()?"lens":"fullView",scopeLensEnlarge,int(scopeLensLog));fclose(f);}
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g screen=%d screenDegrees=%g noSpread=%d shadow=%g steadyStrength=%g steadyShots=%d keepMarkings=%d style=%s trackingGrace=%u enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,int(scopeLensScreen),scopeLensScreenDegrees,int(scopeLensNoSpread),double(scopeLensShadow.load()),double(scopeLensSteadyStrength.load()),int(scopeLensSteadyShots),int(scopeLensKeepMarkings),scopeLensStyle.load()?"lens":"fullView",scopeControl.graceMs,scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).

@@ -97,6 +97,9 @@ ScopeLevelWithHead=1
 ; magnified view in the scope on the gun while a scoped gun is raised to the eye (with
 ; ImmersiveScope=1). Frame time goes up while it is shown. 0 = no lens, full view only.
 ScopeLens=1
+; Not headset tested: how long (ms, 0-1000, default 250) the lens or full-view scope stays up
+; through a gun-controller tracking dropout, using the gun's last tracked position. 0 = as before.
+ScopeTrackingGrace=250
 ; With ScopeLens=1: Lens (default) or FullView (the scope fills the headset). Also in
 ; VR Settings > View & HUD > Camera & scope > Scope.
 ScopeStyle=Lens

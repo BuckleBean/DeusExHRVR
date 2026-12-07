@@ -447,6 +447,15 @@ immersive scope that fills the headset. The same page has **Lens steadying** (0-
 described below; they apply when saved. With `ScopeLens=0` the lens is not available and the
 row offers OFF and FULL VIEW only.
 
+**Scope through tracking dropouts** (`ScopeTrackingGrace`, milliseconds, 0-1000, default 250;
+`0` = as before; not headset tested). If the gun controller's tracking drops for a moment while
+the lens or the full-view scope is up, the scope stays as it was, using the gun's last tracked
+position, for up to that long. Before, the lens vanished at once and needed the gun held at the
+eye again to come back, and the full-view scope switched to the flat picture. A longer loss still
+falls back as before; opening a menu or changing weapon ends it at once. With `ScopeLensLog=1`
+each change of scope state is noted in `DeusExHRVR-camera.log` ("scope state ...", at most 200
+lines a launch).
+
 **Lens scope** (`ScopeLens=1`, default 1 since December 7; not headset tested as a default). With
 the immersive scope on, raising a scoped gun to your eye no longer switches to the
 game's full-screen scope. Instead the game draws the view along the gun once more each
