@@ -14,7 +14,7 @@ struct Guard {
     const void* owner{};const void* instance{};
     float yaw{};bool haveYaw{},holding{};
     uint64_t lastMenu{};
-    unsigned corrections{},menuCalls{};
+    unsigned corrections{},menuCalls{},viewFrames{};
     // A look-hook call while the game menu is up. Returns true when yaw was changed.
     bool Menu(const void* self,const void* player,uint64_t now,float& yawInOut) {
         ++menuCalls;
@@ -29,12 +29,19 @@ struct Guard {
         if(std::isfinite(yawInOut)){owner=self;instance=player;yaw=yawInOut;haveYaw=true;}
         return false;
     }
+    // For the camera: the yaw to build this frame's view from while the hold lasts. The game can
+    // apply its turn after the look hook's last call in the first frame back, so without this that
+    // frame is drawn turned and the next one snaps back (Mark, December 7: "the view visibly snaps").
+    bool Holding(const void* player,uint64_t now,unsigned windowMs,float& yawOut) const {
+        if(!holding||!haveYaw||player!=instance||now<lastMenu||now-lastMenu>windowMs||!std::isfinite(yaw))return false;
+        yawOut=yaw;return true;
+    }
     // The player turned on purpose (snap turn): keep the new yaw.
     void Release(const void* self,const void* player,float newYaw) {
         holding=false;
         if(std::isfinite(newYaw)){owner=self;instance=player;yaw=newYaw;haveYaw=true;}
     }
-    void Forget(){const unsigned c=corrections,m=menuCalls;*this={};corrections=c;menuCalls=m;}
+    void Forget(){const unsigned c=corrections,m=menuCalls,v=viewFrames;*this={};corrections=c;menuCalls=m;viewFrames=v;}
 private:
     bool Restore(float& yawInOut) {
         if(!std::isfinite(yaw)||yawInOut==yaw)return false;

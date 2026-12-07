@@ -468,6 +468,8 @@ whenever the VR menu pointer had moved the mouse while the menu was up (shown by
 December 7). The game is paused while its menu is up, so the mod now keeps the player's facing as it
 was before the menu, while the menu is up and for `MenuTurnGuardMs` after it closes. A snap turn in
 that time is kept. Turning with a stick or the mouse is held back for those 0.3 seconds.
+The view is also drawn from the kept facing in that time: the first headset run (December 7) showed
+the game's turn still reached one frame, which Mark saw as the view snapping into place.
 
 **Menu facing log** (`MenuFacingLog=1`, default 1 for now; `0` = off; a diagnostic). Writes
 `DeusExHRVR-menu-facing.log` in the game folder: the player's facing just before a game menu or

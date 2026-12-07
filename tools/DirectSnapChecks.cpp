@@ -117,17 +117,18 @@ int main(){
         assert(!g.Menu(&look,&player,100,y)&&y==0.5f);                    // nothing seen in play yet
         assert(!g.Play(&look,&player,200,300,y)&&y==0.5f);                // play records 0.5
         y=3.0f;assert(g.Menu(&look,&player,300,y)&&y==0.5f);             // menu: put back
+        float kept=0;assert(g.Holding(&player,350,300,kept)&&kept==0.5f&&!g.Holding(&other,350,300,kept)&&!g.Holding(&player,601,300,kept));
         y=-2.0f;assert(g.Play(&look,&player,400,300,y)&&y==0.5f);        // just after: put back
         y=0.5f;assert(!g.Play(&look,&player,450,300,y)&&y==0.5f);        // already right: no write
         y=1.0f;assert(!g.Play(&look,&player,700,300,y)&&y==1.0f);        // window over: play turns freely
         assert(g.corrections==2);
         y=4.0f;assert(g.Menu(&look,&player,800,y)&&y==1.0f);
         g.Release(&look,&player,1.5f);y=1.5f;                              // snap turn ends the hold
-        assert(!g.Play(&look,&player,810,300,y)&&y==1.5f);
+        assert(!g.Play(&look,&player,810,300,y)&&y==1.5f&&!g.Holding(&player,810,300,kept));
         y=9.0f;assert(!g.Menu(&other,&player,900,y)&&y==9.0f);           // another look object: untouched
         y=9.0f;assert(!g.Menu(&look,&other,900,y)&&y==9.0f);             // another player (load): untouched
         y=std::numeric_limits<float>::quiet_NaN();assert(!g.Play(&look,&player,2000,300,y));
         y=1.5f;assert(g.Menu(&look,&player,2100,y)==false);              // NaN not recorded; 1.5 still kept
-        puts("PASS menu turn guard: yaw held through the game menu and 300 ms after, snap and other players free");
+        puts("PASS menu turn guard: yaw and view held through the game menu and 300 ms after, snap and other players free");
     }
 }
