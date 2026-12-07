@@ -469,7 +469,9 @@ still go where the gun points. `0` turns it off.
 `DeusExHRVR-scope-lens.log`: a line when the lens appears or goes and every half second
 while it shows (which gun, whether its eyepiece was used and placed from the drawn gun or
 the measured offset, distance to it, lens size; when the lens appears, one more line with
-the eyepiece as each part of the drawn gun would place it),
+the eyepiece as each part of the drawn gun would place it). The same switch writes
+`DeusExHRVR-scope-reticle.log`: the reticle type the game asks for with each gun, in and out of
+its own scope (a line when that changes; at most 300 lines a launch),
 at most 400 lines a launch.
 
 **Lens scope probe** (`ScopeLensProbe=1`, default 0; development only, not headset

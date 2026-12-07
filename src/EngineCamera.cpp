@@ -4706,10 +4706,29 @@ ReticleType originalReticleType{};
 // [VR] KeepScopeReticle (default 1): see CoverCrosshair::KeptWithReticleOff. 0 hides the
 // scope reticles too when the Crosshair setting hides the game's crosshair (v0.8.1).
 bool keepScopeReticle=true;
+// Lens scope step 4 log (under [VR] ScopeLensLog, which needs ScopeLens=1): which reticle type
+// the game asks for with which gun, in and out of the game's own scope. A line in
+// DeusExHRVR-scope-reticle.log each time the gun, the type or the scope state changes; at most
+// 300 lines a launch. The type is the descriptor's first value, as 0x804A30 reads it.
+void LogReticleType(uint32_t key,uint32_t type,const void* descriptor,bool gameScope,bool lens){
+    static uint32_t lastKey=~0u,lastType=~0u;static int lastScope=-1,lastLens=-1;static unsigned lines{};
+    if(key==lastKey&&type==lastType&&int(gameScope)==lastScope&&int(lens)==lastLens)return;
+    lastKey=key;lastType=type;lastScope=int(gameScope);lastLens=int(lens);
+    if(lines>=300)return;
+    FILE* f{};
+    if(fopen_s(&f,"DeusExHRVR-scope-reticle.log",lines?"a":"w")||!f)return;
+    if(!lines)fprintf(f,"# lens scope step 4 (ScopeLensLog=0 turns this off): the reticle type the game asks for. key: the held gun's number (weapon+0x58; none = no gun). type: 5 default scope, 6 crossbow scope, 9 scope with distance metering, 10 rocket launcher (names from the mod's notes); other numbers are ordinary crosshairs. gameScope: the game's own scope is on. lens: the lens is showing. descriptor: where the game keeps that reticle's settings (changes when it switches)\n");
+    fprintf(f,"%llu key=%08x type=%u gameScope=%d lens=%d descriptor=%p\n",GetTickCount64(),key,type,int(gameScope),int(lens),descriptor);
+    fclose(f);++lines;
+}
 uint32_t __fastcall ReticleTypeHook(void* self,void*,void* descriptor) {
     bool hide{},keepScope{};
     {
         std::lock_guard lock(stateMutex);
+        if(scopeLensLog&&descriptor) {
+            const uint32_t key=weaponPose.weapon?*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(weaponPose.weapon)+0x58):~0u;
+            LogReticleType(key,*static_cast<const uint32_t*>(descriptor),descriptor,immersiveScopeActive||scopeScreen,current.scopeValid);
+        }
         // Ours replaces the game's whenever it is showing. In cover the game's would mark
         // the camera's aim, not the controller's, so "off" there hides it too.
         const auto mode=crosshairMode.load();

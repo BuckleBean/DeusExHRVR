@@ -112,7 +112,8 @@ ScopeLensSteady=1
 ; 30 cm away). 1 to 6; 1 = true size. Default 2.5.
 ScopeLensEnlarge=2.5
 ; Only with ScopeLens=1: 1 (default) writes DeusExHRVR-scope-lens.log (lens shown or hidden, which
-; gun, distance to the eyepiece, lens size; at most 400 lines a launch). 0 turns it off.
+; gun, distance to the eyepiece, lens size; at most 400 lines a launch) and
+; DeusExHRVR-scope-reticle.log (the reticle type the game asks for with each gun). 0 turns both off.
 ScopeLensLog=1
 ; Development only, not headset tested: lens scope probe. 1 draws each scene one extra time
 ; while the immersive scope is up and keeps that picture (nothing changes in the headset;
