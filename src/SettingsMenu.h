@@ -134,8 +134,9 @@ inline bool Neutral(const GamepadMapping::Input& i) {
 inline bool Eligible(unsigned reasons) {
     return (reasons&2u) && !(reasons&(1u|4u|8u|16u|64u|128u));
 }
+// December 7: also terminals, keypads and hacking (reason 1, CameraMode_Hacking on the virtual screen).
 inline bool PointerEligible(unsigned reasons) {
-    return (reasons&(2u|8u)) && !(reasons&(1u|4u|16u|64u|128u));
+    return (reasons&(1u|2u|8u)) && !(reasons&(4u|16u|64u|128u));
 }
 inline bool ApplyAngle(float value,float& degrees,double& counts) {
     if(!std::isfinite(value)||value<5||value>180||!std::isfinite(degrees)||degrees<=0||
@@ -302,7 +303,11 @@ struct State {
         // Lock a press to the native menu or the VR panel until trigger release.
         if(in.rightTrigger<.05f)nativeCapture=false;
         nativePointer=pointer;
-        bool nativeHit=pointer&&!open&&(!shortcutAvailable||!Entry.Has(x,y))&&!releaseGate;
+        // December 7: while the controller buttons are in charge (pointerEligible bit 4,
+        // GameMenuPointer::ButtonsInCharge) a new trigger press goes to the game (scrolling e-mails).
+        const bool buttonsInCharge=(game.pointerEligible&4u)!=0;
+        if(buttonsInCharge&&!nativeCapture&&in.rightTrigger>.05f)armed=false; // that press stays the game's until released
+        bool nativeHit=pointer&&!open&&(!shortcutAvailable||!Entry.Has(x,y))&&!releaseGate&&(nativeCapture||!buttonsInCharge);
         if(nativeHit&&armed&&in.rightTrigger>.05f)nativeCapture=true;
         nativeDown=nativeHit&&nativeCapture&&in.rightTrigger>.5f;
         const bool down=in.rightTrigger>.5f;
