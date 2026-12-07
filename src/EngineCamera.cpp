@@ -6958,6 +6958,9 @@ void __fastcall UpdateHook(void* self,void*) {
                 current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(scopeLensDegrees,scopeMagnification.load()));
                 current.scopeValid=true;
                 // Steadying: filter the picture's direction (the lens only, not the shots).
+                // The eyepiece circle is placed from the gun's own direction (gunEye), so it
+                // stays on the gun; only the picture inside it is steadied.
+                const auto gunEye=current.scopeEye;
                 float steadied=NAN;
                 if(scopeLensSteady&&lensWanted) {
                     static std::chrono::steady_clock::time_point last{};static void* lastInstance{};
@@ -6985,7 +6988,7 @@ void __fastcall UpdateHook(void* self,void*) {
                             place="drawn";
                         }
                     }
-                    const auto centre=ScopeLens::EyepieceCentre(current.scopeEye,placed,worldScale);
+                    const auto centre=ScopeLens::EyepieceCentre(gunEye,placed,worldScale);
                     const auto& a=t.eyes[0].pose.position;const auto& b=t.eyes[1].pose.position;
                     const Transport::Vector middle{(a.x+b.x)*.5f,(a.y+b.y)*.5f,(a.z+b.z)*.5f};
                     rel=CameraMath::Rotate(CameraMath::Inverse(current.scopeEye.pose.orientation),{centre.x-middle.x,centre.y-middle.y,centre.z-middle.z});
