@@ -476,8 +476,13 @@ the dead zone again.
 The right controller's pointer also works on the inventory, map and objectives screens, which are
 drawn in 3D: aim at the screen to move the game's cursor and pull the right trigger to click. The
 trigger is kept from the game while this menu is open. Controller buttons and sticks work as on the
-other menus (see `MenuPointerCursor`). Not on readable notes, the weapon wheel or hacking and
-computer screens. Scrolling with the trigger is not supported.
+other menus (see `MenuPointerCursor`). Not on readable notes or the weapon wheel. Scrolling with the
+trigger is not supported.
+
+**Pointer on computers, keypads and hacking** (`TerminalPointer=1`, default 1; `0` = off; not headset
+tested). The pointer that works on the title and pause menus also works on the virtual screen used for
+computers, keypads and hacking. As on those menus, pulling the right trigger while pointing at the
+screen is a click and is kept from the game.
 
 **Facing kept through game menus** (`MenuTurnGuard=1`, default 1; `0` = as before; not headset
 tested; `MenuTurnGuardMs`, 0-1000, default 300). Leaving the game's menu used to turn the player

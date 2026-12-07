@@ -527,6 +527,7 @@ bool InteractionVisualHeld(uint64_t now){auto tick=interactionVisualPress.load(s
 namespace {
 bool developerEnabled{};uint32_t developerStartup{},developerConfigured{};
 bool gameMenuPointer=true; // [VR] GameMenuPointer: the controller pointer on the in-game menu (GameMenuPointer.h)
+bool terminalPointer=true; // [VR] TerminalPointer: the pointer on terminals, keypads and hacking (screen reason 1)
 DeveloperSettings::Writer& DeveloperWriter(){static auto* w=new DeveloperSettings::Writer;return *w;}
 }
 void SetChannel(Transport::Header* header) {
@@ -539,8 +540,9 @@ void SetChannel(Transport::Header* header) {
         developerConfigured=developerStartup=DeveloperSettings::Read(configPath);
         NativeMenuPointer::cursorMode=GetPrivateProfileIntW(L"VR",L"MenuPointerCursor",1,configPath)!=0;
         gameMenuPointer=GetPrivateProfileIntW(L"VR",L"GameMenuPointer",1,configPath)!=0;
+        terminalPointer=GetPrivateProfileIntW(L"VR",L"TerminalPointer",1,configPath)!=0;
         NativeMenuPointer::deadZone=float(std::clamp(int(GetPrivateProfileIntW(L"VR",L"MenuPointerDeadZone",2,configPath)),0,20))/100.f;
-        InputLog("menuPointer cursor=%d deadZone=%.0f%% gameMenu=%d",int(NativeMenuPointer::cursorMode),NativeMenuPointer::deadZone*100.f,int(gameMenuPointer));
+        InputLog("menuPointer cursor=%d deadZone=%.0f%% gameMenu=%d terminal=%d",int(NativeMenuPointer::cursorMode),NativeMenuPointer::deadZone*100.f,int(gameMenuPointer),int(terminalPointer));
         enabled=DirectionConfig::MotionEnabled(configPath);configured=true;
         if(enabled){LoadButtons();LoadSnap();}
     }
@@ -552,7 +554,7 @@ void MenuTick(unsigned screenReasons) {
     auto& m=channel->menu;auto now=GetTickCount64();
     // Bit 2 is ScreenMode::Menu (TitleMenu/PauseMenu), not the inventory bit 32.
     m.eligible=SettingsMenu::Eligible(screenReasons);m.gameTick=now;
-    m.pointerEligible=(SettingsMenu::PointerEligible(screenReasons)?GameMenuPointer::FlatScreen:0u)|
+    m.pointerEligible=(SettingsMenu::PointerEligible(screenReasons)&&(terminalPointer||!(screenReasons&1u))?GameMenuPointer::FlatScreen:0u)|
         (gameMenuPointer&&GameMenuPointer::Eligible(screenReasons)?GameMenuPointer::InGameMenu:0u);
     m.dialogue=EngineCamera::DialogueEnabled();m.dialogueAvailable=EngineCamera::DialogueAvailable();
     m.handHud=EngineCamera::HandHudConfigured()?2:1;m.activeHandHud=EngineCamera::HandHudActive()?2:1;

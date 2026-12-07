@@ -134,8 +134,9 @@ inline bool Neutral(const GamepadMapping::Input& i) {
 inline bool Eligible(unsigned reasons) {
     return (reasons&2u) && !(reasons&(1u|4u|8u|16u|64u|128u));
 }
+// December 7: also terminals, keypads and hacking (reason 1, CameraMode_Hacking on the virtual screen).
 inline bool PointerEligible(unsigned reasons) {
-    return (reasons&(2u|8u)) && !(reasons&(1u|4u|16u|64u|128u));
+    return (reasons&(1u|2u|8u)) && !(reasons&(4u|16u|64u|128u));
 }
 inline bool ApplyAngle(float value,float& degrees,double& counts) {
     if(!std::isfinite(value)||value<5||value>180||!std::isfinite(degrees)||degrees<=0||

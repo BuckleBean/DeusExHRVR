@@ -95,8 +95,8 @@ int wmain(int argc,wchar_t** argv) {
     assert(Transport::ReadMenu(&h,read));assert(Transport::Fresh(100,599));assert(!Transport::Fresh(100,600));assert(!Transport::Fresh(100,99));
     assert(SettingsMenu::Eligible(2));assert(SettingsMenu::Eligible(2|32));
     for(unsigned reason:{0u,1u,4u,8u,16u,32u,64u,128u,2u|4u,2u|16u})assert(!SettingsMenu::Eligible(reason));
-    for(unsigned reason:{2u,8u,2u|8u,2u|32u})assert(SettingsMenu::PointerEligible(reason));
-    for(unsigned reason:{0u,1u,4u,16u,32u,64u,128u,8u|4u,8u|16u,8u|64u})assert(!SettingsMenu::PointerEligible(reason));
+    for(unsigned reason:{1u,2u,8u,2u|8u,2u|32u,1u|32u})assert(SettingsMenu::PointerEligible(reason));
+    for(unsigned reason:{0u,4u,16u,32u,64u,128u,8u|4u,8u|16u,8u|64u,1u|4u,1u|128u})assert(!SettingsMenu::PointerEligible(reason));
     {
         SettingsMenu::State over;Transport::MenuState gm{};GamepadMapping::Input input{};input.active=true;
         const float x=SettingsMenu::Entry.x+10.f,y=SettingsMenu::Entry.y+10.f;
