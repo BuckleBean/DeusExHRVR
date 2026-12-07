@@ -485,6 +485,9 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     const XINPUT_GAMEPAD real=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
     if(menuGate.Physical(menuBlocked,real))pad={}; // includes physical pad release after closing
     EngineCamera::SetGameSprintHeld((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0);
+    // Controller navigation hands a game menu back to the buttons (NativeMenuPointer::CursorState).
+    if((pad.wButtons&~previous.wButtons)||std::abs(int(pad.sThumbLX))>16000||std::abs(int(pad.sThumbLY))>16000||
+       std::abs(int(pad.sThumbRX))>16000||std::abs(int(pad.sThumbRY))>16000)NativeMenuPointer::padInputTick=GetTickCount64();
     if(std::memcmp(&pad,&previous,sizeof(pad))){previous=pad;++packet;++changes;}
     state->Gamepad=pad;state->dwPacketNumber=packet;
     return ERROR_SUCCESS;
@@ -532,6 +535,9 @@ void SetChannel(Transport::Header* header) {
         imageBrightness=ImageAdjust::Read(L"Brightness",configPath);imageContrast=ImageAdjust::Read(L"Contrast",configPath);
         developerEnabled=GetPrivateProfileIntW(L"VR",L"DeveloperMenu",0,configPath)!=0;
         developerConfigured=developerStartup=DeveloperSettings::Read(configPath);
+        NativeMenuPointer::cursorMode=GetPrivateProfileIntW(L"VR",L"MenuPointerCursor",1,configPath)!=0;
+        NativeMenuPointer::deadZone=float(std::clamp(int(GetPrivateProfileIntW(L"VR",L"MenuPointerDeadZone",2,configPath)),0,20))/100.f;
+        InputLog("menuPointer cursor=%d deadZone=%.0f%%",int(NativeMenuPointer::cursorMode),NativeMenuPointer::deadZone*100.f);
         enabled=DirectionConfig::MotionEnabled(configPath);configured=true;
         if(enabled){LoadButtons();LoadSnap();}
     }

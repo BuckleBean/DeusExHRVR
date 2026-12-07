@@ -349,6 +349,23 @@ int wmain(int argc,wchar_t** argv) {
     success=false;mouse.Update(false,false,0,0,send);assert(mouse.down); // retry failed release
     success=true;mouse.Update(false,false,0,0,send);assert(!mouse.down&&(flags&MOUSEEVENTF_LEFTUP));
     mouse.Update(true,true,0,0,send);assert(!mouse.down); // no refocus click
+    {
+        // CursorState: cursor placed without raw input; mouse mode only on purpose; buttons take back a still pointer.
+        NativeMenuPointer::CursorState c;int places=0,nudges=0;DWORD last=0;bool ok=true;
+        auto place=[&](LONG,LONG){++places;return ok;};auto nudge=[&]{++nudges;return ok;};auto button=[&](DWORD f){last=f;return ok;};
+        auto at=[&](float x,bool pressed=false,bool pad=false){c.Update(true,pressed,x,.5f,LONG(x*1000),500,pad,.02f,place,nudge,button);};
+        at(.5f);at(.505f);at(.51f);assert(places==0&&nudges==0&&!c.engaged);            // a still hand sends nothing
+        at(.53f);assert(c.engaged&&places==1&&nudges==1);                                // a deliberate move: one nudge
+        at(.6f);at(.6f);assert(places==2&&nudges==1);                                    // then cursor only, no repeats
+        at(.6f,false,true);assert(!c.engaged);at(.61f);assert(places==2&&nudges==1);     // controller takes over; drift ignored
+        at(.64f);assert(c.engaged&&nudges==2);                                           // deliberate move takes it back
+        at(.64f,false,true);at(.64f,true);assert(c.down&&last==MOUSEEVENTF_LEFTDOWN&&nudges==2&&c.engaged); // a click needs no nudge
+        at(.64f,false);assert(!c.down&&last==MOUSEEVENTF_LEFTUP);
+        at(.64f,true);ok=false;c.Update(false,false,0,0,0,0,false,.02f,place,nudge,button);assert(c.down);   // retry failed release
+        ok=true;c.Update(false,false,0,0,0,0,false,.02f,place,nudge,button);assert(!c.down&&last==MOUSEEVENTF_LEFTUP);
+        at(.64f,true);assert(!c.down);                                                   // held at entry: no click
+        std::puts("PASS menu pointer: cursor without raw moves, nudge only past the dead zone, controller takes over");
+    }
     // Existing mappings retain their calibration and menu chords.
     GamepadMapping::Mapper mapper;in={};in.active=true;in.leftClick=in.rightClick=true;auto pad=mapper.Update(in,1);assert(!pad.buttons&&!pad.leftTrigger&&!pad.rightTrigger);
     mapper.Reset();in={};in.active=true;in.rightClick=in.x=true;pad=mapper.Update(in,1);assert(pad.buttons&XINPUT_GAMEPAD_BACK);

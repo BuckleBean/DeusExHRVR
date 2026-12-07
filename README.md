@@ -462,6 +462,16 @@ it does not sit beside the scope's crosshair. The mod's crosshair marks where th
 lens steadying, while the lens and the shots follow the steadied aim, so the two did not line up.
 The scope's own crosshair inside the lens is the accurate one. The full-view scope is unchanged.
 
+**Menu pointer moves the cursor, not the mouse** (`MenuPointerCursor=1`, default 1; `0` = as before;
+not headset tested; `MenuPointerDeadZone`, percent of the screen, 0-20, default 2). The game reads
+the mouse only as raw movement and adds every report as a move, so the pointer's mouse positions
+turned the player after a menu and kept the game in mouse mode, which locked out the controller
+buttons while the pointer was on the screen. The pointer now places the Windows cursor directly,
+which the game does not see as movement. The game is switched to the mouse only when the pointer
+moves past the dead zone (one tiny back-and-forth move that adds up to nothing) or clicks. Pressing a
+controller button or pushing a stick hands the menu back to the buttons until the pointer moves past
+the dead zone again.
+
 **Facing kept through game menus** (`MenuTurnGuard=1`, default 1; `0` = as before; not headset
 tested; `MenuTurnGuardMs`, 0-1000, default 300). Leaving the game's menu used to turn the player
 whenever the VR menu pointer had moved the mouse while the menu was up (shown by the menu facing log,
@@ -470,8 +480,6 @@ was before the menu, while the menu is up and for `MenuTurnGuardMs` after it clo
 that time is kept. Turning with a stick or the mouse is held back for those 0.3 seconds.
 The view is also drawn from the kept facing in that time: the first headset run (December 7) showed
 the game's turn still reached one frame, which Mark saw as the view snapping into place.
-While the game's camera is still turned, the view also uses the camera position from before the
-menu (a turned camera may stand elsewhere; added after Mark still saw a small jump in place).
 
 **Menu facing log** (`MenuFacingLog=1`, default 1 for now; `0` = off; a diagnostic). Writes
 `DeusExHRVR-menu-facing.log` in the game folder: the player's facing just before a game menu or

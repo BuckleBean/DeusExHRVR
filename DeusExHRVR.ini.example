@@ -109,6 +109,11 @@ MenuFacingLog=1
 ; (0-1000, default 300); the VR menu pointer's mouse moves turned the player on leaving it. 0 = off.
 MenuTurnGuard=1
 MenuTurnGuardMs=300
+; Not headset tested: the VR menu pointer places the Windows cursor instead of sending mouse moves, and
+; selects the mouse only when moved past MenuPointerDeadZone (percent of the screen, 0-20) or clicked.
+; Controller buttons work while the pointer is still. 0 = as before.
+MenuPointerCursor=1
+MenuPointerDeadZone=2
 ; With ScopeLens=1: Lens (default) or FullView (the scope fills the headset). Also in
 ; VR Settings > View & HUD > Camera & scope > Scope.
 ScopeStyle=Lens

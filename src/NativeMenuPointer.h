@@ -28,12 +28,69 @@ struct State {
     }
 };
 inline State state;
+// December 7. The game reads the mouse only through raw input and adds every report as a relative
+// move, absolute or not (DXHRDC.exe 0x4B2E92); State's absolute SendInput moves therefore piled up
+// tens of thousands of counts per menu, which the game applied as a turn on the first frame back.
+// A raw mouse report also puts the game in mouse mode (0x4B0360 checks the mouse before the
+// controller every frame), so a pointer that never stopped sending locked out the buttons.
+// CursorState moves the cursor with SetCursorPos, which sends no raw input (tested), and selects
+// mouse mode only on purpose: a zero-sum nudge (+6 then -6 counts) once the pointer has moved past
+// the dead zone, or the click's own button report. Controller navigation hands the menu back to the
+// buttons until the pointer moves deliberately again. [VR] MenuPointerCursor=0: State as before.
+struct CursorState {
+    bool down{},armed{},positioned{},engaged{},anchored{};LONG lastX{},lastY{};float anchorX{},anchorY{};
+    // x,y: 0-1 on the game image; px,py: the cursor position in screen pixels; padInput: controller
+    // navigation since the last call; deadZone: how far (0-1 of the image) a still pointer may drift.
+    template<class Place,class Nudge,class Button>
+    void Update(bool active,bool pressed,float x,float y,LONG px,LONG py,bool padInput,float deadZone,Place place,Nudge nudge,Button button) {
+        if(!active){armed=false;positioned=false;engaged=false;anchored=false;if(down&&button(MOUSEEVENTF_LEFTUP))down=false;return;}
+        if(!pressed)armed=true;
+        const bool want=pressed&&armed;
+        if(padInput&&!down){engaged=false;anchored=false;}
+        if(!anchored){anchorX=x;anchorY=y;anchored=true;}
+        if(!engaged&&(want||std::hypot(x-anchorX,y-anchorY)>deadZone)) {
+            if(!place(px,py))return;
+            lastX=px;lastY=py;positioned=true;
+            if(!want&&!nudge())return; // a click's own button report selects the mouse
+            engaged=true;
+        }
+        if(!engaged)return;
+        if(!positioned||px!=lastX||py!=lastY){if(place(px,py)){lastX=px;lastY=py;positioned=true;}}
+        if(want!=down&&button(want?MOUSEEVENTF_LEFTDOWN:MOUSEEVENTF_LEFTUP))down=want;
+    }
+};
+inline CursorState cursorState;
+inline bool cursorMode=true;inline float deadZone=.02f; // [VR] MenuPointerCursor, MenuPointerDeadZone (percent)
+inline std::atomic<uint64_t> padInputTick{}; // last controller navigation (GamepadBridge GetHook)
+inline uint64_t padSeen{};
 // For MenuFacingLog: mouse moves this pointer has sent, and their path in 1/100 of the screen width.
 inline std::atomic<uint32_t> sentMoves{},sentPath{};inline LONG pathX{-1},pathY{-1};
 inline void Update(const Transport::MenuState& m,bool eligible,uint64_t now) {
     HWND window=GetForegroundWindow();DWORD pid{};GetWindowThreadProcessId(window,&pid);
     bool active=eligible&&Transport::Fresh(m.hostTick,now)&&m.pointerActive&&pid==GetCurrentProcessId();
     RECT client{};POINT origin{};LONG x{},y{};
+    if(cursorMode) {
+        // SetCursorPos and the game share this thread's DPI view: logical client pixels.
+        LONG px{},py{};
+        if(active){
+            active=GetClientRect(window,&client)&&ClientToScreen(window,&origin)&&client.right>1&&client.bottom>1&&
+                std::isfinite(m.pointerX)&&std::isfinite(m.pointerY)&&m.pointerX>=0&&m.pointerX<1&&m.pointerY>=0&&m.pointerY<1;
+            if(active){px=origin.x+LONG(m.pointerX*(client.right-1)+.5f);py=origin.y+LONG(m.pointerY*(client.bottom-1)+.5f);}
+        }
+        const uint64_t pad=padInputTick.load();const bool padInput=pad!=padSeen;padSeen=pad;
+        auto send=[](LONG dx,LONG dy,DWORD flags){
+            INPUT input{};input.type=INPUT_MOUSE;input.mi.dx=dx;input.mi.dy=dy;input.mi.dwFlags=flags;
+            return SendInput(1,&input,sizeof(input))==1;
+        };
+        cursorState.Update(active,m.pointerDown!=0,m.pointerX,m.pointerY,px,py,padInput,deadZone,
+            [](LONG cx,LONG cy){return SetCursorPos(cx,cy)!=0;},
+            [&]{const bool ok=send(6,0,MOUSEEVENTF_MOVE)&&send(-6,0,MOUSEEVENTF_MOVE);if(ok)sentMoves+=2;return ok;},
+            [&](DWORD flags){return send(0,0,flags);});
+        if(state.down){state.Update(false,false,0,0,[&](LONG,LONG,DWORD f){return send(0,0,f);});}
+        return;
+    }
+    if(cursorState.down)cursorState.Update(false,false,0,0,0,0,false,deadZone,[](LONG,LONG){return true;},[]{return true;},
+        [](DWORD f){INPUT i{};i.type=INPUT_MOUSE;i.mi.dwFlags=f;return SendInput(1,&i,sizeof(i))==1;});
     if(active){
         active=GetClientRect(window,&client)&&ClientToScreen(window,&origin);
         // Convert both corners to physical pixels for SendInput on scaled displays.
