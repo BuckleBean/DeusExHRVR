@@ -388,6 +388,17 @@ int wmain(int argc,wchar_t** argv) {
         g.Filter(pad,true);assert(pad.rightTrigger==0);                 // the trigger stays off the game
         g.Update(false,false,.8f);pad.rightTrigger=200;g.Filter(pad,false);assert(!g.down&&pad.rightTrigger==0); // held on exit stays filtered
         g.Update(false,false,0);pad.rightTrigger=200;g.Filter(pad,false);assert(pad.rightTrigger==200);         // released: back to the game
+        {
+            GameMenuPointer::StickScroll s;short rx=0,ry=0;
+            assert(s.Step(rx,ry,0)==0);
+            rx=0;ry=20000;assert(s.Step(rx,ry,1000)==1&&ry==0);              // push up: one notch at once, kept from the game
+            rx=0;ry=20000;assert(s.Step(rx,ry,1100)==0&&ry==0);              // held: waits
+            rx=0;ry=20000;assert(s.Step(rx,ry,1350)==1);                     // then repeats
+            rx=0;ry=32767;assert(s.Step(rx,ry,1450)==0);rx=0;ry=32767;assert(s.Step(rx,ry,1510)==1); // full push repeats faster
+            rx=0;ry=0;assert(s.Step(rx,ry,1520)==0);
+            rx=0;ry=-20000;assert(s.Step(rx,ry,1530)==-1);                   // released then down: at once
+            rx=25000;ry=5000;assert(s.Step(rx,ry,2000)==0&&rx==25000&&ry==5000); // sideways: untouched
+        }
         std::puts("PASS in-game menu pointer: eligibility, HUD-plane hits on a turned head, click and trigger gates");
     }
     // Existing mappings retain their calibration and menu chords.

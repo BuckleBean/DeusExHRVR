@@ -479,6 +479,11 @@ trigger is kept from the game while this menu is open. Controller buttons and st
 other menus (see `MenuPointerCursor`). Not on readable notes or the weapon wheel. Scrolling with the
 trigger is not supported.
 
+**Right stick scrolls the in-game menu** (`StickScroll=1`, default 1; `0` = off; not headset tested).
+On the inventory, map and objectives screens, pushing the right stick up or down sends mouse-wheel
+steps: up scrolls up (and should zoom the map in), down scrolls down. Holding it repeats, faster when
+pushed all the way. That up/down push is not passed to the game as a stick movement.
+
 **Pointer on computers, keypads and hacking** (`TerminalPointer=1`, default 1; `0` = off; not headset
 tested). The pointer that works on the title and pause menus also works on the virtual screen used for
 computers, keypads and hacking. As on those menus, pulling the right trigger while pointing at the

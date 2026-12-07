@@ -467,6 +467,12 @@ bool Read(XINPUT_GAMEPAD& pad) {
     return connected;
 }
 SHORT Stronger(SHORT a,SHORT b){return std::abs(int(a))>=std::abs(int(b))?a:b;}
+namespace {
+bool stickScroll=true; // [VR] StickScroll: right stick up/down sends mouse-wheel notches on the in-game menu
+std::atomic<unsigned> menuReasons{};std::atomic<uint64_t> menuReasonsAt{};
+GameMenuPointer::StickScroll scroller;
+void SendWheel(int notches){INPUT i{};i.type=INPUT_MOUSE;i.mi.dwFlags=MOUSEEVENTF_WHEEL;i.mi.mouseData=DWORD(notches*WHEEL_DELTA);SendInput(1,&i,sizeof(i));}
+}
 DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     DWORD result=originalGet(index,state);
     if(index || !state)return result;
@@ -486,6 +492,14 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     const XINPUT_GAMEPAD real=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
     if(menuGate.Physical(menuBlocked,real))pad={}; // includes physical pad release after closing
     EngineCamera::SetGameSprintHeld((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0);
+    {
+        const auto now=GetTickCount64(),at=menuReasonsAt.load();
+        if(stickScroll&&now>=at&&now-at<250&&GameMenuPointer::Eligible(menuReasons.load())&&GameInForeground()) {
+            if(int notch=scroller.Step(pad.sThumbRX,pad.sThumbRY,now)) {
+                SendWheel(notch);InputLog("stickScroll wheel %s",notch>0?"up":"down");
+            }
+        }else scroller={};
+    }
     // Controller navigation hands a game menu back to the buttons (NativeMenuPointer::CursorState).
     if((pad.wButtons&~previous.wButtons)||std::abs(int(pad.sThumbLX))>16000||std::abs(int(pad.sThumbLY))>16000||
        std::abs(int(pad.sThumbRX))>16000||std::abs(int(pad.sThumbRY))>16000)NativeMenuPointer::padInputTick=GetTickCount64();
@@ -541,8 +555,9 @@ void SetChannel(Transport::Header* header) {
         NativeMenuPointer::cursorMode=GetPrivateProfileIntW(L"VR",L"MenuPointerCursor",1,configPath)!=0;
         gameMenuPointer=GetPrivateProfileIntW(L"VR",L"GameMenuPointer",1,configPath)!=0;
         terminalPointer=GetPrivateProfileIntW(L"VR",L"TerminalPointer",1,configPath)!=0;
+        stickScroll=GetPrivateProfileIntW(L"VR",L"StickScroll",1,configPath)!=0;
         NativeMenuPointer::deadZone=float(std::clamp(int(GetPrivateProfileIntW(L"VR",L"MenuPointerDeadZone",2,configPath)),0,20))/100.f;
-        InputLog("menuPointer cursor=%d deadZone=%.0f%% gameMenu=%d terminal=%d",int(NativeMenuPointer::cursorMode),NativeMenuPointer::deadZone*100.f,int(gameMenuPointer),int(terminalPointer));
+        InputLog("menuPointer cursor=%d deadZone=%.0f%% gameMenu=%d terminal=%d stickScroll=%d",int(NativeMenuPointer::cursorMode),NativeMenuPointer::deadZone*100.f,int(gameMenuPointer),int(terminalPointer),int(stickScroll));
         enabled=DirectionConfig::MotionEnabled(configPath);configured=true;
         if(enabled){LoadButtons();LoadSnap();}
     }
@@ -554,6 +569,7 @@ void MenuTick(unsigned screenReasons) {
     auto& m=channel->menu;auto now=GetTickCount64();
     // Bit 2 is ScreenMode::Menu (TitleMenu/PauseMenu), not the inventory bit 32.
     m.eligible=SettingsMenu::Eligible(screenReasons);m.gameTick=now;
+    menuReasons=screenReasons;menuReasonsAt=now;
     m.pointerEligible=(SettingsMenu::PointerEligible(screenReasons)&&(terminalPointer||!(screenReasons&1u))?GameMenuPointer::FlatScreen:0u)|
         (gameMenuPointer&&GameMenuPointer::Eligible(screenReasons)?GameMenuPointer::InGameMenu:0u);
     m.dialogue=EngineCamera::DialogueEnabled();m.dialogueAvailable=EngineCamera::DialogueAvailable();

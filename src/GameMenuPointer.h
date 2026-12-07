@@ -19,6 +19,23 @@ inline Transport::Pose Plane(Transport::Pose head) {
     head.position.x+=forward.x;head.position.y+=forward.y;head.position.z+=forward.z;
     return head;
 }
+// The right stick's up/down scrolls on the in-game menu as mouse-wheel notches (December 7, Mark:
+// "right analog stick up = scroll up and down = scroll down? Same with the map zoom"). The game adds
+// raw wheel input to its own total and takes it as mouse use (DXHRDC.exe 0x4B2E72); a SendInput wheel
+// notch arrives as raw input (offline test, December 7). Which screens act on the wheel is not
+// verified. The vertical push is kept from the game. [VR] StickScroll=0 turns it off (game side).
+struct StickScroll {
+    uint64_t next{};bool held{};
+    // Returns +1 (wheel up) / -1 (wheel down) / 0, and clears the stick's vertical part when it scrolls.
+    int Step(short& rx,short& ry,uint64_t now) {
+        const float x=rx/32767.f,y=ry/32767.f,m=std::sqrt(x*x+y*y);
+        if(m<.5f||std::abs(y)<m*.7f){held=false;return 0;}
+        ry=0;rx=0;
+        if(held&&now<next)return 0;
+        next=now+(held?(m>.9f?90u:160u):350u);held=true;
+        return y>0?1:-1;
+    }
+};
 // Companion side: whether the pointer is on the menu and the trigger click, with the same gates as
 // the settings menu: a trigger held on entry does not click, and a press made here is kept from the
 // game until it is released.
