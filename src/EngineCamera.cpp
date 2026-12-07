@@ -127,6 +127,8 @@ bool scopeLensHideCrosshair{true};
 bool menuFacingLog{true};
 // [VR] MenuTurnGuard (default 1) and MenuTurnGuardMs (0-1000, default 300): see MenuTurnGuard.h.
 bool menuTurnGuardOn{true};unsigned menuTurnGuardMs{300};MenuTurnGuard::Guard menuTurnGuard; // stateMutex
+// The game camera position of the last frame outside the hold: a turned camera also sits elsewhere.
+float menuTurnPos[3]{};bool menuTurnPosValid{};
 inline bool CrosshairPausedForLens(){return scopeLensHideCrosshair&&scopeFrame.mode==ScopeState::Lens;}
 std::atomic<uint64_t> scopePulseUntil{};
 uint64_t scopeToggleAfter{};
@@ -6705,20 +6707,20 @@ void Matrix(FILE* f,const char* name,const void* data) {
 }
 inline float HeadingDeg(const CameraMath::Matrix& m){const auto h=CameraMath::HorizontalDirection(m,m);return std::atan2(h.m[8],h.m[9])*57.2957795f;}
 void LogMenuFacing(uint64_t now,const CameraMath::Matrix& base,const Transport::Tracking& t) { // stateMutex held, UpdateHook
-    struct Row{uint64_t tick;unsigned menu;float game,body,view,head,aim;bool aimValid;uint32_t moves,path;POINT cursor;unsigned undone,menuCalls,viewHeld;};
+    struct Row{uint64_t tick;unsigned menu;float game,body,view,head,aim;bool aimValid;uint32_t moves,path;POINT cursor;unsigned undone,menuCalls,viewHeld,posHeld;float x,y,z,gx,gy,gz;};
     static Row last{};static bool haveLast{};static unsigned after{},lines{};
     if(lines>=800)return;
     const auto f=CameraMath::Rotate(t.head.orientation,{0,0,-1});
     Row r{now,screenReasons|(gameMenuOpen?32u:0u)|(wheelOpen?64u:0u),HeadingDeg(current.originalWorld),HeadingDeg(base),HeadingDeg(current.world),
         std::atan2(-f.x,-f.z)*57.2957795f,nativeHeadingSample.yaw*57.2957795f,nativeHeadingSample.valid,
-        NativeMenuPointer::sentMoves.load(),NativeMenuPointer::sentPath.load(),{},menuTurnGuard.corrections,menuTurnGuard.menuCalls,menuTurnGuard.viewFrames};
+        NativeMenuPointer::sentMoves.load(),NativeMenuPointer::sentPath.load(),{},menuTurnGuard.corrections,menuTurnGuard.menuCalls,menuTurnGuard.viewFrames,menuTurnGuard.positionFrames,base.m[12],base.m[13],base.m[14],current.originalWorld.m[12],current.originalWorld.m[13],current.originalWorld.m[14]};
     if(!GetCursorPos(&r.cursor))r.cursor={-1,-1};
     FILE* file{};
     auto write=[&](const Row& x,const char* what){
         if(lines>=800)return;
         if(!file&&(fopen_s(&file,"DeusExHRVR-menu-facing.log",lines?"a":"w")||!file)){file=nullptr;return;}
-        if(!lines)std::fprintf(file,"# MenuFacingLog=0 turns this off. Degrees. menu: bits 1 interaction screen, 2 game menu screen, 4 video, 8 game over, 16 flat scope, 32 in-game menu, 64 wheel. game: the game camera's heading; body: the VR body heading the view is built on; view: the final view; head: the headset's own yaw (tracking space); aim: the game's aiming yaw (valid=0: not read this frame). moves/path: totals since launch of mouse moves the VR menu pointer has sent and their path (1/100 screen width); cursor: the Windows cursor in pixels; undone/menuCalls: totals since launch of MenuTurnGuard yaw corrections and of look-hook calls it saw while the game menu was up; viewHeld: frames drawn from the kept facing\n");
-        std::fprintf(file,"%llu %s menu=%u game=%.2f body=%.2f view=%.2f head=%.2f aim=%.2f valid=%d moves=%u path=%u cursor=%ld,%ld undone=%u menuCalls=%u viewHeld=%u\n",x.tick,what,x.menu,x.game,x.body,x.view,x.head,x.aim,int(x.aimValid),x.moves,x.path,x.cursor.x,x.cursor.y,x.undone,x.menuCalls,x.viewHeld);++lines;
+        if(!lines)std::fprintf(file,"# MenuFacingLog=0 turns this off. Degrees. menu: bits 1 interaction screen, 2 game menu screen, 4 video, 8 game over, 16 flat scope, 32 in-game menu, 64 wheel. game: the game camera's heading; body: the VR body heading the view is built on; view: the final view; head: the headset's own yaw (tracking space); aim: the game's aiming yaw (valid=0: not read this frame). moves/path: totals since launch of mouse moves the VR menu pointer has sent and their path (1/100 screen width); cursor: the Windows cursor in pixels; undone/menuCalls: totals since launch of MenuTurnGuard yaw corrections and of look-hook calls it saw while the game menu was up; viewHeld: frames drawn from the kept facing; posHeld: frames drawn from the pre-menu position; at: the view's base position, gameAt: the game camera's (game units)\n");
+        std::fprintf(file,"%llu %s menu=%u game=%.2f body=%.2f view=%.2f head=%.2f aim=%.2f valid=%d moves=%u path=%u cursor=%ld,%ld undone=%u menuCalls=%u viewHeld=%u posHeld=%u at=%.1f,%.1f,%.1f gameAt=%.1f,%.1f,%.1f\n",x.tick,what,x.menu,x.game,x.body,x.view,x.head,x.aim,int(x.aimValid),x.moves,x.path,x.cursor.x,x.cursor.y,x.undone,x.menuCalls,x.viewHeld,x.posHeld,x.x,x.y,x.z,x.gx,x.gy,x.gz);++lines;
     };
     const bool changed=haveLast&&(r.menu!=last.menu||now-last.tick>200);
     if(changed){write(last,"before");after=12;}
@@ -6948,10 +6950,17 @@ void __fastcall UpdateHook(void* self,void*) {
                 auto instance=*reinterpret_cast<void**>(active+0xaa0);
                 const auto engineFrame=*reinterpret_cast<const uint32_t*>(base+0x1c7bfc8-0x400000);
                 float keptYaw{};
-                if(menuTurnGuardOn && menuTurnGuard.Holding(instance,now,menuTurnGuardMs,keptYaw) &&
-                   NativeCombatCamera(instance,reinterpret_cast<uintptr_t>(manager))) {
-                    // Just after the game menu: draw from the kept facing, not the game's turned camera.
-                    renderBase=NativeHeading::Base(keptYaw,renderBase);current.nativeHeading=true;++menuTurnGuard.viewFrames;
+                const bool keepView=menuTurnGuardOn && menuTurnGuard.Holding(instance,now,menuTurnGuardMs,keptYaw);
+                if(!keepView){for(int i=0;i<3;i++)menuTurnPos[i]=renderBase.m[12+i];menuTurnPosValid=true;}
+                if(keepView && NativeCombatCamera(instance,reinterpret_cast<uintptr_t>(manager))) {
+                    // Just after the game menu: draw from the kept facing, not the game's turned camera,
+                    // and, while that camera is still turned, from where it stood before the menu.
+                    auto kept=NativeHeading::Base(keptYaw,renderBase);
+                    if(menuTurnPosValid && std::abs(CameraMath::HeadingDelta(renderBase,kept))*57.2957795f>1.f) {
+                        for(int i=0;i<3;i++)kept.m[12+i]=menuTurnPos[i];
+                        ++menuTurnGuard.positionFrames;
+                    }
+                    renderBase=kept;current.nativeHeading=true;++menuTurnGuard.viewFrames;
                 } else if(NativeCombatCamera(instance,reinterpret_cast<uintptr_t>(manager)) &&
                    nativeHeadingSample.Matches(reinterpret_cast<uintptr_t>(manager),
                        reinterpret_cast<uintptr_t>(instance),engineFrame)) {

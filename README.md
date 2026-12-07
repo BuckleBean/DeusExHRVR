@@ -470,6 +470,8 @@ was before the menu, while the menu is up and for `MenuTurnGuardMs` after it clo
 that time is kept. Turning with a stick or the mouse is held back for those 0.3 seconds.
 The view is also drawn from the kept facing in that time: the first headset run (December 7) showed
 the game's turn still reached one frame, which Mark saw as the view snapping into place.
+While the game's camera is still turned, the view also uses the camera position from before the
+menu (a turned camera may stand elsewhere; added after Mark still saw a small jump in place).
 
 **Menu facing log** (`MenuFacingLog=1`, default 1 for now; `0` = off; a diagnostic). Writes
 `DeusExHRVR-menu-facing.log` in the game folder: the player's facing just before a game menu or

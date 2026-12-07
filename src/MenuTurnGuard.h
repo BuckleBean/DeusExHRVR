@@ -14,7 +14,7 @@ struct Guard {
     const void* owner{};const void* instance{};
     float yaw{};bool haveYaw{},holding{};
     uint64_t lastMenu{};
-    unsigned corrections{},menuCalls{},viewFrames{};
+    unsigned corrections{},menuCalls{},viewFrames{},positionFrames{};
     // A look-hook call while the game menu is up. Returns true when yaw was changed.
     bool Menu(const void* self,const void* player,uint64_t now,float& yawInOut) {
         ++menuCalls;
@@ -41,7 +41,7 @@ struct Guard {
         holding=false;
         if(std::isfinite(newYaw)){owner=self;instance=player;yaw=newYaw;haveYaw=true;}
     }
-    void Forget(){const unsigned c=corrections,m=menuCalls,v=viewFrames;*this={};corrections=c;menuCalls=m;viewFrames=v;}
+    void Forget(){const unsigned c=corrections,m=menuCalls,v=viewFrames,p=positionFrames;*this={};corrections=c;menuCalls=m;viewFrames=v;positionFrames=p;}
 private:
     bool Restore(float& yawInOut) {
         if(!std::isfinite(yaw)||yawInOut==yaw)return false;
