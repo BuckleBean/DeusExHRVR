@@ -115,11 +115,7 @@ MenuTurnGuardMs=300
 MenuPointerCursor=1
 MenuPointerDeadZone=2
 ; Not headset tested: the right controller's pointer on the inventory, map and objectives. 0 = off.
-; On every pointer screen the right trigger clicks only when the pointer is in use; otherwise it goes
-; to the game (scrolling notes and e-mails, zooming the map).
 GameMenuPointer=1
-; Not headset tested: the pointer on computers, keypads and hacking. 0 = off.
-TerminalPointer=1
 ; With ScopeLens=1: Lens (default) or FullView (the scope fills the headset). Also in
 ; VR Settings > View & HUD > Camera & scope > Scope.
 ScopeStyle=Lens

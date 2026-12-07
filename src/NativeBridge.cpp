@@ -247,8 +247,8 @@ struct Bridge {
             if(frozenShift){XrPosef pose{};memcpy(&pose,&hud,sizeof(pose));pose=Shift(pose);memcpy(&hud,&pose,sizeof(hud));}
             gameRay=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,hud,gx,gy);
         }
-        gamePointer.Update(gameMenu,gameRay,controller.raw.rightTrigger,(menuGame.pointerEligible&GameMenuPointer::ButtonsInCharge)!=0);
-        gamePointer.Filter(t.gamepad);
+        gamePointer.Update(gameMenu,gameRay,controller.raw.rightTrigger);
+        gamePointer.Filter(t.gamepad,gameMenu);
         if(gameMenu!=gamePointerWasActive||gamePointer.down!=gamePointerWasDown) {
             Log("Game-menu pointer active=%d down=%d ray=%d mode=%u eligible=%u renderedPose=%llu xy=%.0f/%.0f",int(gameMenu),int(gamePointer.down),
                 int(gameRay),renderInfo.mode,menuGame.pointerEligible,static_cast<unsigned long long>(renderInfo.tracking.id),gx,gy);

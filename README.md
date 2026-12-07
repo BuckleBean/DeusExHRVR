@@ -474,20 +474,10 @@ the dead zone again.
 
 **Pointer on the in-game menu** (`GameMenuPointer=1`, default 1; `0` = off; not headset tested).
 The right controller's pointer also works on the inventory, map and objectives screens, which are
-drawn in 3D: aim at the screen to move the game's cursor and pull the right trigger to click. Controller
-buttons and sticks work as on the other menus (see `MenuPointerCursor`). Not on readable notes or the
-weapon wheel.
-
-**Triggers go to the game while the pointer is not in use** (not headset tested). A right-trigger press
-is the pointer's click only if it starts while the pointer is on the screen and in use (moved past
-`MenuPointerDeadZone` or clicked since the last controller button or stick). Otherwise the press goes to
-the game, for example to scroll notes and e-mails or zoom the map. A press that started as a click
-stays a click until released, and a press that went to the game stays the game's. Pressing the left
-trigger now also hands the menu to the buttons. This applies to every screen with the pointer.
-
-**Pointer on terminals, keypads and hacking** (`TerminalPointer=1`, default 1; `0` = off; not headset
-tested). The pointer that works on the title and pause menus also works on the virtual screen used for
-computers, keypads and hacking.
+drawn in 3D: aim at the screen to move the game's cursor and pull the right trigger to click. The
+trigger is kept from the game while this menu is open. Controller buttons and sticks work as on the
+other menus (see `MenuPointerCursor`). Not on readable notes, the weapon wheel or hacking and
+computer screens. Scrolling with the trigger is not supported.
 
 **Facing kept through game menus** (`MenuTurnGuard=1`, default 1; `0` = as before; not headset
 tested; `MenuTurnGuardMs`, 0-1000, default 300). Leaving the game's menu used to turn the player

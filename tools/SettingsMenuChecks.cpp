@@ -95,8 +95,8 @@ int wmain(int argc,wchar_t** argv) {
     assert(Transport::ReadMenu(&h,read));assert(Transport::Fresh(100,599));assert(!Transport::Fresh(100,600));assert(!Transport::Fresh(100,99));
     assert(SettingsMenu::Eligible(2));assert(SettingsMenu::Eligible(2|32));
     for(unsigned reason:{0u,1u,4u,8u,16u,32u,64u,128u,2u|4u,2u|16u})assert(!SettingsMenu::Eligible(reason));
-    for(unsigned reason:{1u,2u,8u,2u|8u,2u|32u,1u|32u})assert(SettingsMenu::PointerEligible(reason));
-    for(unsigned reason:{0u,4u,16u,32u,64u,128u,8u|4u,8u|16u,8u|64u,1u|4u,1u|128u})assert(!SettingsMenu::PointerEligible(reason));
+    for(unsigned reason:{2u,8u,2u|8u,2u|32u})assert(SettingsMenu::PointerEligible(reason));
+    for(unsigned reason:{0u,1u,4u,16u,32u,64u,128u,8u|4u,8u|16u,8u|64u})assert(!SettingsMenu::PointerEligible(reason));
     {
         SettingsMenu::State over;Transport::MenuState gm{};GamepadMapping::Input input{};input.active=true;
         const float x=SettingsMenu::Entry.x+10.f,y=SettingsMenu::Entry.y+10.f;
@@ -107,13 +107,6 @@ int wmain(int argc,wchar_t** argv) {
         over.Update(true,true,true,x,y,input,gm,103,true);assert(!over.nativeDown); // held trigger cannot click after focus returns
         input.rightTrigger=0;over.Update(true,true,true,x,y,input,gm,104,true);
         input.rightTrigger=1;over.Update(true,true,true,x,y,input,gm,105,true);assert(over.nativeDown);
-        gm.pointerEligible=1u|4u;over.Update(true,true,true,x,y,input,gm,106,true);assert(over.nativeDown);   // a click in progress stays a click
-        input.rightTrigger=0;over.Update(true,true,true,x,y,input,gm,107,true);
-        input.rightTrigger=1;over.Update(true,true,true,x,y,input,gm,108,true);assert(!over.nativeDown&&!over.blocked); // buttons in charge: to the game
-        gm.pointerEligible=1u;over.Update(true,true,true,x,y,input,gm,109,true);assert(!over.nativeDown); // still the game's press
-        input.rightTrigger=0;over.Update(true,true,true,x,y,input,gm,110,true);
-        input.rightTrigger=1;over.Update(true,true,true,x,y,input,gm,111,true);assert(over.nativeDown);
-        printf("PASS flat-screen trigger: clicks while the pointer is in use, goes to the game while the buttons are in charge\n");
         printf("PASS game-over native pointing: clicks across full screen, no settings shortcut, focus loss and held-trigger recovery\n");
     }
     // Countdown preserves drafts, fires once, and cancels on focus/screen loss.
@@ -389,19 +382,13 @@ int wmain(int argc,wchar_t** argv) {
         Transport::Vector axis{f.y*d.z-f.z*d.y,f.z*d.x-f.x*d.z,f.x*d.y-f.y*d.x};const float dot=f.x*d.x+f.y*d.y+f.z*d.z;
         Transport::Quaternion q{axis.x,axis.y,axis.z,1+dot};const float n=std::sqrt(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w);q={q.x/n,q.y/n,q.z/n,q.w/n};
         aim.orientation=q;assert(SettingsMenu::Hit(aim,plane,px,py)&&std::abs(px-400)<1.f&&std::abs(py-225)<1.f);
-        GameMenuPointer::State g;Transport::Gamepad pad{};
-        auto game=[&]{pad.rightTrigger=200;g.Filter(pad);return pad.rightTrigger==200;};
-        g.Update(true,true,.8f,false);assert(g.pointer&&!g.down&&!game());           // held on entry: neither
-        g.Update(true,true,0,false);assert(game());
-        g.Update(true,true,.8f,false);assert(g.down&&!game());                       // pointer in use: click, kept from the game
-        g.Update(true,false,.8f,false);assert(!g.down&&!game());                     // ray leaves mid-press: still the click's
-        g.Update(true,false,0,false);g.Update(true,false,.8f,false);assert(!g.down&&game());  // pointed away: scrolls
-        g.Update(true,true,.8f,false);assert(!g.down&&game());                       // and stays the game's until released
-        g.Update(true,true,0,true);g.Update(true,true,.8f,true);assert(!g.down&&game());      // buttons in charge: scrolls
-        g.Update(true,true,0,false);g.Update(true,true,.8f,false);assert(g.down);
-        g.Update(false,false,.8f,false);assert(!g.down&&!game());                    // held on exit stays filtered
-        g.Update(false,false,0,false);assert(game());                                // released: back to the game
-        std::puts("PASS in-game menu pointer: eligibility, HUD-plane hits, click only while pointing in use, trigger otherwise to the game");
+        GameMenuPointer::State g;Transport::Gamepad pad{};pad.rightTrigger=200;
+        g.Update(true,true,.8f);assert(g.pointer&&!g.down);            // held on entry: no click
+        g.Update(true,true,0);g.Update(true,true,.8f);assert(g.down);   // released, then pressed: click
+        g.Filter(pad,true);assert(pad.rightTrigger==0);                 // the trigger stays off the game
+        g.Update(false,false,.8f);pad.rightTrigger=200;g.Filter(pad,false);assert(!g.down&&pad.rightTrigger==0); // held on exit stays filtered
+        g.Update(false,false,0);pad.rightTrigger=200;g.Filter(pad,false);assert(pad.rightTrigger==200);         // released: back to the game
+        std::puts("PASS in-game menu pointer: eligibility, HUD-plane hits on a turned head, click and trigger gates");
     }
     // Existing mappings retain their calibration and menu chords.
     GamepadMapping::Mapper mapper;in={};in.active=true;in.leftClick=in.rightClick=true;auto pad=mapper.Update(in,1);assert(!pad.buttons&&!pad.leftTrigger&&!pad.rightTrigger);
