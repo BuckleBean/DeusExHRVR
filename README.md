@@ -482,6 +482,10 @@ one picture of the image sent to the headset, 2.5 s after the rectangle first sh
 while the lens shows go exactly along the scope's line, without the game's random spread (the lens
 does not use the game's own scope, so the game would otherwise keep its unscoped spread). Only your
 own shots are changed. `0` keeps the game's spread.
+`ScopeLensHideObjectives=1` (default 1, only with `ScopeLens=1`; not headset tested): the
+objective markers (the game's objective locators) are hidden while the lens shows and come back
+when you lower the gun. `0` keeps them. Logged in `DeusExHRVR-scope-markings.log` (under
+`ScopeLensLog`).
 `ScopeLensSteady=1` (default 1; not headset tested) steadies the magnified picture against hand
 shake: slow, small movement of the gun is smoothed, fast swings follow almost at once. Only the
 picture inside the eyepiece is steadied; the eyepiece circle stays on the gun and the shots

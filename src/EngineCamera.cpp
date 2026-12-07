@@ -4969,6 +4969,45 @@ void __fastcall ReticleUpdateHook(void* self,void*,float elapsed) {
         unpark("write failed");gaveUp=true;
     }
 }
+// Objective markers hidden while the lens shows (December 7; Mark: "Can we suppress objective
+// markers when scoped?"). [VR] ScopeLensHideObjectives=1 (default; 0 = shown as before). The
+// markers are the game's NsObjectivesLocatorMovieController movie: vtable 0xABD25C (from the
+// game's RTTI, as for the reticle's 0xABDDCC), update at slot 6 = 0x7FA730, the same shape as the
+// reticle's 0x805230 (thiscall, one float, ret 4; calls the base update 0x7C06C0 first). After each
+// update, while the lens shows, its movie's _root._alpha is set to 0; when the lens goes down the
+// value read before is put back. Logged to DeusExHRVR-scope-markings.log (ScopeLensLog).
+bool scopeLensHideObjectives{true};
+using ObjectivesUpdate=void(__thiscall*)(void*,float);
+ObjectivesUpdate originalObjectivesUpdate{};
+void __fastcall ObjectivesUpdateHook(void* self,void*,float elapsed) {
+    originalObjectivesUpdate(self,elapsed);
+    if(!scopeLensHideObjectives||!self||*static_cast<uintptr_t*>(self)!=VA(0xabd25c))return;
+    static bool hidden{},gaveUp{};static double original{100};static unsigned notes{};
+    const uint64_t now=GetTickCount64();
+    bool lens;{std::lock_guard lock(stateMutex);lens=current.scopeValid;}
+    if(!lens&&!hidden){gaveUp=false;return;}
+    void* wrapper=HudIsolationCheck::rootVtable?HudIsolationCheck::LiveWrapper(*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+0x20)):nullptr;
+    if(!lens) {
+        const bool ok=wrapper&&HudIsolationCheck::Write(wrapper,"_root._alpha",original);
+        hidden=false;
+        if(notes<40){++notes;MarkingsLog("%llu objective markers shown again (lens down) alpha=%.1f ok=%d\n",now,original,int(ok));}
+        return;
+    }
+    if(gaveUp)return;
+    double alpha{};
+    if(!wrapper||!HudIsolationCheck::Read(wrapper,"_root._alpha",alpha)) {
+        if(notes<40){++notes;MarkingsLog("%llu objective markers: %s, left shown\n",now,wrapper?"could not read _root._alpha":"no movie wrapper");}
+        gaveUp=true;return;
+    }
+    if(!hidden) {
+        original=alpha>.5?alpha:100;hidden=true;
+        if(notes<40){++notes;MarkingsLog("%llu objective markers hidden (lens up) alpha was %.1f\n",now,alpha);}
+    } else if(alpha>.5) original=alpha; // the game set it again: keep its latest value for later
+    if(alpha!=0&&!HudIsolationCheck::Write(wrapper,"_root._alpha",0)) {
+        if(notes<40){++notes;MarkingsLog("%llu objective markers: could not write _root._alpha, left shown\n",now);}
+        HudIsolationCheck::Write(wrapper,"_root._alpha",original);hidden=false;gaveUp=true;
+    }
+}
 // Render thread. True for a draw of the moved reticle movie. Learns the move while it lasts.
 bool MarkingsRecognise(unsigned char* primitiveState,const float* projection) {
     if(!scopeLensMarkingsLensOnly||!primitiveState)return false;
@@ -8186,6 +8225,7 @@ void Install() {
     scopeLensScreen=GetPrivateProfileIntW(L"VR",L"ScopeLensScreen",1,config)!=0;
     {const int degrees=GetPrivateProfileIntW(L"VR",L"ScopeLensScreenDegrees",30,config);scopeLensScreenDegrees=float(degrees>=10&&degrees<=60?degrees:30);}
     scopeLensNoSpread=scopeLensOn&&GetPrivateProfileIntW(L"VR",L"ScopeLensNoSpread",1,config)!=0;
+    scopeLensHideObjectives=scopeLensOn&&GetPrivateProfileIntW(L"VR",L"ScopeLensHideObjectives",1,config)!=0;
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsScale",100,config);scopeLensMarkingsScale=(percent>=10&&percent<=400?percent:100)/100.f;}
     scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",1,config)!=0;
     {wchar_t text[32]{};GetPrivateProfileStringW(L"VR",L"ScopeLensEnlarge",L"2.5",text,32,config);
@@ -8217,6 +8257,16 @@ void Install() {
             if(lensOnlyHooked && MH_EnableHook((void*)VA(0x805230))!=MH_OK){MH_RemoveHook((void*)VA(0x805230));lensOnlyHooked=false;}
         }
         if(!lensOnlyHooked)scopeLensMarkingsLensOnly=false;
+        // Objective markers hidden while the lens shows: their controller's update 0x7FA730 (its
+        // first bytes and its place in the controller's table must match).
+        if(scopeLensOn&&scopeLensHideObjectives) {
+            bool objectivesHooked=*reinterpret_cast<uint32_t*>(VA(0xabd25c+6*4))==VA(0x7fa730)&&
+                !memcmp(reinterpret_cast<void*>(VA(0x7fa730)),"\x55\x8b\xec\x83\xe4\xf0\x81\xec\x44\x03\x00\x00",12)&&
+                MH_CreateHook((void*)VA(0x7fa730),(void*)&ObjectivesUpdateHook,(void**)&originalObjectivesUpdate)==MH_OK;
+            if(objectivesHooked&&MH_EnableHook((void*)VA(0x7fa730))!=MH_OK){MH_RemoveHook((void*)VA(0x7fa730));objectivesHooked=false;}
+            if(!objectivesHooked)scopeLensHideObjectives=false;
+            FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope hide objectives: %s\n",objectivesHooked?"hooked":"not hooked");fclose(f);}
+        }
         // Shot log and straight lens shots: the shot direction function 0x762E80 (cdecl; its first
         // bytes must match).
         if(scopeLensLog||scopeLensNoSpread) {

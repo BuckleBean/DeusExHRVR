@@ -126,6 +126,9 @@ ScopeLensScreenDegrees=30
 ; Not headset tested, only with ScopeLens=1: 1 (default) fires your shots exactly along the scope's
 ; line while the lens shows (no random spread); 0 keeps the game's spread.
 ScopeLensNoSpread=1
+; Not headset tested, only with ScopeLens=1: 1 (default) hides the objective markers while the lens
+; shows; 0 keeps them.
+ScopeLensHideObjectives=1
 ; How many times the eyepiece is enlarged when it is 10 cm or closer to your eye (true size from
 ; 30 cm away). 1 to 6; 1 = true size. Default 2.5.
 ScopeLensEnlarge=2.5
