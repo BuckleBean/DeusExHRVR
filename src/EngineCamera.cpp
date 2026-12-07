@@ -4782,6 +4782,7 @@ uint32_t __fastcall ReticleTypeHook(void* self,void*,void* descriptor) {
 // 0x761940 gets the game's own answer. Log: DeusExHRVR-scope-markings.log (ScopeLensLog);
 // pictures of the lens view: ScopeLensMarkingsImages=1 (default 1; 0 = none).
 bool scopeLensMarkings{},scopeLensMarkingsImages{true};
+std::atomic<uint32_t> markingsType{}; // the scope reticle type given (5, 6, 9, 10, 11)
 std::atomic<uint32_t> markingsKey{};std::atomic<uint64_t> markingsSince{};
 using ReticleSelect=void*(__thiscall*)(void*);
 ReticleSelect originalReticleSelect{};
@@ -4819,6 +4820,7 @@ void* __fastcall ReticleSelectHook(void* weapon,void*) {
     if(lens&&scope) {
         given=const_cast<unsigned char*>(scope);
         if(markingsKey.load()!=key){markingsKey=key;markingsSince=GetTickCount64();}
+        markingsType=*static_cast<const uint32_t*>(given);
     } else markingsKey=0;
     static uint32_t lastKey=~0u;static void* lastChosen{};static void* lastGiven{};static int lastLens=-1;
     if(key!=lastKey||chosen!=lastChosen||given!=lastGiven||int(lens)!=lastLens) {
@@ -4982,6 +4984,14 @@ CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
     CameraMath::Matrix m;m.m[10]=1;m.m[15]=1;
     if(!(r-l>1e-6f)||!(u-d>1e-6f))return CameraMath::HiddenHudTransform();
     float rim=s.scopeMarkTan>0?s.scopeMarkTan:.95f*(u-d)*.5f;
+    // The game's scope artwork for types 5, 6 and 9 is a small eyepiece glass inside a dark
+    // housing and a black surround: the glass is about 0.29 of the HUD's half height (lens
+    // pictures, December 6 ~10:08 PM run: silenced sniper rifle and tranquilizer rifle). Sized
+    // by the HUD's height, the housing filled the lens like a tube (Mark). Enlarged so the glass
+    // reaches the lens rim and the housing lies outside it. Other types (the rocket launcher's
+    // frame) keep the HUD's height.
+    const uint32_t type=markingsType.load(std::memory_order_relaxed);
+    if(type==5||type==6||type==9)rim*=3.4f;
     rim*=scopeLensMarkingsScale;
     m.m[5]=rim*2/(u-d);
     m.m[0]=rim*(16.f/9.f)*2/(r-l);
