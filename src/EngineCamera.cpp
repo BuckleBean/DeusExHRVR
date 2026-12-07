@@ -1611,6 +1611,9 @@ struct Snapshot {
     // Step 2c: the held gun's eyepiece (radius 0 = not known) and the angle the scope
     // picture covers (ScopeLens::CoverDegrees; scopeLensDegrees without an eyepiece).
     ScopeLens::Window scopeWindow{};float scopeDegrees{};
+    // Step 4: how far from the scope's axis the lens rim reaches in the scope's own picture
+    // (tangent, after magnification) with the eye on the axis: the markings' size.
+    float scopeMarkTan{};
 };
 Snapshot current;
 // Local patch (level in-game menu): the game stops updating its camera while the
@@ -4812,6 +4815,164 @@ void* __fastcall ReticleSelectHook(void* weapon,void*) {
     return given;
 }
 
+// Step 4, the markings only in the lens ([VR] ScopeLensMarkingsLensOnly=1, default 1, with
+// ScopeLensMarkings=1; 0 = the test above, the markings where the game puts them).
+// The game's draws reach the eyes later than the game builds them, so a draw can only be
+// told apart by data it carries (HUD work, November 12). As the wrist HUD does, the reticle
+// movie is moved far off screen: down by 3,000 then 6,000 of its own units (_root._y through
+// the reticle controller's own movie wrapper, controller+0x20, after its update 0x805230).
+// A Scaleform draw whose Y row (draw parameters +0x1c, element [7]) lies beyond 25,000 is
+// then one of its draws. In the eyes those draws are dropped. In the lens's extra view they
+// are put back by a World translation that undoes the move exactly, learned in the first
+// second from one of its draws seen at both distances (the move is linear in distance), and
+// drawn with the game's own flat HUD mapping placed on the scope's axis, the HUD's height
+// matching the lens rim (ScopeLensMarkingsScale, percent, default 100).
+// Fallbacks: if no such draw is seen within 1.5 s, or the move cannot be learned, the movie is
+// put back where it was for that raise of the lens (the markings then show as in the test).
+// Logged to DeusExHRVR-scope-markings.log (ScopeLensLog=0 turns it off).
+bool scopeLensMarkingsLensOnly{true};float scopeLensMarkingsScale{1.f};
+thread_local bool uiLensMarkings{};
+constexpr double markingsParkA=3000,markingsParkB=6000;
+constexpr float markingsRecogniseY=25000;
+std::atomic<uint64_t> markingsParkStart{},markingsUnparkTick{};
+std::atomic<bool> markingsParked{},markingsGaveUp{},markingsLearned{};
+std::atomic<unsigned> markingsRecognised{},markingsEyeDropped{},markingsLensDrawn{},markingsLensWaiting{},markingsNotIdentity{};
+float markingsShift[3]{}; // render thread: the World translation that undoes the move
+using ReticleUpdate=void(__thiscall*)(void*,float);
+ReticleUpdate originalReticleUpdate{};
+void __fastcall ReticleUpdateHook(void* self,void*,float elapsed) {
+    originalReticleUpdate(self,elapsed);
+    if(!scopeLensMarkingsLensOnly||!self||*static_cast<uintptr_t*>(self)!=VA(0xabddcc))return;
+    static bool parked{},gaveUp{},everParked{};static double original{},target{};static uint64_t start{};static unsigned seenAtStart{};
+    const uint64_t now=GetTickCount64();
+    bool lens;{std::lock_guard lock(stateMutex);lens=current.scopeValid;}
+    const bool given=lens&&markingsKey.load()!=0;
+    void* wrapper=HudIsolationCheck::rootVtable?HudIsolationCheck::LiveWrapper(*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+0x20)):nullptr;
+    auto unpark=[&](const char* why) {
+        const bool ok=wrapper&&HudIsolationCheck::Write(wrapper,"_root._y",original);
+        parked=false;markingsParked=false;markingsUnparkTick=GetTickCount64();
+        MarkingsLog("%llu put back (%s) y=%.2f ok=%d recognised=%u eyeDropped=%u lensDrawn=%u lensWaiting=%u notIdentity=%u\n",now,why,original,int(ok),
+            markingsRecognised.load(),markingsEyeDropped.load(),markingsLensDrawn.load(),markingsLensWaiting.load(),markingsNotIdentity.load());
+    };
+    if(!given) {
+        gaveUp=false;markingsGaveUp=false;
+        if(parked)unpark("lens down");
+        return;
+    }
+    if(gaveUp)return;
+    if(!wrapper) {
+        static unsigned n{};if(n++<4)MarkingsLog("%llu no movie wrapper (vtable %08x): markings left in place\n",now,unsigned(HudIsolationCheck::rejectedVtable));
+        if(parked){parked=false;markingsParked=false;markingsUnparkTick=now;}
+        gaveUp=true;return;
+    }
+    double y{};
+    if(!HudIsolationCheck::Read(wrapper,"_root._y",y)) {
+        MarkingsLog("%llu could not read _root._y (type %u ok %d): markings left in place\n",now,HudIsolationCheck::readType,int(HudIsolationCheck::readSucceeded));
+        if(parked)unpark("read failed");
+        gaveUp=true;return;
+    }
+    if(!parked) {
+        // Still where this code left it (the lens went down without an update): keep the
+        // recorded home, do not take the moved position as home.
+        if(!(everParked&&std::abs(y-target)<0.5))original=y;
+        start=now;seenAtStart=markingsRecognised.load();parked=everParked=true;
+        markingsParkStart=now;markingsParked=true;
+        MarkingsLog("%llu moved off screen: home y=%.2f read y=%.2f wrapper=%s learned=%d\n",now,original,y,
+            HudIsolationCheck::KindOf(wrapper)==HudIsolationCheck::Kind::Root?"root":"child",int(markingsLearned.load()));
+    } else if(std::abs(y-target)>0.5) {
+        original=y;
+        MarkingsLog("%llu the game moved the markings: new home y=%.2f\n",now,original);
+    }
+    if(markingsGaveUp.load()){unpark("the move could not be learned");gaveUp=true;return;}
+    if(now-start>1500&&markingsRecognised.load()==seenAtStart){unpark("no moved draw seen in 1.5 s");gaveUp=true;return;}
+    target=original+(markingsLearned.load()||now-start>=500?markingsParkB:markingsParkA);
+    if(std::abs(y-target)>0.5&&!HudIsolationCheck::Write(wrapper,"_root._y",target)) {
+        MarkingsLog("%llu could not write _root._y\n",now);
+        unpark("write failed");gaveUp=true;
+    }
+}
+// Render thread. True for a draw of the moved reticle movie. Learns the move while it lasts.
+bool MarkingsRecognise(unsigned char* primitiveState,const float* projection) {
+    if(!scopeLensMarkingsLensOnly||!primitiveState)return false;
+    const uint64_t now=GetTickCount64();
+    if(!markingsParked.load(std::memory_order_relaxed)&&now>markingsUnparkTick.load(std::memory_order_relaxed)+300)return false;
+    const auto params=*reinterpret_cast<const float* const*>(primitiveState+0x1c);
+    const auto data=*reinterpret_cast<const float* const*>(primitiveState+0x20);
+    if(!params||!data)return false;
+    static unsigned candidates{},samples{};
+    if(!std::isfinite(params[7])||std::abs(params[7])<markingsRecogniseY) {
+        // Diagnosis if nothing is recognised: other far-out draws while the movie is moved.
+        if(markingsRecognised.load(std::memory_order_relaxed)==0&&candidates<12&&std::isfinite(params[3])&&
+           (std::abs(params[7])>5000||std::abs(params[3])>40000)) {
+            ++candidates;
+            MarkingsLog("%llu unrecognised far draw rows %.1f %.1f %.1f %.1f | %.1f %.1f %.1f %.1f depth %.5f %.5f %.5f %.2f p8=%.3f p9=%.3f\n",now,
+                params[0],params[1],params[2],params[3],params[4],params[5],params[6],params[7],data[0],data[1],data[2],data[3],projection[8],projection[9]);
+        }
+        return false;
+    }
+    ++markingsRecognised;
+    if(samples<16) {
+        ++samples;
+        MarkingsLog("%llu markings draw (%s) material=%08x rows %.1f %.1f %.1f %.1f | %.1f %.1f %.1f %.1f depth %.5f %.5f %.5f %.2f p0=%.4f p5=%.4f p8=%.3f p9=%.3f\n",now,
+            scopeLensPass?"lens":"eye",*reinterpret_cast<const uint32_t*>(primitiveState+0xc),
+            params[0],params[1],params[2],params[3],params[4],params[5],params[6],params[7],data[0],data[1],data[2],data[3],
+            projection[0],projection[5],projection[8],projection[9]);
+    }
+    static uint64_t lastStats{};
+    if(now>lastStats+1000) {
+        lastStats=now;
+        MarkingsLog("%llu each second: recognised=%u eyeDropped=%u lensDrawn=%u lensWaiting=%u notIdentity=%u learned=%d shift %.1f %.1f %.2f\n",now,
+            markingsRecognised.load(),markingsEyeDropped.load(),markingsLensDrawn.load(),markingsLensWaiting.load(),markingsNotIdentity.load(),
+            int(markingsLearned.load()),markingsShift[0],markingsShift[1],markingsShift[2]);
+    }
+    if(markingsLearned.load(std::memory_order_relaxed)||markingsGaveUp.load(std::memory_order_relaxed))return true;
+    // Learning: one reference draw (its material and its scale rows), seen at 3,000 (0.25-0.48 s
+    // after the move) and 6,000 (0.75-1 s). Each of its X, Y and depth translations moves in
+    // proportion to the distance; the median of each window is used.
+    static struct { uint64_t start; bool ref, decided; uint32_t material; float sig[4]; float a[16][3]; unsigned na; float b[16][3]; unsigned nb; float tiltA, tiltB; } m{};
+    const uint64_t start=markingsParkStart.load();
+    if(m.start!=start){m={};m.start=start;}
+    if(m.decided||!start)return true;
+    const uint64_t t=now-start;
+    const uint32_t material=*reinterpret_cast<const uint32_t*>(primitiveState+0xc);
+    const float sig[4]={params[0],params[1],params[4],params[5]};
+    if(!m.ref&&t>=100&&t<400){m.ref=true;m.material=material;memcpy(m.sig,sig,sizeof(sig));}
+    bool same=m.ref&&material==m.material;
+    for(int i=0;same&&i<4;i++)same=std::abs(sig[i]-m.sig[i])<=1e-3f*std::max(1.f,std::abs(m.sig[i]));
+    if(same&&t>=250&&t<480&&m.na<16){m.a[m.na][0]=params[3];m.a[m.na][1]=params[7];m.a[m.na][2]=data[3];m.tiltA=data[2];++m.na;}
+    if(same&&t>=750&&t<1000&&m.nb<16){m.b[m.nb][0]=params[3];m.b[m.nb][1]=params[7];m.b[m.nb][2]=data[3];m.tiltB=data[2];++m.nb;}
+    if(t<1000)return true;
+    m.decided=true;
+    auto median=[](float (*v)[3],unsigned n,int c){float x[16];for(unsigned i=0;i<n;i++)x[i]=v[i][c];std::sort(x,x+n);return x[n/2];};
+    if(m.na<3||m.nb<3) {
+        MarkingsLog("%llu could not learn the move: reference draw seen %u times at 3,000 and %u at 6,000 (ref=%d)\n",now,m.na,m.nb,int(m.ref));
+        markingsGaveUp=true;return true;
+    }
+    float k[3];
+    for(int c=0;c<3;c++)k[c]=(median(m.b,m.nb,c)-median(m.a,m.na,c))/float(markingsParkB-markingsParkA);
+    const bool ok=std::isfinite(k[0])&&std::isfinite(k[1])&&std::isfinite(k[2])&&std::abs(k[1])>=5&&std::abs(k[1])<=100;
+    MarkingsLog("%llu move per unit: x %.4f y %.4f depth %.5f (tilt %.5f then %.5f; samples %u, %u) %s\n",now,k[0],k[1],k[2],m.tiltA,m.tiltB,m.na,m.nb,
+        ok?"accepted":"REJECTED (y must be 5-100)");
+    if(!ok){markingsGaveUp=true;return true;}
+    for(int c=0;c<3;c++)markingsShift[c]=-k[c]*float(markingsParkB);
+    markingsLearned=true;
+    return true;
+}
+// The lens's HUD mapping: the game's own flat HUD (clip -1..1, a 16:9 picture) placed on the
+// scope picture's axis, its height reaching the lens rim (scopeMarkTan) when the eye is on axis.
+CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
+    const auto& e=s.scopeValid?s.scopeEye:s.tracking.eyes[0];
+    const float l=std::tan(e.left),r=std::tan(e.right),u=std::tan(e.up),d=std::tan(e.down);
+    CameraMath::Matrix m;m.m[10]=1;m.m[15]=1;
+    if(!(r-l>1e-6f)||!(u-d>1e-6f))return CameraMath::HiddenHudTransform();
+    float rim=s.scopeMarkTan>0?s.scopeMarkTan:.95f*(u-d)*.5f;
+    rim*=scopeLensMarkingsScale;
+    m.m[5]=rim*2/(u-d);
+    m.m[0]=rim*(16.f/9.f)*2/(r-l);
+    m.m[12]=-(r+l)/(r-l);m.m[13]=-(u+d)/(u-d);
+    return m;
+}
+
 void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
     {
         // Riding along in a takedown: draw only his arms, and not his weapon. Only while the
@@ -7051,6 +7212,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     steadied=ScopeLens::AngleDegrees(raw,current.scopeEye.pose.orientation);
                 }
                 current.scopeWindow={};current.scopeDegrees=scopeLensDegrees;
+                current.scopeMarkTan=std::tan(scopeLensDegrees*.5f*3.14159265f/180.f)/std::max(1.f,scopeMagnification.load());
                 // Step 2c: put the lens in the held gun's eyepiece, if it was measured.
                 const uint32_t key=weaponPose.weapon?*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(weaponPose.weapon)+0x58):~0u;
                 const auto* eyepiece=scopeLensEyepiece&&lensWanted?ScopeLens::FindEyepiece(key):nullptr;
@@ -7074,6 +7236,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     enlarge=ScopeLens::Enlargement(distance,scopeLensEnlarge);
                     current.scopeWindow={centre,eyepiece->radius/worldScale*enlarge};
                     current.scopeDegrees=ScopeLens::CoverDegrees(rel,current.scopeWindow.radius);
+                    if(distance>1e-4f)current.scopeMarkTan=current.scopeWindow.radius/distance/std::max(1.f,scopeMagnification.load());
                     const auto kept=current.scopeEye.pose.orientation;
                     current.scopeEye=ScopeLens::Eye(t,relative,worldScale,ScopeLens::TanHalf(current.scopeDegrees,scopeMagnification.load()));
                     current.scopeEye.pose.orientation=kept;
@@ -7346,6 +7509,7 @@ void __fastcall MatricesHook(void* self,void*) {
     unsigned eye=state[0x5ea]?0:1;
     const bool fullHud=uiSnapshot.immersiveScoped||gameMenuOpen.load(std::memory_order_relaxed)||wheelOpen.load(std::memory_order_relaxed);
     auto clipTransform=CameraMath::HudClipTransform(uiSnapshot.tracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
+    if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
     if(uiHandTag) {
         // Carry this element on a tracked hand. Without a usable pose, hide
         // the block rather than jumping it back to the original screen corner.
@@ -7495,6 +7659,12 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     HudIsolationCheck::Fix handFix;handFix.state=nullptr;handFix.tag=0;handFix.applied=false;handFix.ratio=0;
     const bool handHud=stream && HudIsolationCheck::handHudActive.load(std::memory_order_relaxed);
     if(!isUI) {
+        // Step 4: the moved reticle movie is never drawn without a view to place it in.
+        if(stream && primitiveState && *reinterpret_cast<void**>(primitiveState+0x20) && markingsParked.load(std::memory_order_relaxed)) {
+            auto device=*reinterpret_cast<unsigned char**>(VA(0x12ab940));auto state=*reinterpret_cast<unsigned char**>(device+0x150);
+            auto projection=*reinterpret_cast<float**>(state+0x540);
+            if(MarkingsRecognise(primitiveState,projection?projection:reinterpret_cast<float*>(state+0x440))){++markingsEyeDropped;return;}
+        }
         // No tracking snapshot: owned blocks stay hidden, not on a flat HUD.
         if(handHud)HudIsolationCheck::PrepareFix(self,handFix);
         if(handFix.tag) {
@@ -7512,6 +7682,21 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     auto state=*reinterpret_cast<unsigned char**>(device+0x150);
     if(handHud)HudIsolationCheck::PrepareFix(self,handFix);
     if(handHud && !handFix.tag && HudIsolationCheck::verbose)HudIsolationCheck::RadarAreaSample(self);
+    // Step 4: the moved reticle movie. Dropped in the eyes; in the lens's view put back and placed
+    // on the scope's axis (MarkingsLensTransform), once the move has been learned.
+    bool markingsDraw=false;float markingsSaved[16];
+    if(!handFix.tag && scopeLensMarkingsLensOnly) {
+        auto projection=*reinterpret_cast<float**>(state+0x540);
+        if(MarkingsRecognise(primitiveState,projection?projection:reinterpret_cast<float*>(state+0x440))) {
+            if(!scopeLensPass){++markingsEyeDropped;return;}
+            if(!markingsLearned.load(std::memory_order_relaxed)){++markingsLensWaiting;return;}
+            auto world=reinterpret_cast<float*>(state+0x500);
+            if(!HudIsolationCheck::Identity(world)){++markingsNotIdentity;return;}
+            memcpy(markingsSaved,world,64);
+            world[12]=markingsShift[0];world[13]=markingsShift[1];world[14]=markingsShift[2];state[0x544]=1;
+            markingsDraw=true;
+        }
+    }
     auto previousUI=uiDrawing;auto previousSnapshot=uiSnapshot;auto previousHand=uiHandTag;
     const bool previousOriginValid=uiHandOriginValid;
     float previousOrigin[3];memcpy(previousOrigin,uiHandOrigin,sizeof(previousOrigin));
@@ -7519,8 +7704,11 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     uiHandShift=handFix.applied?handFix.d[0]:0;uiHandRatio=handFix.applied?handFix.ratio:0;
     uiDrawing=true;uiSnapshot=snapshot;uiHandTag=handFix.applied?handFix.tag:0;
     uiHandOriginValid=handFix.applied && HudIsolationCheck::DrawOrigin(self,uiHandOrigin,handFix.tag>=5 || handFix.backup)!=0;
+    uiLensMarkings=markingsDraw;
     MatricesHook(state,nullptr);
     originalPrimitive(self,stream,backBeforeFront,flags);
+    uiLensMarkings=false;
+    if(markingsDraw){memcpy(state+0x500,markingsSaved,64);state[0x544]=1;++markingsLensDrawn;}
     HandBand::renderer.Restore();
     if(handHud) {
         // The engine's buffer now holds this draw's X row: learn the region's
@@ -7612,13 +7800,13 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
     if(scopeLensOn && drawn && lensPending.ready && lensDraw.Keep(ctx,drawn)) {
         std::lock_guard lock(lensMutex);lensFrame=lensPending;
     }
-    // Step 4 test: one picture of the lens view per gun, 1.5 s after its scope markings were
-    // first given while the lens showed (at most 8 a launch).
+    // Step 4: one picture of the lens view per gun, 2.5 s after its scope markings were first
+    // given while the lens showed (after the move is learned; at most 8 a launch).
     if(scopeLensMarkings && scopeLensMarkingsImages && drawn) {
         static unsigned saved{};static uint32_t savedKeys[8]{};
         const uint32_t k=markingsKey.load();bool seen=false;
         for(unsigned i=0;i<saved;i++)seen=seen||savedKeys[i]==k;
-        if(k && !seen && saved<8 && GetTickCount64()>markingsSince.load()+1500) {
+        if(k && !seen && saved<8 && GetTickCount64()>markingsSince.load()+2500) {
             savedKeys[saved++]=k;runtime.Attach(ctx);
             char path[96];snprintf(path,sizeof(path),"DeusExHRVR-scope-markings-%04x.bmp",k);
             const bool ok=runtime.Save(drawn,path,nullptr);
@@ -7877,6 +8065,8 @@ void Install() {
     scopeLensSteady=GetPrivateProfileIntW(L"VR",L"ScopeLensSteady",1,config)!=0;
     scopeLensMarkings=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkings",0,config)!=0;
     scopeLensMarkingsImages=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsImages",1,config)!=0;
+    scopeLensMarkingsLensOnly=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsLensOnly",1,config)!=0;
+    {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsScale",100,config);scopeLensMarkingsScale=(percent>=10&&percent<=400?percent:100)/100.f;}
     scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",1,config)!=0;
     {wchar_t text[32]{};GetPrivateProfileStringW(L"VR",L"ScopeLensEnlarge",L"2.5",text,32,config);
      const float value=static_cast<float>(_wtof(text));scopeLensEnlarge=std::isfinite(value)&&value>=1&&value<=6?value:2.5f;}
@@ -7899,7 +8089,15 @@ void Install() {
             if(markingsHooked && MH_EnableHook((void*)VA(0x761940))!=MH_OK){MH_RemoveHook((void*)VA(0x761940));markingsHooked=false;}
         }
         if(!markingsHooked)scopeLensMarkings=false;
-        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),scopeLensEnlarge,int(scopeLensLog));fclose(f);}
+        // Step 4: the reticle controller's update (0x805230, ret 4), to move its movie off screen.
+        bool lensOnlyHooked=false;
+        if(markingsHooked && scopeLensMarkingsLensOnly) {
+            lensOnlyHooked=!memcmp(reinterpret_cast<void*>(VA(0x805230)),"\x55\x8b\xec\x83\xe4\xf0\xd9\x45\x08",9) &&
+                MH_CreateHook((void*)VA(0x805230),(void*)&ReticleUpdateHook,(void**)&originalReticleUpdate)==MH_OK;
+            if(lensOnlyHooked && MH_EnableHook((void*)VA(0x805230))!=MH_OK){MH_RemoveHook((void*)VA(0x805230));lensOnlyHooked=false;}
+        }
+        if(!lensOnlyHooked)scopeLensMarkingsLensOnly=false;
+        FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"scope lens probe: %s mode=%d log=%d images=%d lens=%d eyepiece=%d placement=%d steady=%d markings=%d lensOnly=%d markingsScale=%g enlarge=%g lensLog=%d\n",ok?"hooked":"skipped",scopeLensProbeMode,int(scopeLensProbeLog),int(scopeLensProbeImages),int(scopeLensOn),int(scopeLensEyepiece),int(scopeLensPlacement),int(scopeLensSteady),int(scopeLensMarkings),int(scopeLensMarkingsLensOnly),scopeLensMarkingsScale,scopeLensEnlarge,int(scopeLensLog));fclose(f);}
     }
     bobTrace=GetPrivateProfileIntW(L"VR",L"BobTrace",0,config)!=0;
     // Optional stutter fix from HRDCfix (github.com/imring/HRDCfix, MIT).

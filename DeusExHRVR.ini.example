@@ -108,9 +108,14 @@ ScopeLensPlacement=1
 ; Not headset tested, only with ScopeLens=1: 1 (default) steadies the magnified picture against hand
 ; shake (the shots still go where the gun points); 0 turns it off.
 ScopeLensSteady=1
-; Development test, not headset tested, only with ScopeLens=1: 1 gives the game's reticle the held
-; gun's scope markings while the lens shows (they may also show in your eyes). Default 0.
+; Not headset tested, only with ScopeLens=1: 1 gives the game's reticle the held gun's scope
+; markings while the lens shows. Default 0.
 ScopeLensMarkings=0
+; With ScopeLensMarkings=1: 1 (default) shows the markings only in the lens, centred on the aim
+; line; 0 leaves them where the game draws them (also in your normal view).
+ScopeLensMarkingsLensOnly=1
+; Size of the markings in the lens, percent (default 100: their height reaches the lens rim).
+ScopeLensMarkingsScale=100
 ; With ScopeLensMarkings=1: 1 (default) saves one picture of the lens view per gun; 0 = none.
 ScopeLensMarkingsImages=1
 ; How many times the eyepiece is enlarged when it is 10 cm or closer to your eye (true size from

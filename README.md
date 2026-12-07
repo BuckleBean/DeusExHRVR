@@ -463,10 +463,15 @@ gun's muzzle. `0` uses the offsets measured from the gun's muzzle marker instead
 placement of the December 6 build).
 `ScopeLensMarkings=1` (default 0; development test for step 4, not headset tested) gives the
 game's reticle the held gun's own scope markings while the lens shows, without entering the
-game's scope; the markings may also show in your eyes in this test. It writes
+game's scope. With `ScopeLensMarkingsLensOnly=1` (default 1; not headset tested) the markings
+are kept out of your normal view and drawn only in the lens, centred on the gun's aim line, their
+height reaching the lens rim; `ScopeLensMarkingsScale` (percent, default 100, 10-400) makes them
+larger or smaller. For about the first second after the lens is first raised in a session the lens
+shows no markings while the mod measures them. If they cannot be found or measured, they are put
+back where the game draws them for that raise (as with `ScopeLensMarkingsLensOnly=0`). It writes
 `DeusExHRVR-scope-markings.log` (under `ScopeLensLog`) and, with `ScopeLensMarkingsImages=1`
-(default 1; 0 = none), one picture of the lens view per gun (`DeusExHRVR-scope-markings-<gun>.bmp`,
-at most 8 a launch).
+(default 1; 0 = none), one picture of the lens view per gun, 2.5 s after its markings were first
+shown (`DeusExHRVR-scope-markings-<gun>.bmp`, at most 8 a launch).
 `ScopeLensSteady=1` (default 1; not headset tested) steadies the magnified picture against hand
 shake: slow, small movement of the gun is smoothed, fast swings follow almost at once. Only the
 picture inside the eyepiece is steadied; the eyepiece circle stays on the gun and the shots
