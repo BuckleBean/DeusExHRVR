@@ -483,6 +483,9 @@ trigger is not supported.
 On the inventory, map and objectives screens, pushing the right stick up or down sends mouse-wheel
 steps: up scrolls up (and should zoom the map in), down scrolls down. Holding it repeats, faster when
 pushed all the way. That up/down push is not passed to the game as a stick movement.
+`StickScrollTerminal=1` (default 1; `0` = as before; not headset tested) does the same on computers,
+keypads and hacking, and there the right stick no longer moves the view at all (the mod cannot tell
+those three screens apart).
 
 **Pointer on computers, keypads and hacking** (`TerminalPointer=1`, default 1; `0` = off; not headset
 tested). The pointer that works on the title and pause menus also works on the virtual screen used for

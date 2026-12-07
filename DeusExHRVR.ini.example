@@ -119,6 +119,9 @@ GameMenuPointer=1
 ; Not headset tested: on the inventory, map and objectives, right stick up/down sends mouse-wheel steps
 ; (scroll, map zoom). 0 = off.
 StickScroll=1
+; Not headset tested: the same on computers, keypads and hacking; there the right stick no longer moves
+; the view. 0 = as before.
+StickScrollTerminal=1
 ; Not headset tested: the pointer on computers, keypads and hacking. 0 = off.
 TerminalPointer=1
 ; With ScopeLens=1: Lens (default) or FullView (the scope fills the headset). Also in

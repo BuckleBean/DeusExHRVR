@@ -469,6 +469,7 @@ bool Read(XINPUT_GAMEPAD& pad) {
 SHORT Stronger(SHORT a,SHORT b){return std::abs(int(a))>=std::abs(int(b))?a:b;}
 namespace {
 bool stickScroll=true; // [VR] StickScroll: right stick up/down sends mouse-wheel notches on the in-game menu
+bool stickScrollTerminal=true; // [VR] StickScrollTerminal: the same on computers, keypads and hacking, where the stick no longer looks around
 std::atomic<unsigned> menuReasons{};std::atomic<uint64_t> menuReasonsAt{};
 GameMenuPointer::StickScroll scroller;
 void SendWheel(int notches){INPUT i{};i.type=INPUT_MOUSE;i.mi.dwFlags=MOUSEEVENTF_WHEEL;i.mi.mouseData=DWORD(notches*WHEEL_DELTA);SendInput(1,&i,sizeof(i));}
@@ -494,10 +495,16 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     EngineCamera::SetGameSprintHeld((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0);
     {
         const auto now=GetTickCount64(),at=menuReasonsAt.load();
-        if(stickScroll&&now>=at&&now-at<250&&GameMenuPointer::Eligible(menuReasons.load())&&GameInForeground()) {
+        // December 7, Mark on computers: "The right stick moves the player's view around. That should be
+        // controlled by the player's head." On the virtual screen of computers, keypads and hacking (screen
+        // reasons exactly 1; the mod cannot tell those three apart) the stick scrolls and no longer looks.
+        const unsigned reasons=menuReasons.load();
+        const bool terminal=stickScrollTerminal&&reasons==1u;
+        if(stickScroll&&now>=at&&now-at<250&&(GameMenuPointer::Eligible(reasons)||terminal)&&GameInForeground()) {
             if(int notch=scroller.Step(pad.sThumbRX,pad.sThumbRY,now)) {
-                SendWheel(notch);InputLog("stickScroll wheel %s",notch>0?"up":"down");
+                SendWheel(notch);InputLog("stickScroll wheel %s%s",notch>0?"up":"down",terminal?" (terminal)":"");
             }
+            if(terminal)pad.sThumbRX=pad.sThumbRY=0;
         }else scroller={};
     }
     // Controller navigation hands a game menu back to the buttons (NativeMenuPointer::CursorState).
@@ -556,8 +563,9 @@ void SetChannel(Transport::Header* header) {
         gameMenuPointer=GetPrivateProfileIntW(L"VR",L"GameMenuPointer",1,configPath)!=0;
         terminalPointer=GetPrivateProfileIntW(L"VR",L"TerminalPointer",1,configPath)!=0;
         stickScroll=GetPrivateProfileIntW(L"VR",L"StickScroll",1,configPath)!=0;
+        stickScrollTerminal=GetPrivateProfileIntW(L"VR",L"StickScrollTerminal",1,configPath)!=0;
         NativeMenuPointer::deadZone=float(std::clamp(int(GetPrivateProfileIntW(L"VR",L"MenuPointerDeadZone",2,configPath)),0,20))/100.f;
-        InputLog("menuPointer cursor=%d deadZone=%.0f%% gameMenu=%d terminal=%d stickScroll=%d",int(NativeMenuPointer::cursorMode),NativeMenuPointer::deadZone*100.f,int(gameMenuPointer),int(terminalPointer),int(stickScroll));
+        InputLog("menuPointer cursor=%d deadZone=%.0f%% gameMenu=%d terminal=%d stickScroll=%d terminal=%d",int(NativeMenuPointer::cursorMode),NativeMenuPointer::deadZone*100.f,int(gameMenuPointer),int(terminalPointer),int(stickScroll),int(stickScrollTerminal));
         enabled=DirectionConfig::MotionEnabled(configPath);configured=true;
         if(enabled){LoadButtons();LoadSnap();}
     }
