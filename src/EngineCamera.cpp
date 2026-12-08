@@ -5276,17 +5276,30 @@ void ReaderAfterUpdate(void* self) {
                            "_root.newsReader_mc.newspaperContainer_mc._width","_root.newsReader_mc.newspaperContainer_mc._height"};
         bool ok=true;
         for(int i=0;i<4&&ok;i++)ok=HudIsolationCheck::Read(wrapper,rp[i],r[i])&&HudIsolationCheck::Read(wrapper,cp[i],c[i]);
+        // The visible paper is the container's background_mc (December 8): the container's own box also
+        // holds the full-width header banner and the footer tab hung 80 px below the paper, so its corner
+        // is not the paper's (resizeLayout, enewspaper_a-14162 actions 0x00dab1: the background is
+        // stretched to the longer article's bottom + 10; bottom_mc at background bottom - 48). Authored
+        // background X 89-939 of the container's 2-1026.
+        double b[4]{};
+        const char* bp[4]={"_root.newsReader_mc.newspaperContainer_mc.background_mc._x","_root.newsReader_mc.newspaperContainer_mc.background_mc._y",
+                           "_root.newsReader_mc.newspaperContainer_mc.background_mc._width","_root.newsReader_mc.newspaperContainer_mc.background_mc._height"};
+        bool paper=ok;
+        for(int i=0;i<4&&paper;i++)paper=HudIsolationCheck::Read(wrapper,bp[i],b[i]);
+        paper=paper&&b[2]>300&&b[2]<=c[2]+1&&b[3]>200&&b[3]<=c[3]+1&&b[0]>-50&&b[1]>-50;
         double x0=0,y0=0,x1=0,y1=0;
         if(ok) {
             const double sx=r[2]/100,sy=r[3]/100;
-            x0=r[0]+sx*c[0];x1=x0+sx*c[2];y0=r[1]+sy*c[1];y1=y0+sy*c[3];
+            if(paper){x0=r[0]+sx*(c[0]+b[0]);x1=x0+sx*b[2];y0=r[1]+sy*(c[1]+b[1]);y1=y0+sy*b[3];}
+            else {x0=r[0]+sx*c[0];x1=x0+sx*c[2];y0=r[1]+sy*c[1];y1=y0+sy*c[3];}
             ok=x1-x0>300&&x1-x0<2000&&y1-y0>200&&y1-y0<6000&&x0>-600&&x0<1280&&y0>-600&&y0<720;
         }
         if(ok)ReaderSetRect(float(x0),float(y0),float(x1),float(y1));
         if(!sized) {
             sized=true;
-            ReaderLogf("newspaper size %s: root x %.1f y %.1f scale %.1f %.1f; container x %.1f y %.1f w %.1f h %.1f; page px %.1f %.1f - %.1f %.1f\n",
-                ok?"used":"NOT USED (kept the authored size)",r[0],r[1],r[2],r[3],c[0],c[1],c[2],c[3],x0,y0,x1,y1);
+            ReaderLogf("newspaper size %s (%s): root x %.1f y %.1f scale %.1f %.1f; container x %.1f y %.1f w %.1f h %.1f; paper x %.1f y %.1f w %.1f h %.1f; page px %.1f %.1f - %.1f %.1f\n",
+                ok?"used":"NOT USED (kept the authored size)",paper?"the visible paper":"the whole container, paper not read",
+                r[0],r[1],r[2],r[3],c[0],c[1],c[2],c[3],b[0],b[1],b[2],b[3],x0,y0,x1,y1);
         }
     }
     // The e-reader's live position (December 8: the authored body looked about 117 px off in Mark's
