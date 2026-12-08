@@ -543,14 +543,16 @@ Contrast=0
 ; full size. 100 (default) is the original size. Also at VR Settings > View & HUD > HUD size.
 HudSize=100
 ; Readables in your hand. Not headset tested. While a note, e-book or newspaper is open, it is
-; shown as a sheet held by its edge in the hand you pressed interact with, instead of in front
-; of you. It is fixed to your hand, so you can twist and turn it: with the back of your hand
-; toward you and your fingers up it reads straight beside your thumb; bring it closer to read. Anything else the game shows at that moment (prompts, messages) moves onto the sheet too;
+; shown as a sheet resting on the palm of the hand you pressed interact with, instead of in
+; front of you. It is fixed to your hand, so you can twist and turn it: turn your palm toward
+; your face to read it; bring it closer to read. Anything else the game shows at that moment (prompts, messages) moves onto the sheet too;
 ; the wrist pieces stay on the wrists. If the hand is not tracked or is at your face, the reader
 ; shows in front of you as before. 0 = always in front of you.
 ReaderInHand=1
 ; Width of that sheet in centimetres (20-150, default 60); its height is 9/16 of the width.
 ReaderInHandCm=60
+; While a readable is on your gun hand, the gun is hidden. 0 = the gun stays drawn.
+ReaderHidesGun=1
 ; EXPERIMENTAL, USE AT YOUR OWN RISK. Multiplies the resolution your VR runtime asks for
 ; (1.0 to 2.0). Costs far more GPU power: 1.25 is 56% more pixels, 1.5 is 125% more.
 ; This 32-bit game can stutter, run out of memory or crash at higher values. If it

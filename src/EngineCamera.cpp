@@ -110,13 +110,17 @@ std::atomic<float> scopeMagnification{4.f}; // also set from the VR settings men
 std::atomic<unsigned> hudSizePercent{100};
 // [VR] ReaderInHand (default 1; 0 = in front of you as before; December 8, Mark: "It would be cool to
 // move that to the hand so the player can read"): while the e-reader or news reader is open, the
-// HUD plane (the reader and anything else the game draws on it then) is a sheet held by its side
-// edge in the hand that pressed interact to open it (GamepadBridge::LastInteractWasLeft, as carrying
+// HUD plane (the reader and anything else the game draws on it then) is a sheet resting on the palm
+// of the hand that pressed interact to open it (GamepadBridge::LastInteractWasLeft, as carrying
 // uses; Mark: "It definitely needs to be hand-dependent"), fixed to that hand's grip so it turns
 // with it (CameraMath::HandSheetClipTransform; Mark: "I want to be able to twist and turn it").
 // Wrist pieces stay on the wrists. Without a tracked hand (or too near the face) the normal plane
 // is used. [VR] ReaderInHandCm (20-150, default 60): the sheet's width; its height is 9/16 of it.
+// [VR] ReaderHidesGun (default 1; Mark: "should you hide the gun when picked up by the right
+// hand?"): while the sheet is on the gun hand, the held weapon is not drawn (WeaponDrawHook skips
+// the player's weapon draw). 0 = the gun stays drawn.
 std::atomic<bool> readerInHand{true};std::atomic<unsigned> readerInHandCm{60};std::atomic<bool> readerLeftHand{};
+std::atomic<bool> readerHidesGun{true};std::atomic<uint64_t> readerGunHidden{}; // skipped draws, on the reader's close line
 ImmersiveScope::Gesture scopeGesture;
 // Plan step 5: the one per-frame scope result (ScopeState.h). immersiveScopeActive, scopeScreen,
 // handsAsideForScope and scopeLensNearEye are derived from it in one place (UpdateHook).
@@ -6536,6 +6540,12 @@ void __cdecl SkeletonHook(void* model,void* bones,uint32_t flags,uint32_t count,
     ++controllerDraws;
 }
 void __fastcall WeaponDrawHook(void* self,void*,void* matrix,void* args) {
+    // Readables on the gun hand: the player's held weapon is not drawn while the reader is open.
+    if(readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed) &&
+       readerHidesGun.load(std::memory_order_relaxed) && readerLeftHand.load(std::memory_order_relaxed)==leftHanded) {
+        auto held=ReadWeaponPose(false);
+        if(held.instance && *reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8)==held.instance){++readerGunHidden;return;}
+    }
     auto previous=controllerDrawing;auto savedDelta=controllerDelta;controllerDrawing=false;
     auto savedMotionPose=motionDrawPose;
     if(experimentalMotionControls) {
@@ -7826,9 +7836,10 @@ void __fastcall MatricesHook(void* self,void*) {
         const bool left=readerLeftHand.load(std::memory_order_relaxed);
         const auto& grip=left?t.leftGrip:t.rightGrip;
         CameraMath::Matrix sheet;
-        // Near edge 3 cm toward the thumb, face 3 cm out from the grip toward the back of the hand.
+        // On the palm: bottom edge 8 cm from the grip toward the wrist (the heel of the hand), face 4 cm
+        // out from the grip on the palm side.
         if(t.valid && grip.valid && CameraMath::HandSheetClipTransform(t,eye,grip.pose,left,
-                readerInHandCm.load(std::memory_order_relaxed)/100.f,.03f,.03f,sheet))clipTransform=sheet;
+                readerInHandCm.load(std::memory_order_relaxed)/100.f,.08f,.04f,sheet))clipTransform=sheet;
     }
     if(uiHandTag) {
         // Carry this element on a tracked hand. Without a usable pose, hide
@@ -8240,6 +8251,7 @@ void __cdecl NoteScreen(int index,void* self) {
     FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")) {
         fprintf(f,"screen %s %s self=%p frame=%llu",screenHooks[index].name,screenHooks[index].event,self,frameId.load());
         if(open && index>=2 && index<6)fprintf(f," leftHand=%d",int(readerLeftHand.load()));
+        if(!open && index>=2 && index<6)fprintf(f," gunDrawsHidden=%llu",(unsigned long long)readerGunHidden.exchange(0));
         fprintf(f,"\n");fclose(f);
     }
 }
@@ -8695,6 +8707,7 @@ void Install() {
     {float value=static_cast<float>(_wtof(scaleText));if(std::isfinite(value)&&value>=1&&value<=12)scopeMagnification=value;}
     {const unsigned size=GetPrivateProfileIntW(L"VR",L"HudSize",100,config);hudSizePercent=size>=50&&size<=100?size:100;}
     readerInHand=GetPrivateProfileIntW(L"VR",L"ReaderInHand",1,config)!=0;
+    readerHidesGun=GetPrivateProfileIntW(L"VR",L"ReaderHidesGun",1,config)!=0;
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderInHandCm",60,config);readerInHandCm=cm>=20&&cm<=150?cm:60;}
     GetPrivateProfileStringW(L"VR",L"ControllerMuzzleForwardMetres",L"0.25",scaleText,32,config);
     float muzzleForward=static_cast<float>(_wtof(scaleText));
