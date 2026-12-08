@@ -5254,7 +5254,9 @@ void ReaderAfterUpdate(void* self) {
         seenOpen=open;parked=gaveUp=sized=scrollNoted=false;limits[0]=0;
         readerGaveUp=false;readerBadShift=false;readerSeen=0;readerOnStage=0;readerOffStage=0;readerNotIdentity=0;
         for(int i=0;i<2;i++){readerDrawMin[i]=1e9f;readerDrawMax[i]=-1e9f;}
-        if(kind==1)ReaderSetRect(390.15f,39.45f,904.55f,639.45f);else ReaderSetRect(130,36.4f,1154,36.4f+1182.35f);
+        // Until the live size is read: the e-reader's body; the newspaper's visible paper as measured
+        // live on December 8 (X 217-1067, Y 142.2-1103.8; its height changes with the article).
+        if(kind==1)ReaderSetRect(390.15f,39.45f,904.55f,639.45f);else ReaderSetRect(217,142.2f,1067,1103.8f);
     }
     void* wrapper=HudIsolationCheck::rootVtable?HudIsolationCheck::LiveWrapper(*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+0x20)):nullptr;
     if(!wrapper) {
@@ -5268,8 +5270,11 @@ void ReaderAfterUpdate(void* self) {
             readerSeen.load(),readerOnStage.load(),readerOffStage.load(),readerNotIdentity.load());
     };
     const bool inHand=readerInHand.load(std::memory_order_relaxed);
-    // The newspaper's live size, once its intro (1 s scale, rotation done at 1.2 s) has settled.
-    if(kind==2&&inHand&&readerPage.load(std::memory_order_relaxed)&&now-open>=1500) {
+    // The newspaper's live size, read every frame from the open (December 8, Mark on 87dac61: "it shows up
+    // in the old place first then moves"; it was read only after the 1.5 s intro). During the intro
+    // (scale 80-100%, 1 s) the page follows it, so the paper stays at its corner in the hand. Logged once
+    // the intro has settled.
+    if(kind==2&&inHand&&readerPage.load(std::memory_order_relaxed)) {
         double r[4]{},c[4]{};
         const char* rp[4]={"_root.newsReader_mc._x","_root.newsReader_mc._y","_root.newsReader_mc._xscale","_root.newsReader_mc._yscale"};
         const char* cp[4]={"_root.newsReader_mc.newspaperContainer_mc._x","_root.newsReader_mc.newspaperContainer_mc._y",
@@ -5295,7 +5300,7 @@ void ReaderAfterUpdate(void* self) {
             ok=x1-x0>300&&x1-x0<2000&&y1-y0>200&&y1-y0<6000&&x0>-600&&x0<1280&&y0>-600&&y0<720;
         }
         if(ok)ReaderSetRect(float(x0),float(y0),float(x1),float(y1));
-        if(!sized) {
+        if(!sized&&now-open>=1500) {
             sized=true;
             ReaderLogf("newspaper size %s (%s): root x %.1f y %.1f scale %.1f %.1f; container x %.1f y %.1f w %.1f h %.1f; paper x %.1f y %.1f w %.1f h %.1f; page px %.1f %.1f - %.1f %.1f\n",
                 ok?"used":"NOT USED (kept the authored size)",paper?"the visible paper":"the whole container, paper not read",
