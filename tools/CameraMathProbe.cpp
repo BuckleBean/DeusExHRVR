@@ -406,44 +406,61 @@ int main(int argc,char** argv) {
         for(float bad:{0.f,-1.f,1.5f}){auto same=HudClipTransform(t,eye,bad);for(int i=0;i<16;i++)Check(Near(same.m[i],hud.m[i]),"an invalid HUD size draws the full HUD");}
     }
     {
-        // Readables in the hand: the sheet's bottom-edge middle sits 3 cm above the hand in both
-        // eyes, its corners are the sheet's size away, and it reads upright and unmirrored.
+        // Readables in the hand: a sheet held by its side edge, fixed to the grip. Back of the hand
+        // toward the viewer, fingers up: the sheet reaches out on the thumb's side (right of the left
+        // hand, left of the right hand), reads unmirrored and upright, 60 cm x 33.75 cm; turning the
+        // hand turns it.
         Transport::Tracking h{};
         h.head.orientation.w=1;h.head.position={1,2,3};
         for(auto& eye:h.eyes){eye.pose.orientation.w=1;eye.left=-.7f;eye.right=.8f;eye.up=.75f;eye.down=-.65f;}
         h.eyes[0].pose.position={.968f,2,3};h.eyes[1].pose.position={1.032f,2,3};
-        const Transport::Vector hand{1,2-.2f,3-.45f};       // straight ahead, below the eyes
+        const float s=std::sqrt(.5f),halfH=.3f*.9f/1.6f;
+        Transport::Pose leftGrip{},rightGrip{};
+        leftGrip.orientation={s,0,-s,0};   // grip X -> -Z (back of the left hand toward the viewer), Y -> -Y
+        rightGrip.orientation={s,0,s,0};   // grip X -> +Z (back of the right hand toward the viewer), Y -> -Y
+        leftGrip.position=rightGrip.position={1,2-.1f,3-.45f};
+        auto ndc=[&](const CameraMath::Matrix& m,float x,float y,float z,float& u,float& v) {
+            float cx=x*m.m[0]+y*m.m[4]+z*m.m[8]+m.m[12],cy=x*m.m[1]+y*m.m[5]+z*m.m[9]+m.m[13],cw=x*m.m[3]+y*m.m[7]+z*m.m[11]+m.m[15];
+            u=cx/cw;v=cy/cw;
+        };
         for(unsigned eye=0;eye<2;eye++) {
-            CameraMath::Matrix sheet;
-            Check(CameraMath::HandSheetClipTransform(h,eye,hand,.6f,.03f,sheet),"reader sheet accepts a hand in front of the head");
             CameraMath::Matrix depth;depth.m[10]=1;depth.m[14]=-.01f;
             auto projection=CameraMath::EyeProjection(depth,h,eye,1.f);
-            auto ndc=[&](const CameraMath::Matrix& m,float x,float y,float z,float& u,float& v) {
-                float cx=x*m.m[0]+y*m.m[4]+z*m.m[8]+m.m[12],cy=x*m.m[1]+y*m.m[5]+z*m.m[9]+m.m[13],cw=x*m.m[3]+y*m.m[7]+z*m.m[11]+m.m[15];
-                u=cx/cw;v=cy/cw;
-            };
-            // The head-space point the sheet's clip point (x,y) is drawn at, seen from this eye.
-            auto at=[&](float x,float y,float hx,float hy,float hz) {
-                float u0,v0,u1,v1;ndc(sheet,x,y,0,u0,v0);ndc(projection,hx,hy,hz,u1,v1);return Near(u0,u1)&&Near(v0,v1);
-            };
-            // Hand at head space (0,-.2,.45): the sheet faces the head, so its up tilts back.
-            // Up: the head's up at right angles to the line from the head to the hand (0,-.2,.45).
-            const float d2=.2f*.2f+.45f*.45f;
-            const float upY=1-.04f/d2,upZ=.09f/d2,ul=std::sqrt(upY*upY+upZ*upZ),uy=upY/ul,uz=upZ/ul;
-            const float by=-.2f+.03f*uy,bz=.45f+.03f*uz;     // bottom-edge middle, head space
-            Check(at(0,-1,0,by,bz),"reader sheet's bottom-edge middle is 3 cm above the hand in each eye");
-            Check(at(1,-1,.3f,by,bz),"reader sheet is 60 cm wide (bottom right corner 30 cm right of it)");
-            Check(at(0,1,0,by+2*.3f*.9f/1.6f*uy,bz+2*.3f*.9f/1.6f*uz),"reader sheet is 16:9 (top edge 33.75 cm up the sheet)");
-            float bu,bv,lu,lv,ru,rv,tu,tv;ndc(sheet,0,-1,0,bu,bv);ndc(sheet,-1,0,0,lu,lv);ndc(sheet,1,0,0,ru,rv);ndc(sheet,0,1,0,tu,tv);
-            Check(lu<ru,"reader sheet is not mirrored (clip left is drawn on the left)");
-            Check(tv>bv,"reader sheet is upright (clip top is drawn above)");
-            Check(sheet.m[2]==0&&sheet.m[6]==0&&sheet.m[10]==0&&sheet.m[14]==0,"reader sheet stays an overlay like the HUD plane");
+            for(int hand=0;hand<2;hand++) {
+                CameraMath::Matrix sheet;
+                Check(CameraMath::HandSheetClipTransform(h,eye,hand?rightGrip:leftGrip,hand==0,.6f,.03f,.03f,sheet),"reader sheet accepts a hand in front of the head");
+                // The head-space point the sheet's clip point (x,y) is drawn at, seen from this eye.
+                auto at=[&](float x,float y,float hx,float hy,float hz) {
+                    float u0,v0,u1,v1;ndc(sheet,x,y,0,u0,v0);ndc(projection,hx,hy,hz,u1,v1);return Near(u0,u1)&&Near(v0,v1);
+                };
+                const float side=hand?-1.f:1.f;   // the thumb's side, as the viewer sees it
+                const float cx=side*.33f,cy=-.1f,cz=.42f;
+                Check(at(0,0,cx,cy,cz),"reader sheet's middle is on the thumb's side, 3 cm out from the hand");
+                Check(at(-side,0,side*.03f,cy,cz),"reader sheet's near edge is 3 cm from the grip");
+                Check(at(side,0,side*.63f,cy,cz),"reader sheet is 60 cm wide");
+                Check(at(0,1,cx,cy+halfH,cz),"reader sheet is 16:9 and its top is toward the fingers");
+                Check(at(1,-1,cx+.3f,cy-halfH,cz),"reader sheet is not mirrored: clip right is drawn on the right");
+                Check(sheet.m[2]==0&&sheet.m[6]==0&&sheet.m[10]==0&&sheet.m[14]==0,"reader sheet stays an overlay like the HUD plane");
+            }
+            // Turning the hand turns the sheet: roll the left hand 90 degrees about the view line.
+            Transport::Pose rolled=leftGrip;
+            rolled.orientation=CameraMath::Multiply(Transport::Quaternion{0,0,s,s},leftGrip.orientation);
+            CameraMath::Matrix sheet;
+            Check(CameraMath::HandSheetClipTransform(h,eye,rolled,true,.6f,.03f,.03f,sheet),"reader sheet accepts a turned hand");
+            const auto fingers=CameraMath::Rotate(rolled.orientation,{0,-1,0});
+            const auto thumb=CameraMath::Rotate(rolled.orientation,{0,0,-1});
+            const auto back=CameraMath::Rotate(rolled.orientation,{-1,0,0});
+            Check(Near(fingers.x,-1)&&Near(back.z,1),"test pose: rolled fingers point left, back still toward the viewer");
+            const float mx=.03f*back.x+.33f*thumb.x,my=-.1f+.03f*back.y+.33f*thumb.y,mz=-(-.45f+.03f*back.z+.33f*thumb.z);
+            float u0,v0,u1,v1;
+            ndc(sheet,0,1,0,u0,v0);ndc(projection,mx+halfH*fingers.x,my+halfH*fingers.y,mz-halfH*fingers.z,u1,v1);
+            Check(Near(u0,u1)&&Near(v0,v1),"reader sheet's top follows the fingers when the hand turns");
         }
         CameraMath::Matrix unused;
-        Check(!CameraMath::HandSheetClipTransform(h,0,{1,2,3+.2f},.6f,.03f,unused),"reader sheet refuses a hand behind the head");
-        Check(!CameraMath::HandSheetClipTransform(h,0,{1,2,3-.05f},.6f,.03f,unused),"reader sheet refuses a hand at the face");
-        Check(!CameraMath::HandSheetClipTransform(h,0,hand,0.f,.03f,unused),"reader sheet refuses a zero width");
-        puts("PASS reader sheet held at the hand in both eyes: size, 16:9, upright, unmirrored, overlay, refusals");
+        Transport::Pose behind=leftGrip;behind.position={1-.33f,1.9f,3+.2f};
+        Check(!CameraMath::HandSheetClipTransform(h,0,behind,true,.6f,.03f,.03f,unused),"reader sheet refuses a sheet behind the head");
+        Check(!CameraMath::HandSheetClipTransform(h,0,leftGrip,true,0.f,.03f,.03f,unused),"reader sheet refuses a zero width");
+        puts("PASS reader sheet held by its edge in the interacting hand: thumb side, size, 16:9, unmirrored, turns with the hand, overlay, refusals");
     }
     {
         // Hand panel: a chosen point of the UI rectangle lands on the hand

@@ -110,11 +110,13 @@ std::atomic<float> scopeMagnification{4.f}; // also set from the VR settings men
 std::atomic<unsigned> hudSizePercent{100};
 // [VR] ReaderInHand (default 1; 0 = in front of you as before; December 8, Mark: "It would be cool to
 // move that to the hand so the player can read"): while the e-reader or news reader is open, the
-// HUD plane (the reader and anything else the game draws on it then) is a sheet held in the off hand
-// (CameraMath::HandSheetClipTransform), the left hand, the right in left-handed mode. Wrist pieces
-// stay on the wrists. Without a tracked hand (or too near the face) the normal plane is used.
-// [VR] ReaderInHandCm (20-150, default 60): the sheet's width; its height is 9/16 of it.
-std::atomic<bool> readerInHand{true};std::atomic<unsigned> readerInHandCm{60};
+// HUD plane (the reader and anything else the game draws on it then) is a sheet held by its side
+// edge in the hand that pressed interact to open it (GamepadBridge::LastInteractWasLeft, as carrying
+// uses; Mark: "It definitely needs to be hand-dependent"), fixed to that hand's grip so it turns
+// with it (CameraMath::HandSheetClipTransform; Mark: "I want to be able to twist and turn it").
+// Wrist pieces stay on the wrists. Without a tracked hand (or too near the face) the normal plane
+// is used. [VR] ReaderInHandCm (20-150, default 60): the sheet's width; its height is 9/16 of it.
+std::atomic<bool> readerInHand{true};std::atomic<unsigned> readerInHandCm{60};std::atomic<bool> readerLeftHand{};
 ImmersiveScope::Gesture scopeGesture;
 // Plan step 5: the one per-frame scope result (ScopeState.h). immersiveScopeActive, scopeScreen,
 // handsAsideForScope and scopeLensNearEye are derived from it in one place (UpdateHook).
@@ -7821,10 +7823,12 @@ void __fastcall MatricesHook(void* self,void*) {
     if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
     else if(!uiHandTag && !fullHud && readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed)) {
         const auto& t=uiSnapshot.tracking;
-        const auto& grip=leftHanded?t.rightGrip:t.leftGrip;
+        const bool left=readerLeftHand.load(std::memory_order_relaxed);
+        const auto& grip=left?t.leftGrip:t.rightGrip;
         CameraMath::Matrix sheet;
-        if(t.valid && grip.valid && CameraMath::HandSheetClipTransform(t,eye,grip.pose.position,
-                readerInHandCm.load(std::memory_order_relaxed)/100.f,.03f,sheet))clipTransform=sheet;
+        // Near edge 3 cm toward the thumb, face 3 cm out from the grip toward the back of the hand.
+        if(t.valid && grip.valid && CameraMath::HandSheetClipTransform(t,eye,grip.pose,left,
+                readerInHandCm.load(std::memory_order_relaxed)/100.f,.03f,.03f,sheet))clipTransform=sheet;
     }
     if(uiHandTag) {
         // Carry this element on a tracked hand. Without a usable pose, hide
@@ -8231,10 +8235,12 @@ void* screenOriginals[screenHookCount]{};
 void __cdecl NoteScreen(int index,void* self) {
     bool open=index%2==0;
     if(index<2)gameMenuOpen=open;
-    else if(index<6)readerOpen=open;
+    else if(index<6){if(open)readerLeftHand=GamepadBridge::LastInteractWasLeft();readerOpen=open;}
     else wheelOpen=open;
     FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")) {
-        fprintf(f,"screen %s %s self=%p frame=%llu\n",screenHooks[index].name,screenHooks[index].event,self,frameId.load());fclose(f);
+        fprintf(f,"screen %s %s self=%p frame=%llu",screenHooks[index].name,screenHooks[index].event,self,frameId.load());
+        if(open && index>=2 && index<6)fprintf(f," leftHand=%d",int(readerLeftHand.load()));
+        fprintf(f,"\n");fclose(f);
     }
 }
 #define SCREEN_STUB(n) __declspec(naked) void ScreenStub##n() { \

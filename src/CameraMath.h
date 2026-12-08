@@ -165,29 +165,37 @@ inline Matrix HudClipTransform(const Transport::Tracking& t,unsigned eye,float s
 }
 inline Vector HeadDirection(const Transport::Tracking& t,Vector v);
 // Readables in the hand (December 8, Mark: "It would be cool to move that to the hand so the player
-// can read"). The UI's whole clip rectangle (the e-reader or news reader movie, as the HUD plane
-// shows it) becomes a flat sheet `width` metres wide (HUD plane proportions, 16:9) held at the
-// bottom edge's middle by the hand: that point sits `lift` metres above `hand` (OpenXR space).
-// The sheet faces the middle of the head and stays upright to the head (rolling the head rolls it,
-// turning the hand does not), so it always reads straight; only the hand's position moves it.
-// Projected through each eye from its real position, so it has the hand's depth; overlay depth
-// as the HUD plane. Returns false (caller keeps the normal HUD plane) when the hand is within
-// 15 cm of the head, behind it, or the sizes are unusable.
-inline bool HandSheetClipTransform(const Transport::Tracking& t,unsigned eye,Vector hand,float width,float lift,Matrix& result) {
-    if(!(width>.05f&&width<3.f)||!std::isfinite(lift)||eye>1)return false;
-    auto p=HeadDirection(t,{hand.x-t.head.position.x,hand.y-t.head.position.y,hand.z-t.head.position.z});
-    const float d=std::sqrt(p.x*p.x+p.y*p.y+p.z*p.z);
-    if(!std::isfinite(d)||d<.15f||p.z<=.05f)return false;
+// can read"; after the first try: "It definitely needs to be hand-dependent", "I don't want the
+// sheet to always face me. I want to be able to twist and turn it"). The UI's whole clip rectangle
+// (the e-reader or news reader movie, as the HUD plane shows it) becomes a flat sheet `width` metres
+// wide (HUD plane proportions, 16:9) fixed to the hand's GRIP pose, held by its side edge like a
+// sheet of paper: thumb in front, fingers behind. With the back of the hand toward you and the
+// fingers up (the wrist HUD's watch pose, turned upright) it reads straight; turning the hand turns
+// it. Grip axes (ModelWristHud / WristPanelTransform): back of the hand -X (left) / +X (right),
+// +Y toward the wrist, +Z from the index toward the little finger (so -Z is the thumb's side on
+// both hands). The sheet's face points out of the back of the hand, `forward` metres from the grip;
+// its up is the fingers' direction; its near edge is `edge` metres from the grip toward the thumb,
+// level with the grip, and the sheet reaches away from the hand on the thumb's side. Seen from
+// the palm side it shows mirrored, as the back of a sheet would. Projected through each eye from
+// its real position, so it has the hand's depth; overlay depth as the HUD plane. Returns false
+// (caller keeps the normal HUD plane) when the sheet's middle is within 10 cm of the head or
+// behind it, or the sizes are unusable.
+inline bool HandSheetClipTransform(const Transport::Tracking& t,unsigned eye,const Pose& grip,bool left,float width,float edge,float forward,Matrix& result) {
+    if(!(width>.05f&&width<3.f)||!std::isfinite(edge)||!std::isfinite(forward)||eye>1)return false;
     const float halfW=width*.5f,halfH=halfW*.9f/1.6f;
-    // Up: the head's up, at right angles to the line from the head to the hand.
-    Vector n{-p.x/d,-p.y/d,-p.z/d};                 // from the sheet toward the head
-    const float dot=n.y;
-    Vector up{-n.x*dot,1-n.y*dot,-n.z*dot};
-    const float ul=std::sqrt(up.x*up.x+up.y*up.y+up.z*up.z);
-    if(!(ul>.2f))return false;                      // hand almost straight above or below the eyes
-    up={up.x/ul,up.y/ul,up.z/ul};
+    auto x=Rotate(grip.orientation,{1,0,0}),y=Rotate(grip.orientation,{0,1,0}),z=Rotate(grip.orientation,{0,0,1});
+    const Vector backXr=left?Vector{-x.x,-x.y,-x.z}:x;
+    const Vector thumbXr{-z.x,-z.y,-z.z};
+    const auto n=HeadDirection(t,backXr);                        // face, toward the viewer
+    const auto up=HeadDirection(t,{-y.x,-y.y,-y.z});             // toward the fingers
+    // Left to right as read from the face side (n x up in head space; checked unmirrored).
     const Vector right{n.y*up.z-n.z*up.y,n.z*up.x-n.x*up.z,n.x*up.y-n.y*up.x};
-    const Vector centre{p.x+up.x*(halfH+lift),p.y+up.y*(halfH+lift),p.z+up.z*(halfH+lift)};
+    const float reach=edge+halfW;
+    const Vector g{grip.position.x+backXr.x*forward+thumbXr.x*reach,grip.position.y+backXr.y*forward+thumbXr.y*reach,
+                   grip.position.z+backXr.z*forward+thumbXr.z*reach};
+    const auto centre=HeadDirection(t,{g.x-t.head.position.x,g.y-t.head.position.y,g.z-t.head.position.z});
+    const float d=std::sqrt(centre.x*centre.x+centre.y*centre.y+centre.z*centre.z);
+    if(!std::isfinite(d)||d<.1f||centre.z<=.05f)return false;
     Matrix depth;depth.m[10]=1;depth.m[14]=-.01f;
     auto projection=EyeProjection(depth,t,eye,1.f);
     Matrix sheet;

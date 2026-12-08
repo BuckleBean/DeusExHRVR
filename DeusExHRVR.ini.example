@@ -543,9 +543,9 @@ Contrast=0
 ; full size. 100 (default) is the original size. Also at VR Settings > View & HUD > HUD size.
 HudSize=100
 ; Readables in your hand. Not headset tested. While a note, e-book or newspaper is open, it is
-; shown as a sheet held in your off hand (the left hand; the right in left-handed mode) instead
-; of in front of you. The sheet always faces you and stays upright; bring your hand closer to
-; read. Anything else the game shows at that moment (prompts, messages) moves onto the sheet too;
+; shown as a sheet held by its edge in the hand you pressed interact with, instead of in front
+; of you. It is fixed to your hand, so you can twist and turn it: with the back of your hand
+; toward you and your fingers up it reads straight beside your thumb; bring it closer to read. Anything else the game shows at that moment (prompts, messages) moves onto the sheet too;
 ; the wrist pieces stay on the wrists. If the hand is not tracked or is at your face, the reader
 ; shows in front of you as before. 0 = always in front of you.
 ReaderInHand=1
