@@ -156,6 +156,12 @@ std::atomic<uint64_t> readerUnparkTick{};
 std::atomic<unsigned> readerSeen{},readerOnStage{},readerOffStage{},readerNotIdentity{};
 // Where the reader's on-stage draws were placed (their x and y rows, stage pixels), for the log only.
 std::atomic<float> readerDrawMin[2]{1e9f,1e9f},readerDrawMax[2]{-1e9f,-1e9f};
+// The page rectangle in stage pixels. December 8 (d516078 test): the e-reader's live position
+// equalled the authored one, yet the page sat far from the hand, so the assumed pixel-to-screen
+// mapping (1280 x 720 stage = -1..1) is no longer trusted: the page's screen rectangle is taken
+// from the game's own View and projection for the reader's draw (stage twips, 20 per pixel, as
+// the draws' World leaves them), and the assumed one is kept only if that is unusable.
+std::atomic<float> readerRectPx[4]{};std::atomic<uint64_t> readerMapLogged{};
 // The page's corner at the closed fist's thumb tip (grip X, Y, Z metres, right hand; see HandPageClipTransform).
 constexpr CameraMath::Vector readerHold{-.075f,-.05f,-.028f};constexpr float readerHoldInset=.005f;
 constexpr double readerPark=6000;           // movie units moved down
@@ -5229,6 +5235,7 @@ void ReaderLogf(const char* format,...) {
 // X 390.15-904.55, Y 39.45-639.45, movie 9729). The newspaper until its live size is read: its
 // container settled after the intro (X 130-1154, placed at Y 36.4, 1182.35 tall as authored).
 void ReaderSetRect(float x0,float y0,float x1,float y1) {
+    readerRectPx[0]=x0;readerRectPx[1]=y0;readerRectPx[2]=x1;readerRectPx[3]=y1;
     readerRect[0]=x0/640.f-1;readerRect[1]=1-y1/360.f;readerRect[2]=x1/640.f-1;readerRect[3]=1-y0/360.f;
 }
 // Game thread: after the open reader's base update.
@@ -8050,13 +8057,30 @@ void __fastcall MatricesHook(void* self,void*) {
         CameraMath::Matrix sheet;
         if(!(uiReaderDraw||!isolated)||!t.valid||!grip.valid){}
         else if(readerPage.load(std::memory_order_relaxed)) {
-            // Held by the page's lower corner: the contact 2.5 cm in from the side on the bottom edge,
-            // 6 cm from the grip on the thumb's side (where the previous build's bottom edge was).
+            // Held by the page's lower corner at the closed fist's thumb tip (readerHold).
             const float cm=float(readerKind.load(std::memory_order_relaxed)==1?readerDeviceCm.load(std::memory_order_relaxed):
                                                                                readerNewsCm.load(std::memory_order_relaxed));
-            if(CameraMath::HandPageClipTransform(t,eye,grip.pose,left,readerRect[0].load(std::memory_order_relaxed),
-                    readerRect[1].load(std::memory_order_relaxed),readerRect[2].load(std::memory_order_relaxed),
-                    readerRect[3].load(std::memory_order_relaxed),cm/100.f,readerHold,readerHoldInset,sheet))clipTransform=sheet;
+            float rect[4]={readerRect[0].load(std::memory_order_relaxed),readerRect[1].load(std::memory_order_relaxed),
+                           readerRect[2].load(std::memory_order_relaxed),readerRect[3].load(std::memory_order_relaxed)};
+            // The page's corners through the game's own View and projection for this draw.
+            const auto vp=CameraMath::Multiply(CameraMath::Load(state+0x480),source);
+            float lo[2]{1e9f,1e9f},hi[2]{-1e9f,-1e9f};bool mapped=true;
+            for(int c=0;c<4&&mapped;c++) {
+                const float X=20*readerRectPx[c&1?2:0].load(std::memory_order_relaxed),Y=20*readerRectPx[c&2?3:1].load(std::memory_order_relaxed);
+                const float x=X*vp.m[0]+Y*vp.m[4]+vp.m[12],y=X*vp.m[1]+Y*vp.m[5]+vp.m[13],w=X*vp.m[3]+Y*vp.m[7]+vp.m[15];
+                mapped=std::isfinite(x)&&std::isfinite(y)&&std::isfinite(w)&&std::abs(w)>1e-6f;
+                if(mapped){const float p[2]={x/w,y/w};for(int i=0;i<2;i++){lo[i]=std::min(lo[i],p[i]);hi[i]=std::max(hi[i],p[i]);}}
+            }
+            mapped=mapped&&hi[0]-lo[0]>.01f&&hi[1]-lo[1]>.01f&&lo[0]>-20&&hi[0]<20&&lo[1]>-20&&hi[1]<20;
+            const uint64_t open=readerOpenTick.load(std::memory_order_relaxed);
+            if(readerMapLogged.exchange(open)!=open)
+                ReaderLogf("page on screen %s: game mapping x %.3f to %.3f, y %.3f to %.3f; assumed x %.3f to %.3f, y %.3f to %.3f "
+                    "(View*projection rows %.5f %.5f %.5f %.5f / %.5f %.5f %.5f %.5f / %.5f %.5f %.5f %.5f)\n",
+                    mapped?"from the game's mapping":"ASSUMED (game mapping unusable)",lo[0],hi[0],lo[1],hi[1],rect[0],rect[2],rect[1],rect[3],
+                    vp.m[0],vp.m[1],vp.m[3],vp.m[4],vp.m[5],vp.m[7],vp.m[12],vp.m[13],vp.m[15],vp.m[8],vp.m[9],vp.m[11]);
+            if(mapped){rect[0]=lo[0];rect[1]=lo[1];rect[2]=hi[0];rect[3]=hi[1];}
+            if(CameraMath::HandPageClipTransform(t,eye,grip.pose,left,rect[0],rect[1],rect[2],rect[3],
+                    cm/100.f,readerHold,readerHoldInset,sheet))clipTransform=sheet;
         }
         // Held up in the fist: bottom edge 6 cm from the grip on the thumb's side (just above the
         // closed thumb), level with the grip front to back.
