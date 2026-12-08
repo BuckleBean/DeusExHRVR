@@ -121,6 +121,11 @@ std::atomic<unsigned> hudSizePercent{100};
 // the player's weapon draw). 0 = the gun stays drawn.
 std::atomic<bool> readerInHand{true};std::atomic<unsigned> readerInHandCm{60};std::atomic<bool> readerLeftHand{};
 std::atomic<bool> readerHidesGun{true};std::atomic<uint64_t> readerGunHidden{}; // skipped draws, on the reader's close line
+// [VR] ReaderFist (default 1; 0 = fingers as before): the hand holding the sheet closes into the mod's
+// closed-grip pose (InteractionCurl, as squeezing grip does) while the reader is open, where that pose
+// applies: the support hand, and the gun hand when it holds no drawn weapon. A gun hand holding a
+// (hidden) weapon keeps the game's own grip for that weapon.
+std::atomic<bool> readerFist{true};
 ImmersiveScope::Gesture scopeGesture;
 // Plan step 5: the one per-frame scope result (ScopeState.h). immersiveScopeActive, scopeScreen,
 // handsAsideForScope and scopeLensNearEye are derived from it in one place (UpdateHook).
@@ -5574,21 +5579,27 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         const bool holderEmpty=!known&&curl.valid&&emptyTick&&now>=emptyTick&&now-emptyTick<250;
         const bool rightFree=InteractionCurl::Eligible(known,curl.valid,flags,pending)||holderEmpty;
         const uintptr_t rightOwner=known?uintptr_t(weapon):uintptr_t(model);
+        // ReaderFist: the hand holding a readable sheet closes. The model's right hand is the gun hand
+        // (the visual left in left-handed mode), its left the support hand.
+        const bool readingFist=readerFist.load(std::memory_order_relaxed)&&readerInHand.load(std::memory_order_relaxed)&&
+            readerOpen.load(std::memory_order_relaxed);
+        const bool gunHandReads=readingFist&&readerLeftHand.load(std::memory_order_relaxed)==leftHanded;
+        const bool supportHandReads=readingFist&&!gunHandReads;
         if(handGripClose) {
             static thread_local InteractionCurl::GripEnvelope rightGrip,leftGrip;
-            const float right=rightGrip.Update(now,frameId.load(),rightOwner,rightFree,
+            const float right=rightGrip.Update(now,frameId.load(),rightOwner,rightFree,gunHandReads?1.f:
                 // Left-handed mode: the model's right hand ends up as the visual left hand.
                 InteractionCurl::GripTarget(leftHanded?Transport::LeftGrip(gripBits):Transport::RightGrip(gripBits),!leftHanded&&GamepadBridge::InteractionVisualHeld(now)));
             if(right>0)InteractionCurl::Apply(palette,n,curl,right);
             bool leftReady=leftMoved&&leftCurl.valid;
             for(unsigned i=101;leftReady&&i<=116;i++)leftReady=plan->leftBones[i];
-            const float left=leftGrip.Update(now,frameId.load(),uintptr_t(model),leftReady,
+            const float left=leftGrip.Update(now,frameId.load(),uintptr_t(model),leftReady,supportHandReads?1.f:
                 InteractionCurl::GripTarget(leftHanded?Transport::RightGrip(gripBits):Transport::LeftGrip(gripBits),false));
             // On the weapon the fingers are the game's own grip.
             if(left>0&&onWeapon<1)InteractionCurl::Apply(palette,n,leftCurl,left*(1-onWeapon));
         } else {
             static thread_local InteractionCurl::Envelope envelope;
-            float amount=envelope.Update(now,frameId.load(),rightOwner,rightFree,GamepadBridge::InteractionVisualHeld(now));
+            float amount=envelope.Update(now,frameId.load(),rightOwner,rightFree,gunHandReads||GamepadBridge::InteractionVisualHeld(now));
             if(amount>0)InteractionCurl::Apply(palette,n,curl,amount);
         }
     }
@@ -7836,10 +7847,10 @@ void __fastcall MatricesHook(void* self,void*) {
         const bool left=readerLeftHand.load(std::memory_order_relaxed);
         const auto& grip=left?t.leftGrip:t.rightGrip;
         CameraMath::Matrix sheet;
-        // On the palm: bottom edge 8 cm from the grip toward the wrist (the heel of the hand), face 4 cm
-        // out from the grip on the palm side.
-        if(t.valid && grip.valid && CameraMath::HandSheetClipTransform(t,eye,grip.pose,left,
-                readerInHandCm.load(std::memory_order_relaxed)/100.f,.08f,.04f,sheet))clipTransform=sheet;
+        // Held up in the fist: bottom edge 6 cm from the grip on the thumb's side (just above the
+        // closed thumb), level with the grip front to back.
+        if(t.valid && grip.valid && CameraMath::HandSheetClipTransform(t,eye,grip.pose,
+                readerInHandCm.load(std::memory_order_relaxed)/100.f,.06f,0.f,sheet))clipTransform=sheet;
     }
     if(uiHandTag) {
         // Carry this element on a tracked hand. Without a usable pose, hide
@@ -8708,6 +8719,7 @@ void Install() {
     {const unsigned size=GetPrivateProfileIntW(L"VR",L"HudSize",100,config);hudSizePercent=size>=50&&size<=100?size:100;}
     readerInHand=GetPrivateProfileIntW(L"VR",L"ReaderInHand",1,config)!=0;
     readerHidesGun=GetPrivateProfileIntW(L"VR",L"ReaderHidesGun",1,config)!=0;
+    readerFist=GetPrivateProfileIntW(L"VR",L"ReaderFist",1,config)!=0;
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderInHandCm",60,config);readerInHandCm=cm>=20&&cm<=150?cm:60;}
     GetPrivateProfileStringW(L"VR",L"ControllerMuzzleForwardMetres",L"0.25",scaleText,32,config);
     float muzzleForward=static_cast<float>(_wtof(scaleText));

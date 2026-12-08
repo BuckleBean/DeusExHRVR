@@ -165,33 +165,33 @@ inline Matrix HudClipTransform(const Transport::Tracking& t,unsigned eye,float s
 }
 inline Vector HeadDirection(const Transport::Tracking& t,Vector v);
 // Readables in the hand (December 8, Mark: "It would be cool to move that to the hand so the player
-// can read"; after the first try: "It definitely needs to be hand-dependent", "I want to be able to
-// twist and turn it"; after the second, held by its edge, he chose the palm rest: "probably the
-// quickest way to a good result"). The UI's whole clip rectangle (the e-reader or news reader movie
-// on the game's 1280 x 720 stage) becomes a flat sheet `width` metres wide (16:9) fixed to the hand's
-// GRIP pose, resting on the palm like a note or a phone: its readable face points out of the palm,
-// its top toward the fingers, its middle on the palm's centre line across the hand (the reader's page
-// is assumed centred on the stage), its bottom edge `below` metres from the grip toward the wrist,
-// `forward` metres out from the grip on the palm side. Palm up toward your face reads it straight;
-// turning the hand turns it; from the back of the hand it shows mirrored, as paper seen through
-// would. Grip axes (ModelWristHud / WristPanelTransform): back of the hand -X (left) / +X (right),
-// so the palm +X (left) / -X (right); +Y toward the wrist. Projected through each eye from its real
-// position, so it has the hand's depth; overlay depth as the HUD plane (it covers the hand, as paper
-// on the palm does). Returns false (caller keeps the normal HUD plane) when the sheet's middle is
-// within 10 cm of the head or behind it, or the sizes are unusable.
-inline bool HandSheetClipTransform(const Transport::Tracking& t,unsigned eye,const Pose& grip,bool left,float width,float below,float forward,Matrix& result) {
-    if(!(width>.05f&&width<3.f)||!std::isfinite(below)||!std::isfinite(forward)||eye>1)return false;
+// can read"; "It definitely needs to be hand-dependent", "I want to be able to twist and turn it";
+// after the edge hold and the palm rest: "The newspaper is at a very difficult/uncomfortable angle.
+// Your initial placement idea is likely the right one. We'd need a hand pose"). The UI's whole clip
+// rectangle (the e-reader or news reader movie on the game's 1280 x 720 stage) becomes a flat sheet
+// `width` metres wide (16:9) held up by its bottom edge in the fist, like a sign: fixed to the hand's
+// GRIP pose, its top toward the thumb, its readable face toward the wrist, centred over the fist,
+// its bottom edge `lift` metres from the grip on the thumb's side and `forward` metres from it
+// toward the wrist. In the natural controller hold (pointing forward, thumb up) it stands upright
+// facing you; pointing down tilts it back, rolling the wrist rolls it. Grip axes (ModelWristHud /
+// WristPanelTransform): +Y toward the wrist, +Z from the index toward the little finger on both
+// hands (so -Z is the thumb's side). Projected through each eye from its real position, so it has
+// the hand's depth; overlay depth as the HUD plane (it covers whatever it overlaps). Returns false
+// (caller keeps the normal HUD plane) when the sheet's middle is within 10 cm of the head or behind
+// it, or the sizes are unusable.
+inline bool HandSheetClipTransform(const Transport::Tracking& t,unsigned eye,const Pose& grip,float width,float lift,float forward,Matrix& result) {
+    if(!(width>.05f&&width<3.f)||!std::isfinite(lift)||!std::isfinite(forward)||eye>1)return false;
     const float halfW=width*.5f,halfH=halfW*.9f/1.6f;
-    auto x=Rotate(grip.orientation,{1,0,0}),y=Rotate(grip.orientation,{0,1,0});
-    const Vector palmXr=left?x:Vector{-x.x,-x.y,-x.z};
-    const Vector fingersXr{-y.x,-y.y,-y.z};
-    const auto n=HeadDirection(t,palmXr);                        // face, toward the viewer
-    const auto up=HeadDirection(t,fingersXr);                    // toward the fingers
+    auto y=Rotate(grip.orientation,{0,1,0}),z=Rotate(grip.orientation,{0,0,1});
+    const Vector wristXr=y;
+    const Vector thumbXr{-z.x,-z.y,-z.z};
+    const auto n=HeadDirection(t,wristXr);                       // face, toward the viewer
+    const auto up=HeadDirection(t,thumbXr);                      // toward the thumb
     // Left to right as read from the face side (n x up in head space; checked unmirrored).
     const Vector right{n.y*up.z-n.z*up.y,n.z*up.x-n.x*up.z,n.x*up.y-n.y*up.x};
-    const float along=halfH-below;
-    const Vector g{grip.position.x+palmXr.x*forward+fingersXr.x*along,grip.position.y+palmXr.y*forward+fingersXr.y*along,
-                   grip.position.z+palmXr.z*forward+fingersXr.z*along};
+    const float along=lift+halfH;
+    const Vector g{grip.position.x+wristXr.x*forward+thumbXr.x*along,grip.position.y+wristXr.y*forward+thumbXr.y*along,
+                   grip.position.z+wristXr.z*forward+thumbXr.z*along};
     const auto centre=HeadDirection(t,{g.x-t.head.position.x,g.y-t.head.position.y,g.z-t.head.position.z});
     const float d=std::sqrt(centre.x*centre.x+centre.y*centre.y+centre.z*centre.z);
     if(!std::isfinite(d)||d<.1f||centre.z<=.05f)return false;
