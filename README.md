@@ -502,7 +502,12 @@ that time is kept. Turning with a stick or the mouse is held back for those 0.3 
 The view is also drawn from the kept facing in that time: the first headset run (December 7) showed
 the game's turn still reached one frame, which Mark saw as the view snapping into place.
 
-**Menu facing log** (`MenuFacingLog=1`, default 1 for now; `0` = off; a diagnostic). Writes
+**Diagnostic logs off by default** (December 7). `MenuFacingLog`, `ScopeLensLog`, `ThrowLog` (one line per
+grenade throw), `ProjectileLog` (one line per projectile shot), `RuntimePacingLog` (each runtime frame-rate
+change, in `DeusExHRVR.log`) and `MenuPointerLog` (in-game menu pointer changes and stick-scroll steps) are 0
+unless set to 1. `ControllerBindingLog` stays on: it writes a few startup lines and the missing-hand-pose warning.
+
+**Menu facing log** (`MenuFacingLog=1`; default 0, off; a diagnostic). Writes
 `DeusExHRVR-menu-facing.log` in the game folder: the player's facing just before a game menu or
 the weapon wheel opens or closes, or the camera stops updating for over 0.2 s, and for 12 frames after, at most 800 lines a
 launch. Each line also gives how many mouse moves the VR menu pointer has sent since launch, their
@@ -573,7 +578,7 @@ picture inside the eyepiece is steadied; the eyepiece circle stays on the gun. `
 movement), 0 turns it off. With `ScopeLensSteadyShots=1` (default 1; not headset tested; `0` =
 off) and `ScopeLensNoSpread=1`, shots fired while the lens shows follow the steadied picture, so
 they land on the crosshair's centre; with `0` they go along the gun's own line.
-`ScopeLensLog=1` (default, only with `ScopeLens=1`; `0` turns it off) writes
+`ScopeLensLog=1` (default 0, off; only with `ScopeLens=1`) writes
 `DeusExHRVR-scope-lens.log`: a line when the lens appears or goes and every half second
 while it shows (which gun, whether its eyepiece was used and placed from the drawn gun or
 the measured offset, distance to it, lens size; each eye's distance to the eyepiece and how far

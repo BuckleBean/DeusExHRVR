@@ -1323,6 +1323,9 @@ thread_local bool throwQueries{};
 thread_local ThrowAim::Sample throwSample{};
 std::atomic<DirectionConfig::Source> throwAim{DirectionConfig::Source::Controller};
 std::atomic<unsigned> throwCount{};
+// December 7 (Mark: "I prefer to leave the ones off that don't need to be on"): the per-throw and per-shot
+// logs are off unless asked for. [VR] ThrowLog=1 / ProjectileLog=1 turn them on.
+std::atomic<bool> throwLog{},projectileLog{};
 // Landing marker (ThrowMarker, default on). throwPreview makes PlayerWorldHook
 // answer exactly as during a throw, for a prediction made outside one.
 thread_local bool throwPreview{};
@@ -3967,7 +3970,7 @@ bool PredictThrow(void* instance,ThrowPrediction& p) {
     throwPreview=previous;return ok;
 }
 void NoteMarker(const char* what,unsigned reason) {
-    if(markerNotes.fetch_add(1)>=200)return;
+    if(!throwLog.load()||markerNotes.fetch_add(1)>=200)return;
     FILE* f{};if(fopen_s(&f,"DeusExHRVR-throw.log","a"))return;
     fprintf(f,"marker %s tick=%llu reason=%u\n",what,GetTickCount64(),reason);fclose(f);
 }
@@ -4035,6 +4038,7 @@ float* __cdecl LaunchFrameHook(float* out,void* a,void* b,void* c,float angle,vo
 // queries=0 means the game never asked the player camera: an NPC throw, or a
 // path this build does not change.
 void WriteThrowLine(const ThrowAim::Sample& s) {
+    if(!throwLog.load())return;
     auto n=throwCount.fetch_add(1)+1;
     if(n>ThrowAim::maxLogLines)return;
     FILE* f{};if(fopen_s(&f,"DeusExHRVR-throw.log","a"))return;
@@ -4285,6 +4289,7 @@ uintptr_t NativeWeaponMuzzle(void* weapon,CameraMath::Matrix* out,int barrel,boo
 // One line per player projectile, written when it is launched
 // (DeusExHRVR-projectile.log, at most 300 per launch of the game).
 void WriteProjectileLine(const ProjectileAim::Shot& s) {
+    if(!projectileLog.load())return;
     auto n=projectileCount.fetch_add(1)+1;
     if(n>ProjectileAim::maxLogLines)return;
     FILE* f{};if(fopen_s(&f,"DeusExHRVR-projectile.log","a"))return;
@@ -8376,12 +8381,14 @@ void Install() {
     scopeLensHideObjectives=scopeLensOn&&GetPrivateProfileIntW(L"VR",L"ScopeLensHideObjectives",1,config)!=0;
     scopeLensKeepMarkings=GetPrivateProfileIntW(L"VR",L"ScopeLensKeepMarkings",1,config)!=0;
     scopeLensHideCrosshair=GetPrivateProfileIntW(L"VR",L"ScopeLensHideCrosshair",1,config)!=0;
-    menuFacingLog=GetPrivateProfileIntW(L"VR",L"MenuFacingLog",1,config)!=0;
+    menuFacingLog=GetPrivateProfileIntW(L"VR",L"MenuFacingLog",0,config)!=0; // off by default since December 7
+    throwLog=GetPrivateProfileIntW(L"VR",L"ThrowLog",0,config)!=0;
+    projectileLog=GetPrivateProfileIntW(L"VR",L"ProjectileLog",0,config)!=0;
     menuTurnGuardOn=GetPrivateProfileIntW(L"VR",L"MenuTurnGuard",1,config)!=0;
     menuTurnGuardMs=std::min(1000u,unsigned(std::max(0,int(GetPrivateProfileIntW(L"VR",L"MenuTurnGuardMs",300,config)))));
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensShadow",0,config);scopeLensShadow=(percent>=0&&percent<=100?percent:0)/100.f;}
     {const int percent=GetPrivateProfileIntW(L"VR",L"ScopeLensMarkingsScale",100,config);scopeLensMarkingsScale=(percent>=10&&percent<=400?percent:100)/100.f;}
-    scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",1,config)!=0;
+    scopeLensLog=scopeLensOn && GetPrivateProfileIntW(L"VR",L"ScopeLensLog",0,config)!=0; // off by default since December 7
     {wchar_t text[32]{};GetPrivateProfileStringW(L"VR",L"ScopeLensEnlarge",L"2.5",text,32,config);
      const float value=static_cast<float>(_wtof(text));scopeLensEnlarge=std::isfinite(value)&&value>=1&&value<=6?value:2.5f;}
     if(scopeLensProbe||scopeLensOn) {

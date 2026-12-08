@@ -103,8 +103,8 @@ ScopeTrackingGrace=250
 ; Not headset tested: hide the mod's crosshair while the lens scope is shown (the scope's
 ; own crosshair is the accurate one). 0 = show it as before.
 ScopeLensHideCrosshair=1
-; Diagnostic: log the player's facing around menu open/close to DeusExHRVR-menu-facing.log. 0 = off.
-MenuFacingLog=1
+; Diagnostic, off by default: log the player's facing around menu open/close to DeusExHRVR-menu-facing.log.
+MenuFacingLog=0
 ; Not headset tested: keep the player's facing through the game menu and for MenuTurnGuardMs after
 ; (0-1000, default 300); the VR menu pointer's mouse moves turned the player on leaving it. 0 = off.
 MenuTurnGuard=1
@@ -181,8 +181,15 @@ ScopeLensEnlarge=2.5
 ; Only with ScopeLens=1: 1 (default) writes DeusExHRVR-scope-lens.log (lens shown or hidden, which
 ; gun, distance to the eyepiece, lens size; at most 400 lines a launch) and
 ; DeusExHRVR-scope-reticle.log (the reticle type the game asks for with each gun), plus the shots and
-; markings logs. 0 turns them off.
-ScopeLensLog=1
+; markings logs. Off by default; 1 turns them on.
+ScopeLensLog=0
+; Diagnostics, off by default: one line per grenade throw (DeusExHRVR-throw.log), one per projectile shot
+; (DeusExHRVR-projectile.log), each runtime frame-rate change (DeusExHRVR.log), and the in-game menu
+; pointer and stick-scroll steps (DeusExHRVR.log, DeusExHRVR-input.log).
+ThrowLog=0
+ProjectileLog=0
+RuntimePacingLog=0
+MenuPointerLog=0
 ; Development only, not headset tested: lens scope probe. 1 draws each scene one extra time
 ; while the immersive scope is up and keeps that picture (nothing changes in the headset;
 ; frame time goes up while scoped). 2 instead draws it from the gun's scope while a scoped gun is

@@ -67,6 +67,9 @@ struct Bridge {
     ControllerInput controller;
     // Controller profiles and binding log (IndexControllerProfile, FrameControllerProfile, ControllerBindingLog).
     ControllerInput::Profiles profiles;bool bindingLog=true;unsigned profileLines{};
+    // Off unless asked for (December 7): [VR] RuntimePacingLog=1 logs each runtime frame-rate change,
+    // MenuPointerLog=1 the in-game menu pointer changes (here) and stick-scroll steps (game side).
+    bool pacingLog=false,menuPointerLog=false;
     SettingsMenu::State menuUI;
     GameMenuPointer::State gamePointer;bool gamePointerWasActive{},gamePointerWasDown{};
     uint32_t menuRecenterRequest{};
@@ -250,7 +253,7 @@ struct Bridge {
         gamePointer.Update(gameMenu,gameRay,controller.raw.rightTrigger);
         gamePointer.Filter(t.gamepad,gameMenu);
         if(gameMenu!=gamePointerWasActive||gamePointer.down!=gamePointerWasDown) {
-            Log("Game-menu pointer active=%d down=%d ray=%d mode=%u eligible=%u renderedPose=%llu xy=%.0f/%.0f",int(gameMenu),int(gamePointer.down),
+            if(menuPointerLog)Log("Game-menu pointer active=%d down=%d ray=%d mode=%u eligible=%u renderedPose=%llu xy=%.0f/%.0f",int(gameMenu),int(gamePointer.down),
                 int(gameRay),renderInfo.mode,menuGame.pointerEligible,static_cast<unsigned long long>(renderInfo.tracking.id),gx,gy);
             gamePointerWasActive=gameMenu;gamePointerWasDown=gamePointer.down;
         }
@@ -409,7 +412,9 @@ struct Bridge {
         {
             wchar_t profileConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,profileConfig,nullptr);
             profiles.index=GetPrivateProfileIntW(L"VR",L"IndexControllerProfile",1,profileConfig)!=0;
-            bindingLog=GetPrivateProfileIntW(L"VR",L"ControllerBindingLog",1,profileConfig)!=0;
+            bindingLog=GetPrivateProfileIntW(L"VR",L"ControllerBindingLog",1,profileConfig)!=0; // stays on: startup lines and the player-facing missing-pose warning
+            pacingLog=GetPrivateProfileIntW(L"VR",L"RuntimePacingLog",0,profileConfig)!=0;
+            menuPointerLog=GetPrivateProfileIntW(L"VR",L"MenuPointerLog",0,profileConfig)!=0;
             const bool frameWanted=GetPrivateProfileIntW(L"VR",L"FrameControllerProfile",1,profileConfig)!=0;
             const bool frameListed=std::any_of(ext.begin(),ext.end(),[](const auto& e){return !strcmp(e.extensionName,"XR_VALVE_frame_controller_interaction");});
             profiles.frame=frameWanted&&frameListed;
@@ -647,7 +652,7 @@ struct Bridge {
         if(fs.predictedDisplayPeriod!=lastPeriod) {
             lastPeriod=fs.predictedDisplayPeriod;
             if(getRefresh)getRefresh(session,&display.refreshHz);
-            Log("Runtime pacing: period=%.3f ms applicationTarget=%.3f Hz displayRefresh=%.3f Hz",double(lastPeriod)/1e6,lastPeriod>0?1e9/double(lastPeriod):0.,display.refreshHz);
+            if(pacingLog)Log("Runtime pacing: period=%.3f ms applicationTarget=%.3f Hz displayRefresh=%.3f Hz",double(lastPeriod)/1e6,lastPeriod>0?1e9/double(lastPeriod):0.,display.refreshHz);
         }
         Transport::Tracking tracking{};tracking.id=++trackingId;tracking.tick=GetTickCount64();tracking.displayTime=uint64_t(fs.predictedDisplayTime);
         XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;

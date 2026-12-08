@@ -469,6 +469,7 @@ bool Read(XINPUT_GAMEPAD& pad) {
 SHORT Stronger(SHORT a,SHORT b){return std::abs(int(a))>=std::abs(int(b))?a:b;}
 namespace {
 bool stickScroll=true; // [VR] StickScroll: right stick up/down sends mouse-wheel notches on the in-game menu
+bool menuPointerLog=false; // [VR] MenuPointerLog: log each stick-scroll step (off by default)
 bool stickScrollTerminal=true; // [VR] StickScrollTerminal: the same on computers, keypads and hacking, where the stick no longer looks around
 std::atomic<unsigned> menuReasons{};std::atomic<uint64_t> menuReasonsAt{};
 GameMenuPointer::StickScroll scroller;
@@ -502,7 +503,7 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
         const bool terminal=stickScrollTerminal&&reasons==1u;
         if(stickScroll&&now>=at&&now-at<250&&(GameMenuPointer::Eligible(reasons)||terminal)&&GameInForeground()) {
             if(int notch=scroller.Step(pad.sThumbRX,pad.sThumbRY,now)) {
-                SendWheel(notch);InputLog("stickScroll wheel %s%s",notch>0?"up":"down",terminal?" (terminal)":"");
+                SendWheel(notch);if(menuPointerLog)InputLog("stickScroll wheel %s%s",notch>0?"up":"down",terminal?" (terminal)":"");
             }
             if(terminal)pad.sThumbRX=pad.sThumbRY=0;
         }else scroller={};
@@ -563,6 +564,7 @@ void SetChannel(Transport::Header* header) {
         gameMenuPointer=GetPrivateProfileIntW(L"VR",L"GameMenuPointer",1,configPath)!=0;
         terminalPointer=GetPrivateProfileIntW(L"VR",L"TerminalPointer",1,configPath)!=0;
         stickScroll=GetPrivateProfileIntW(L"VR",L"StickScroll",1,configPath)!=0;
+        menuPointerLog=GetPrivateProfileIntW(L"VR",L"MenuPointerLog",0,configPath)!=0;
         stickScrollTerminal=GetPrivateProfileIntW(L"VR",L"StickScrollTerminal",1,configPath)!=0;
         NativeMenuPointer::deadZone=float(std::clamp(int(GetPrivateProfileIntW(L"VR",L"MenuPointerDeadZone",2,configPath)),0,20))/100.f;
         InputLog("menuPointer cursor=%d deadZone=%.0f%% gameMenu=%d terminal=%d stickScroll=%d terminal=%d",int(NativeMenuPointer::cursorMode),NativeMenuPointer::deadZone*100.f,int(gameMenuPointer),int(terminalPointer),int(stickScroll),int(stickScrollTerminal));
