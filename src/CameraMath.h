@@ -213,25 +213,31 @@ inline bool HandSheetClipTransform(const Transport::Tracking& t,unsigned eye,con
 // it, held by its lower corner: the lower-left corner on the left hand, lower-right on the right, so
 // the page reaches toward the middle of the body. Same frame as HandSheetClipTransform: fixed to the
 // GRIP pose, top toward the thumb (-Z), readable face toward the wrist (+Y), the point of contact
-// `inset` metres in from the side along the bottom edge and `lift` metres from the grip on the
-// thumb's side. UI drawn outside the rectangle keeps its place relative to the page. Overlay depth.
+// `inset` metres in from the side along the bottom edge. The contact is `hold` (metres, the grip's
+// own X, Y, Z) from the grip; X is given for the right hand and mirrored on the left (the left hand
+// model's X runs into the palm, the right's out of it, so a mirrored point flips X only). December 8:
+// the thumb tip of the ReaderFist closed grip, measured on the game's hand model at 300 units per
+// metre (build-current/readables-in-hand/preview_hand_page.py). UI drawn outside the rectangle
+// keeps its place relative to the page. Overlay depth.
 // Returns false (caller keeps its other placement) when the page's middle is within 10 cm of the
 // head or behind it, or the sizes are unusable.
 inline bool HandPageClipTransform(const Transport::Tracking& t,unsigned eye,const Pose& grip,bool leftHand,
-        float left,float bottom,float right,float top,float width,float lift,float inset,Matrix& result) {
+        float left,float bottom,float right,float top,float width,Vector hold,float inset,Matrix& result) {
     const float cw=right-left,ch=top-bottom;
-    if(!(width>.05f&&width<3.f)||!(cw>.01f&&cw<10.f)||!(ch>.01f&&ch<20.f)||!std::isfinite(lift)||!std::isfinite(inset)||eye>1)
+    if(!(width>.05f&&width<3.f)||!(cw>.01f&&cw<10.f)||!(ch>.01f&&ch<20.f)||!std::isfinite(inset)||eye>1||
+       !std::isfinite(hold.x)||!std::isfinite(hold.y)||!std::isfinite(hold.z)||std::abs(hold.x)+std::abs(hold.y)+std::abs(hold.z)>.5f)
         return false;
     // Clip units to pixels: 640 per unit across, 360 per unit up (1280 x 720).
     const float height=width*(ch*360.f)/(cw*640.f);
     if(!(height>.02f&&height<4.f))return false;
-    auto y=Rotate(grip.orientation,{0,1,0}),z=Rotate(grip.orientation,{0,0,1});
+    auto x=Rotate(grip.orientation,{1,0,0}),y=Rotate(grip.orientation,{0,1,0}),z=Rotate(grip.orientation,{0,0,1});
     const Vector thumbXr{-z.x,-z.y,-z.z};
     const auto n=HeadDirection(t,y);                             // face, toward the viewer
     const auto up=HeadDirection(t,thumbXr);                      // toward the thumb
     const Vector side{n.y*up.z-n.z*up.y,n.z*up.x-n.x*up.z,n.x*up.y-n.y*up.x}; // reading right
-    const auto contact=HeadDirection(t,{grip.position.x+thumbXr.x*lift-t.head.position.x,
-        grip.position.y+thumbXr.y*lift-t.head.position.y,grip.position.z+thumbXr.z*lift-t.head.position.z});
+    const float hx=leftHand?-hold.x:hold.x;
+    const auto contact=HeadDirection(t,{grip.position.x+x.x*hx+y.x*hold.y+z.x*hold.z-t.head.position.x,
+        grip.position.y+x.y*hx+y.y*hold.y+z.y*hold.z-t.head.position.y,grip.position.z+x.z*hx+y.z*hold.y+z.z*hold.z-t.head.position.z});
     const float across=(leftHand?1.f:-1.f)*(width*.5f-inset),upward=height*.5f;
     const Vector centre{contact.x+side.x*across+up.x*upward,contact.y+side.y*across+up.y*upward,
                         contact.z+side.z*across+up.z*upward};

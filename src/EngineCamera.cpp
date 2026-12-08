@@ -154,6 +154,10 @@ std::atomic<float> readerRect[4]{};
 std::atomic<bool> readerParked{},readerGaveUp{},readerBadShift{};
 std::atomic<uint64_t> readerUnparkTick{};
 std::atomic<unsigned> readerSeen{},readerOnStage{},readerOffStage{},readerNotIdentity{};
+// Where the reader's on-stage draws were placed (their x and y rows, stage pixels), for the log only.
+std::atomic<float> readerDrawMin[2]{1e9f,1e9f},readerDrawMax[2]{-1e9f,-1e9f};
+// The page's corner at the closed fist's thumb tip (grip X, Y, Z metres, right hand; see HandPageClipTransform).
+constexpr CameraMath::Vector readerHold{-.075f,-.05f,-.028f};constexpr float readerHoldInset=.005f;
 constexpr double readerPark=6000;           // movie units moved down
 constexpr float readerUnitsPerMove=20;      // Y row units per movie unit (the reticle's measured value)
 constexpr float readerRecogniseY=60000;     // half the expected move
@@ -5238,6 +5242,7 @@ void ReaderAfterUpdate(void* self) {
     if(open!=seenOpen) {
         seenOpen=open;parked=gaveUp=sized=scrollNoted=false;limits[0]=0;
         readerGaveUp=false;readerBadShift=false;readerSeen=0;readerOnStage=0;readerOffStage=0;readerNotIdentity=0;
+        for(int i=0;i<2;i++){readerDrawMin[i]=1e9f;readerDrawMax[i]=-1e9f;}
         if(kind==1)ReaderSetRect(390.15f,39.45f,904.55f,639.45f);else ReaderSetRect(130,36.4f,1154,36.4f+1182.35f);
     }
     void* wrapper=HudIsolationCheck::rootVtable?HudIsolationCheck::LiveWrapper(*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+0x20)):nullptr;
@@ -5272,6 +5277,25 @@ void ReaderAfterUpdate(void* self) {
             ReaderLogf("newspaper size %s: root x %.1f y %.1f scale %.1f %.1f; container x %.1f y %.1f w %.1f h %.1f; page px %.1f %.1f - %.1f %.1f\n",
                 ok?"used":"NOT USED (kept the authored size)",r[0],r[1],r[2],r[3],c[0],c[1],c[2],c[3],x0,y0,x1,y1);
         }
+    }
+    // The e-reader's live position (December 8: the authored body looked about 117 px off in Mark's
+    // screenshot). Its body is the unnamed background at (42.85, 39.45) in _root.IReader_mc, 2.009 x
+    // 2.344 times 256 px (findings.md / ireader-bounds.txt), so 514.3 x 600.1 px at 100%.
+    if(kind==1&&inHand&&readerPage.load(std::memory_order_relaxed)&&!sized&&now-open>=500) {
+        sized=true;
+        double r[4]{};
+        const char* rp[4]={"_root.IReader_mc._x","_root.IReader_mc._y","_root.IReader_mc._xscale","_root.IReader_mc._yscale"};
+        bool ok=true;
+        for(int i=0;i<4&&ok;i++)ok=HudIsolationCheck::Read(wrapper,rp[i],r[i]);
+        double x0=0,y0=0,x1=0,y1=0;
+        if(ok) {
+            const double sx=r[2]/100,sy=r[3]/100;
+            x0=r[0]+sx*42.85;x1=x0+sx*514.3;y0=r[1]+sy*39.45;y1=y0+sy*600.1;
+            ok=x1-x0>150&&x1-x0<2000&&y1-y0>150&&y1-y0<2000&&x0>-600&&x0<1280&&y0>-600&&y0<720;
+        }
+        if(ok)ReaderSetRect(float(x0),float(y0),float(x1),float(y1));
+        ReaderLogf("e-reader size %s: root x %.1f y %.1f scale %.1f %.1f; page px %.1f %.1f - %.1f %.1f\n",
+            ok?"used":"NOT USED (kept the authored size)",r[0],r[1],r[2],r[3],x0,y0,x1,y1);
     }
     // No newspaper scrolling while in the hand: hold its limits out of reach (canScroll compares the
     // footer's stage Y with m_bottomLimit_num and the current Y with m_topLimit_num).
@@ -5323,8 +5347,9 @@ void ReaderClosed(void* self) {
         if(wrapper&&HudIsolationCheck::Read(wrapper,"_root._y",y))HudIsolationCheck::Write(wrapper,"_root._y",y-readerPark);
         readerParked=false;readerUnparkTick=GetTickCount64();
     }
-    ReaderLogf("closed: seen=%u onStage=%u offStage=%u notIdentity=%u gaveUp=%d\n",readerSeen.load(),readerOnStage.load(),
-        readerOffStage.load(),readerNotIdentity.load(),int(readerGaveUp.load()));
+    ReaderLogf("closed: seen=%u onStage=%u offStage=%u notIdentity=%u gaveUp=%d; draws placed at x %.0f to %.0f, y %.0f to %.0f px\n",
+        readerSeen.load(),readerOnStage.load(),readerOffStage.load(),readerNotIdentity.load(),int(readerGaveUp.load()),
+        readerDrawMin[0].load(),readerDrawMax[0].load(),readerDrawMin[1].load(),readerDrawMax[1].load());
     readerController=nullptr;
 }
 // Render thread: true for a draw of the moved reader movie. Checks where the move's undo puts it.
@@ -5338,6 +5363,14 @@ bool ReaderRecognise(unsigned char* primitiveState) {
     const float y=params[7]-readerUnitsPerMove*float(readerPark);
     const bool onStage=y>-30000&&y<60000; // stage twips; the newspaper reaches about 24,400
     if(onStage)++readerOnStage;else ++readerOffStage;
+    if(onStage&&std::isfinite(params[3])) {
+        const float px[2]={params[3]/20.f,y/20.f}; // twips to pixels
+        for(int i=0;i<2;i++) {
+            float lo=readerDrawMin[i].load(std::memory_order_relaxed),hi=readerDrawMax[i].load(std::memory_order_relaxed);
+            if(px[i]<lo)readerDrawMin[i].store(px[i],std::memory_order_relaxed);
+            if(px[i]>hi)readerDrawMax[i].store(px[i],std::memory_order_relaxed);
+        }
+    }
     static unsigned samples{};
     if(samples<8){++samples;ReaderLogf("reader draw y row %.1f -> %.1f on stage %d (x row %.1f)\n",params[7],y,int(onStage),params[3]);}
     const unsigned on=readerOnStage.load(),off=readerOffStage.load();
@@ -8023,7 +8056,7 @@ void __fastcall MatricesHook(void* self,void*) {
                                                                                readerNewsCm.load(std::memory_order_relaxed));
             if(CameraMath::HandPageClipTransform(t,eye,grip.pose,left,readerRect[0].load(std::memory_order_relaxed),
                     readerRect[1].load(std::memory_order_relaxed),readerRect[2].load(std::memory_order_relaxed),
-                    readerRect[3].load(std::memory_order_relaxed),cm/100.f,.06f,.025f,sheet))clipTransform=sheet;
+                    readerRect[3].load(std::memory_order_relaxed),cm/100.f,readerHold,readerHoldInset,sheet))clipTransform=sheet;
         }
         // Held up in the fist: bottom edge 6 cm from the grip on the thumb's side (just above the
         // closed thumb), level with the grip front to back.
