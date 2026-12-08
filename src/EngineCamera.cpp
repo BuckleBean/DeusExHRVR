@@ -8668,7 +8668,7 @@ void Install() {
     }
     const unsigned configuredResponse=GetPrivateProfileIntW(L"VR",L"MovementResponse",0,config);
     movementResponse=configuredResponse<=2?configuredResponse:0;
-    immersiveScope=GetPrivateProfileIntW(L"VR",L"ImmersiveScope",0,config)!=0;
+    immersiveScope=GetPrivateProfileIntW(L"VR",L"ImmersiveScope",1,config)!=0;
     // The immersive scope needs the right-hand weapon pose (as scopeAllowed checks).
     immersiveScopeReady=motionControls && experimentalMotionControls;
     GetPrivateProfileStringW(L"VR",L"ScopeMagnification",L"4",scaleText,32,config);

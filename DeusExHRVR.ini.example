@@ -72,9 +72,9 @@ NativeLookHeadingMaxDeg=5
 ; tracking, Xbox button emulation, weapon motion, and controller directions.
 ; Headset VR and Headset direction settings still work. Restart to apply.
 MotionControls=1
-; Optional full-headset scope with right-controller aiming; requires weapon motion.
+; Raise a scoped gun to your eye to scope in (default 1, on); requires weapon motion. 0 = off.
 ; Also available in VR Settings > View & HUD > Camera & scope > Scope (OFF, FULL VIEW or LENS).
-ImmersiveScope=0
+ImmersiveScope=1
 ; With the hands on (ControllerHandsModelAlignment=1), the immersive scope keeps the gun where
 ; the hand held it just before the scope, so the view neither jumps nor tilts. 0 uses the
 ; stored grip or DeusExHRVR-weapons.ini offset in the scope instead. Default 1.
