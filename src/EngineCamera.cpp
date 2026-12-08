@@ -108,6 +108,13 @@ std::atomic<float> scopeMagnification{4.f}; // also set from the VR settings men
 // at full size while immersively scoped (the scope surround must cover the view) and in the
 // in-game menu and wheel. Also set from VR Settings > Image > HUD size (transport 31).
 std::atomic<unsigned> hudSizePercent{100};
+// [VR] ReaderInHand (default 1; 0 = in front of you as before; December 8, Mark: "It would be cool to
+// move that to the hand so the player can read"): while the e-reader or news reader is open, the
+// HUD plane (the reader and anything else the game draws on it then) is a sheet held in the off hand
+// (CameraMath::HandSheetClipTransform), the left hand, the right in left-handed mode. Wrist pieces
+// stay on the wrists. Without a tracked hand (or too near the face) the normal plane is used.
+// [VR] ReaderInHandCm (20-150, default 60): the sheet's width; its height is 9/16 of it.
+std::atomic<bool> readerInHand{true};std::atomic<unsigned> readerInHandCm{60};
 ImmersiveScope::Gesture scopeGesture;
 // Plan step 5: the one per-frame scope result (ScopeState.h). immersiveScopeActive, scopeScreen,
 // handsAsideForScope and scopeLensNearEye are derived from it in one place (UpdateHook).
@@ -7812,6 +7819,13 @@ void __fastcall MatricesHook(void* self,void*) {
     const bool fullHud=uiSnapshot.immersiveScoped||gameMenuOpen.load(std::memory_order_relaxed)||wheelOpen.load(std::memory_order_relaxed);
     auto clipTransform=CameraMath::HudClipTransform(uiSnapshot.tracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
     if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
+    else if(!uiHandTag && !fullHud && readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed)) {
+        const auto& t=uiSnapshot.tracking;
+        const auto& grip=leftHanded?t.rightGrip:t.leftGrip;
+        CameraMath::Matrix sheet;
+        if(t.valid && grip.valid && CameraMath::HandSheetClipTransform(t,eye,grip.pose.position,
+                readerInHandCm.load(std::memory_order_relaxed)/100.f,.03f,sheet))clipTransform=sheet;
+    }
     if(uiHandTag) {
         // Carry this element on a tracked hand. Without a usable pose, hide
         // the block rather than jumping it back to the original screen corner.
@@ -8674,6 +8688,8 @@ void Install() {
     GetPrivateProfileStringW(L"VR",L"ScopeMagnification",L"4",scaleText,32,config);
     {float value=static_cast<float>(_wtof(scaleText));if(std::isfinite(value)&&value>=1&&value<=12)scopeMagnification=value;}
     {const unsigned size=GetPrivateProfileIntW(L"VR",L"HudSize",100,config);hudSizePercent=size>=50&&size<=100?size:100;}
+    readerInHand=GetPrivateProfileIntW(L"VR",L"ReaderInHand",1,config)!=0;
+    {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderInHandCm",60,config);readerInHandCm=cm>=20&&cm<=150?cm:60;}
     GetPrivateProfileStringW(L"VR",L"ControllerMuzzleForwardMetres",L"0.25",scaleText,32,config);
     float muzzleForward=static_cast<float>(_wtof(scaleText));
     if(std::isfinite(muzzleForward) && muzzleForward>=0 && muzzleForward<=1)controllerMuzzleForward=muzzleForward;

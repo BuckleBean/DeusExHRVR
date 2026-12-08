@@ -406,6 +406,46 @@ int main(int argc,char** argv) {
         for(float bad:{0.f,-1.f,1.5f}){auto same=HudClipTransform(t,eye,bad);for(int i=0;i<16;i++)Check(Near(same.m[i],hud.m[i]),"an invalid HUD size draws the full HUD");}
     }
     {
+        // Readables in the hand: the sheet's bottom-edge middle sits 3 cm above the hand in both
+        // eyes, its corners are the sheet's size away, and it reads upright and unmirrored.
+        Transport::Tracking h{};
+        h.head.orientation.w=1;h.head.position={1,2,3};
+        for(auto& eye:h.eyes){eye.pose.orientation.w=1;eye.left=-.7f;eye.right=.8f;eye.up=.75f;eye.down=-.65f;}
+        h.eyes[0].pose.position={.968f,2,3};h.eyes[1].pose.position={1.032f,2,3};
+        const Transport::Vector hand{1,2-.2f,3-.45f};       // straight ahead, below the eyes
+        for(unsigned eye=0;eye<2;eye++) {
+            CameraMath::Matrix sheet;
+            Check(CameraMath::HandSheetClipTransform(h,eye,hand,.6f,.03f,sheet),"reader sheet accepts a hand in front of the head");
+            CameraMath::Matrix depth;depth.m[10]=1;depth.m[14]=-.01f;
+            auto projection=CameraMath::EyeProjection(depth,h,eye,1.f);
+            auto ndc=[&](const CameraMath::Matrix& m,float x,float y,float z,float& u,float& v) {
+                float cx=x*m.m[0]+y*m.m[4]+z*m.m[8]+m.m[12],cy=x*m.m[1]+y*m.m[5]+z*m.m[9]+m.m[13],cw=x*m.m[3]+y*m.m[7]+z*m.m[11]+m.m[15];
+                u=cx/cw;v=cy/cw;
+            };
+            // The head-space point the sheet's clip point (x,y) is drawn at, seen from this eye.
+            auto at=[&](float x,float y,float hx,float hy,float hz) {
+                float u0,v0,u1,v1;ndc(sheet,x,y,0,u0,v0);ndc(projection,hx,hy,hz,u1,v1);return Near(u0,u1)&&Near(v0,v1);
+            };
+            // Hand at head space (0,-.2,.45): the sheet faces the head, so its up tilts back.
+            // Up: the head's up at right angles to the line from the head to the hand (0,-.2,.45).
+            const float d2=.2f*.2f+.45f*.45f;
+            const float upY=1-.04f/d2,upZ=.09f/d2,ul=std::sqrt(upY*upY+upZ*upZ),uy=upY/ul,uz=upZ/ul;
+            const float by=-.2f+.03f*uy,bz=.45f+.03f*uz;     // bottom-edge middle, head space
+            Check(at(0,-1,0,by,bz),"reader sheet's bottom-edge middle is 3 cm above the hand in each eye");
+            Check(at(1,-1,.3f,by,bz),"reader sheet is 60 cm wide (bottom right corner 30 cm right of it)");
+            Check(at(0,1,0,by+2*.3f*.9f/1.6f*uy,bz+2*.3f*.9f/1.6f*uz),"reader sheet is 16:9 (top edge 33.75 cm up the sheet)");
+            float bu,bv,lu,lv,ru,rv,tu,tv;ndc(sheet,0,-1,0,bu,bv);ndc(sheet,-1,0,0,lu,lv);ndc(sheet,1,0,0,ru,rv);ndc(sheet,0,1,0,tu,tv);
+            Check(lu<ru,"reader sheet is not mirrored (clip left is drawn on the left)");
+            Check(tv>bv,"reader sheet is upright (clip top is drawn above)");
+            Check(sheet.m[2]==0&&sheet.m[6]==0&&sheet.m[10]==0&&sheet.m[14]==0,"reader sheet stays an overlay like the HUD plane");
+        }
+        CameraMath::Matrix unused;
+        Check(!CameraMath::HandSheetClipTransform(h,0,{1,2,3+.2f},.6f,.03f,unused),"reader sheet refuses a hand behind the head");
+        Check(!CameraMath::HandSheetClipTransform(h,0,{1,2,3-.05f},.6f,.03f,unused),"reader sheet refuses a hand at the face");
+        Check(!CameraMath::HandSheetClipTransform(h,0,hand,0.f,.03f,unused),"reader sheet refuses a zero width");
+        puts("PASS reader sheet held at the hand in both eyes: size, 16:9, upright, unmirrored, overlay, refusals");
+    }
+    {
         // Hand panel: a chosen point of the UI rectangle lands on the hand
         // anchor in both eyes, at the hand's depth, with the HUD plane's proportions.
         Transport::Tracking h{};

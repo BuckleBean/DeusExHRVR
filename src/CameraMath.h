@@ -163,6 +163,42 @@ inline Matrix HudClipTransform(const Transport::Tracking& t,unsigned eye,float s
     for(int i=0;i<4;i++)result.m[i*4+2]=0;
     return result;
 }
+inline Vector HeadDirection(const Transport::Tracking& t,Vector v);
+// Readables in the hand (December 8, Mark: "It would be cool to move that to the hand so the player
+// can read"). The UI's whole clip rectangle (the e-reader or news reader movie, as the HUD plane
+// shows it) becomes a flat sheet `width` metres wide (HUD plane proportions, 16:9) held at the
+// bottom edge's middle by the hand: that point sits `lift` metres above `hand` (OpenXR space).
+// The sheet faces the middle of the head and stays upright to the head (rolling the head rolls it,
+// turning the hand does not), so it always reads straight; only the hand's position moves it.
+// Projected through each eye from its real position, so it has the hand's depth; overlay depth
+// as the HUD plane. Returns false (caller keeps the normal HUD plane) when the hand is within
+// 15 cm of the head, behind it, or the sizes are unusable.
+inline bool HandSheetClipTransform(const Transport::Tracking& t,unsigned eye,Vector hand,float width,float lift,Matrix& result) {
+    if(!(width>.05f&&width<3.f)||!std::isfinite(lift)||eye>1)return false;
+    auto p=HeadDirection(t,{hand.x-t.head.position.x,hand.y-t.head.position.y,hand.z-t.head.position.z});
+    const float d=std::sqrt(p.x*p.x+p.y*p.y+p.z*p.z);
+    if(!std::isfinite(d)||d<.15f||p.z<=.05f)return false;
+    const float halfW=width*.5f,halfH=halfW*.9f/1.6f;
+    // Up: the head's up, at right angles to the line from the head to the hand.
+    Vector n{-p.x/d,-p.y/d,-p.z/d};                 // from the sheet toward the head
+    const float dot=n.y;
+    Vector up{-n.x*dot,1-n.y*dot,-n.z*dot};
+    const float ul=std::sqrt(up.x*up.x+up.y*up.y+up.z*up.z);
+    if(!(ul>.2f))return false;                      // hand almost straight above or below the eyes
+    up={up.x/ul,up.y/ul,up.z/ul};
+    const Vector right{n.y*up.z-n.z*up.y,n.z*up.x-n.x*up.z,n.x*up.y-n.y*up.x};
+    const Vector centre{p.x+up.x*(halfH+lift),p.y+up.y*(halfH+lift),p.z+up.z*(halfH+lift)};
+    Matrix depth;depth.m[10]=1;depth.m[14]=-.01f;
+    auto projection=EyeProjection(depth,t,eye,1.f);
+    Matrix sheet;
+    sheet.m[0]=right.x*halfW;sheet.m[1]=right.y*halfW;sheet.m[2]=right.z*halfW;
+    sheet.m[4]=up.x*halfH;sheet.m[5]=up.y*halfH;sheet.m[6]=up.z*halfH;
+    sheet.m[12]=centre.x;sheet.m[13]=centre.y;sheet.m[14]=centre.z;sheet.m[15]=1;
+    result=Multiply(sheet,projection);
+    for(int i=0;i<4;i++)result.m[i*4+2]=0;
+    for(float v:result.m)if(!std::isfinite(v))return false;
+    return true;
+}
 // A small flat panel that carries one HUD element to a hand. The element keeps
 // the shape it has on the HUD plane, reduced by `scale`. Its point (centreX,
 // centreY) of the UI clip rectangle sits at `anchor` plus `offset`, where the
@@ -183,6 +219,7 @@ inline Matrix HudClipTransform(const Transport::Tracking& t,unsigned eye,float s
 // toward the elbow, `radius` from the forearm's centre line.
 struct WristLayout { float centreX,centreY,scale,along,radius; };
 inline Vector HeadDirection(const Transport::Tracking& t,Vector v) {
+    // Head space: right, up, forward (metres); declared above HandSheetClipTransform.
     auto r=Rotate(Inverse(t.head.orientation),v);return {r.x,r.y,-r.z};
 }
 // `curved`: the piece being drawn sits on the wrist at its own horizontal
