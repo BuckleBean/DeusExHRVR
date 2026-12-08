@@ -168,6 +168,10 @@ constexpr double readerPark=6000;           // movie units moved down
 constexpr float readerUnitsPerMove=20;      // Y row units per movie unit (the reticle's measured value)
 constexpr float readerRecogniseY=60000;     // half the expected move
 thread_local bool uiReaderDraw{};
+// The reader drawing's depth row (primitiveState+0x20: depth = d0*x + d1*y + d2*z + d3 in its own units),
+// read before the draw. The wrist display takes a drawing's position the same way (HudIsolationCheck::
+// DrawOrigin: x row, y row, data[3]).
+thread_local float uiReaderDepth[4]{};
 ImmersiveScope::Gesture scopeGesture;
 // Plan step 5: the one per-frame scope result (ScopeState.h). immersiveScopeActive, scopeScreen,
 // handsAsideForScope and scopeLensNearEye are derived from it in one place (UpdateHook).
@@ -8062,22 +8066,29 @@ void __fastcall MatricesHook(void* self,void*) {
                                                                                readerNewsCm.load(std::memory_order_relaxed));
             float rect[4]={readerRect[0].load(std::memory_order_relaxed),readerRect[1].load(std::memory_order_relaxed),
                            readerRect[2].load(std::memory_order_relaxed),readerRect[3].load(std::memory_order_relaxed)};
-            // The page's corners through the game's own View and projection for this draw.
+            // The page's corners through the game's own View and projection for this draw, at this draw's
+            // own depth (December 8 analysis, placement-analysis/report.md: the game draws parts of its
+            // interface through projections at one third of the full-screen scale, and with depth; the
+            // e-book was drawn at 0.31-0.33 of its size). Not a reader draw (isolation not yet running): depth 0.
             const auto vp=CameraMath::Multiply(CameraMath::Load(state+0x480),source);
+            const float Z=uiReaderDraw?uiReaderDepth[3]:0.f;
             float lo[2]{1e9f,1e9f},hi[2]{-1e9f,-1e9f};bool mapped=true;
             for(int c=0;c<4&&mapped;c++) {
                 const float X=20*readerRectPx[c&1?2:0].load(std::memory_order_relaxed),Y=20*readerRectPx[c&2?3:1].load(std::memory_order_relaxed);
-                const float x=X*vp.m[0]+Y*vp.m[4]+vp.m[12],y=X*vp.m[1]+Y*vp.m[5]+vp.m[13],w=X*vp.m[3]+Y*vp.m[7]+vp.m[15];
+                const float x=X*vp.m[0]+Y*vp.m[4]+Z*vp.m[8]+vp.m[12],y=X*vp.m[1]+Y*vp.m[5]+Z*vp.m[9]+vp.m[13],
+                            w=X*vp.m[3]+Y*vp.m[7]+Z*vp.m[11]+vp.m[15];
                 mapped=std::isfinite(x)&&std::isfinite(y)&&std::isfinite(w)&&std::abs(w)>1e-6f;
                 if(mapped){const float p[2]={x/w,y/w};for(int i=0;i<2;i++){lo[i]=std::min(lo[i],p[i]);hi[i]=std::max(hi[i],p[i]);}}
             }
             mapped=mapped&&hi[0]-lo[0]>.01f&&hi[1]-lo[1]>.01f&&lo[0]>-20&&hi[0]<20&&lo[1]>-20&&hi[1]<20;
             const uint64_t open=readerOpenTick.load(std::memory_order_relaxed);
-            if(readerMapLogged.exchange(open)!=open)
+            if(uiReaderDraw&&readerMapLogged.exchange(open)!=open)
                 ReaderLogf("page on screen %s: game mapping x %.3f to %.3f, y %.3f to %.3f; assumed x %.3f to %.3f, y %.3f to %.3f "
-                    "(View*projection rows %.5f %.5f %.5f %.5f / %.5f %.5f %.5f %.5f / %.5f %.5f %.5f %.5f)\n",
+                    "(View*projection rows %.5f %.5f %.5f %.5f / %.5f %.5f %.5f %.5f / %.5f %.5f %.5f %.5f; projection m0 %.4f m5 %.4f m8 %.4f m9 %.4f; "
+                    "reader draw %d, depth row %.4f %.4f %.4f %.2f)\n",
                     mapped?"from the game's mapping":"ASSUMED (game mapping unusable)",lo[0],hi[0],lo[1],hi[1],rect[0],rect[2],rect[1],rect[3],
-                    vp.m[0],vp.m[1],vp.m[3],vp.m[4],vp.m[5],vp.m[7],vp.m[12],vp.m[13],vp.m[15],vp.m[8],vp.m[9],vp.m[11]);
+                    vp.m[0],vp.m[1],vp.m[3],vp.m[4],vp.m[5],vp.m[7],vp.m[12],vp.m[13],vp.m[15],vp.m[8],vp.m[9],vp.m[11],
+                    source.m[0],source.m[5],source.m[8],source.m[9],int(uiReaderDraw),uiReaderDepth[0],uiReaderDepth[1],uiReaderDepth[2],uiReaderDepth[3]);
             if(mapped){rect[0]=lo[0];rect[1]=lo[1];rect[2]=hi[0];rect[3]=hi[1];}
             if(CameraMath::HandPageClipTransform(t,eye,grip.pose,left,rect[0],rect[1],rect[2],rect[3],
                     cm/100.f,readerHold,readerHoldInset,sheet))clipTransform=sheet;
@@ -8269,6 +8280,8 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
         memcpy(readerSaved,world,64);
         world[13]=-readerUnitsPerMove*float(readerPark);state[0x544]=1;
         readerDraw=true;
+        const auto depthRow=*reinterpret_cast<const float* const*>(primitiveState+0x20);
+        for(int i=0;i<4;i++)uiReaderDepth[i]=depthRow&&std::isfinite(depthRow[i])?depthRow[i]:0.f;
     }
     if(handHud && !readerDraw)HudIsolationCheck::PrepareFix(self,handFix);
     if(handHud && !handFix.tag && !readerDraw && HudIsolationCheck::verbose)HudIsolationCheck::RadarAreaSample(self);
