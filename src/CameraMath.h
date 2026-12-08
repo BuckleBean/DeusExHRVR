@@ -206,6 +206,50 @@ inline bool HandSheetClipTransform(const Transport::Tracking& t,unsigned eye,con
     for(float v:result.m)if(!std::isfinite(v))return false;
     return true;
 }
+// Readables in the hand, design A (December 8, Mark: "Go with plan A, no newspaper scrolling"; the
+// design is build-current/readables-in-hand/design.md). The reader's own page, not the whole stage:
+// the rectangle (left, bottom, right, top) of the UI clip space (the game's 1280 x 720 stage is
+// -1..1 both ways, +y up) becomes a page `width` metres wide, as tall as its pixel proportions make
+// it, held by its lower corner: the lower-left corner on the left hand, lower-right on the right, so
+// the page reaches toward the middle of the body. Same frame as HandSheetClipTransform: fixed to the
+// GRIP pose, top toward the thumb (-Z), readable face toward the wrist (+Y), the point of contact
+// `inset` metres in from the side along the bottom edge and `lift` metres from the grip on the
+// thumb's side. UI drawn outside the rectangle keeps its place relative to the page. Overlay depth.
+// Returns false (caller keeps its other placement) when the page's middle is within 10 cm of the
+// head or behind it, or the sizes are unusable.
+inline bool HandPageClipTransform(const Transport::Tracking& t,unsigned eye,const Pose& grip,bool leftHand,
+        float left,float bottom,float right,float top,float width,float lift,float inset,Matrix& result) {
+    const float cw=right-left,ch=top-bottom;
+    if(!(width>.05f&&width<3.f)||!(cw>.01f&&cw<10.f)||!(ch>.01f&&ch<20.f)||!std::isfinite(lift)||!std::isfinite(inset)||eye>1)
+        return false;
+    // Clip units to pixels: 640 per unit across, 360 per unit up (1280 x 720).
+    const float height=width*(ch*360.f)/(cw*640.f);
+    if(!(height>.02f&&height<4.f))return false;
+    auto y=Rotate(grip.orientation,{0,1,0}),z=Rotate(grip.orientation,{0,0,1});
+    const Vector thumbXr{-z.x,-z.y,-z.z};
+    const auto n=HeadDirection(t,y);                             // face, toward the viewer
+    const auto up=HeadDirection(t,thumbXr);                      // toward the thumb
+    const Vector side{n.y*up.z-n.z*up.y,n.z*up.x-n.x*up.z,n.x*up.y-n.y*up.x}; // reading right
+    const auto contact=HeadDirection(t,{grip.position.x+thumbXr.x*lift-t.head.position.x,
+        grip.position.y+thumbXr.y*lift-t.head.position.y,grip.position.z+thumbXr.z*lift-t.head.position.z});
+    const float across=(leftHand?1.f:-1.f)*(width*.5f-inset),upward=height*.5f;
+    const Vector centre{contact.x+side.x*across+up.x*upward,contact.y+side.y*across+up.y*upward,
+                        contact.z+side.z*across+up.z*upward};
+    const float d=std::sqrt(centre.x*centre.x+centre.y*centre.y+centre.z*centre.z);
+    if(!std::isfinite(d)||d<.1f||centre.z<=.05f)return false;
+    Matrix depth;depth.m[10]=1;depth.m[14]=-.01f;
+    auto projection=EyeProjection(depth,t,eye,1.f);
+    const float sx=width/cw,sy=height/ch,cx=(left+right)*.5f,cy=(bottom+top)*.5f;
+    Matrix page;
+    page.m[0]=side.x*sx;page.m[1]=side.y*sx;page.m[2]=side.z*sx;
+    page.m[4]=up.x*sy;page.m[5]=up.y*sy;page.m[6]=up.z*sy;
+    page.m[12]=centre.x-side.x*sx*cx-up.x*sy*cy;page.m[13]=centre.y-side.y*sx*cx-up.y*sy*cy;
+    page.m[14]=centre.z-side.z*sx*cx-up.z*sy*cy;page.m[15]=1;
+    result=Multiply(page,projection);
+    for(int i=0;i<4;i++)result.m[i*4+2]=0;
+    for(float v:result.m)if(!std::isfinite(v))return false;
+    return true;
+}
 // A small flat panel that carries one HUD element to a hand. The element keeps
 // the shape it has on the HUD plane, reduced by `scale`. Its point (centreX,
 // centreY) of the UI clip rectangle sits at `anchor` plus `offset`, where the

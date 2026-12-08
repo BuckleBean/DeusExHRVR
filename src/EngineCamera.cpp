@@ -126,6 +126,38 @@ std::atomic<bool> readerHidesGun{true};std::atomic<uint64_t> readerGunHidden{}; 
 // applies: the support hand, and the gun hand when it holds no drawn weapon. A gun hand holding a
 // (hidden) weapon keeps the game's own grip for that weapon.
 std::atomic<bool> readerFist{true};
+// Design A (December 8, Mark: "Go with plan A, no newspaper scrolling"; design.md and findings.md in
+// build-current/readables-in-hand). Each part has its own switch in [VR]:
+// ReaderOnly (default 1; 0 = everything on the HUD plane goes to the hand, as before): only the
+// reader goes to the hand; the rest of the HUD stays in front of you. As the scope markings do
+// (step 4 above), the reader's movie is moved far down (_root._y + readerPark, through its own
+// controller's movie wrapper, controller+0x20, after its base update 0x7C06C0, which both readers
+// run: verified in the executable December 8), its draws are recognised by their Y row, and they
+// are drawn with a World translation that undoes the move. The move per unit is taken as 20, as
+// measured for the reticle movie (scope markings log: "move per unit: x 0.0000 y 20.0000 depth
+// 0.00000"), and checked on the reader's own draws: if they do not land on the stage, or none is
+// seen within 1.5 s, the movie is put back and the whole HUD goes to the hand as before.
+// ReaderPage (default 1; 0 = the whole screen held up in the fist, as the previous build): the
+// reader's own page, held by its lower corner (CameraMath::HandPageClipTransform), the newspaper
+// ReaderNewsWidthCm wide (20-150, default 42), the e-reader ReaderDeviceWidthCm (20-150, default 30).
+// ReaderNoScroll (default 1; 0 = it scrolls as in the game): the newspaper does not scroll while it
+// is in the hand (its scroll limits, m_topLimit_num / m_bottomLimit_num of the MainNewsReader
+// script, are held out of reach); the whole article is on the page instead.
+// ReaderLog (default 0, as every diagnostic log since bb385ea; 1 = on): DeusExHRVR-reader.log, at most
+// 400 lines a session.
+std::atomic<bool> readerOnly{true},readerPage{true},readerNoScroll{true},readerLog{false};
+std::atomic<unsigned> readerNewsCm{42},readerDeviceCm{30};
+std::atomic<void*> readerController{};std::atomic<int> readerKind{}; // 1 e-reader, 2 newspaper
+std::atomic<uint64_t> readerOpenTick{};
+// The page in UI clip units (left, bottom, right, top); game thread writes, render thread reads.
+std::atomic<float> readerRect[4]{};
+std::atomic<bool> readerParked{},readerGaveUp{},readerBadShift{};
+std::atomic<uint64_t> readerUnparkTick{};
+std::atomic<unsigned> readerSeen{},readerOnStage{},readerOffStage{},readerNotIdentity{};
+constexpr double readerPark=6000;           // movie units moved down
+constexpr float readerUnitsPerMove=20;      // Y row units per movie unit (the reticle's measured value)
+constexpr float readerRecogniseY=60000;     // half the expected move
+thread_local bool uiReaderDraw{};
 ImmersiveScope::Gesture scopeGesture;
 // Plan step 5: the one per-frame scope result (ScopeState.h). immersiveScopeActive, scopeScreen,
 // handsAsideForScope and scopeLensNearEye are derived from it in one place (UpdateHook).
@@ -5181,6 +5213,137 @@ bool MarkingsRecognise(unsigned char* primitiveState,const float* projection) {
     markingsLearned=true;
     return true;
 }
+// ---- Readables in the hand, design A (settings and notes at readerOnly) ----
+void ReaderLogf(const char* format,...) {
+    static std::atomic<unsigned> lines{};
+    if(!readerLog.load(std::memory_order_relaxed)||lines++>=400)return;
+    FILE* f{};if(fopen_s(&f,"DeusExHRVR-reader.log","a"))return;
+    fprintf(f,"%llu ",GetTickCount64());
+    va_list a;va_start(a,format);vfprintf(f,format,a);va_end(a);fclose(f);
+}
+// The page on the 1280 x 720 stage, in pixels, as clip units. The e-reader's body (findings.md:
+// X 390.15-904.55, Y 39.45-639.45, movie 9729). The newspaper until its live size is read: its
+// container settled after the intro (X 130-1154, placed at Y 36.4, 1182.35 tall as authored).
+void ReaderSetRect(float x0,float y0,float x1,float y1) {
+    readerRect[0]=x0/640.f-1;readerRect[1]=1-y1/360.f;readerRect[2]=x1/640.f-1;readerRect[3]=1-y0/360.f;
+}
+// Game thread: after the open reader's base update.
+void ReaderAfterUpdate(void* self) {
+    if(!self||self!=readerController.load(std::memory_order_relaxed))return;
+    static uint64_t seenOpen{};static bool parked{},gaveUp{},everParked{},sized{},scrollNoted{};
+    static double home{},target{};static uint64_t parkTick{};static unsigned seenAtPark{};
+    static char limits[48]{};
+    const uint64_t open=readerOpenTick.load(),now=GetTickCount64();
+    const int kind=readerKind.load();
+    if(open!=seenOpen) {
+        seenOpen=open;parked=gaveUp=sized=scrollNoted=false;limits[0]=0;
+        readerGaveUp=false;readerBadShift=false;readerSeen=0;readerOnStage=0;readerOffStage=0;readerNotIdentity=0;
+        if(kind==1)ReaderSetRect(390.15f,39.45f,904.55f,639.45f);else ReaderSetRect(130,36.4f,1154,36.4f+1182.35f);
+    }
+    void* wrapper=HudIsolationCheck::rootVtable?HudIsolationCheck::LiveWrapper(*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+0x20)):nullptr;
+    if(!wrapper) {
+        if(!gaveUp){gaveUp=true;readerGaveUp=true;ReaderLogf("no movie wrapper (vtable %08x): reader stays as before\n",unsigned(HudIsolationCheck::rejectedVtable));}
+        return;
+    }
+    auto unpark=[&](const char* why) {
+        const bool ok=HudIsolationCheck::Write(wrapper,"_root._y",home);
+        parked=false;readerParked=false;readerUnparkTick=GetTickCount64();
+        ReaderLogf("put back (%s) y=%.2f ok=%d seen=%u onStage=%u offStage=%u notIdentity=%u\n",why,home,int(ok),
+            readerSeen.load(),readerOnStage.load(),readerOffStage.load(),readerNotIdentity.load());
+    };
+    const bool inHand=readerInHand.load(std::memory_order_relaxed);
+    // The newspaper's live size, once its intro (1 s scale, rotation done at 1.2 s) has settled.
+    if(kind==2&&inHand&&readerPage.load(std::memory_order_relaxed)&&now-open>=1500) {
+        double r[4]{},c[4]{};
+        const char* rp[4]={"_root.newsReader_mc._x","_root.newsReader_mc._y","_root.newsReader_mc._xscale","_root.newsReader_mc._yscale"};
+        const char* cp[4]={"_root.newsReader_mc.newspaperContainer_mc._x","_root.newsReader_mc.newspaperContainer_mc._y",
+                           "_root.newsReader_mc.newspaperContainer_mc._width","_root.newsReader_mc.newspaperContainer_mc._height"};
+        bool ok=true;
+        for(int i=0;i<4&&ok;i++)ok=HudIsolationCheck::Read(wrapper,rp[i],r[i])&&HudIsolationCheck::Read(wrapper,cp[i],c[i]);
+        double x0=0,y0=0,x1=0,y1=0;
+        if(ok) {
+            const double sx=r[2]/100,sy=r[3]/100;
+            x0=r[0]+sx*c[0];x1=x0+sx*c[2];y0=r[1]+sy*c[1];y1=y0+sy*c[3];
+            ok=x1-x0>300&&x1-x0<2000&&y1-y0>200&&y1-y0<6000&&x0>-600&&x0<1280&&y0>-600&&y0<720;
+        }
+        if(ok)ReaderSetRect(float(x0),float(y0),float(x1),float(y1));
+        if(!sized) {
+            sized=true;
+            ReaderLogf("newspaper size %s: root x %.1f y %.1f scale %.1f %.1f; container x %.1f y %.1f w %.1f h %.1f; page px %.1f %.1f - %.1f %.1f\n",
+                ok?"used":"NOT USED (kept the authored size)",r[0],r[1],r[2],r[3],c[0],c[1],c[2],c[3],x0,y0,x1,y1);
+        }
+    }
+    // No newspaper scrolling while in the hand: hold its limits out of reach (canScroll compares the
+    // footer's stage Y with m_bottomLimit_num and the current Y with m_topLimit_num).
+    if(kind==2&&inHand&&readerNoScroll.load(std::memory_order_relaxed)) {
+        const char* bases[2]={"_root.newsReader_mc.","_root."};
+        if(!limits[0]&&!scrollNoted)for(auto b:bases) {
+            char p[64];double v{};snprintf(p,sizeof(p),"%sm_bottomLimit_num",b);
+            if(HudIsolationCheck::Read(wrapper,p,v)){strcpy_s(limits,b);ReaderLogf("scroll limits found at %s (bottom limit %.1f)\n",b,v);break;}
+        }
+        if(limits[0]) {
+            char p[64];double v{};
+            snprintf(p,sizeof(p),"%sm_bottomLimit_num",limits);
+            if(!HudIsolationCheck::Read(wrapper,p,v)||v!=90000)HudIsolationCheck::Write(wrapper,p,90000);
+            snprintf(p,sizeof(p),"%sm_topLimit_num",limits);
+            if(!HudIsolationCheck::Read(wrapper,p,v)||v!=-90000)HudIsolationCheck::Write(wrapper,p,-90000);
+        } else if(!scrollNoted&&now-open>=3000){scrollNoted=true;ReaderLogf("scroll limits NOT FOUND: the newspaper still scrolls\n");}
+    }
+    // Only the reader in the hand: move its movie off screen.
+    const bool want=inHand&&readerOnly.load(std::memory_order_relaxed)&&!markingsParked.load(std::memory_order_relaxed);
+    if(!want||gaveUp) {
+        if(parked)unpark(!want?"switched off":"gave up");
+        return;
+    }
+    double y{};
+    if(!HudIsolationCheck::Read(wrapper,"_root._y",y)) {
+        ReaderLogf("could not read _root._y (type %u ok %d): reader stays as before\n",HudIsolationCheck::readType,int(HudIsolationCheck::readSucceeded));
+        if(parked)unpark("read failed");
+        gaveUp=true;readerGaveUp=true;return;
+    }
+    if(!parked) {
+        if(!(everParked&&std::abs(y-target)<0.5))home=y;
+        target=home+readerPark;parked=everParked=true;readerParked=true;parkTick=now;seenAtPark=readerSeen.load();
+        ReaderLogf("%s open: moved off screen, home y=%.2f (read %.2f), wrapper=%s, hand=%s\n",kind==1?"e-reader":"newspaper",home,y,
+            HudIsolationCheck::KindOf(wrapper)==HudIsolationCheck::Kind::Root?"root":"child",readerLeftHand.load()?"left":"right");
+    } else if(std::abs(y-target)>0.5) {
+        home=y;target=home+readerPark;
+        ReaderLogf("the game moved the reader: new home y=%.2f\n",home);
+    }
+    if(readerBadShift.load()){unpark("its draws did not land on the stage");gaveUp=true;readerGaveUp=true;return;}
+    if(now-parkTick>1500&&readerSeen.load()==seenAtPark){unpark("no moved draw seen in 1.5 s");gaveUp=true;readerGaveUp=true;return;}
+    if(std::abs(y-target)>0.5&&!HudIsolationCheck::Write(wrapper,"_root._y",target)){unpark("write failed");gaveUp=true;readerGaveUp=true;}
+}
+// Game thread, from the reader's close: put its movie back if this code moved it.
+void ReaderClosed(void* self) {
+    if(!self||self!=readerController.load())return;
+    if(readerParked.load()) {
+        void* wrapper=HudIsolationCheck::rootVtable?HudIsolationCheck::LiveWrapper(*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+0x20)):nullptr;
+        double y{};
+        if(wrapper&&HudIsolationCheck::Read(wrapper,"_root._y",y))HudIsolationCheck::Write(wrapper,"_root._y",y-readerPark);
+        readerParked=false;readerUnparkTick=GetTickCount64();
+    }
+    ReaderLogf("closed: seen=%u onStage=%u offStage=%u notIdentity=%u gaveUp=%d\n",readerSeen.load(),readerOnStage.load(),
+        readerOffStage.load(),readerNotIdentity.load(),int(readerGaveUp.load()));
+    readerController=nullptr;
+}
+// Render thread: true for a draw of the moved reader movie. Checks where the move's undo puts it.
+bool ReaderRecognise(unsigned char* primitiveState) {
+    if(!primitiveState)return false;
+    if(!readerParked.load(std::memory_order_relaxed)&&GetTickCount64()>readerUnparkTick.load(std::memory_order_relaxed)+300)return false;
+    const auto params=*reinterpret_cast<const float* const*>(primitiveState+0x1c);
+    if(!params||!*reinterpret_cast<void* const*>(primitiveState+0x20))return false;
+    if(!std::isfinite(params[7])||params[7]<readerRecogniseY)return false;
+    ++readerSeen;
+    const float y=params[7]-readerUnitsPerMove*float(readerPark);
+    const bool onStage=y>-30000&&y<60000; // stage twips; the newspaper reaches about 24,400
+    if(onStage)++readerOnStage;else ++readerOffStage;
+    static unsigned samples{};
+    if(samples<8){++samples;ReaderLogf("reader draw y row %.1f -> %.1f on stage %d (x row %.1f)\n",params[7],y,int(onStage),params[3]);}
+    const unsigned on=readerOnStage.load(),off=readerOffStage.load();
+    if(on+off>=40&&off>on&&!readerBadShift.load())readerBadShift=true;
+    return true;
+}
 // The lens's HUD mapping: the game's own flat HUD (clip -1..1, a 16:9 picture) placed on the
 // scope picture's axis, its height reaching the lens rim (scopeMarkTan) when the eye is on axis.
 CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
@@ -7843,13 +8006,28 @@ void __fastcall MatricesHook(void* self,void*) {
     auto clipTransform=CameraMath::HudClipTransform(uiSnapshot.tracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
     if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
     else if(!uiHandTag && !fullHud && readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed)) {
+        // ReaderOnly: once the moved reader's draws are being recognised, only they go to the hand
+        // (uiReaderDraw); everything else stays on the HUD plane. Until then, or if that gave up,
+        // every untagged draw goes to the hand as before.
+        const bool isolated=readerParked.load(std::memory_order_relaxed)&&readerSeen.load(std::memory_order_relaxed)>0&&
+            !readerGaveUp.load(std::memory_order_relaxed);
         const auto& t=uiSnapshot.tracking;
         const bool left=readerLeftHand.load(std::memory_order_relaxed);
         const auto& grip=left?t.leftGrip:t.rightGrip;
         CameraMath::Matrix sheet;
+        if(!(uiReaderDraw||!isolated)||!t.valid||!grip.valid){}
+        else if(readerPage.load(std::memory_order_relaxed)) {
+            // Held by the page's lower corner: the contact 2.5 cm in from the side on the bottom edge,
+            // 6 cm from the grip on the thumb's side (where the previous build's bottom edge was).
+            const float cm=float(readerKind.load(std::memory_order_relaxed)==1?readerDeviceCm.load(std::memory_order_relaxed):
+                                                                               readerNewsCm.load(std::memory_order_relaxed));
+            if(CameraMath::HandPageClipTransform(t,eye,grip.pose,left,readerRect[0].load(std::memory_order_relaxed),
+                    readerRect[1].load(std::memory_order_relaxed),readerRect[2].load(std::memory_order_relaxed),
+                    readerRect[3].load(std::memory_order_relaxed),cm/100.f,.06f,.025f,sheet))clipTransform=sheet;
+        }
         // Held up in the fist: bottom edge 6 cm from the grip on the thumb's side (just above the
         // closed thumb), level with the grip front to back.
-        if(t.valid && grip.valid && CameraMath::HandSheetClipTransform(t,eye,grip.pose,
+        else if(CameraMath::HandSheetClipTransform(t,eye,grip.pose,
                 readerInHandCm.load(std::memory_order_relaxed)/100.f,.06f,0.f,sheet))clipTransform=sheet;
     }
     if(uiHandTag) {
@@ -8001,6 +8179,8 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     HudIsolationCheck::Fix handFix;handFix.state=nullptr;handFix.tag=0;handFix.applied=false;handFix.ratio=0;
     const bool handHud=stream && HudIsolationCheck::handHudActive.load(std::memory_order_relaxed);
     if(!isUI) {
+        // The moved reader movie likewise (ReaderOnly).
+        if(stream && ReaderRecognise(primitiveState))return;
         // Step 4: the moved reticle movie is never drawn without a view to place it in.
         if(stream && primitiveState && *reinterpret_cast<void**>(primitiveState+0x20) && markingsParked.load(std::memory_order_relaxed)) {
             auto device=*reinterpret_cast<unsigned char**>(VA(0x12ab940));auto state=*reinterpret_cast<unsigned char**>(device+0x150);
@@ -8022,12 +8202,23 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     }
     auto device=*reinterpret_cast<unsigned char**>(VA(0x12ab940));
     auto state=*reinterpret_cast<unsigned char**>(device+0x150);
-    if(handHud)HudIsolationCheck::PrepareFix(self,handFix);
-    if(handHud && !handFix.tag && HudIsolationCheck::verbose)HudIsolationCheck::RadarAreaSample(self);
+    // ReaderOnly: a draw of the moved reader movie is put back by a World translation that undoes
+    // the move, then placed in the hand (uiReaderDraw in MatricesHook). Never a hand HUD piece.
+    bool readerDraw=false;float readerSaved[16];
+    if(ReaderRecognise(primitiveState)) {
+        if(scopeLensPass)return;
+        auto world=reinterpret_cast<float*>(state+0x500);
+        if(!HudIsolationCheck::Identity(world)){++readerNotIdentity;return;}
+        memcpy(readerSaved,world,64);
+        world[13]=-readerUnitsPerMove*float(readerPark);state[0x544]=1;
+        readerDraw=true;
+    }
+    if(handHud && !readerDraw)HudIsolationCheck::PrepareFix(self,handFix);
+    if(handHud && !handFix.tag && !readerDraw && HudIsolationCheck::verbose)HudIsolationCheck::RadarAreaSample(self);
     // Step 4: the moved reticle movie. Dropped in the eyes; in the lens's view put back and placed
     // on the scope's axis (MarkingsLensTransform), once the move has been learned.
     bool markingsDraw=false;float markingsSaved[16];
-    if(!handFix.tag && scopeLensMarkingsLensOnly) {
+    if(!handFix.tag && !readerDraw && scopeLensMarkingsLensOnly) {
         auto projection=*reinterpret_cast<float**>(state+0x540);
         if(MarkingsRecognise(primitiveState,projection?projection:reinterpret_cast<float*>(state+0x440))) {
             if(!scopeLensPass){++markingsEyeDropped;return;}
@@ -8046,16 +8237,18 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     uiHandShift=handFix.applied?handFix.d[0]:0;uiHandRatio=handFix.applied?handFix.ratio:0;
     uiDrawing=true;uiSnapshot=snapshot;uiHandTag=handFix.applied?handFix.tag:0;
     uiHandOriginValid=handFix.applied && HudIsolationCheck::DrawOrigin(self,uiHandOrigin,handFix.tag>=5 || handFix.backup)!=0;
-    uiLensMarkings=markingsDraw;
+    uiLensMarkings=markingsDraw;uiReaderDraw=readerDraw;
     MatricesHook(state,nullptr);
     originalPrimitive(self,stream,backBeforeFront,flags);
-    uiLensMarkings=false;
+    uiLensMarkings=false;uiReaderDraw=false;
+    if(readerDraw){memcpy(state+0x500,readerSaved,64);state[0x544]=1;}
     if(markingsDraw){memcpy(state+0x500,markingsSaved,64);state[0x544]=1;++markingsLensDrawn;}
     HandBand::renderer.Restore();
     if(handHud) {
         // The engine's buffer now holds this draw's X row: learn the region's
         // ratio from it, then put World back before the matrices are rebuilt.
-        HudIsolationCheck::Learn(self);
+        // Not from a reader draw (its X row is the reader's, not a HUD piece's).
+        if(!readerDraw)HudIsolationCheck::Learn(self);
         HudIsolationCheck::RestoreWorld(handFix);
         HudIsolationCheck::HandStatus();
     }
@@ -8257,7 +8450,13 @@ void* screenOriginals[screenHookCount]{};
 void __cdecl NoteScreen(int index,void* self) {
     bool open=index%2==0;
     if(index<2)gameMenuOpen=open;
-    else if(index<6){if(open)readerLeftHand=GamepadBridge::LastInteractWasLeft();readerOpen=open;}
+    else if(index<6) {
+        if(open) {
+            readerLeftHand=GamepadBridge::LastInteractWasLeft();
+            readerKind=index<4?1:2;readerOpenTick=GetTickCount64();readerController=self;
+        } else ReaderClosed(self);
+        readerOpen=open;
+    }
     else wheelOpen=open;
     FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")) {
         fprintf(f,"screen %s %s self=%p frame=%llu",screenHooks[index].name,screenHooks[index].event,self,frameId.load());
@@ -8358,6 +8557,7 @@ void Install() {
         wchar_t hudConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,hudConfig,nullptr);
         handHudSetting=GetPrivateProfileIntW(L"VR",L"HandHud",1,hudConfig)!=0;
         HudIsolationCheck::Install(base,true,handHudSetting.load());
+        HudIsolationCheck::afterUpdate=&ReaderAfterUpdate;
     }
 #endif
     wchar_t config[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
@@ -8720,6 +8920,12 @@ void Install() {
     readerInHand=GetPrivateProfileIntW(L"VR",L"ReaderInHand",1,config)!=0;
     readerHidesGun=GetPrivateProfileIntW(L"VR",L"ReaderHidesGun",1,config)!=0;
     readerFist=GetPrivateProfileIntW(L"VR",L"ReaderFist",1,config)!=0;
+    readerOnly=GetPrivateProfileIntW(L"VR",L"ReaderOnly",1,config)!=0;
+    readerPage=GetPrivateProfileIntW(L"VR",L"ReaderPage",1,config)!=0;
+    readerNoScroll=GetPrivateProfileIntW(L"VR",L"ReaderNoScroll",1,config)!=0;
+    readerLog=GetPrivateProfileIntW(L"VR",L"ReaderLog",0,config)!=0;
+    {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderNewsWidthCm",42,config);readerNewsCm=cm>=20&&cm<=150?cm:42;}
+    {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderDeviceWidthCm",30,config);readerDeviceCm=cm>=20&&cm<=150?cm:30;}
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderInHandCm",60,config);readerInHandCm=cm>=20&&cm<=150?cm:60;}
     GetPrivateProfileStringW(L"VR",L"ControllerMuzzleForwardMetres",L"0.25",scaleText,32,config);
     float muzzleForward=static_cast<float>(_wtof(scaleText));

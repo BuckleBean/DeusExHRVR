@@ -456,6 +456,36 @@ int main(int argc,char** argv) {
         Check(!CameraMath::HandSheetClipTransform(h,0,behind,.6f,.06f,0.f,unused),"reader sheet refuses a sheet behind the head");
         Check(!CameraMath::HandSheetClipTransform(h,0,held,0.f,.06f,0.f,unused),"reader sheet refuses a zero width");
         puts("PASS reader sheet held up in the fist: upright facing you, centred, size, 16:9, unmirrored, turns with the hand, overlay, refusals");
+        // Design A: the reader's own page held by its lower corner. The newspaper's authored page on
+        // the 1280 x 720 stage (X 130-1154, Y 36.4-1218.75) is 42 cm wide and 1182.35/1024 of that tall.
+        const float pl=130/640.f-1,pr=1154/640.f-1,pt=1-36.4f/360.f,pb=1-1218.75f/360.f,pw=.42f,ph=pw*1182.35f/1024.f;
+        for(unsigned eye=0;eye<2;eye++) {
+            CameraMath::Matrix depth;depth.m[10]=1;depth.m[14]=-.01f;
+            auto projection=CameraMath::EyeProjection(depth,h,eye,1.f);
+            for(int hand=0;hand<2;hand++) {
+                const bool leftHand=hand==0;
+                CameraMath::Matrix page;
+                Check(CameraMath::HandPageClipTransform(h,eye,held,leftHand,pl,pb,pr,pt,pw,.06f,.025f,page),"reader page accepts a hand in front of the head");
+                auto at=[&](float x,float y,float hx,float hy) {
+                    float u0,v0,u1,v1;ndc(page,x,y,0,u0,v0);ndc(projection,hx,hy,.45f,u1,v1);return Near(u0,u1)&&Near(v0,v1);
+                };
+                // The contact: 6 cm above the grip on the thumb's side, 2.5 cm in from the held corner.
+                const float cy=-.1f+.06f,cx=leftHand?-.025f:.025f,dir=leftHand?1.f:-1.f;
+                Check(at(leftHand?pl:pr,pb,cx,cy),leftHand?"left hand holds the page's lower-left corner":"right hand holds the page's lower-right corner");
+                Check(at(leftHand?pr:pl,pt,cx+dir*pw,cy+ph),"reader page is 42 cm wide, as tall as its proportions, reaching toward the middle");
+                Check(at(leftHand?pr:pl,pb,cx+dir*pw,cy),"reader page's bottom edge is level in the natural hold");
+                Check(at(pr,pt,leftHand?cx+pw:cx,cy+ph)&&at(pl,pt,leftHand?cx:cx-pw,cy+ph),"reader page is not mirrored: its right edge is on the right");
+                Check(page.m[2]==0&&page.m[6]==0&&page.m[10]==0&&page.m[14]==0,"reader page stays an overlay like the HUD plane");
+            }
+        }
+        {
+            CameraMath::Matrix page;
+            Check(!CameraMath::HandPageClipTransform(h,0,held,true,pl,pb,pr,pt,0.f,.06f,.025f,page),"reader page refuses a zero width");
+            Check(!CameraMath::HandPageClipTransform(h,0,held,true,pr,pb,pl,pt,pw,.06f,.025f,page),"reader page refuses a reversed rectangle");
+            Transport::Pose away=held;away.position={1,1.9f,3+.2f};
+            Check(!CameraMath::HandPageClipTransform(h,0,away,true,pl,pb,pr,pt,pw,.06f,.025f,page),"reader page refuses a page behind the head");
+        }
+        puts("PASS reader page held by its lower corner: either hand, size from its proportions, level, unmirrored, overlay, refusals");
     }
     {
         // Hand panel: a chosen point of the UI rectangle lands on the hand

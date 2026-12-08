@@ -542,20 +542,36 @@ Contrast=0
 ; the middle of your view. Wrist pieces are not affected; the scope, in-game menu and wheel stay
 ; full size. 100 (default) is the original size. Also at VR Settings > View & HUD > HUD size.
 HudSize=100
-; Readables in your hand. Not headset tested. While a note, e-book or newspaper is open, it is
-; shown as a sheet held up in the fist of the hand you pressed interact with, like a sign,
-; instead of in front of you. Holding the controller as usual (pointing forward, thumb up) it
-; stands upright facing you; it is fixed to your hand, so you can tilt and turn it. Anything else the game shows at that moment (prompts, messages) moves onto the sheet too;
-; the wrist pieces stay on the wrists. If the hand is not tracked or is at your face, the reader
-; shows in front of you as before. 0 = always in front of you.
+; Readables in your hand. Not headset tested. While an e-book or newspaper is open, its page is
+; held by its lower corner in the hand you pressed interact with (lower-left corner in the left
+; hand, lower-right in the right), instead of in front of you. Holding the controller as usual
+; (pointing forward, thumb up) the page stands upright facing you; it is fixed to your hand, so
+; you can tilt and turn it. If the hand is not tracked or is at your face, the reader shows in
+; front of you as before. 0 = always in front of you.
 ReaderInHand=1
-; Width of that sheet in centimetres (20-150, default 60); its height is 9/16 of the width.
+; Only the reader goes to your hand; anything else the game shows at that moment (prompts,
+; messages) stays in front of you. If the mod cannot single the reader out, everything goes to
+; the hand. 0 = everything goes to the hand.
+ReaderOnly=1
+; The reader's own page in the hand, held by its corner. 0 = the whole screen held up in the
+; fist like a sign (the previous version, its width set by ReaderInHandCm).
+ReaderPage=1
+; Page widths in centimetres (20-150): the newspaper (default 42) and the e-book (default 30).
+ReaderNewsWidthCm=42
+ReaderDeviceWidthCm=30
+; The newspaper does not scroll while it is in your hand: the whole article is on the page.
+; 0 = it scrolls as in the game.
+ReaderNoScroll=1
+; Width of the whole-screen sheet when ReaderPage=0 (20-150, default 60); height 9/16 of it.
 ReaderInHandCm=60
 ; While a readable is on your gun hand, the gun is hidden. 0 = the gun stays drawn.
 ReaderHidesGun=1
 ; While a readable is in your hand, that hand closes into a fist (a hand holding a weapon keeps
 ; the game's grip for it). 0 = the fingers stay as they are.
 ReaderFist=1
+; Diagnostic log of the reader in the hand (DeusExHRVR-reader.log, at most 400 lines a session).
+; 0 = off (default).
+ReaderLog=0
 ; EXPERIMENTAL, USE AT YOUR OWN RISK. Multiplies the resolution your VR runtime asks for
 ; (1.0 to 2.0). Costs far more GPU power: 1.25 is 56% more pixels, 1.5 is 125% more.
 ; This 32-bit game can stutter, run out of memory or crash at higher values. If it

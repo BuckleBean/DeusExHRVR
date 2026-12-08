@@ -747,8 +747,13 @@ inline void Unpark(void* self,Slot* s) {
         Write(movie,path,p.original);p.haveOriginal=false;p.written=-1;
     }
 }
+// Called after every movie controller's base update, for EngineCamera's readers in the hand
+// (December 8: the e-reader's update is this base update itself, the news reader's 0x7F76B0
+// only forwards to it). Game thread.
+inline void (*afterUpdate)(void* self)=nullptr;
 inline void __fastcall UpdateHook(void* self,void*,float elapsed) {
     originalUpdate(self,elapsed);
+    if(afterUpdate)afterUpdate(self);
     auto s=Match(self);if(!s)return;
     if(handHudMode && !handHudShown.load()) {
         Unpark(self,s);
