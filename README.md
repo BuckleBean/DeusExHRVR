@@ -441,14 +441,14 @@ calibration, startup/error messages and explicitly requested captures remain.
 
 **Scope style** (VR Settings > View & HUD > Camera & scope > Scope: OFF, FULL VIEW or LENS;
 `ScopeStyle=Lens` by default, or `FullView`; raise-to-eye scope on by default (`ImmersiveScope=1`),
-which the same row switches; not headset tested). LENS is the lens scope below; FULL VIEW is the
+which the same row switches). LENS is the lens scope below; FULL VIEW is the
 immersive scope that fills the headset. The same page has **Lens steadying** (0-400%, steps of 25,
 `ScopeLensSteadyStrength`) and **Lens shadow** (0-100, steps of 10, `ScopeLensShadow`), both
 described below; they apply when saved. With `ScopeLens=0` the lens is not available and the
 row offers OFF and FULL VIEW only.
 
 **Scope through tracking dropouts** (`ScopeTrackingGrace`, milliseconds, 0-1000, default 250;
-`0` = as before; not headset tested). If the gun controller's tracking drops for a moment while
+`0` = as before; in use with no problem reported, a dropout not deliberately tested). If the gun controller's tracking drops for a moment while
 the lens or the full-view scope is up, the scope stays as it was, using the gun's last tracked
 position, for up to that long. Before, the lens vanished at once and needed the gun held at the
 eye again to come back, and the full-view scope switched to the flat picture. A longer loss still
@@ -457,13 +457,13 @@ each change of scope state is noted in `DeusExHRVR-camera.log` ("scope state ...
 lines a launch).
 
 **Mod crosshair hidden while the lens is up** (`ScopeLensHideCrosshair=1`, default 1; `0` = as
-before; not headset tested). While the lens scope is shown, the mod's own crosshair is hidden so
+before; accepted in the headset). While the lens scope is shown, the mod's own crosshair is hidden so
 it does not sit beside the scope's crosshair. The mod's crosshair marks where the gun points before
 lens steadying, while the lens and the shots follow the steadied aim, so the two did not line up.
 The scope's own crosshair inside the lens is the accurate one. The full-view scope is unchanged.
 
 **Menu pointer moves the cursor, not the mouse** (`MenuPointerCursor=1`, default 1; `0` = as before;
-not headset tested; `MenuPointerDeadZone`, percent of the screen, 0-20, default 2). The game reads
+part of the accepted menu pointer; `MenuPointerDeadZone`, percent of the screen, 0-20, default 2). The game reads
 the mouse only as raw movement and adds every report as a move, so the pointer's mouse positions
 turned the player after a menu and kept the game in mouse mode, which locked out the controller
 buttons while the pointer was on the screen. The pointer now places the Windows cursor directly,
@@ -472,7 +472,7 @@ moves past the dead zone (one tiny back-and-forth move that adds up to nothing) 
 controller button or pushing a stick hands the menu back to the buttons until the pointer moves past
 the dead zone again.
 
-**Headset controls:** open **VR Settings > View & HUD > Pointers & menus**. This page groups the existing Hand pointers setting with **Menu pointer** and **Right stick scrolls**. Each new switch covers both the in-game menu and computers/keypads/hacking; Save & Back applies it immediately and saves both existing INI keys. Discard Changes restores the draft. Turning Menu pointer off leaves VR Settings, title, pause and game-over pointing available. If the paired INI keys differ, the row shows **Custom** and preserves that configuration until you choose On or Off. The new panel controls are untested in the headset; the underlying pointer and scrolling features were accepted by Mark on December 7. DLL and companion must be updated together (transport 41).
+**Headset controls:** open **VR Settings > View & HUD > Pointers & menus**. This page groups the existing Hand pointers setting with **Menu pointer** and **Right stick scrolls**. Each new switch covers both the in-game menu and computers/keypads/hacking; Save & Back applies it immediately and saves both existing INI keys. Discard Changes restores the draft. Turning Menu pointer off leaves VR Settings, title, pause and game-over pointing available. If the paired INI keys differ, the row shows **Custom** and preserves that configuration until you choose On or Off. The panel controls and the pointer and scrolling features were accepted in the headset on December 7. DLL and companion must be updated together (transport 41).
 
 **Pointer on the in-game menu** (`GameMenuPointer=1`, default 1; `0` = off).
 The right controller's pointer also works on the inventory, map and objectives screens, which are
@@ -515,7 +515,7 @@ path (in 1/100 of the screen width) and the Windows cursor position, to test whe
 mouse movement is what turns the player, plus how many turns `MenuTurnGuard` has undone. It is there to find why leaving a menu sometimes turns the
 player; it changes nothing.
 
-**Lens scope** (`ScopeLens=1`, default 1 since December 7; not headset tested as a default). With
+**Lens scope** (`ScopeLens=1`, default 1 since December 7; accepted in the headset). With
 the immersive scope on, raising a scoped gun to your eye no longer switches to the
 game's full-screen scope. Instead the game draws the view along the gun once more each
 frame (magnified by the scope magnification setting) and it appears as a round lens,
@@ -533,13 +533,13 @@ eyepiece's glass: it stays on the gun, and you see the magnified view through it
 through a real scope. It is enlarged as it comes to your eye: true size from 30 cm away,
 `ScopeLensEnlarge` times (default 2.5; 1 to 6, 1 = true size) at 10 cm or closer. Other
 scoped guns, and `ScopeLensEyepiece=0`, keep the lens floating where the barrel points.
-`ScopeLensPlacement=1` (default 1; not headset tested) places the eyepiece from the drawn
+`ScopeLensPlacement=1` (default 1; accepted in the headset) places the eyepiece from the drawn
 gun's own placement data: where the gun as drawn puts its eyepiece glass, relative to the
 gun's muzzle. `0` uses the offsets measured from the gun's muzzle marker instead (the
 placement of the December 6 build).
-`ScopeLensMarkings=1` (default 1 since December 7; not headset tested as a default; `0` = no markings in the lens) gives the
+`ScopeLensMarkings=1` (default 1 since December 7; `0` = no markings in the lens) gives the
 game's reticle the held gun's own scope markings while the lens shows, without entering the
-game's scope. With `ScopeLensMarkingsLensOnly=1` (default 1; not headset tested) the markings
+game's scope. With `ScopeLensMarkingsLensOnly=1` (default 1) the markings
 are kept out of your normal view and drawn only in the lens, centred on the gun's aim line, their
 height reaching the lens rim; `ScopeLensMarkingsScale` (percent, default 100, 10-400) makes them
 larger or smaller. For about the first second after the lens is first raised in a session the lens
@@ -548,34 +548,34 @@ back where the game draws them for that raise (as with `ScopeLensMarkingsLensOnl
 `DeusExHRVR-scope-markings.log` (under `ScopeLensLog`) and, with `ScopeLensMarkingsImages=1`
 (default 0 since December 7; 1 = save pictures for diagnosis), one picture of the lens view per gun, 2.5 s after its markings were first
 shown (`DeusExHRVR-scope-markings-<gun>.bmp`, at most 8 a launch).
-`ScopeLensScreen=1` (default 1; not headset tested): the rocket launcher, which has no eyepiece,
+`ScopeLensScreen=1` (default 1; accepted in the headset): the rocket launcher, which has no eyepiece,
 gets the floating lens on the scope's line as a rectangle shaped like the game's targeting frame,
 `ScopeLensScreenDegrees` wide (default 30, 10-60) and about half as tall, with the frame stretched
 to its edges. `0` gives it the round floating lens. With `ScopeLensMarkingsImages=1` it also saves
 one picture of the image sent to the headset, 2.5 s after the rectangle first shows
 (`DeusExHRVR-scope-screen.bmp`, once a launch).
-`ScopeLensNoSpread=1` (default 1, only with `ScopeLens=1`; not headset tested): shots you fire
+`ScopeLensNoSpread=1` (default 1, only with `ScopeLens=1`; accepted in the headset): shots you fire
 while the lens shows go exactly along the scope's line, without the game's random spread (the lens
 does not use the game's own scope, so the game would otherwise keep its unscoped spread). Only your
 own shots are changed. `0` keeps the game's spread.
-`ScopeLensShadow` (percent, 0-100, default 0; not headset tested): with your eye off the scope's
+`ScopeLensShadow` (percent, 0-100, default 0; accepted in the headset): with your eye off the scope's
 line, a real scope shows its dark housing (the "tube"). At `0` the lens always shows the scope
 picture as if your eye were on the scope's line; `100` shows the housing as a real scope does
 (the lens as it was before this setting); values between blend the two. Only the eyepiece lens:
 the floating round lens and the rocket launcher's rectangle have no shadow.
-`ScopeLensHideObjectives=1` (default 1, only with `ScopeLens=1`; not headset tested): the
+`ScopeLensHideObjectives=1` (default 1, only with `ScopeLens=1`; accepted in the headset): the
 objective markers (the game's objective locators) are hidden while the lens shows and come back
 when you lower the gun. `0` keeps them. Logged in `DeusExHRVR-scope-markings.log` (under
 `ScopeLensLog`).
-`ScopeLensKeepMarkings=1` (default 1; not headset tested): while the lens shows, the scope
+`ScopeLensKeepMarkings=1` (default 1): while the lens shows, the scope
 markings are kept whatever the Crosshair setting is. Before, with Crosshair set to 1st person or
 Both, the markings disappeared from the lens whenever the mod's own crosshair showed. `0` = as before.
-`ScopeLensSteady=1` (default 1; not headset tested) steadies the magnified picture against hand
+`ScopeLensSteady=1` (default 1; accepted in the headset) steadies the magnified picture against hand
 shake: slow, small movement of the gun is smoothed, fast swings follow almost at once. Only the
 picture inside the eyepiece is steadied; the eyepiece circle stays on the gun. `0` turns it off.
-`ScopeLensSteadyStrength` (percent, 0-400, default 200; not headset tested) sets how much:
+`ScopeLensSteadyStrength` (percent, 0-400, default 200) sets how much:
 100 is the steadying first accepted, 200 is about twice as steady (a little more delay on slow
-movement), 0 turns it off. With `ScopeLensSteadyShots=1` (default 1; not headset tested; `0` =
+movement), 0 turns it off. With `ScopeLensSteadyShots=1` (default 1; `0` =
 off) and `ScopeLensNoSpread=1`, shots fired while the lens shows follow the steadied picture, so
 they land on the crosshair's centre; with `0` they go along the gun's own line.
 `ScopeLensLog=1` (default 0, off; only with `ScopeLens=1`) writes

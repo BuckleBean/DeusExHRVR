@@ -93,23 +93,23 @@ ScopeGestureBarrel=1
 ; The scope picture follows your head's roll, so tilting your head does not tilt the world
 ; in the scope. 0 keeps the gun's own roll. Default 1.
 ScopeLevelWithHead=1
-; Lens scope (not headset tested as a default). 1 (default) makes the lens available: the gun's
+; Lens scope (accepted in the headset). 1 (default) makes the lens available: the gun's
 ; magnified view in the scope on the gun while a scoped gun is raised to the eye (with
 ; ImmersiveScope=1). Frame time goes up while it is shown. 0 = no lens, full view only.
 ScopeLens=1
-; Not headset tested: how long (ms, 0-1000, default 250) the lens or full-view scope stays up
+; In use since December 7 with no problem reported (a tracking dropout not deliberately tested): how long (ms, 0-1000, default 250) the lens or full-view scope stays up
 ; through a gun-controller tracking dropout, using the gun's last tracked position. 0 = as before.
 ScopeTrackingGrace=250
-; Not headset tested: hide the mod's crosshair while the lens scope is shown (the scope's
+; Accepted in the headset: hide the mod's crosshair while the lens scope is shown (the scope's
 ; own crosshair is the accurate one). 0 = show it as before.
 ScopeLensHideCrosshair=1
 ; Diagnostic, off by default: log the player's facing around menu open/close to DeusExHRVR-menu-facing.log.
 MenuFacingLog=0
-; Not headset tested: keep the player's facing through the game menu and for MenuTurnGuardMs after
+; Accepted in the headset: keep the player's facing through the game menu and for MenuTurnGuardMs after
 ; (0-1000, default 300); the VR menu pointer's mouse moves turned the player on leaving it. 0 = off.
 MenuTurnGuard=1
 MenuTurnGuardMs=300
-; Not headset tested: the VR menu pointer places the Windows cursor instead of sending mouse moves, and
+; Part of the accepted menu pointer: the VR menu pointer places the Windows cursor instead of sending mouse moves, and
 ; selects the mouse only when moved past MenuPointerDeadZone (percent of the screen, 0-20) or clicked.
 ; Controller buttons work while the pointer is still. 0 = as before.
 MenuPointerCursor=1
@@ -130,14 +130,14 @@ TerminalPointer=1
 ; With ScopeLens=1: Lens (default) or FullView (the scope fills the headset). Also in
 ; VR Settings > View & HUD > Camera & scope > Scope.
 ScopeStyle=Lens
-; Not headset tested, only with ScopeLens=1: 1 (default) puts the lens in the held gun's eyepiece
+; Accepted in the headset (laser rifle not tried), only with ScopeLens=1: 1 (default) puts the lens in the held gun's eyepiece
 ; for the guns whose eyepiece was measured (sniper, silenced sniper, tranquilizer rifle, crossbow,
 ; laser rifle); 0 keeps it floating where the barrel points.
 ScopeLensEyepiece=1
-; Not headset tested, only with ScopeLensEyepiece=1: 1 (default) places the eyepiece from the drawn
+; Accepted in the headset, only with ScopeLensEyepiece=1: 1 (default) places the eyepiece from the drawn
 ; gun's own placement data; 0 uses the offsets measured from the gun's muzzle marker.
 ScopeLensPlacement=1
-; Not headset tested, only with ScopeLens=1: 1 (default) steadies the magnified picture against hand
+; Accepted in the headset, only with ScopeLens=1: 1 (default) steadies the magnified picture against hand
 ; shake (the shots still go where the gun points); 0 turns it off.
 ScopeLensSteady=1
 ; Only with ScopeLens=1: 1 (default) gives the game's reticle the held gun's scope markings while
@@ -151,28 +151,28 @@ ScopeLensMarkingsScale=100
 ; With ScopeLensMarkings=1: 1 saves one picture of the lens view per gun (for diagnosis); 0
 ; (default) = none.
 ScopeLensMarkingsImages=0
-; Not headset tested, only with ScopeLens=1: 1 (default) makes the rocket launcher's floating lens a
+; Accepted in the headset, only with ScopeLens=1: 1 (default) makes the rocket launcher's floating lens a
 ; rectangle shaped like the game's targeting frame, with the frame fitted to it; 0 = round lens.
 ScopeLensScreen=1
 ; Width of that rectangle in degrees, 10 to 60 (default 30); its height is about half.
 ScopeLensScreenDegrees=30
-; Not headset tested, only with ScopeLens=1: 1 (default) fires your shots exactly along the scope's
+; Accepted in the headset, only with ScopeLens=1: 1 (default) fires your shots exactly along the scope's
 ; line while the lens shows (no random spread); 0 keeps the game's spread.
 ScopeLensNoSpread=1
-; Not headset tested: scope shadow, percent 0-100 (also in VR Settings > Camera & scope > Lens shadow). 0 (default) shows the scope picture as if your
+; Accepted in the headset: scope shadow, percent 0-100 (also in VR Settings > Camera & scope > Lens shadow). 0 (default) shows the scope picture as if your
 ; eye were on the scope's line; 100 shows the dark housing when your eye is off it, as a real scope.
 ScopeLensShadow=0
-; Not headset tested: how strongly the lens picture is steadied, percent 0-400 (default 200; also
+; How strongly the lens picture is steadied, percent 0-400 (default 200; also
 ; in VR Settings > Camera & scope > Lens steadying;
 ; 100 = the steadying first accepted; 0 = off).
 ScopeLensSteadyStrength=200
-; Not headset tested: 1 (default) makes lens shots follow the steadied crosshair (with
+; 1 (default) makes lens shots follow the steadied crosshair (with
 ; ScopeLensNoSpread=1); 0 fires along the gun's own line.
 ScopeLensSteadyShots=1
-; Not headset tested, only with ScopeLens=1: 1 (default) hides the objective markers while the lens
+; Accepted in the headset, only with ScopeLens=1: 1 (default) hides the objective markers while the lens
 ; shows; 0 keeps them.
 ScopeLensHideObjectives=1
-; Not headset tested: 1 (default) keeps the scope markings in the lens with every Crosshair setting
+; 1 (default) keeps the scope markings in the lens with every Crosshair setting
 ; (with 1st person or Both they were hidden while the mod's crosshair showed); 0 = as before.
 ScopeLensKeepMarkings=1
 ; How many times the eyepiece is enlarged when it is 10 cm or closer to your eye (true size from
@@ -190,7 +190,7 @@ ThrowLog=0
 ProjectileLog=0
 RuntimePacingLog=0
 MenuPointerLog=0
-; Development only, not headset tested: lens scope probe. 1 draws each scene one extra time
+; Development only: lens scope probe. 1 draws each scene one extra time
 ; while the immersive scope is up and keeps that picture (nothing changes in the headset;
 ; frame time goes up while scoped). 2 instead draws it from the gun's scope while a scoped gun is
 ; held outside the scope. 0 (default) leaves the game's code untouched.
