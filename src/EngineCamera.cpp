@@ -145,12 +145,14 @@ std::atomic<bool> readerFist{true};
 // script, are held out of reach); the whole article is on the page instead.
 // ReaderLog (default 0, as every diagnostic log since bb385ea; 1 = on): DeusExHRVR-reader.log, at most
 // 400 lines a session.
-// ReaderNoIntro (default 1; 0 = the game's opening animation plays): the newspaper appears full size
-// at once. Its intro grows newspaperContainer_mc from 80% to 100% over 1 s and, outside stereo 3D,
-// tilts it up to 30 degrees and straightens it by 1.2 s (doIntro, enewspaper_a-14162 actions 0x00dcae);
-// in the hand it grew toward the thumb and stuttered (Mark, December 8: "It's a cool flourish, but may
-// be more trouble than it's worth"). For the first 1.5 s the container's scale is set back to 100%
-// and its tilt to 0 after each game update, which the animation's own tween then overwrites again.
+// ReaderNoIntro (default 1; 0 = the game's opening animation shows): the newspaper is not drawn for
+// its first 1.2 s and appears settled. Its intro grows newspaperContainer_mc from 80% to 100% over 1 s
+// and, outside stereo 3D, tilts it up to 30 degrees and straightens it by 1.2 s (doIntro,
+// enewspaper_a-14162 actions 0x00dcae); in the hand it grew toward the thumb and stuttered (Mark,
+// December 8: "It's a cool flourish, but may be more trouble than it's worth"). 99ef20b instead set
+// the scale back each frame; parts still visibly grew (Mark), so it now waits (Mark: "Build and
+// install. It might not be that bad.").
+constexpr unsigned long long readerIntroHideMs=1200;
 std::atomic<bool> readerOnly{true},readerPage{true},readerNoScroll{true},readerLog{false},readerNoIntro{true};
 std::atomic<unsigned> readerNewsCm{42},readerDeviceCm{30};
 std::atomic<void*> readerController{};std::atomic<int> readerKind{}; // 1 e-reader, 2 newspaper
@@ -159,7 +161,7 @@ std::atomic<uint64_t> readerOpenTick{};
 std::atomic<float> readerRect[4]{};
 std::atomic<bool> readerParked{},readerGaveUp{},readerBadShift{};
 std::atomic<uint64_t> readerUnparkTick{};
-std::atomic<unsigned> readerSeen{},readerOnStage{},readerOffStage{},readerNotIdentity{};
+std::atomic<unsigned> readerSeen{},readerOnStage{},readerOffStage{},readerNotIdentity{},readerIntroHidden{};
 // Where the reader's on-stage draws were placed (their x and y rows, stage pixels), for the log only.
 std::atomic<float> readerDrawMin[2]{1e9f,1e9f},readerDrawMax[2]{-1e9f,-1e9f};
 // The page rectangle in stage pixels. December 8 (d516078 test): the e-reader's live position
@@ -5258,7 +5260,7 @@ void ReaderAfterUpdate(void* self) {
     const int kind=readerKind.load();
     if(open!=seenOpen) {
         seenOpen=open;parked=gaveUp=sized=scrollNoted=false;limits[0]=0;
-        readerGaveUp=false;readerBadShift=false;readerSeen=0;readerOnStage=0;readerOffStage=0;readerNotIdentity=0;
+        readerGaveUp=false;readerBadShift=false;readerSeen=0;readerOnStage=0;readerOffStage=0;readerNotIdentity=0;readerIntroHidden=0;
         for(int i=0;i<2;i++){readerDrawMin[i]=1e9f;readerDrawMax[i]=-1e9f;}
         // Until the live size is read: the e-reader's body; the newspaper's visible paper as measured
         // live on December 8 (X 217-1067, Y 142.2-1103.8; its height changes with the article).
@@ -5276,14 +5278,7 @@ void ReaderAfterUpdate(void* self) {
             readerSeen.load(),readerOnStage.load(),readerOffStage.load(),readerNotIdentity.load());
     };
     const bool inHand=readerInHand.load(std::memory_order_relaxed);
-    if(kind==2&&inHand&&readerNoIntro.load(std::memory_order_relaxed)&&now-open<1500) {
-        const char* ip[4]={"_root.newsReader_mc.newspaperContainer_mc._xscale","_root.newsReader_mc.newspaperContainer_mc._yscale",
-                           "_root.newsReader_mc.newspaperContainer_mc._xrotation","_root.newsReader_mc.newspaperContainer_mc._yrotation"};
-        static uint64_t introNoted{};
-        bool ok=true;
-        for(int i=0;i<4;i++){double v{};if(!HudIsolationCheck::Read(wrapper,ip[i],v)||v!=(i<2?100.:0.))ok=HudIsolationCheck::Write(wrapper,ip[i],i<2?100.:0.)&&ok;}
-        if(introNoted!=open){introNoted=open;ReaderLogf("newspaper intro held at full size: %s\n",ok?"ok":"a write FAILED");}
-    }
+
     // The newspaper's live size, read every frame from the open (December 8, Mark on 87dac61: "it shows up
     // in the old place first then moves"; it was read only after the 1.5 s intro). During the intro
     // (scale 80-100%, 1 s) the page follows it, so the paper stays at its corner in the hand. Logged once
@@ -5395,8 +5390,8 @@ void ReaderClosed(void* self) {
         if(wrapper&&HudIsolationCheck::Read(wrapper,"_root._y",y))HudIsolationCheck::Write(wrapper,"_root._y",y-readerPark);
         readerParked=false;readerUnparkTick=GetTickCount64();
     }
-    ReaderLogf("closed: seen=%u onStage=%u offStage=%u notIdentity=%u gaveUp=%d; draws placed at x %.0f to %.0f, y %.0f to %.0f px\n",
-        readerSeen.load(),readerOnStage.load(),readerOffStage.load(),readerNotIdentity.load(),int(readerGaveUp.load()),
+    ReaderLogf("closed: seen=%u onStage=%u offStage=%u notIdentity=%u introHidden=%u gaveUp=%d; draws placed at x %.0f to %.0f, y %.0f to %.0f px\n",
+        readerSeen.load(),readerOnStage.load(),readerOffStage.load(),readerNotIdentity.load(),readerIntroHidden.load(),int(readerGaveUp.load()),
         readerDrawMin[0].load(),readerDrawMax[0].load(),readerDrawMin[1].load(),readerDrawMax[1].load());
     readerController=nullptr;
 }
@@ -8312,6 +8307,9 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     bool readerDraw=false;float readerSaved[16];
     if(ReaderRecognise(primitiveState)) {
         if(scopeLensPass)return;
+        // ReaderNoIntro: the newspaper stays hidden (parked off screen) until its intro has settled.
+        if(readerKind.load(std::memory_order_relaxed)==2&&readerNoIntro.load(std::memory_order_relaxed)&&
+           GetTickCount64()-readerOpenTick.load(std::memory_order_relaxed)<readerIntroHideMs){++readerIntroHidden;return;}
         auto world=reinterpret_cast<float*>(state+0x500);
         if(!HudIsolationCheck::Identity(world)){++readerNotIdentity;return;}
         memcpy(readerSaved,world,64);
