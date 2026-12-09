@@ -175,6 +175,14 @@ bool swapSticks{};
 uint32_t screenTarget[buttonCount]{};uint32_t screenLeftTrigger=TargetLT,screenRightTrigger=TargetRT;
 bool screenRemapActive{};
 uint32_t stickUpTarget{},stickDownTarget{}; // right stick up/down during gameplay (snap or smooth turn)
+// [VR] ReaderCloseWaitsForRelease=1 (default; 0 = as before): a button still held when an e-book or
+// newspaper closes is ignored in gameplay until it is released. Mark, December 8: "When interacting with
+// the newspaper with a weapon equipped, it becomes unequipped after putting the paper down and vice
+// versa". The reader closes on right B ([ScreenButtons] B); the layout then returns to [Buttons], where
+// right B is Y (holster or draw), and the held button counted as a new press because the screen layout
+// clears buttonWasDown every frame.
+bool readerCloseWaitsForRelease=true;
+bool heldFromReader[buttonCount]{};
 
 uint32_t ParseTarget(const wchar_t* key,uint32_t fallback,const wchar_t* section=L"Buttons") {
     wchar_t value[32]{};GetPrivateProfileStringW(section,key,L"",value,32,configPath);
@@ -196,6 +204,8 @@ uint32_t ParseTarget(const wchar_t* key,uint32_t fallback,const wchar_t* section
     return fallback;
 }
 void LoadButtons() {
+    readerCloseWaitsForRelease=GetPrivateProfileIntW(L"VR",L"ReaderCloseWaitsForRelease",1,configPath)!=0;
+    InputLog("reader close waits for release=%d",int(readerCloseWaitsForRelease));
     remapActive=screenRemapActive=false;
     for(size_t i=0;i<buttonCount;i++) {
         buttonTarget[i]=ParseTarget(buttonSources[i].key,buttonSources[i].bit);
@@ -266,6 +276,16 @@ void ApplyButtons(XINPUT_GAMEPAD& pad) {
     unsigned allReasons=EngineCamera::CurrentScreenReasons();
     bool gameplay=(EngineCamera::SnapTurnView(gameplayYaw) && !(allReasons&64)) || (allReasons&128)!=0;
     unsigned reasons=gameplay?0:allReasons;
+    // ReaderCloseWaitsForRelease: note the buttons held while a reader is open; in gameplay each stays
+    // ignored until released.
+    for(size_t i=0;i<buttonCount;i++) {
+        const bool on=(pad.wButtons&buttonSources[i].bit)!=0;
+        if(!gameplay)heldFromReader[i]=readerCloseWaitsForRelease&&(allReasons&64)&&on;
+        else if(heldFromReader[i]) {
+            if(on){pad.wButtons&=~buttonSources[i].bit;static unsigned noted{};if(noted<20){++noted;InputLog("reader closed: held button %zu ignored until released",i);}}
+            else heldFromReader[i]=false;
+        }
+    }
     if(!gameplay && reasons!=16) {
         for(size_t i=0;i<buttonCount;i++){buttonWasDown[i]=false;buttonTapUntil[i]=0;}ResetThrowHold();
         LeftGripOnScreen(pad);

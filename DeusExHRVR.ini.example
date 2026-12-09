@@ -565,6 +565,10 @@ ReaderNoScroll=1
 ; The newspaper's animations finish at once, so it appears in your hand already settled instead of
 ; growing and tilting into place (its fades are instant too). 0 = the animations play.
 ReaderNoIntro=1
+; A button still held when you put a readable down (for example right B, which closes it) is ignored
+; until you let go, so it does not also act in gameplay (right B there holsters or draws the weapon).
+; 0 = as before.
+ReaderCloseWaitsForRelease=1
 ; Width of the whole-screen sheet when ReaderPage=0 (20-150, default 60); height 9/16 of it.
 ReaderInHandCm=60
 ; While a readable is on your gun hand, the gun is hidden. 0 = the gun stays drawn.
