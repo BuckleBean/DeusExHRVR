@@ -155,6 +155,11 @@ std::atomic<bool> readerFist{true};
 // binaries or movies): a new tween ends at _currentTime + (delay + time) * 1000 / _timeScale (actions
 // 0x011a6a), so a large _timeScale set before doIntro makes every newspaper tween finish at its first
 // update. Set every frame while the newspaper is open.
+// December 8, Mark on 7faaf74: the text and button prompts still slid in. Log: at the mod's first frame
+// the container was already at 80% (doIntro had run; its tween already made), so the time scale came
+// too late. Tweens already in ASTweener._tweenList get timeStart and timeComplete 0, which ends each at
+// its next update (updateTweenByIndex sets the complete value once the time is past timeComplete).
+// Entries are tried as "_tweenList.N" and "_tweenList[N]"; the log says which resolved.
 constexpr double readerTweenTimeScale=1000;
 std::atomic<bool> readerOnly{true},readerPage{true},readerNoScroll{true},readerLog{false},readerNoIntro{true};
 std::atomic<unsigned> readerNewsCm{42},readerDeviceCm{30};
@@ -5289,6 +5294,34 @@ void ReaderAfterUpdate(void* self) {
         const unsigned beforeType=HudIsolationCheck::readType;
         bool wrote=true;
         if(!read||before!=readerTweenTimeScale)wrote=HudIsolationCheck::Write(wrapper,ts,readerTweenTimeScale);
+        // Finish the tweens already running.
+        double count{};
+        const bool counted=HudIsolationCheck::Read(wrapper,"_global.caurina.transitions.ASTweener._tweenList.length",count);
+        static int form{-1};static uint64_t formNoted{};
+        int finished=0,missing=0;bool writeFailed=false;
+        if(counted&&count>0) {
+            const int n=int(std::min(count,64.0));
+            for(int i=0;i<n;i++) {
+                char base[96];int used=-1;
+                for(int f=(form<0?0:form);f<(form<0?2:form+1)&&used<0;f++) {
+                    sprintf_s(base,f==0?"_global.caurina.transitions.ASTweener._tweenList.%d":"_global.caurina.transitions.ASTweener._tweenList[%d]",i);
+                    double unused{};HudIsolationCheck::Read(wrapper,base,unused);
+                    if(HudIsolationCheck::readSucceeded&&HudIsolationCheck::readType!=0&&HudIsolationCheck::readType!=1)used=f;
+                }
+                if(used<0){++missing;continue;}
+                form=used;
+                char path[128];
+                sprintf_s(path,"%s.timeStart",base);bool ok=HudIsolationCheck::Write(wrapper,path,0);
+                sprintf_s(path,"%s.timeComplete",base);ok=HudIsolationCheck::Write(wrapper,path,0)&&ok;
+                if(ok)++finished;else writeFailed=true;
+            }
+        }
+        if(formNoted!=open&&(counted&&count>0||now-open>=1500)) {
+            formNoted=open;
+            ReaderLogf("newspaper running animations: list %s %.0f, entries reached as %s, finished %d, not reached %d%s\n",
+                counted?"length":"length NOT READ",count,form==0?"_tweenList.N":form==1?"_tweenList[N]":"NEITHER FORM",finished,missing,
+                writeFailed?", a time write FAILED":"");
+        }
         if(speedNoted!=open) {
             speedNoted=open;
             double after{},scale{};
