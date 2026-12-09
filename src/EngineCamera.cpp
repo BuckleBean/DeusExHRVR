@@ -131,12 +131,13 @@ std::atomic<bool> readerFist{true};
 // index finger (behind), the other fingers closed (InteractionCurl::Build pinch=true), and the corner
 // moves from the fist's thumb tip to the point between the two tips (readerPinchHold).
 std::atomic<bool> readerPinch{true};
-// [VR] ReaderPinchOverlapMm (default 0 = off; 0-60): a look test (Mark, December 9: "can I see it?", on
+// [VR] ReaderPinchOverlapMm (default 10; 0 = off; 0-60). Mark, December 9: "I want 10mm to be default"
+// (after "Let's go with this. It gets us 95% there"). Began as a look test (Mark: "can I see it?", on
 // nudging the page toward the hand so it overlaps the pinching thumb). The page moves this many mm past
 // the pinch point toward the hand along its bottom edge and down along its side, so its corner covers
 // the thumb tip. The page is drawn as an overlay, so where it overlaps the thumb it is drawn on top
 // although it sits a few mm behind it.
-std::atomic<int> readerPinchOverlapMm{0};
+std::atomic<int> readerPinchOverlapMm{10};
 // [VR] ReaderControlsOnBorder (default 1; 0 = the prompts where the game puts them): plan A's controls
 // strip (Mark, December 9: "proceed. Though scroll no longer does anything"). The newspaper's prompts
 // (legendManager_mc, authored mid-page at x 960, y 634) go just below the paper on the side away from the
@@ -9169,7 +9170,7 @@ void Install() {
     readerHidesGun=GetPrivateProfileIntW(L"VR",L"ReaderHidesGun",1,config)!=0;
     readerFist=GetPrivateProfileIntW(L"VR",L"ReaderFist",1,config)!=0;
     readerPinch=GetPrivateProfileIntW(L"VR",L"ReaderPinch",1,config)!=0;
-    readerPinchOverlapMm=int(GetPrivateProfileIntW(L"VR",L"ReaderPinchOverlapMm",0,config));
+    readerPinchOverlapMm=int(GetPrivateProfileIntW(L"VR",L"ReaderPinchOverlapMm",10,config));
     readerControlsOnBorder=GetPrivateProfileIntW(L"VR",L"ReaderControlsOnBorder",1,config)!=0;
     readerOnly=GetPrivateProfileIntW(L"VR",L"ReaderOnly",1,config)!=0;
     readerPage=GetPrivateProfileIntW(L"VR",L"ReaderPage",1,config)!=0;
