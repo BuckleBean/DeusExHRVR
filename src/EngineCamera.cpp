@@ -145,7 +145,13 @@ std::atomic<bool> readerFist{true};
 // script, are held out of reach); the whole article is on the page instead.
 // ReaderLog (default 0, as every diagnostic log since bb385ea; 1 = on): DeusExHRVR-reader.log, at most
 // 400 lines a session.
-std::atomic<bool> readerOnly{true},readerPage{true},readerNoScroll{true},readerLog{false};
+// ReaderNoIntro (default 1; 0 = the game's opening animation plays): the newspaper appears full size
+// at once. Its intro grows newspaperContainer_mc from 80% to 100% over 1 s and, outside stereo 3D,
+// tilts it up to 30 degrees and straightens it by 1.2 s (doIntro, enewspaper_a-14162 actions 0x00dcae);
+// in the hand it grew toward the thumb and stuttered (Mark, December 8: "It's a cool flourish, but may
+// be more trouble than it's worth"). For the first 1.5 s the container's scale is set back to 100%
+// and its tilt to 0 after each game update, which the animation's own tween then overwrites again.
+std::atomic<bool> readerOnly{true},readerPage{true},readerNoScroll{true},readerLog{false},readerNoIntro{true};
 std::atomic<unsigned> readerNewsCm{42},readerDeviceCm{30};
 std::atomic<void*> readerController{};std::atomic<int> readerKind{}; // 1 e-reader, 2 newspaper
 std::atomic<uint64_t> readerOpenTick{};
@@ -5270,6 +5276,14 @@ void ReaderAfterUpdate(void* self) {
             readerSeen.load(),readerOnStage.load(),readerOffStage.load(),readerNotIdentity.load());
     };
     const bool inHand=readerInHand.load(std::memory_order_relaxed);
+    if(kind==2&&inHand&&readerNoIntro.load(std::memory_order_relaxed)&&now-open<1500) {
+        const char* ip[4]={"_root.newsReader_mc.newspaperContainer_mc._xscale","_root.newsReader_mc.newspaperContainer_mc._yscale",
+                           "_root.newsReader_mc.newspaperContainer_mc._xrotation","_root.newsReader_mc.newspaperContainer_mc._yrotation"};
+        static uint64_t introNoted{};
+        bool ok=true;
+        for(int i=0;i<4;i++){double v{};if(!HudIsolationCheck::Read(wrapper,ip[i],v)||v!=(i<2?100.:0.))ok=HudIsolationCheck::Write(wrapper,ip[i],i<2?100.:0.)&&ok;}
+        if(introNoted!=open){introNoted=open;ReaderLogf("newspaper intro held at full size: %s\n",ok?"ok":"a write FAILED");}
+    }
     // The newspaper's live size, read every frame from the open (December 8, Mark on 87dac61: "it shows up
     // in the old place first then moves"; it was read only after the 1.5 s intro). During the intro
     // (scale 80-100%, 1 s) the page follows it, so the paper stays at its corner in the hand. Logged once
@@ -5292,10 +5306,15 @@ void ReaderAfterUpdate(void* self) {
         bool paper=ok;
         for(int i=0;i<4&&paper;i++)paper=HudIsolationCheck::Read(wrapper,bp[i],b[i]);
         paper=paper&&b[2]>300&&b[2]<=c[2]+1&&b[3]>200&&b[3]<=c[3]+1&&b[0]>-50&&b[1]>-50;
+        // The container's own scale (its intro grows it), when ReaderNoIntro is off or a write slipped.
+        double cs[2]{100,100};
+        if(paper&&!(HudIsolationCheck::Read(wrapper,"_root.newsReader_mc.newspaperContainer_mc._xscale",cs[0])&&
+                    HudIsolationCheck::Read(wrapper,"_root.newsReader_mc.newspaperContainer_mc._yscale",cs[1])&&
+                    cs[0]>10&&cs[0]<=200&&cs[1]>10&&cs[1]<=200))cs[0]=cs[1]=100;
         double x0=0,y0=0,x1=0,y1=0;
         if(ok) {
-            const double sx=r[2]/100,sy=r[3]/100;
-            if(paper){x0=r[0]+sx*(c[0]+b[0]);x1=x0+sx*b[2];y0=r[1]+sy*(c[1]+b[1]);y1=y0+sy*b[3];}
+            const double sx=r[2]/100,sy=r[3]/100,kx=cs[0]/100,ky=cs[1]/100;
+            if(paper){x0=r[0]+sx*(c[0]+kx*b[0]);x1=x0+sx*kx*b[2];y0=r[1]+sy*(c[1]+ky*b[1]);y1=y0+sy*ky*b[3];}
             else {x0=r[0]+sx*c[0];x1=x0+sx*c[2];y0=r[1]+sy*c[1];y1=y0+sy*c[3];}
             ok=x1-x0>300&&x1-x0<2000&&y1-y0>200&&y1-y0<6000&&x0>-600&&x0<1280&&y0>-600&&y0<720;
         }
@@ -9011,6 +9030,7 @@ void Install() {
     readerOnly=GetPrivateProfileIntW(L"VR",L"ReaderOnly",1,config)!=0;
     readerPage=GetPrivateProfileIntW(L"VR",L"ReaderPage",1,config)!=0;
     readerNoScroll=GetPrivateProfileIntW(L"VR",L"ReaderNoScroll",1,config)!=0;
+    readerNoIntro=GetPrivateProfileIntW(L"VR",L"ReaderNoIntro",1,config)!=0;
     readerLog=GetPrivateProfileIntW(L"VR",L"ReaderLog",0,config)!=0;
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderNewsWidthCm",42,config);readerNewsCm=cm>=20&&cm<=150?cm:42;}
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderDeviceWidthCm",30,config);readerDeviceCm=cm>=20&&cm<=150?cm:30;}
