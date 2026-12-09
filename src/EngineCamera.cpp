@@ -4794,6 +4794,15 @@ bool CoverTargetRaw(void* owner,const CameraMath::Matrix& aim,float* target) {
 }
 // First-person gameplay with the gun at the controller: not cover, a scope, a
 // menu, the wheel, or a camera mode the hands step aside for.
+// [VR] ReaderHidesCrosshair (default 1; 0 = the crosshair stays): while a readable is on the gun hand
+// and its gun is hidden (ReaderHidesGun), the mod's crosshair is hidden too. Mark, December 9: "laser -
+// doesn't show when the weapon is unequipped, but the mod's crosshair does".
+std::atomic<bool> readerHidesCrosshair{true};
+inline bool CrosshairPausedForReader() {
+    return readerHidesCrosshair.load(std::memory_order_relaxed)&&readerOpen.load(std::memory_order_relaxed)&&
+        readerInHand.load(std::memory_order_relaxed)&&readerHidesGun.load(std::memory_order_relaxed)&&
+        readerLeftHand.load(std::memory_order_relaxed)==leftHanded;
+}
 bool FirstPersonAimLocked(bool requireRight=true) { // stateMutex held
     auto now=GetTickCount64();
     if(!requested || !current.active || screenReasons || gameMenuOpen || wheelOpen ||
@@ -4816,7 +4825,7 @@ void UpdateCoverTarget() {
     const auto mode=crosshairMode.load();
     const bool coverShown=cover&&CoverCrosshair::ShowsThird(mode);
     bool firstShown=false;
-    if(!cover&&CoverCrosshair::ShowsFirst(mode)){std::lock_guard lock(stateMutex);firstShown=FirstPersonAimLocked()&&!CrosshairPausedForLens();}
+    if(!cover&&CoverCrosshair::ShowsFirst(mode)){std::lock_guard lock(stateMutex);firstShown=FirstPersonAimLocked()&&!CrosshairPausedForLens()&&!CrosshairPausedForReader();}
     if(coverShown||firstShown) {
         {std::lock_guard lock(stateMutex);owner=current.playerInstance;}
         CameraMath::Matrix aim;
@@ -8130,7 +8139,7 @@ void ExportCoverTarget(Transport::RenderInfo& info,const Snapshot& frame) {
     // Called with stateMutex held. A cached scene must not keep the crosshair
     // alive after cover, tracking, a menu or a scope transition.
     const auto mode=crosshairMode.load();
-    const bool wanted=NativeCoverActiveLocked()?CoverCrosshair::ShowsThird(mode):(CoverCrosshair::ShowsFirst(mode)&&FirstPersonAimLocked()&&!CrosshairPausedForLens());
+    const bool wanted=NativeCoverActiveLocked()?CoverCrosshair::ShowsThird(mode):(CoverCrosshair::ShowsFirst(mode)&&FirstPersonAimLocked()&&!CrosshairPausedForLens()&&!CrosshairPausedForReader());
     if(!wanted || !frame.coverTargetValid || frame.immersiveScoped ||
        frame.playerInstance!=current.playerInstance || !frame.tracking.valid || !(frame.scale>0))return;
     const auto& h=frame.tracking.head;
@@ -9168,6 +9177,7 @@ void Install() {
     {const unsigned size=GetPrivateProfileIntW(L"VR",L"HudSize",100,config);hudSizePercent=size>=50&&size<=100?size:100;}
     readerInHand=GetPrivateProfileIntW(L"VR",L"ReaderInHand",1,config)!=0;
     readerHidesGun=GetPrivateProfileIntW(L"VR",L"ReaderHidesGun",1,config)!=0;
+    readerHidesCrosshair=GetPrivateProfileIntW(L"VR",L"ReaderHidesCrosshair",1,config)!=0;
     readerFist=GetPrivateProfileIntW(L"VR",L"ReaderFist",1,config)!=0;
     readerPinch=GetPrivateProfileIntW(L"VR",L"ReaderPinch",1,config)!=0;
     readerPinchOverlapMm=int(GetPrivateProfileIntW(L"VR",L"ReaderPinchOverlapMm",10,config));

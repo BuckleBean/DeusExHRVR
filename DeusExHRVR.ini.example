@@ -573,6 +573,8 @@ ReaderCloseWaitsForRelease=1
 ReaderInHandCm=60
 ; While a readable is on your gun hand, the gun is hidden. 0 = the gun stays drawn.
 ReaderHidesGun=1
+; While the gun is hidden for reading, the mod's crosshair is hidden too. 0 = it stays.
+ReaderHidesCrosshair=1
 ; While a readable is in your hand, that hand closes into a fist (a hand holding a weapon keeps
 ; the game's grip for it). 0 = the fingers stay as they are.
 ReaderFist=1
