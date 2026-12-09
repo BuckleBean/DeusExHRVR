@@ -105,6 +105,9 @@ ScopeTrackingGrace=250
 ScopeLensHideCrosshair=1
 ; Diagnostic, off by default: log the player's facing around menu open/close to DeusExHRVR-menu-facing.log.
 MenuFacingLog=0
+; Diagnostic, off by default: once a second while the in-game menu is open, whether the game still draws
+; the player's arms and whether live controller positions can be read, to DeusExHRVR-menu-hands.log.
+MenuHandsLog=0
 ; Accepted in the headset: keep the player's facing through the game menu and for MenuTurnGuardMs after
 ; (0-1000, default 300); the VR menu pointer's mouse moves turned the player on leaving it. 0 = off.
 MenuTurnGuard=1

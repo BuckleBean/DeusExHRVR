@@ -508,6 +508,12 @@ grenade throw), `ProjectileLog` (one line per projectile shot), `RuntimePacingLo
 change, in `DeusExHRVR.log`) and `MenuPointerLog` (in-game menu pointer changes and stick-scroll steps) are 0
 unless set to 1. `ControllerBindingLog` stays on: it writes a few startup lines and the missing-hand-pose warning.
 
+**Menu hands log** (`MenuHandsLog=1`; default 0, off; a diagnostic for menus in the hand). Writes
+`DeusExHRVR-menu-hands.log` in the game folder, at most 600 lines: once a second while the in-game menu is open,
+how many times the game drew any actor and the player (his arms included), whether the mod's hand code ran, how many
+menu pieces were drawn, and a fresh headset and right-hand position read from the VR companion next to the positions
+the mod is using (which stop updating when the menu opens).
+
 **Menu facing log** (`MenuFacingLog=1`; default 0, off; a diagnostic). Writes
 `DeusExHRVR-menu-facing.log` in the game folder: the player's facing just before a game menu or
 the weapon wheel opens or closes, or the camera stops updating for over 0.2 s, and for 12 frames after, at most 800 lines a

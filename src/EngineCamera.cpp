@@ -5593,7 +5593,55 @@ CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
     return m;
 }
 
+// [VR] MenuHandsLog (default 0 = off): DeusExHRVR-menu-hands.log, at most 600 lines. A diagnostic for menus
+// in the hand (Mark, December 9: "Yes, build the log"). While the in-game menu is open the game's camera
+// update stops, and that update is the only place the mod stores new headset and controller positions
+// (current.tracking), so everything the mod places uses the positions from the moment the menu opened.
+// Once a second while the menu is open this records (1) whether the game still draws actors and the
+// player (his arms are part of the player's draw), and whether the mod's hand code runs on it, and
+// (2) whether live positions can still be read from the VR companion, next to the stored (frozen) ones.
+bool menuHandsLog{};unsigned menuHandsLines{};
+std::atomic<uint64_t> menuActorDraws{},menuPlayerDraws{},menuModelHandCalls{},menuModelHandApplied{},menuUiDraws{};
+void MenuHandsLine(const char* format,...) {
+    if(!menuHandsLog||menuHandsLines>=600)return;
+    FILE* f{};if(fopen_s(&f,"DeusExHRVR-menu-hands.log",menuHandsLines?"a":"w"))return;
+    if(!menuHandsLines)fprintf(f,"# MenuHandsLog=0 turns this off. While the in-game menu is open, once a second: actors/player = game draws of any actor / of the player"
+        " (arms included); modelHand = the mod's hand code called / applied; ui = menu draws; live = a fresh position read from the VR companion"
+        " (ok/none), with the headset and right grip positions (metres, tracking space); stored = the positions the mod is using (frozen at menu open).\n");
+    ++menuHandsLines;fprintf(f,"%llu ",GetTickCount64());
+    va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);fputc('\n',f);fclose(f);
+}
+void MenuHandsTick() {
+    if(!menuHandsLog)return;
+    static uint64_t last{};static bool wasOpen{};static Transport::TrackingReader reader;
+    const auto now=GetTickCount64();
+    const bool open=gameMenuOpen.load();
+    if(open!=wasOpen) {
+        wasOpen=open;last=now;
+        MenuHandsLine("menu %s",open?"OPENED":"closed");
+        menuActorDraws=0;menuPlayerDraws=0;menuModelHandCalls=0;menuModelHandApplied=0;menuUiDraws=0;
+        return;
+    }
+    if(!open||now<last+1000)return;
+    last=now;
+    Transport::Tracking live{},stored{};bool read=false;
+    {std::lock_guard lock(stateMutex);stored=current.tracking;read=reader.Read(channel,live,now);}
+    const auto& lh=live.head.position;const auto& lg=live.rightGrip.pose.position;
+    const auto& sh=stored.head.position;const auto& sg=stored.rightGrip.pose.position;
+    MenuHandsLine("actors %llu player %llu modelHand %llu/%llu ui %llu | live %s head %.3f %.3f %.3f grip %.3f %.3f %.3f (grip valid %u) | stored head %.3f %.3f %.3f grip %.3f %.3f %.3f age %lld ms",
+        (unsigned long long)menuActorDraws.exchange(0),(unsigned long long)menuPlayerDraws.exchange(0),
+        (unsigned long long)menuModelHandCalls.exchange(0),(unsigned long long)menuModelHandApplied.exchange(0),(unsigned long long)menuUiDraws.exchange(0),
+        read?"ok":"none",lh.x,lh.y,lh.z,lg.x,lg.y,lg.z,read?unsigned(live.rightGrip.valid):0u,sh.x,sh.y,sh.z,sg.x,sg.y,sg.z,
+        stored.tick&&now>=stored.tick?(long long)(now-stored.tick):-1ll);
+}
 void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
+    if(menuHandsLog&&gameMenuOpen.load(std::memory_order_relaxed)) {
+        ++menuActorDraws;
+        auto instance=*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8);
+        bool isPlayer=false;{std::lock_guard lock(stateMutex);isPlayer=instance&&instance==current.playerInstance;}
+        if(isPlayer)++menuPlayerDraws;
+        MenuHandsTick();
+    }
     {
         // Riding along in a takedown: draw only his arms, and not his weapon. Only while the
         // camera code keeps confirming the hold, so a stall cannot leave him invisible.
@@ -5879,7 +5927,15 @@ void LeftHandedSummary() {
         leftHandedMirrored.load(),leftHandedMirrorFailed.load(),f(0,0),f(0,1),f(0,2),f(0,3),f(0,4),f(0,5),f(0,6),
         f(1,0),f(1,1),f(1,2),f(1,3),f(1,4),f(1,5),f(1,6));
 }
+bool TryModelHandInner(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n);
 bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n) {
+    const bool menu=menuHandsLog&&gameMenuOpen.load(std::memory_order_relaxed);
+    if(menu)++menuModelHandCalls;
+    const bool applied=TryModelHandInner(model,data,palette,n);
+    if(menu&&applied)++menuModelHandApplied;
+    return applied;
+}
+bool TryModelHandInner(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n) {
     CameraMath::Matrix target{},leftTarget{};bool leftValid=false;uint32_t gripBits{};
     {
         std::lock_guard lock(stateMutex);
@@ -8229,6 +8285,8 @@ void __fastcall MatricesHook(void* self,void*) {
     // Scaleform uses a perspective override here too. The correction operates
     // on its resulting clip coordinates, so the source projection may be either.
     unsigned eye=state[0x5ea]?0:1;
+    if(menuHandsLog&&gameMenuOpen.load(std::memory_order_relaxed)){++menuUiDraws;MenuHandsTick();}
+    else if(menuHandsLog)MenuHandsTick(); // notes the menu closing
     const bool fullHud=uiSnapshot.immersiveScoped||gameMenuOpen.load(std::memory_order_relaxed)||wheelOpen.load(std::memory_order_relaxed);
     auto clipTransform=CameraMath::HudClipTransform(uiSnapshot.tracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
     if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
@@ -8883,6 +8941,7 @@ void Install() {
     scopeLensKeepMarkings=GetPrivateProfileIntW(L"VR",L"ScopeLensKeepMarkings",1,config)!=0;
     scopeLensHideCrosshair=GetPrivateProfileIntW(L"VR",L"ScopeLensHideCrosshair",1,config)!=0;
     menuFacingLog=GetPrivateProfileIntW(L"VR",L"MenuFacingLog",0,config)!=0; // off by default since December 7
+    menuHandsLog=GetPrivateProfileIntW(L"VR",L"MenuHandsLog",0,config)!=0;
     throwLog=GetPrivateProfileIntW(L"VR",L"ThrowLog",0,config)!=0;
     projectileLog=GetPrivateProfileIntW(L"VR",L"ProjectileLog",0,config)!=0;
     menuTurnGuardOn=GetPrivateProfileIntW(L"VR",L"MenuTurnGuard",1,config)!=0;
