@@ -136,8 +136,8 @@ std::atomic<bool> readerPinch{true};
 // (legendManager_mc, authored mid-page at x 960, y 634) go just below the paper on the side away from the
 // holding hand, and its Scroll prompt (template0_mc: setLegend(ALIGNMENT_LEFT, STICK_LEFT, Scroll,
 // BUTTON_B, Exit), actions 0x00cf96) is hidden with Exit moved to its place. The e-book's Close prompt
-// (close_btn_mc at 540.25, 637.95 in IReader_mc, under the body's lower-right corner) is mirrored to
-// the lower-left when the right hand holds it.
+// (close_btn_mc at 540.25, 637.95 in IReader_mc, under the body's lower-right corner) goes under the
+// body's bottom edge, 12 px in from the side away from the holding hand, like the newspaper's Exit.
 std::atomic<bool> readerControlsOnBorder{true};
 // Design A (December 8, Mark: "Go with plan A, no newspaper scrolling"; design.md and findings.md in
 // build-current/readables-in-hand). Each part has its own switch in [VR]:
@@ -5463,7 +5463,12 @@ void ReaderAfterUpdate(void* self) {
                     exitRead?"read":"NOT READ",exitX);
             }
         } else if(kind==1) {
-            const double want=left?540.25:-68.85,wantY=637.95; // lower-right as authored, or mirrored to the lower-left
+            // Same rule as the newspaper's Exit (Mark, December 9, on 337f69e: "The B button on the e-reader, I
+            // don't like where it is. It's good on the newspaper"): under the body's bottom edge, 12 px in from
+            // the side away from the holding hand. Body X 42.85-557.15; the prompt is 128.6 px wide; its authored
+            // Y (637.95) already sits under the bottom edge. 337f69e mirrored the authored overhang instead
+            // (x -68.85), half outside the body.
+            const double want=left?557.15-12-128.6:42.85+12,wantY=637.95;
             double x{};const bool read=HudIsolationCheck::Read(wrapper,"_root.IReader_mc.close_btn_mc._x",x);
             bool wrote=true;
             if(!read||x!=want)wrote=HudIsolationCheck::Write(wrapper,"_root.IReader_mc.close_btn_mc._x",want);
@@ -5879,11 +5884,19 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
     bool capture=HandWeaponMotionDiagnostic::enabled && HandWeaponMotionDiagnostic::Wanted(0,frameId.load());
     HandWeaponMotionDiagnostic::Sample motion{};
     if(capture){MotionContext(motion,pose,0);motion.count=2;motion.before[0]=palette[129];motion.before[1]=palette[130];}
+    // Readables on the gun hand with its weapon hidden (ReaderHidesGun): that hand is placed and posed as
+    // an empty hand, at the controller, so the fist or pinch and the page corner (readerPinchHold, in the
+    // controller's grip frame) apply as they do unarmed, and the support hand does not reach for the
+    // hidden weapon. Mark, December 9, on 337f69e: "The weapon hand uses the weapon pose instead of the
+    // pinch."
+    const bool readingGunHand=readerFist.load(std::memory_order_relaxed)&&readerInHand.load(std::memory_order_relaxed)&&
+        readerOpen.load(std::memory_order_relaxed)&&readerHidesGun.load(std::memory_order_relaxed)&&
+        readerLeftHand.load(std::memory_order_relaxed)==leftHanded;
     // The game's own left-hand pose, before anything below replaces it.
     std::array<CameraMath::Matrix,17> nativeLeft{};CameraMath::Matrix twoHandDelta{};bool twoHandPaired=false;
-    const bool haveNativeLeft=twoHandedWeapons&&pose.nativeRequested&&n>116;
+    const bool haveNativeLeft=twoHandedWeapons&&pose.nativeRequested&&!readingGunHand&&n>116;
     if(haveNativeLeft)for(unsigned i=0;i<17;i++)nativeLeft[i]=palette[100+i];
-    if(pose.nativeRequested){
+    if(pose.nativeRequested&&!readingGunHand){
         CameraMath::Matrix skin{},delta{};
         bool paired=pose.active && ReadNativePalm(pose,skin,delta);
         if(capture){motion.nativeValid=paired;motion.skin=skin;motion.delta=delta;}
@@ -5918,7 +5931,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         ModelHandAlignment::RestLeft(palette,n,plan->leftBones,leftFrame,leftTarget);
     CameraMath::Matrix physicalMirror{};
     const bool havePhysicalMirror=leftHanded&&ModelHandAlignment::MirrorAcross(target,physicalMirror);
-    const float onWeapon=twoHandedWeapons&&(!leftHanded||havePhysicalMirror)?TwoHandStep(palette,plan->leftBones,leftFrame,leftMoved,nativeLeft,haveNativeLeft,
+    const float onWeapon=twoHandedWeapons&&!readingGunHand&&(!leftHanded||havePhysicalMirror)?TwoHandStep(palette,plan->leftBones,leftFrame,leftMoved,nativeLeft,haveNativeLeft,
         twoHandDelta,twoHandPaired,leftTarget,pose.gripTarget,handDrawScale,pose.weapon,pose.muzzle,
         leftHanded?Transport::RightGrip(gripBits):Transport::LeftGrip(gripBits),pose.holder,pose.active,
         leftHanded?&physicalMirror:nullptr):0.f;
@@ -5948,7 +5961,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         const auto& leftPose=supportHandReads&&pinching&&leftPinch.valid?leftPinch:leftCurl;
         if(handGripClose) {
             static thread_local InteractionCurl::GripEnvelope rightGrip,leftGrip;
-            const float right=rightGrip.Update(now,frameId.load(),rightOwner,rightFree,gunHandReads?1.f:
+            const float right=rightGrip.Update(now,frameId.load(),rightOwner,rightFree||(gunHandReads&&readingGunHand),gunHandReads?1.f:
                 // Left-handed mode: the model's right hand ends up as the visual left hand.
                 InteractionCurl::GripTarget(leftHanded?Transport::LeftGrip(gripBits):Transport::RightGrip(gripBits),!leftHanded&&GamepadBridge::InteractionVisualHeld(now)));
             if(right>0)InteractionCurl::Apply(palette,n,rightPose,right);
@@ -5960,7 +5973,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
             if(left>0&&onWeapon<1)InteractionCurl::Apply(palette,n,leftPose,left*(1-onWeapon));
         } else {
             static thread_local InteractionCurl::Envelope envelope;
-            float amount=envelope.Update(now,frameId.load(),rightOwner,rightFree,gunHandReads||GamepadBridge::InteractionVisualHeld(now));
+            float amount=envelope.Update(now,frameId.load(),rightOwner,rightFree||(gunHandReads&&readingGunHand),gunHandReads||GamepadBridge::InteractionVisualHeld(now));
             if(amount>0)InteractionCurl::Apply(palette,n,gunHandReads?rightPose:curl,amount);
         }
     }
