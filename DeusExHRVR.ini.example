@@ -576,6 +576,9 @@ ReaderHidesGun=1
 ; While a readable is in your hand, that hand closes into a fist (a hand holding a weapon keeps
 ; the game's grip for it). 0 = the fingers stay as they are.
 ReaderFist=1
+; With ReaderFist=1, that hand pinches the page's corner between thumb (in front) and index finger
+; (behind), the other fingers closed. 0 = the closed fist, the corner at the thumb's tip.
+ReaderPinch=1
 ; Diagnostic log of the reader in the hand (DeusExHRVR-reader.log, at most 400 lines a session).
 ; 0 = off (default).
 ReaderLog=0

@@ -38,7 +38,11 @@ inline V Turn(Q q,V v) {
 }
 // closed=false: the original gentle curl. closed=true: the "closed grip" chosen from
 // the November 21 preview. left=true builds the same pose on the left hand's bones.
-inline Definition Build(const std::array<Segment,223>& segments,unsigned count,bool left=false,bool closed=false){
+// pinch=true: the readables pinch (plan A, December 9): the index finger behind the page and the
+// thumb in front, their tips about 0.8 cm apart front to back with the page's corner between them;
+// middle, ring and little fingers in the closed grip. Angles fitted offline on the 223-bone model
+// (build-current/readables-in-hand/pinch/fit.py, fit.json; preview pinch-preview.png).
+inline Definition Build(const std::array<Segment,223>& segments,unsigned count,bool left=false,bool closed=false,bool pinch=false){
     Definition d;Matrix frame{};
     if(!(left?BuildLeftFrame(segments,frame,count):BuildRightFrame(segments,frame,count)))return d;
     const unsigned palm=left?101:130;d.palm=palm;
@@ -50,11 +54,33 @@ inline Definition Build(const std::array<Segment,223>& segments,unsigned count,b
     for(unsigned k:{1u,4u,7u,10u})curlDirection=Add(curlDirection,Sub(p[palm+k+2],p[palm+k]));
     if(Dot(inward,curlDirection)<0)inward=Scale(inward,-1);
     static constexpr double gentle[3]{15,25,15},gentleThumb[3]{4,6,4},grip[3]{58,82,48},gripThumb[3]{-20,35,15};
+    static constexpr double pinchIndex[3]{30,65,17.5},pinchThumb[4]{43.75,-20,20,30};
+    const unsigned thumb=palm+13;
+    const auto nearThumb=[&](unsigned k){auto v=Sub(p[palm+k],p[thumb+2]);return Dot(v,v);};
+    const unsigned pinchFinger=nearThumb(1)<nearThumb(10)?1:10;
     for(unsigned k:{1u,4u,7u,10u}){
         auto axis=Cross(Sub(p[palm+k+2],p[palm+k]),inward);if(!Normalize(axis))return {};
-        for(unsigned j=0;j<3;j++)d.target[k+j-1]=Axis(axis,(closed?grip:gentle)[j]);
+        for(unsigned j=0;j<3;j++)d.target[k+j-1]=Axis(axis,pinch?(k==pinchFinger?pinchIndex:grip)[j]:(closed?grip:gentle)[j]);
     }
-    const unsigned thumb=palm+13;
+    if(pinch) {
+        // Rotation of x about a pivot; a bone chain's joints in order (as Apply composes them).
+        const auto about=[](Q q,V pivot,V x){return Add(pivot,Turn(q,Sub(x,pivot)));};
+        const V along{frame.m[4],frame.m[5],frame.m[6]};
+        const V tip=Sub(p[thumb+2],p[thumb]);
+        const auto k=pinchFinger;
+        const V indexEnd=about(d.target[k-1],p[palm+k],about(d.target[k],p[palm+k+1],p[palm+k+2]));
+        std::array<Q,3> best{};double bestGap=1e30;
+        for(double sign:{1.0,-1.0}) { // the swing that brings the thumb to the index finger (mirrors on the left hand)
+            const auto swing=Axis(along,sign*pinchThumb[0]);
+            const auto bend=Cross(Turn(swing,tip),inward);
+            std::array<Q,3> t{};auto total=Mul(Axis(bend,pinchThumb[1]),swing);t[0]=total;
+            for(unsigned j=1;j<3;j++){const auto joint=Axis(Turn({-total.x,-total.y,-total.z,total.w},bend),pinchThumb[j+1]);t[j]=joint;total=Mul(total,joint);}
+            const auto gap=Sub(about(t[0],p[thumb],about(t[1],p[thumb+1],p[thumb+2])),indexEnd);
+            if(Dot(gap,gap)<bestGap){bestGap=Dot(gap,gap);best=t;}
+        }
+        for(unsigned j=0;j<3;j++)d.target[12+j]=best[j];
+        d.lateThumb=true;d.valid=true;return d;
+    }
     if(!closed) {
         auto axis=Cross(Sub(p[thumb+2],p[thumb]),inward);if(!Normalize(axis))return {};
         for(unsigned j=0;j<3;j++)d.target[12+j]=Axis(axis,gentleThumb[j]);

@@ -126,6 +126,11 @@ std::atomic<bool> readerHidesGun{true};std::atomic<uint64_t> readerGunHidden{}; 
 // applies: the support hand, and the gun hand when it holds no drawn weapon. A gun hand holding a
 // (hidden) weapon keeps the game's own grip for that weapon.
 std::atomic<bool> readerFist{true};
+// [VR] ReaderPinch (default 1; 0 = the closed fist as before; needs ReaderFist=1): plan A's pinch
+// (Mark, December 9: "proceed"). The reading hand holds the page's corner between thumb (in front) and
+// index finger (behind), the other fingers closed (InteractionCurl::Build pinch=true), and the corner
+// moves from the fist's thumb tip to the point between the two tips (readerPinchHold).
+std::atomic<bool> readerPinch{true};
 // Design A (December 8, Mark: "Go with plan A, no newspaper scrolling"; design.md and findings.md in
 // build-current/readables-in-hand). Each part has its own switch in [VR]:
 // ReaderOnly (default 1; 0 = everything on the HUD plane goes to the hand, as before): only the
@@ -180,6 +185,9 @@ std::atomic<float> readerDrawMin[2]{1e9f,1e9f},readerDrawMax[2]{-1e9f,-1e9f};
 std::atomic<float> readerRectPx[4]{};std::atomic<uint64_t> readerMapLogged{};
 // The page's corner at the closed fist's thumb tip (grip X, Y, Z metres, right hand; see HandPageClipTransform).
 constexpr CameraMath::Vector readerHold{-.075f,-.05f,-.028f};constexpr float readerHoldInset=.005f;
+// Between the pinch's thumb and index fingertips on the 223-bone model, grip frame, metres
+// (build-current/readables-in-hand/pinch/fit.json contact_cm -8.41, -4.90, -3.79).
+constexpr CameraMath::Vector readerPinchHold{-.0841f,-.049f,-.0379f};
 constexpr double readerPark=6000;           // movie units moved down
 constexpr float readerUnitsPerMove=20;      // Y row units per movie unit (the reticle's measured value)
 constexpr float readerRecogniseY=60000;     // half the expected move
@@ -4446,9 +4454,10 @@ uintptr_t __fastcall GunFireHook(void* self,void*) {
 }
 // Frame and pivot are immutable model data. The live bone/muzzle are never cached.
 bool NativeModelFrame(void* model,const std::shared_ptr<const HandOnlyGeometry::Plan>& plan,
-                      CameraMath::Matrix& frame,ModelHandAlignment::V& pivot,InteractionCurl::Definition* curl=nullptr) {
+                      CameraMath::Matrix& frame,ModelHandAlignment::V& pivot,InteractionCurl::Definition* curl=nullptr,
+                      InteractionCurl::Definition* pinch=nullptr) {
     static std::mutex guard;
-    static InteractionCurl::Definition cachedCurl{};
+    static InteractionCurl::Definition cachedCurl{},cachedPinch{};
     static std::shared_ptr<const HandOnlyGeometry::Plan> previous;
     static CameraMath::Matrix cachedFrame{};static ModelHandAlignment::V cachedPivot{};
     static bool ready{};static uint64_t retryAfter{};
@@ -4468,14 +4477,16 @@ bool NativeModelFrame(void* model,const std::shared_ptr<const HandOnlyGeometry::
             }
             ready=NativeHandWeapon::Frame(segments,cachedFrame,cachedPivot,plan->boneCount);
             if(ready && controllerHandsInteractCurl)cachedCurl=InteractionCurl::Build(segments,plan->boneCount,false,handGripClose);
+            if(ready && controllerHandsInteractCurl)cachedPinch=InteractionCurl::Build(segments,plan->boneCount,false,true,true);
         }
     }
-    if(!ready)return false;frame=cachedFrame;pivot=cachedPivot;if(curl)*curl=cachedCurl;return true;
+    if(!ready)return false;frame=cachedFrame;pivot=cachedPivot;if(curl)*curl=cachedCurl;if(pinch)*pinch=cachedPinch;return true;
 }
 bool LeftModelFrame(void* model,const std::shared_ptr<const HandOnlyGeometry::Plan>& plan,
-                      CameraMath::Matrix& frame,ModelHandAlignment::V& pivot,InteractionCurl::Definition* curl=nullptr) {
+                      CameraMath::Matrix& frame,ModelHandAlignment::V& pivot,InteractionCurl::Definition* curl=nullptr,
+                      InteractionCurl::Definition* pinch=nullptr) {
     static std::mutex guard;
-    static InteractionCurl::Definition cachedCurl{};
+    static InteractionCurl::Definition cachedCurl{},cachedPinch{};
     static std::shared_ptr<const HandOnlyGeometry::Plan> previous;
     static CameraMath::Matrix cachedFrame{};static ModelHandAlignment::V cachedPivot{};
     static bool ready{};static uint64_t retryAfter{};
@@ -4494,11 +4505,12 @@ bool LeftModelFrame(void* model,const std::shared_ptr<const HandOnlyGeometry::Pl
                 memcpy(&segments[i].parent,raw.data()+i*64+0x38,4);
             }
             ready=ModelHandAlignment::BuildLeftFrame(segments,cachedFrame,plan->boneCount);
-            cachedCurl={};
+            cachedCurl={};cachedPinch={};
             if(ready && controllerHandsInteractCurl && handGripClose)cachedCurl=InteractionCurl::Build(segments,plan->boneCount,true,true);
+            if(ready && controllerHandsInteractCurl && handGripClose)cachedPinch=InteractionCurl::Build(segments,plan->boneCount,true,true,true);
         }
     }
-    if(!ready)return false;frame=cachedFrame;pivot=cachedPivot;if(curl)*curl=cachedCurl;return true;
+    if(!ready)return false;frame=cachedFrame;pivot=cachedPivot;if(curl)*curl=cachedCurl;if(pinch)*pinch=cachedPinch;return true;
 }
 bool ReadNativePalm(WeaponPose& pose,CameraMath::Matrix& skin,CameraMath::Matrix& delta) {
     if(!pose.owner || !pose.weapon)return false;
@@ -5811,8 +5823,8 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
     auto plan=(HandDrawDiagnostic::hookStatus.load()==1)?HandOnlyGeometry::Prepare(model):nullptr;
     if(!plan || plan->boneCount!=n){if(DiagnosticOptions::hands)++modelHandBadModel;return false;}
     CameraMath::Matrix frame{};ModelHandAlignment::V pivot{};
-    InteractionCurl::Definition curl;
-    if(!NativeModelFrame(model,plan,frame,pivot,controllerHandsInteractCurl?&curl:nullptr)){if(DiagnosticOptions::hands)++modelHandBadModel;return false;}
+    InteractionCurl::Definition curl,pinchCurl,leftPinch;
+    if(!NativeModelFrame(model,plan,frame,pivot,controllerHandsInteractCurl?&curl:nullptr,controllerHandsInteractCurl?&pinchCurl:nullptr)){if(DiagnosticOptions::hands)++modelHandBadModel;return false;}
     auto pose=ReadWeaponPose(false,MuzzleQueryDiagnostic::Camera,nullptr,true);
     bool capture=HandWeaponMotionDiagnostic::enabled && HandWeaponMotionDiagnostic::Wanted(0,frameId.load());
     HandWeaponMotionDiagnostic::Sample motion{};
@@ -5852,7 +5864,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
     if(capture){motion.after[0]=palette[129];motion.after[1]=palette[130];HandWeaponMotionDiagnostic::Push(motion);}
     CameraMath::Matrix leftFrame{};ModelHandAlignment::V unused{};
     InteractionCurl::Definition leftCurl;
-    bool leftMoved=leftValid && LeftModelFrame(model,plan,leftFrame,unused,&leftCurl) &&
+    bool leftMoved=leftValid && LeftModelFrame(model,plan,leftFrame,unused,&leftCurl,&leftPinch) &&
         ModelHandAlignment::RestLeft(palette,n,plan->leftBones,leftFrame,leftTarget);
     CameraMath::Matrix physicalMirror{};
     const bool havePhysicalMirror=leftHanded&&ModelHandAlignment::MirrorAcross(target,physicalMirror);
@@ -5880,22 +5892,26 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
             readerOpen.load(std::memory_order_relaxed);
         const bool gunHandReads=readingFist&&readerLeftHand.load(std::memory_order_relaxed)==leftHanded;
         const bool supportHandReads=readingFist&&!gunHandReads;
+        // ReaderPinch: the reading hand takes the pinch instead of the closed fist.
+        const bool pinching=readingFist&&readerPinch.load(std::memory_order_relaxed);
+        const auto& rightPose=gunHandReads&&pinching&&pinchCurl.valid?pinchCurl:curl;
+        const auto& leftPose=supportHandReads&&pinching&&leftPinch.valid?leftPinch:leftCurl;
         if(handGripClose) {
             static thread_local InteractionCurl::GripEnvelope rightGrip,leftGrip;
             const float right=rightGrip.Update(now,frameId.load(),rightOwner,rightFree,gunHandReads?1.f:
                 // Left-handed mode: the model's right hand ends up as the visual left hand.
                 InteractionCurl::GripTarget(leftHanded?Transport::LeftGrip(gripBits):Transport::RightGrip(gripBits),!leftHanded&&GamepadBridge::InteractionVisualHeld(now)));
-            if(right>0)InteractionCurl::Apply(palette,n,curl,right);
-            bool leftReady=leftMoved&&leftCurl.valid;
+            if(right>0)InteractionCurl::Apply(palette,n,rightPose,right);
+            bool leftReady=leftMoved&&leftPose.valid;
             for(unsigned i=101;leftReady&&i<=116;i++)leftReady=plan->leftBones[i];
             const float left=leftGrip.Update(now,frameId.load(),uintptr_t(model),leftReady,supportHandReads?1.f:
                 InteractionCurl::GripTarget(leftHanded?Transport::RightGrip(gripBits):Transport::LeftGrip(gripBits),false));
             // On the weapon the fingers are the game's own grip.
-            if(left>0&&onWeapon<1)InteractionCurl::Apply(palette,n,leftCurl,left*(1-onWeapon));
+            if(left>0&&onWeapon<1)InteractionCurl::Apply(palette,n,leftPose,left*(1-onWeapon));
         } else {
             static thread_local InteractionCurl::Envelope envelope;
             float amount=envelope.Update(now,frameId.load(),rightOwner,rightFree,gunHandReads||GamepadBridge::InteractionVisualHeld(now));
-            if(amount>0)InteractionCurl::Apply(palette,n,curl,amount);
+            if(amount>0)InteractionCurl::Apply(palette,n,gunHandReads?rightPose:curl,amount);
         }
     }
     // Left-handed mode: both hands were placed in the mirror world (GripTarget), so one
@@ -8149,7 +8165,9 @@ void __fastcall MatricesHook(void* self,void*) {
         CameraMath::Matrix sheet;
         if(!(uiReaderDraw||!isolated)||!t.valid||!grip.valid){}
         else if(readerPage.load(std::memory_order_relaxed)) {
-            // Held by the page's lower corner at the closed fist's thumb tip (readerHold).
+            // Held by the page's lower corner at the closed fist's thumb tip (readerHold), or between the
+            // pinch's thumb and index tips (readerPinchHold).
+            const bool pinchHold=readerFist.load(std::memory_order_relaxed)&&readerPinch.load(std::memory_order_relaxed);
             const float cm=float(readerKind.load(std::memory_order_relaxed)==1?readerDeviceCm.load(std::memory_order_relaxed):
                                                                                readerNewsCm.load(std::memory_order_relaxed));
             float rect[4]={readerRect[0].load(std::memory_order_relaxed),readerRect[1].load(std::memory_order_relaxed),
@@ -8179,7 +8197,7 @@ void __fastcall MatricesHook(void* self,void*) {
                     source.m[0],source.m[5],source.m[8],source.m[9],int(uiReaderDraw),uiReaderDepth[0],uiReaderDepth[1],uiReaderDepth[2],uiReaderDepth[3]);
             if(mapped){rect[0]=lo[0];rect[1]=lo[1];rect[2]=hi[0];rect[3]=hi[1];}
             if(CameraMath::HandPageClipTransform(t,eye,grip.pose,left,rect[0],rect[1],rect[2],rect[3],
-                    cm/100.f,readerHold,readerHoldInset,sheet))clipTransform=sheet;
+                    cm/100.f,pinchHold?readerPinchHold:readerHold,readerHoldInset,sheet))clipTransform=sheet;
         }
         // Held up in the fist: bottom edge 6 cm from the grip on the thumb's side (just above the
         // closed thumb), level with the grip front to back.
@@ -9079,6 +9097,7 @@ void Install() {
     readerInHand=GetPrivateProfileIntW(L"VR",L"ReaderInHand",1,config)!=0;
     readerHidesGun=GetPrivateProfileIntW(L"VR",L"ReaderHidesGun",1,config)!=0;
     readerFist=GetPrivateProfileIntW(L"VR",L"ReaderFist",1,config)!=0;
+    readerPinch=GetPrivateProfileIntW(L"VR",L"ReaderPinch",1,config)!=0;
     readerOnly=GetPrivateProfileIntW(L"VR",L"ReaderOnly",1,config)!=0;
     readerPage=GetPrivateProfileIntW(L"VR",L"ReaderPage",1,config)!=0;
     readerNoScroll=GetPrivateProfileIntW(L"VR",L"ReaderNoScroll",1,config)!=0;

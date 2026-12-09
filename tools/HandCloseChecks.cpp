@@ -110,6 +110,25 @@ int main() {
         }
         Check(gentle,"HandGripClose=0 keeps the original gentle curl exactly");
     }
+    {   // The readables pinch (plan A): the fitted pose of pinch/fit.py, on both hands of the 223-bone model.
+        for(bool left:{false,true}) {
+            const auto d=InteractionCurl::Build(a.segments,a.count,left,true,true);
+            const unsigned palm=left?101:130;
+            Check(d.valid,left?"left hand pinch builds":"right hand pinch builds","223");if(!d.valid)continue;
+            auto base=Identity();for(auto& m:base){m.m[3]=.25f;m.m[7]=.5f;m.m[11]=.75f;}
+            auto q=base;bool ok=InteractionCurl::Apply(q.data(),a.count,d,1.f);
+            bool others=ok,rigid=ok;
+            for(unsigned i=0;i<223&&ok;i++)if((i<=palm||i>palm+15)&&memcmp(&q[i],&base[i],sizeof(Matrix)))others=false;
+            for(unsigned i=palm+1;i<=palm+15&&ok;i++)if(!NativeHandWeapon::Rigid(Affine(q[i])))rigid=false;
+            Check(others&&rigid,"the pinch moves only that hand's fingers, rigidly","223");
+            // Index finger: the one whose root is nearer the thumb's end (140 on the right hand).
+            const auto nearThumb=[&](unsigned k){auto v=Sub(a.rest[palm+k],a.rest[palm+15]);return Dot(v,v);};
+            const unsigned k=nearThumb(1)<nearThumb(10)?1:10;
+            const double gap=Dist(Apply4(q[palm+15],a.rest[palm+15]),Apply4(q[palm+k+2],a.rest[palm+k+2]));
+            printf("NOTE pinch %s: thumb and index end joints %.2f units apart (fit: 12.10)\n",left?"left":"right",gap);
+            Check(std::abs(gap-12.10)<.25,left?"left pinch brings the thumb to the index finger as fitted":"right pinch brings the thumb to the index finger as fitted","223");
+        }
+    }
     {
         using InteractionCurl::GripTarget;
         Check(GripTarget(0,false)==0&&GripTarget(.05f,false)==0,"a resting finger on the grip leaves the hand open");
