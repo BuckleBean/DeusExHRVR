@@ -131,6 +131,14 @@ std::atomic<bool> readerFist{true};
 // index finger (behind), the other fingers closed (InteractionCurl::Build pinch=true), and the corner
 // moves from the fist's thumb tip to the point between the two tips (readerPinchHold).
 std::atomic<bool> readerPinch{true};
+// [VR] ReaderControlsOnBorder (default 1; 0 = the prompts where the game puts them): plan A's controls
+// strip (Mark, December 9: "proceed. Though scroll no longer does anything"). The newspaper's prompts
+// (legendManager_mc, authored mid-page at x 960, y 634) go just below the paper on the side away from the
+// holding hand, and its Scroll prompt (template0_mc: setLegend(ALIGNMENT_LEFT, STICK_LEFT, Scroll,
+// BUTTON_B, Exit), actions 0x00cf96) is hidden with Exit moved to its place. The e-book's Close prompt
+// (close_btn_mc at 540.25, 637.95 in IReader_mc, under the body's lower-right corner) is mirrored to
+// the lower-left when the right hand holds it.
+std::atomic<bool> readerControlsOnBorder{true};
 // Design A (December 8, Mark: "Go with plan A, no newspaper scrolling"; design.md and findings.md in
 // build-current/readables-in-hand). Each part has its own switch in [VR]:
 // ReaderOnly (default 1; 0 = everything on the HUD plane goes to the hand, as before): only the
@@ -5424,6 +5432,48 @@ void ReaderAfterUpdate(void* self) {
             if(!HudIsolationCheck::Read(wrapper,p,v)||v!=-90000)HudIsolationCheck::Write(wrapper,p,-90000);
         } else if(!scrollNoted&&now-open>=3000){scrollNoted=true;ReaderLogf("scroll limits NOT FOUND: the newspaper still scrolls\n");}
     }
+    if(inHand&&readerPage.load(std::memory_order_relaxed)&&readerControlsOnBorder.load(std::memory_order_relaxed)) {
+        static uint64_t controlsNoted{};
+        const bool left=readerLeftHand.load(std::memory_order_relaxed);
+        if(kind==2) {
+            const char* cp[4]={"_root.newsReader_mc.newspaperContainer_mc._x","_root.newsReader_mc.newspaperContainer_mc._y",
+                               "_root.newsReader_mc.newspaperContainer_mc._xscale","_root.newsReader_mc.newspaperContainer_mc._yscale"};
+            const char* bp[4]={"_root.newsReader_mc.newspaperContainer_mc.background_mc._x","_root.newsReader_mc.newspaperContainer_mc.background_mc._y",
+                               "_root.newsReader_mc.newspaperContainer_mc.background_mc._width","_root.newsReader_mc.newspaperContainer_mc.background_mc._height"};
+            double c[4]{},b[4]{};bool ok=true;
+            for(int i=0;i<4&&ok;i++)ok=HudIsolationCheck::Read(wrapper,cp[i],c[i])&&HudIsolationCheck::Read(wrapper,bp[i],b[i]);
+            ok=ok&&c[2]>10&&c[3]>10&&b[2]>300&&b[3]>200;
+            const bool hid=HudIsolationCheck::Write(wrapper,"_root.newsReader_mc.legendManager_mc.template0_mc._alpha",0);
+            double exitX{},exitW{},scrollW{};
+            const bool exitRead=HudIsolationCheck::Read(wrapper,"_root.newsReader_mc.legendManager_mc.template1_mc._x",exitX);
+            if(exitRead&&exitX!=0)HudIsolationCheck::Write(wrapper,"_root.newsReader_mc.legendManager_mc.template1_mc._x",0);
+            if(!HudIsolationCheck::Read(wrapper,"_root.newsReader_mc.legendManager_mc.template1_mc._width",exitW)||!(exitW>10&&exitW<400))exitW=100;
+            HudIsolationCheck::Read(wrapper,"_root.newsReader_mc.legendManager_mc.template0_mc._width",scrollW);
+            double lx{},ly{};bool placed=false;
+            if(ok) {
+                const double kx=c[2]/100,ky=c[3]/100,paperLeft=c[0]+kx*b[0],paperRight=c[0]+kx*(b[0]+b[2]),paperBottom=c[1]+ky*(b[1]+b[3]);
+                lx=left?paperRight-exitW-12:paperLeft+12;ly=paperBottom+8;
+                placed=HudIsolationCheck::Write(wrapper,"_root.newsReader_mc.legendManager_mc._x",lx)&&
+                       HudIsolationCheck::Write(wrapper,"_root.newsReader_mc.legendManager_mc._y",ly);
+            }
+            if(controlsNoted!=open&&now-open>=1500) {
+                controlsNoted=open;
+                ReaderLogf("newspaper controls %s: prompts at x %.1f y %.1f (%s hand); Scroll hidden %s (width %.1f), Exit width %.1f, Exit x was %s %.1f\n",
+                    placed?"moved below the paper":"NOT MOVED (paper not read)",lx,ly,left?"left":"right",hid?"ok":"FAILED",scrollW,exitW,
+                    exitRead?"read":"NOT READ",exitX);
+            }
+        } else if(kind==1) {
+            const double want=left?540.25:-68.85,wantY=637.95; // lower-right as authored, or mirrored to the lower-left
+            double x{};const bool read=HudIsolationCheck::Read(wrapper,"_root.IReader_mc.close_btn_mc._x",x);
+            bool wrote=true;
+            if(!read||x!=want)wrote=HudIsolationCheck::Write(wrapper,"_root.IReader_mc.close_btn_mc._x",want);
+            if(controlsNoted!=open&&now-open>=1500) {
+                controlsNoted=open;
+                ReaderLogf("e-book Close prompt at x %.1f y %.1f (%s hand): %s, was %s %.1f\n",want,wantY,left?"left":"right",
+                    wrote?"ok":"write FAILED",read?"read":"NOT READ",x);
+            }
+        }
+    }
     // Only the reader in the hand: move its movie off screen.
     const bool want=inHand&&readerOnly.load(std::memory_order_relaxed)&&!markingsParked.load(std::memory_order_relaxed);
     if(!want||gaveUp) {
@@ -9098,6 +9148,7 @@ void Install() {
     readerHidesGun=GetPrivateProfileIntW(L"VR",L"ReaderHidesGun",1,config)!=0;
     readerFist=GetPrivateProfileIntW(L"VR",L"ReaderFist",1,config)!=0;
     readerPinch=GetPrivateProfileIntW(L"VR",L"ReaderPinch",1,config)!=0;
+    readerControlsOnBorder=GetPrivateProfileIntW(L"VR",L"ReaderControlsOnBorder",1,config)!=0;
     readerOnly=GetPrivateProfileIntW(L"VR",L"ReaderOnly",1,config)!=0;
     readerPage=GetPrivateProfileIntW(L"VR",L"ReaderPage",1,config)!=0;
     readerNoScroll=GetPrivateProfileIntW(L"VR",L"ReaderNoScroll",1,config)!=0;
