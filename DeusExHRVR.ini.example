@@ -562,8 +562,8 @@ ReaderDeviceWidthCm=30
 ; The newspaper does not scroll while it is in your hand: the whole article is on the page.
 ; 0 = it scrolls as in the game.
 ReaderNoScroll=1
-; The newspaper appears in your hand about 1 second after you open it, already settled, instead of
-; showing the game's opening animation (it grows and tilts into place). 0 = the animation shows.
+; The newspaper's animations finish at once, so it appears in your hand already settled instead of
+; growing and tilting into place (its fades are instant too). 0 = the animations play.
 ReaderNoIntro=1
 ; Width of the whole-screen sheet when ReaderPage=0 (20-150, default 60); height 9/16 of it.
 ReaderInHandCm=60
