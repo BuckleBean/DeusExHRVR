@@ -62,7 +62,7 @@ struct Fixture {
     Fixture(){
         retains=releases=factories=invokes=shutdowns=placed=removed=updates=shown=hidden=styles=inputEnds=0;
         safe=eligible=readyCallback=contextReadable=assetSettled=true;nullFactory=failText=failPlace=false;threadId=7;status=PageInputStatus::Owned;command=PageInputCommand::None;
-        memory.clear();memory[0x1c90b00]=0x2000;memory[0x1a07b1c]=0x3000;memory[0x3008]=0;memory[0x3000]=0x4000;memory[0x4004]=99;memory[0x401c]=0x4100;
+        memory.clear();memory[0x1c90b00]=0x2000;memory[0x1a07b1c]=0x3000;memory[0x3008]=0;memory[0x3000]=0x4000;memory[0x4004]=99;memory[0x401c]=0;
         memory[0x6004]=0x7000;memory[0x6008]=0x5000;memory[0x6038]=0;memory[0x7018]=0x5000;memory[0x7020]=0x7100;
         memory[0x5000]=0x8000;memory[0x5094]=9729;memory[0x5018]=0;str(0x8000,"scaleform\\inworld\\readables\\ireader\\ireader");str(0xe5b530,"pc-w\\");
         memory[reinterpret_cast<uintptr_t>(&movie)+0x10]=0;memory[reinterpret_cast<uintptr_t>(&movie)+0x4c]=0;
@@ -94,5 +94,8 @@ int main(){
     {Fixture f;f.frame(100);f.frame(200,true,true);assetSettled=false;f.frame(300,true,true);
      Check(!factories&&!shutdowns&&!releases&&inputEnds==1&&f.coordinator.state()==SyntheticCoordinator::State::Done,"failed creation precondition relinquishes input without unsafe pending-asset release");
      f.frame(400,true,true);Check(inputEnds==1&&!factories,"failed precondition cannot retry or hold input");}
+    {Fixture f;f.open();Check(factories==1&&shown==1,"valid input index zero reaches visible synthetic page");}
+    {Fixture f;memory[0x401c]=UINT32_MAX;f.frame(100);Check(!retains&&!factories,"invalid input-index sentinel refused");}
+    {Fixture f;f.open();memory[0x401c]=1;f.frame(301,true,true);Check(f.coordinator.state()==SyntheticCoordinator::State::Blocked&&!shutdowns&&inputEnds==1,"changed input index invalidates existing ownership");}
     std::printf("PASS %u actual synthetic coordinator checks\n",checks);
 }
