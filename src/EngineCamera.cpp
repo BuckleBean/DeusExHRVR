@@ -50,6 +50,7 @@
 #include "ScreenMode.h"
 #include "ScopeLensProbe.h"
 #include "ScopeLens.h"
+#include "PocketSecretaryProbe.h"
 #include <windows.h>
 #include <MinHook.h>
 #include <atomic>
@@ -9187,6 +9188,7 @@ void Install() {
     readerNoScroll=GetPrivateProfileIntW(L"VR",L"ReaderNoScroll",1,config)!=0;
     readerNoIntro=GetPrivateProfileIntW(L"VR",L"ReaderNoIntro",1,config)!=0;
     readerLog=GetPrivateProfileIntW(L"VR",L"ReaderLog",0,config)!=0;
+    PocketSecretaryProbe::Install(base,config);
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderNewsWidthCm",42,config);readerNewsCm=cm>=20&&cm<=150?cm:42;}
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderDeviceWidthCm",30,config);readerDeviceCm=cm>=20&&cm<=150?cm:30;}
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderInHandCm",60,config);readerInHandCm=cm>=20&&cm<=150?cm:60;}
