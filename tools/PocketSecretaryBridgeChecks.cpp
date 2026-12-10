@@ -148,9 +148,18 @@ int wmain(int argc,wchar_t** argv){
     Check(TakeIndependentPageCommand(token)==PageInputCommand::None,"opening and held buttons generate no page command");
     Feed({});physicalPad={};Poll();
     vr={};vr.wButtons=XINPUT_GAMEPAD_A;Feed(vr);Poll();
-    Check(TakeIndependentPageCommand(token)==PageInputCommand::Next&&keyDowns==0&&calibrations==0,
-          "fresh raw A becomes page-next without quicksave or calibration");
+    Check(TakeIndependentPageCommand(token)==PageInputCommand::None&&keyDowns==0&&calibrations==0,
+          "A is not a page-turn command and cannot trigger mapped gameplay");
+    vr={};vr.bRightTrigger=255;Feed(vr);Poll();
+    Check(IndependentPageCommandPending(token)&&IndependentPageCommandPending(token),"pending queries do not consume a trigger command");
+    Check(TakeIndependentPageCommand(token)==PageInputCommand::Next,"right trigger turns next page");
+    Check(!IndependentPageCommandPending(token)&&IndependentPageCommandQueuedAt()!=0,"command consumption preserves enqueue timestamp and clears pending state");
     Poll();Check(TakeIndependentPageCommand(token)==PageInputCommand::None,"held page button does not repeat");
+    Feed({});Poll();vr={};vr.bLeftTrigger=255;Feed(vr);Poll();
+    Check(TakeIndependentPageCommand(token)==PageInputCommand::Previous,"left trigger turns previous page");
+    Feed({});Poll();vr={};vr.bLeftTrigger=vr.bRightTrigger=255;Feed(vr);Poll();
+    Check(TakeIndependentPageCommand(token)==PageInputCommand::None,"simultaneous triggers do not choose an arbitrary direction");
+    vr={};
     Feed({});Poll();vr.wButtons=XINPUT_GAMEPAD_Y;Feed(vr);Poll();
     Check(TakeIndependentPageCommand(token)==PageInputCommand::Close,"VR right upper button uses its raw Y bit to close");
     scopePulse=true;physicalPad.wButtons=XINPUT_GAMEPAD_B;physicalPad.bRightTrigger=255;Feed(vr,3);Poll();

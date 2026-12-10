@@ -64,11 +64,12 @@ inline bool Read32(std::uintptr_t address, std::uint32_t& value) {
     __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-inline Result SampleNative(std::uintptr_t image, bool bindingsValidated) {
+inline Result SampleNative(std::uintptr_t image, bool bindingsValidated, DWORD timeoutMs=0) {
+    if(timeoutMs>8)return Result::Unvalidated;
     const DWORD savedError = GetLastError();
     const auto result = Sample(image, bindingsValidated, GetCurrentThreadId(), Read32,
-        [](std::uint32_t event) {
-            return WaitForSingleObject(reinterpret_cast<HANDLE>(std::uintptr_t(event)), 0);
+        [timeoutMs](std::uint32_t event) {
+            return WaitForSingleObject(reinterpret_cast<HANDLE>(std::uintptr_t(event)), timeoutMs);
         });
     SetLastError(savedError);
     return result;

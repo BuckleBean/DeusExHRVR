@@ -20,16 +20,21 @@ private:
     PhysicalPad lastVR_{},lastPhysical_{};
     std::uint16_t previousVR_{},previousPhysical_{};
     bool used_{};
-    static constexpr std::uint16_t previousButton=0x4000, nextButton=0x1000,
+    // Internal direction bits are derived from triggers, not A/X face buttons.
+    static constexpr std::uint16_t previousButton=0x0400, nextButton=0x0800,
         closeButton=0x2000,vrUpperButton=0x8000,leftButton=0x0004,rightButton=0x0008;
-    static constexpr std::uint16_t pageButtons=previousButton|nextButton|closeButton|leftButton|rightButton;
+    static constexpr std::uint16_t pageButtons=closeButton|leftButton|rightButton;
+    static std::uint16_t controls(const PhysicalPad& pad){
+        return static_cast<std::uint16_t>(pad.buttons|
+            (pad.leftTrigger>30?previousButton:0)|(pad.rightTrigger>30?nextButton:0));
+    }
     void retire(){
         if(vrToken_)vr_.end(vrToken_,lastVR_);
         if(physicalToken_)physical_.end(physicalToken_,lastPhysical_);
         current_=vrToken_=physicalToken_=event_=0;
         previousVR_=previousPhysical_=0;acknowledged_.store(0);
     }
-    void post(std::uint16_t pressed){
+    void post(std::uint16_t pressed,std::uint64_t now){
         PageCommand command{};
         if(pressed&(closeButton|vrUpperButton))command=PageCommand::Close;
         else {
@@ -39,7 +44,7 @@ private:
             command=previous?PageCommand::Previous:PageCommand::Next;
         }
         if(event_==UINT64_MAX){end(current_);return;}
-        commands_.post(current_,++event_,command);
+        commands_.post(current_,++event_,command,now);
     }
 public:
     std::uint64_t begin(){
@@ -60,12 +65,13 @@ public:
         if(wanted_.load()!=token)return Status::Ended;
         return acknowledged_.load()==token?Status::Owned:Status::Requested;
     }
+    bool pending(std::uint64_t token){return commands_.pending(token);}
     PageCommandMailbox::Item take(std::uint64_t token){return commands_.take(token);}
     // Caller reads this only under the input guard; used_ is input-thread state.
     bool needsRouting()const{return used_||wanted_.load()!=0;}
     bool ownsSources()const{return vrToken_!=0&&physicalToken_!=0;}
     template<class ClearPending>
-    Result step(Sample vr,Sample physical,bool eligible,ClearPending&& clearPending){
+    Result step(Sample vr,Sample physical,bool eligible,ClearPending&& clearPending,std::uint64_t now=0){
         auto wanted=wanted_.load(std::memory_order_acquire);
         if(current_&&current_!=wanted){retire();clearPending();}
         if(wanted&&!eligible){rejected_.store(wanted);end(wanted);wanted=0;if(current_){retire();clearPending();}}
@@ -85,11 +91,12 @@ public:
                 else acknowledged_.store(wanted,std::memory_order_release);
             }
         }
-        const auto v=vr.available?vr_.sample(vr.pad,pageButtons|vrUpperButton):vr_.unavailable();
-        const auto p=physical.available?physical_.sample(physical.pad,pageButtons):physical_.unavailable();
+        const auto v=vr.available?vr_.sample(vr.pad,pageButtons|vrUpperButton,true):vr_.unavailable();
+        const auto p=physical.available?physical_.sample(physical.pad,pageButtons,true):physical_.unavailable();
         if(current_){
-            const auto pressed=static_cast<std::uint16_t>((v.page.buttons&~previousVR_)|(p.page.buttons&~previousPhysical_));
-            previousVR_=v.page.buttons;previousPhysical_=p.page.buttons;post(pressed);
+            const auto vrControls=controls(v.page),physicalControls=controls(p.page);
+            const auto pressed=static_cast<std::uint16_t>((vrControls&~previousVR_)|(physicalControls&~previousPhysical_));
+            previousVR_=vrControls;previousPhysical_=physicalControls;post(pressed,now);
             return {{},{},true};
         }
         return {v.gameplay,p.gameplay,false};

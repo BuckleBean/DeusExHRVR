@@ -474,7 +474,7 @@ void RouteIndependentInput(XINPUT_GAMEPAD& raw,bool vrAvailable,XINPUT_GAMEPAD& 
     const bool eligible=independentInputEnabled.load()&&enabled&&channel&&GameInForeground()&&!menuBlocked&&
         !calibrationInputBlocked&&!calibrationRequested&&!EngineCamera::IndependentPageCalibrationBusy();
     const auto routed=independentInput.step({PagePad(raw),vrAvailable},{PagePad(physical),physicalAvailable},
-        eligible,ClearIndependentPendingInput);
+        eligible,ClearIndependentPendingInput,GetTickCount64());
     raw=GamePad(routed.vr);physical=GamePad(routed.physical);independentExclusive=routed.exclusive;
     if(independentExclusive){
         independentScopeWait=true;
@@ -637,8 +637,12 @@ PageInputStatus IndependentPageInputStatus(uint64_t token){
         default:return PageInputStatus::Ended;
     }
 }
+bool IndependentPageCommandPending(uint64_t token){return independentInput.pending(token);}
+std::atomic<uint64_t> independentCommandQueuedAt{};
+uint64_t IndependentPageCommandQueuedAt(){return independentCommandQueuedAt.load();}
 PageInputCommand TakeIndependentPageCommand(uint64_t token){
     const auto item=independentInput.take(token);
+    independentCommandQueuedAt.store(item.queuedAt);
     using M=SecretaryExperiment::PageCommandMailbox;
     if(item.kind==M::Kind::Cancel)return PageInputCommand::Cancel;
     if(item.kind!=M::Kind::Command)return PageInputCommand::None;

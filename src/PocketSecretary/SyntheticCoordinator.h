@@ -24,6 +24,9 @@ public:
         bool (*visible)(void* wrapper,bool show);
         void (*style)(void* wrapper,uint64_t generation);
         void (*log)(const char* event);
+        bool (*pendingCommand)(uint64_t){};
+        bool (*awaitSafe)(){}; // one bounded wait per frame, pending work only
+
     };
 private:
     NativeContext context_;
@@ -77,6 +80,9 @@ public:
         if(state_==State::Blocked){if(services_.safe())removePresentation();return;}
         if(events_&&events_->failed()){invalidate("blocked: incomplete native lifetime");return;}
         if(!cleanupValid){invalidate("blocked: ordinary cleanup invalid");return;}
+        // Releasing our input mailbox is not a native rendering mutation. Once
+        // unregister has completed, do not wait for another render sample.
+        if(owner_.state()==NativePageOwner::State::Retired)releaseInput();
         if(!services_.eligible(state_==State::Armed||state_==State::Retained||presentation_!=0))
             refuse("cancel: gameplay eligibility lost");
         // Identity checks never call the engine. Losing the world/manager is not
@@ -86,7 +92,24 @@ public:
         if(state_!=State::Armed&&!NativeContext::same(current,identity_)){
             invalidate("blocked: player or manager changed");return;
         }
-        if(!services_.safe())return;
+        const bool pending=input_&&services_.pendingCommand&&services_.pendingCommand(input_);
+        const bool work=state_==State::Armed||
+            (state_==State::Retained&&(closeRequested_||(ordinaryClosed&&ordinaryGone)))||
+            (state_==State::InputPending&&services_.inputStatus(input_)!=GamepadBridge::PageInputStatus::Requested)||
+            (state_==State::Reading&&(pending||closeRequested_||owner_.cancelling()||owner_.readyToDeliver()||
+                (owner_.state()==NativePageOwner::State::Open&&!commandsBound_)))||
+            owner_.state()==NativePageOwner::State::Retired;
+        if(!services_.safe()){
+            if(!work||!services_.awaitSafe||!services_.awaitSafe()||!services_.safe())return;
+            // A wait can cross an eligibility/identity transition. Revalidate
+            // before issuing any engine call, even if the renderer is complete.
+            NativeContext::Identity after;
+            if(!context_.identity(after)||!NativeContext::same(current,after)){
+                invalidate("blocked: identity changed during render wait");return;
+            }
+            if(!services_.eligible(state_==State::Armed||state_==State::Retained||presentation_!=0))
+                refuse("cancel: gameplay eligibility lost during render wait");
+        }
         if(state_==State::Armed){
             if(closeRequested_||ordinaryClosed){state_=State::Done;log("refused: no retained asset before ordinary close");return;}
             uint32_t descriptor{};
@@ -170,7 +193,16 @@ public:
         if(command==C::None)return;
         const auto action=command==C::Previous?PageCommand::Previous:command==C::Next?PageCommand::Next:PageCommand::Close;
         log(action==PageCommand::Previous?"command previous":action==PageCommand::Next?"command next":"command close");
-        if(owner_.command(input_,action,true,true)==NativePageOwner::CommandResult::Stop)closeRequested_=true;
+        if(owner_.command(input_,action,true,true)==NativePageOwner::CommandResult::Stop){
+            closeRequested_=true;
+            // The close command already owns a reviewed boundary. Use it now
+            // if still valid instead of imposing another potentially long wait.
+            if(services_.safe()){
+                removePresentation();owner_.cancel();state_=State::Closing;
+                log("shutdown requested after command");owner_.tick(false,true);
+                if(owner_.state()==NativePageOwner::State::Retired)releaseInput();
+            }
+        }
     }
 };
 }

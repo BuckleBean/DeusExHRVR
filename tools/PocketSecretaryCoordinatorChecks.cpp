@@ -8,6 +8,7 @@ using namespace PocketSecretaryNativeHooks;
 using namespace GamepadBridge;
 unsigned checks{},retains{},releases{},factories{},invokes{},shutdowns{},placed{},removed{},updates{},shown{},hidden{},styles{},inputEnds{};
 bool safe=true,eligible=true,readyCallback=true,nullFactory{},failText{},failPlace{},contextReadable=true,assetSettled=true;
+unsigned waits{};bool completeWait{},changeDuringWait{};
 unsigned threadId=7;
 PageInputStatus status=PageInputStatus::Owned;
 PageInputCommand command=PageInputCommand::None;
@@ -54,12 +55,16 @@ void Remove(void*,void*,uint64_t generation,bool){Check(safe&&generation==900,"p
 bool Visible(void* m,bool show){Check(safe&&m==&movie,"visibility only on owned page");if(show)++shown;else ++hidden;return true;}
 void Style(void* m,uint64_t generation){Check(safe&&m==&movie&&generation==900,"style only owned page");++styles;}
 void Log(const char*){}
+bool Pending(uint64_t n){Check(n==44,"pending query preserves matching ownership");return command!=PageInputCommand::None;}
+bool Await(){++waits;if(changeDuringWait)memory[0x4004]=100;safe=completeWait;return safe;}
+
 struct Fixture {
     SyntheticCoordinator coordinator{NativeContext{0x400000,Read},{Lookup,Retain,Settled,Release},
         {reinterpret_cast<PageApi::Factory>(Factory),reinterpret_cast<PageApi::Shutdown>(Shutdown),Thread,
         {reinterpret_cast<TextApi::Invoke>(Invoke),reinterpret_cast<ColorApi::Drop>(Drop)}},
-        {Safe,Eligible,Request,Status,End,Take,Place,Update,Remove,Visible,Style,Log}};
+        {Safe,Eligible,Request,Status,End,Take,Place,Update,Remove,Visible,Style,Log,Pending,Await}};
     Fixture(){
+        waits=0;completeWait=changeDuringWait=false;
         retains=releases=factories=invokes=shutdowns=placed=removed=updates=shown=hidden=styles=inputEnds=0;
         safe=eligible=readyCallback=contextReadable=assetSettled=true;nullFactory=failText=failPlace=false;threadId=7;status=PageInputStatus::Owned;command=PageInputCommand::None;
         memory.clear();memory[0x1c90b00]=0x2000;memory[0x1a07b1c]=0x3000;memory[0x3008]=0;memory[0x3000]=0x4000;memory[0x4004]=99;memory[0x401c]=0;
@@ -97,5 +102,19 @@ int main(){
     {Fixture f;f.open();Check(factories==1&&shown==1,"valid input index zero reaches visible synthetic page");}
     {Fixture f;memory[0x401c]=UINT32_MAX;f.frame(100);Check(!retains&&!factories,"invalid input-index sentinel refused");}
     {Fixture f;f.open();memory[0x401c]=1;f.frame(301,true,true);Check(f.coordinator.state()==SyntheticCoordinator::State::Blocked&&!shutdowns&&inputEnds==1,"changed input index invalidates existing ownership");}
+    {Fixture f;f.open();command=PageInputCommand::Close;f.frame(301,true,true);
+     Check(shutdowns==1&&removed==1&&inputEnds==1,"close uses its current safe boundary and releases input after unregister");
+     safe=false;f.frame(302,true,true);Check(shutdowns==1&&inputEnds==1,"busy following frame cannot delay or repeat completed close");}
+    {Fixture f;f.open();safe=false;completeWait=true;f.frame(301,true,true);
+     Check(waits==0&&!safe,"idle page never adds a blocking wait");
+     command=PageInputCommand::Next;f.frame(302,true,true);
+     Check(waits==1&&invokes==2&&command==PageInputCommand::None,"pending page turn completes in current frame after bounded wait");}
+    {Fixture f;f.open();safe=false;command=PageInputCommand::Close;f.frame(301,true,true);
+     Check(waits==1&&shutdowns==0&&command==PageInputCommand::Close,"timed-out wait preserves close and makes no native mutation");
+     completeWait=true;f.frame(302,true,true);Check(waits==2&&shutdowns==1&&inputEnds==1,"next completed wait closes without a second-frame delay");}
+    {Fixture f;f.open();safe=false;command=PageInputCommand::Next;completeWait=changeDuringWait=true;f.frame(301,true,true);
+     Check(invokes==1&&inputEnds==1&&f.coordinator.state()==SyntheticCoordinator::State::Blocked,"world identity revalidated after render wait");}
+    {Fixture f;f.frame(100);safe=false;completeWait=true;f.frame(101,false,false);
+     Check(waits==0,"retained artwork awaiting ordinary close does not block frames");}
     std::printf("PASS %u actual synthetic coordinator checks\n",checks);
 }

@@ -15,6 +15,8 @@ uint64_t RequestIndependentPageInput();
 bool ReleaseIndependentPageInput(uint64_t token);
 PageInputStatus IndependentPageInputStatus(uint64_t token);
 PageInputCommand TakeIndependentPageCommand(uint64_t token);
+bool IndependentPageCommandPending(uint64_t token);
+uint64_t IndependentPageCommandQueuedAt();
 void SetChannel(Transport::Header* header);
 void OnPresent(bool capture);
 void MenuTick(unsigned screenReasons);

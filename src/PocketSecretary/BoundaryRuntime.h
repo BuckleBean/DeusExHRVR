@@ -52,6 +52,27 @@ inline bool MutationWindow(){
         if(row.incomplete||row.unbalanced||row.otherThreads||(row.entries&&row.firstThread!=thread))return false;
     return PocketSecretaryRenderFence::SampleNative(image,true)==PocketSecretaryRenderFence::Result::Complete;
 }
+// Called at most once by the coordinator per frame, only for pending work.
+// Revalidate after the wait: a signaled event alone is not a mutation permit.
+inline bool AwaitMutationWindow(){
+    if(GetCurrentThreadId()!=expectedThread.load()||!draining)return false;
+    const auto snapshot=audit.snapshot();
+    if(snapshot.overlap||snapshot.foreign)return false;
+    for(const auto& row:snapshot.rows)
+        if(row.incomplete||row.unbalanced||row.otherThreads||(row.entries&&row.firstThread!=GetCurrentThreadId()))return false;
+    LARGE_INTEGER start{},end{},frequency{};
+    QueryPerformanceCounter(&start);
+    const auto result=PocketSecretaryRenderFence::SampleNative(image,true,8);
+    QueryPerformanceCounter(&end);QueryPerformanceFrequency(&frequency);
+    const bool admitted=result==PocketSecretaryRenderFence::Result::Complete&&MutationWindow();
+    static unsigned waitLines{};
+    if(report&&waitLines++<64){
+        const double elapsed=frequency.QuadPart?1000.0*double(end.QuadPart-start.QuadPart)/double(frequency.QuadPart):0;
+        std::fprintf(report,"render-wait tick=%llu requestedMs=8 elapsedMs=%.3f result=%s admitted=%d\n",
+            GetTickCount64(),elapsed,ResultName(result),int(admitted));std::fflush(report);
+    }
+    return admitted;
+}
 // Only the authoritative startup thread writes this file or reads non-atomic
 // session fields. Hook callbacks on other threads update atomic counters only.
 inline void PreFrame() noexcept {

@@ -151,6 +151,16 @@ int wmain(int argc,wchar_t** argv){
     Check(ResetEvent(completed)!=FALSE,"reset test-owned event");windowExpected=false;
     Runtime::Observe(frame,true);Runtime::Observe(frame,false);
     Check(functionalFrames==3,"busy native event cannot reuse earlier completion");
+    Check(!Runtime::AwaitMutationWindow(),"bounded wait refused outside reviewed callback");
+    Runtime::draining=true;
+    Check(!Runtime::AwaitMutationWindow(),"unsignaled manual event times out without admission");
+    Check(SetEvent(completed)!=FALSE&&Runtime::AwaitMutationWindow(),"signaled completion admits only after fresh scope and renderer validation");
+    *reinterpret_cast<unsigned*>(renderer+0x40)=1;
+    Check(!Runtime::AwaitMutationWindow(),"active frame is refused even with signaled completion");
+    *reinterpret_cast<unsigned*>(renderer+0x40)=0;
+    Check(PocketSecretaryRenderFence::SampleNative(base,true,9)==PocketSecretaryRenderFence::Result::Unvalidated,
+        "native adapter refuses wait budgets above eight milliseconds");
+    Runtime::draining=false;
     Runtime::functional={};CloseHandle(completed);
     std::fclose(Runtime::report);Runtime::report=nullptr;Runtime::ready=false;
     Check(fopen_s(&f,"DeusExHRVR-pocket-secretary-boundary.log","rb")==0,"read actual test-owned boundary report");

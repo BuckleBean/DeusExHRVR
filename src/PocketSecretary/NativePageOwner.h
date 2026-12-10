@@ -156,6 +156,7 @@ public:
     void* movie()const{return movie_;} // only while alive(), on the owning thread
     bool alive()const{return movie_&&!gone_&&!resourceGone_&&state_!=State::Blocked;}
     bool cancelling()const{return cancel_;}
+    bool readyToDeliver()const{return ready_&&state_==State::Waiting&&!cancel_;}
     bool textAccepted()const{return accepted_;} // Not a rendering claim.
     bool rightHand()const{return rightHand_;}
     bool retainsText()const{return !message_.title.empty() || !message_.body.empty();}
