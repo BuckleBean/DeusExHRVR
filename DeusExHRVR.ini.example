@@ -114,6 +114,12 @@ MenuPictures=0
 ; While the in-game menu is open you can look around the paused world (the view follows your head);
 ; the menu screen stays where it opened. 0 = the view frozen when the menu opens, as before.
 MenuLiveView=1
+; First try: hide the in-game menu's full-screen black backdrop (in VR a black slab around the menu panel).
+; 0 = drawn as before.
+MenuHideBackdrop=1
+; Diagnostic, off by default: 1.5 s after each of the first 3 menu openings, 600 interface draws (where each
+; lands on screen, whether it was hidden) to DeusExHRVR-menu-draws.log.
+MenuDrawsLog=0
 ; First try, on hold (a large black area comes with it), so off by default: the in-game menu held in the
 ; off hand like a sign, MenuInHandCm wide (20-150). Bring it to your face for the usual screen. The menu
 ; pointer still aims at the usual screen. 0 = the menu in front of you.

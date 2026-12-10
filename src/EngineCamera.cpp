@@ -5604,6 +5604,8 @@ CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
 // (2) whether live positions can still be read from the VR companion, next to the stored (frozen) ones.
 bool menuHandsLog{};unsigned menuHandsLines{};
 bool menuPictures{}; // [VR] MenuPictures (default 0): see MenuPictures below
+// [VR] MenuDrawsLog (default 0) and MenuHideBackdrop (default 1): see MenuBackdrop below.
+bool menuDrawsLog{},menuHideBackdrop{true};
 std::atomic<uint64_t> menuActorDraws{},menuPlayerDraws{},menuModelHandCalls{},menuModelHandApplied{},menuUiDraws{};
 void MenuHandsLine(const char* format,...) {
     if(!menuHandsLog||menuHandsLines>=600)return;
@@ -8500,6 +8502,63 @@ void __fastcall MatricesHook(void* self,void*) {
     overrideMatrix=saved;state[0x5e9]=stereoEnabled;
     ++hudMatrices;
 }
+// The in-game menu's black area (Mark, December 9: "a clear black box around the menu, like a border").
+// The menu's movie (globalscaleformdatabase 87474, MainGameMenu) draws, as its third layer, a black
+// rectangle over the whole 1280x720 stage at 50% opacity: on a flat screen it dims the world behind
+// the menu; in VR it is a black slab on the menu screen. Its shape starts at the stage's top-left
+// corner and is one rectangle. MenuHideBackdrop (default 1; 0 = drawn as before): while the menu is
+// open, an interface draw of at most 6 indices whose origin lands at the top-left corner of the
+// screen (within 0.05 in screen units) is not drawn. A first try: which draws are the solid black
+// is not known offline (50% black alone would not be solid), so MenuDrawsLog (default 0) writes,
+// 1.5 s after each of the first 3 menu openings, 600 interface draws (origin on screen, size of
+// the draw's own scale, indices, material, hidden or not) to DeusExHRVR-menu-draws.log.
+// Render thread only.
+bool MenuBackdrop(void* self,unsigned char* state) {
+    if(!gameMenuOpen.load(std::memory_order_relaxed)||!(menuHideBackdrop||menuDrawsLog))return false;
+    static uint64_t openedAt{};static unsigned openings{},logged{};
+    static uint64_t seenOpen{};
+    const auto now=GetTickCount64();
+    if(seenOpen+500<now)openedAt=now; // the menu was closed (no draws seen for half a second)
+    seenOpen=now;
+    bool hide=false;float x=0,y=0,sx=0,sy=0;unsigned indices=0;uintptr_t material=0;uint32_t flagsUsed=0;bool measured=false;
+    __try {
+        const auto primitive=static_cast<unsigned char*>(self);
+        const auto primitiveState=*reinterpret_cast<unsigned char**>(primitive+0x10);
+        const auto data=primitiveState?*reinterpret_cast<float**>(primitiveState+0x20):nullptr;
+        const auto params=primitiveState?*reinterpret_cast<float**>(primitiveState+0x1c):nullptr;
+        if(data&&params) {
+            const auto overrideMatrix=*reinterpret_cast<float**>(state+0x540);
+            const float* p=overrideMatrix?overrideMatrix:reinterpret_cast<float*>(state+0x440);
+            const float* world=reinterpret_cast<float*>(state+0x500);
+            const float* view=reinterpret_cast<float*>(state+0x480);
+            auto clip=[&](float ox,float oy,float& cx,float& cy)->bool{
+                const float o[4]={ox,oy,data[3],1};float a[4],b[4],c[4];
+                for(int j=0;j<4;++j)a[j]=o[0]*world[j]+o[1]*world[4+j]+o[2]*world[8+j]+o[3]*world[12+j];
+                for(int j=0;j<4;++j)b[j]=a[0]*view[j]+a[1]*view[4+j]+a[2]*view[8+j]+a[3]*view[12+j];
+                for(int j=0;j<4;++j)c[j]=b[0]*p[j]+b[1]*p[4+j]+b[2]*p[8+j]+b[3]*p[12+j];
+                if(!(c[3]>1e-6f))return false;cx=c[0]/c[3];cy=c[1]/c[3];return std::isfinite(cx)&&std::isfinite(cy);};
+            float ex=0,ey=0;
+            // Origin, and where 1280 px (25,600 twips) of the shape's own x and 720 px of its y land.
+            measured=clip(params[3],params[7],x,y)&&clip(params[3]+params[0]*25600.f+params[1]*14400.f,params[7]+params[4]*25600.f+params[5]*14400.f,ex,ey);
+            sx=ex-x;sy=ey-y;
+            indices=*reinterpret_cast<uint32_t*>(primitive+0x28);
+            material=*reinterpret_cast<uintptr_t*>(primitiveState+0xc);flagsUsed=*reinterpret_cast<uint32_t*>(primitiveState);
+            hide=menuHideBackdrop&&measured&&indices<=6&&std::abs(x+1.f)<.05f&&y>.95f&&y<1.05f;
+        }
+    } __except(EXCEPTION_EXECUTE_HANDLER) {hide=false;}
+    if(menuDrawsLog&&openedAt&&now>=openedAt+1500&&openings<3) {
+        static unsigned thisOpening{};static uint64_t loggingFor{};
+        if(loggingFor!=openedAt){loggingFor=openedAt;thisOpening=0;++openings;
+            FILE* f{};if(!fopen_s(&f,"DeusExHRVR-menu-draws.log","a")){fprintf(f,"--- menu opening %u, %.1f s after it opened\n",openings,(now-openedAt)/1000.0);fclose(f);}}
+        if(thisOpening<600&&logged<1800) {
+            ++thisOpening;++logged;
+            FILE* f{};if(!fopen_s(&f,"DeusExHRVR-menu-draws.log","a")){
+                fprintf(f,"%u origin %s%.3f,%.3f full-stage extent %.3f,%.3f indices %u material %08x flags %08x eye %d%s\n",thisOpening,
+                    measured?"":"(unmeasured) ",x,y,sx,sy,indices,unsigned(material),flagsUsed,int(state[0x5ea]),hide?" HIDDEN":"");fclose(f);}
+        }
+    }
+    return hide;
+}
 void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront,uint32_t flags) {
     auto primitive=static_cast<unsigned char*>(self);
     auto primitiveState=*reinterpret_cast<unsigned char**>(primitive+0x10);
@@ -8556,6 +8615,7 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     }
     auto device=*reinterpret_cast<unsigned char**>(VA(0x12ab940));
     auto state=*reinterpret_cast<unsigned char**>(device+0x150);
+    if(MenuBackdrop(self,state))return;
     // ReaderOnly: a draw of the moved reader movie is put back by a World translation that undoes
     // the move, then placed in the hand (uiReaderDraw in MatricesHook). Never a hand HUD piece.
     bool readerDraw=false;float readerSaved[16];
@@ -9018,6 +9078,8 @@ void Install() {
     menuFacingLog=GetPrivateProfileIntW(L"VR",L"MenuFacingLog",0,config)!=0; // off by default since December 7
     menuHandsLog=GetPrivateProfileIntW(L"VR",L"MenuHandsLog",0,config)!=0;
     menuLiveView=GetPrivateProfileIntW(L"VR",L"MenuLiveView",1,config)!=0;
+    menuDrawsLog=GetPrivateProfileIntW(L"VR",L"MenuDrawsLog",0,config)!=0;
+    menuHideBackdrop=GetPrivateProfileIntW(L"VR",L"MenuHideBackdrop",1,config)!=0;
     menuPictures=GetPrivateProfileIntW(L"VR",L"MenuPictures",0,config)!=0;
     menuInHand=GetPrivateProfileIntW(L"VR",L"MenuInHand",0,config)!=0;
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"MenuInHandCm",50,config);menuInHandCm=cm>=20&&cm<=150?cm:50;}
