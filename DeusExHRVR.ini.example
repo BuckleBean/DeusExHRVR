@@ -111,6 +111,9 @@ MenuHandsLog=0
 ; First try: the in-game menu (inventory, map, objectives, log) held in the off hand like a sign, MenuInHandCm
 ; wide (20-150). Bring it to your face for the usual screen. The menu pointer still aims 2 m ahead.
 ; 0 = the menu 2 m ahead as before.
+; Diagnostic, off by default: pictures of the headset image 2, 5 and 8 s after the in-game menu opens
+; (DeusExHRVR-menu-NN.bmp in the game folder, at most 12 a launch).
+MenuPictures=0
 MenuInHand=1
 MenuInHandCm=50
 ; Accepted in the headset: keep the player's facing through the game menu and for MenuTurnGuardMs after

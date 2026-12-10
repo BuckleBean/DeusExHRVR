@@ -5601,6 +5601,7 @@ CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
 // player (his arms are part of the player's draw), and whether the mod's hand code runs on it, and
 // (2) whether live positions can still be read from the VR companion, next to the stored (frozen) ones.
 bool menuHandsLog{};unsigned menuHandsLines{};
+bool menuPictures{}; // [VR] MenuPictures (default 0): see MenuPictures below
 std::atomic<uint64_t> menuActorDraws{},menuPlayerDraws{},menuModelHandCalls{},menuModelHandApplied{},menuUiDraws{};
 void MenuHandsLine(const char* format,...) {
     if(!menuHandsLog||menuHandsLines>=600)return;
@@ -8972,6 +8973,7 @@ void Install() {
     scopeLensHideCrosshair=GetPrivateProfileIntW(L"VR",L"ScopeLensHideCrosshair",1,config)!=0;
     menuFacingLog=GetPrivateProfileIntW(L"VR",L"MenuFacingLog",0,config)!=0; // off by default since December 7
     menuHandsLog=GetPrivateProfileIntW(L"VR",L"MenuHandsLog",0,config)!=0;
+    menuPictures=GetPrivateProfileIntW(L"VR",L"MenuPictures",0,config)!=0;
     menuInHand=GetPrivateProfileIntW(L"VR",L"MenuInHand",1,config)!=0;
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"MenuInHandCm",50,config);menuInHandCm=cm>=20&&cm<=150?cm:50;}
     throwLog=GetPrivateProfileIntW(L"VR",L"ThrowLog",0,config)!=0;
@@ -9347,6 +9349,26 @@ void Install() {
             int(nativeLookPitchLock),int(nativeLookHeading),int(nativeCameraPosition),nativeHeadingMaxDeg);fclose(f);
     }
 }
+}
+// [VR] MenuPictures (default 0 = off): pictures of the image sent to the headset (both eyes side by side)
+// while the in-game menu is open, so Claude can see what Mark sees (Mark, December 9, on the menu in the
+// hand's "enormous black screen around it": "I want you to do the capturing"). For each menu opening, 2,
+// 5 and 8 s after it opens: DeusExHRVR-menu-<n>.bmp in the game folder, at most 12 a launch. Each picture
+// stalls the frame it is taken on while the GPU finishes. Noted in DeusExHRVR-camera.log. Switch: menuPictures.
+void MenuPictures(ID3D11DeviceContext* ctx,ID3D11Texture2D* target) {
+    if(!menuPictures||!ctx||!target)return;
+    static uint64_t openedAt{};static unsigned taken{},thisOpening{};
+    const auto now=GetTickCount64();
+    if(!gameMenuOpen.load(std::memory_order_relaxed)){openedAt=0;return;}
+    if(!openedAt){openedAt=now;thisOpening=0;}
+    constexpr uint64_t at[3]={2000,5000,8000};
+    if(taken>=12||thisOpening>=3||now<openedAt+at[thisOpening])return;
+    ++thisOpening;++taken;
+    static auto& shot=*new ScopeLensProbe::Runtime;shot.Attach(ctx);
+    char path[64];snprintf(path,sizeof(path),"DeusExHRVR-menu-%02u.bmp",taken);
+    const bool ok=shot.Save(target,path,nullptr);
+    FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"menu picture %s ok=%d %.1f s after the menu opened menuInHand=%d\n",
+        path,int(ok),(now-openedAt)/1000.0,int(menuInHand.load()));fclose(f);}
 }
 // Lens scope step 2b: called at Present with the copy of the pair that goes to the headset.
 // Half k of it is shown as eye (swap ? 1-k : k), with that eye's pose (the companion).
