@@ -1733,6 +1733,8 @@ struct Snapshot {
     bool handPointerValid[2]{};float handPointer[2][3]{}; // [0] right, [1] left
     CameraMath::Matrix tiltedWorld; // world before LevelFrozenView, still accepted by CreateHook
     bool leveled{};
+    // MenuLiveView: the in-game menu's screen stays where it opened (head pose at that moment, heading only).
+    bool menuAnchored{};Transport::Pose menuAnchor{};
     // Lens scope probe mode 2 (ScopeLens.h): the gun's scope as a third eye, for the
     // probe's extra replay only. Valid while a scoped gun is held outside the scope.
     Transport::Eye scopeEye{};bool scopeValid{};
@@ -5635,7 +5637,7 @@ void MenuHandsTick() {
         read?"ok":"none",lh.x,lh.y,lh.z,lg.x,lg.y,lg.z,read?unsigned(live.rightGrip.valid):0u,sh.x,sh.y,sh.z,sg.x,sg.y,sg.z,
         stored.tick&&now>=stored.tick?(long long)(now-stored.tick):-1ll);
 }
-// [VR] MenuInHand (default 1; 0 = the menu 2 m ahead as before) and MenuInHandCm (20-150, default 50): a
+// [VR] MenuInHand (default 0 since December 9; 1 = on; 0 = the menu 2 m ahead as before) and MenuInHandCm (20-150, default 50): a
 // first try at the in-game menu (inventory, map, objectives, log) held in the off hand (left; right in
 // left-handed mode), like a sign: the whole menu screen on a 16:9 sheet MenuInHandCm wide, bottom edge 6 cm
 // above the grip on the thumb's side, fixed to the hand (CameraMath::HandSheetClipTransform, as
@@ -5645,7 +5647,8 @@ void MenuHandsTick() {
 // at the frozen pose the frame is drawn from. Brought within 10 cm of the face (or behind it), or with no
 // fresh hand position, the menu goes back to the plane 2 m ahead. Not done: the menu pointer still aims at
 // that plane; the mod's hand model is not posed during the menu (its poses come from the camera update).
-std::atomic<bool> menuInHand{true};std::atomic<unsigned> menuInHandCm{50};
+// Default 0 since December 9 (on hold: a large black area comes with the menu; see the handoff).
+std::atomic<bool> menuInHand{false};std::atomic<unsigned> menuInHandCm{50};
 bool MenuLiveGrip(Transport::GripPose& grip) {
     // Called for every menu draw (hundreds of thousands a second): read again only when the clock moves.
     static Transport::TrackingReader reader; // stateMutex
@@ -7246,7 +7249,7 @@ void __fastcall UpdateHook(void* self,void*) {
         if(recenterRequested || !requested || screenReasons || gameMenuOpen)calibration.Cancel();
         current.active=false;
         current.nativeHeading=false;
-        current.leveled=false;
+        current.leveled=false;current.menuAnchored=false;
         current.inputIndex=~0u;
         weaponPose={};unarmedHandPose={};
         auto manager=static_cast<unsigned char*>(self);
@@ -8294,7 +8297,10 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
         // (PrimitiveHook) but is not an eye of the pair.
         if(scopeLensPass){drawing=previous;drawnEyes=previousEyes;return;}
         std::lock_guard lock(stateMutex);
-        if(pairInfo.mode==0){pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;ExportThrowMarker(pairInfo,drawing);ExportCoverTarget(pairInfo,drawing);ExportHandPointers(pairInfo,drawing);}
+        if(pairInfo.mode==0){pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;
+            // MenuLiveView: the companion aims the menu pointer at the HUD plane of this head (NativeBridge
+            // GameMenuPointer::Plane), so it gets the menu's anchor; the eyes, which place the picture, stay live.
+            if(drawing.menuAnchored)pairInfo.tracking.head=drawing.menuAnchor;ExportThrowMarker(pairInfo,drawing);ExportCoverTarget(pairInfo,drawing);ExportHandPointers(pairInfo,drawing);}
         if(pairInfo.tracking.id!=drawing.tracking.id)pairInfo.mode=2;
         pairInfo.eyeMask|=drawnEyes;
     }
@@ -8312,7 +8318,11 @@ void __fastcall MatricesHook(void* self,void*) {
     if(menuHandsLog&&gameMenuOpen.load(std::memory_order_relaxed)){++menuUiDraws;MenuHandsTick();}
     else if(menuHandsLog)MenuHandsTick(); // notes the menu closing
     const bool fullHud=uiSnapshot.immersiveScoped||gameMenuOpen.load(std::memory_order_relaxed)||wheelOpen.load(std::memory_order_relaxed);
-    auto clipTransform=CameraMath::HudClipTransform(uiSnapshot.tracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
+    // MenuLiveView: the head moves during the menu, but its screen stays where it opened.
+    Transport::Tracking anchored;
+    const Transport::Tracking* hudTracking=&uiSnapshot.tracking;
+    if(uiSnapshot.menuAnchored){anchored=uiSnapshot.tracking;anchored.head=uiSnapshot.menuAnchor;hudTracking=&anchored;}
+    auto clipTransform=CameraMath::HudClipTransform(*hudTracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
     if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
     else if(!uiHandTag && gameMenuOpen.load(std::memory_order_relaxed) && !wheelOpen.load(std::memory_order_relaxed) &&
             !uiSnapshot.immersiveScoped && menuInHand.load(std::memory_order_relaxed)) {
@@ -8728,9 +8738,43 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
 // only, the same as LevelReference, and rebuild the camera from the last update's
 // inputs. The eyes keep their offsets from the head, the game world stays where it
 // is and the screen comes out level. Runs under stateMutex, once per frozen pose.
+// [VR] MenuLiveView (default 1; 0 = the view frozen at the menu's opening, as before): while the in-game menu
+// is open the game still draws the world every frame (MenuHandsLog, December 9: ~1,000 actor draws a second)
+// but stops its camera update, the only place the mod takes in the headset, so the view froze: Mark, "like
+// being placed in a dark room with a big rectangle menu in front of me". Each frame of the menu the view is
+// rebuilt here from the live headset pose and the last update's camera, the same rebuild LevelMenu does
+// once, so the paused world is drawn around the player. The menu screen stays fixed in the room where it
+// opened (menuAnchor, heading only, as LevelMenu levelled it); with MenuInHand it is in the hand anyway.
+// Without a live pose this frame, the frozen and levelled view as before.
+bool menuLiveView=true;std::atomic<uint64_t> menuLiveFrames{};
 void LevelFrozenView(uint64_t frame) {
     if(updatedSincePresent || !current.active)presentsWithoutUpdate=0;else ++presentsWithoutUpdate;
     updatedSincePresent=false;
+    if(!gameMenuOpen)current.menuAnchored=false;
+    if(menuLiveView && gameMenuOpen && !wheelOpen && current.active && presentsWithoutUpdate>=1) {
+        static Transport::TrackingReader liveReader; // stateMutex
+        Transport::Tracking live{};
+        if(liveReader.Read(channel,live,GetTickCount64())) {
+            if(!current.menuAnchored) {
+                current.menuAnchor=current.tracking.head;current.menuAnchor.orientation=LevelHeading(current.tracking.head.orientation);
+                current.menuAnchored=true;
+                FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"menuLiveView started frame=%llu\n",frame);fclose(f);}
+            }
+            current.tiltedWorld=current.world; // the previous frame's view, still accepted by CreateHook
+            current.tracking=live;current.presentationTracking=live;
+            current.world=CameraMath::HeadWorld(lastRenderBase,reference,live.head,current.scale);
+            current.view=CameraMath::InverseRigid(current.world);
+            current.manager=lastManagerRaw;
+            for(int col=0;col<3;col++) {
+                float scale=0;for(int row=0;row<3;row++)scale+=current.manager.m[row*4+col]*lastOldView.m[row*4+col];
+                for(int row=0;row<3;row++)current.manager.m[row*4+col]=current.view.m[row*4+col]*scale;
+                current.manager.m[12+col]+=(current.view.m[12+col]-lastOldView.m[12+col])*scale;
+            }
+            current.leveled=true;
+            ++menuLiveFrames;
+            return;
+        }
+    }
     if(!levelMenu || !current.active || current.leveled)return;
     if(wheelOpen)return; // the wheel pauses gameplay; leave the view as it is
     bool menu=gameMenuOpen;
@@ -8973,8 +9017,9 @@ void Install() {
     scopeLensHideCrosshair=GetPrivateProfileIntW(L"VR",L"ScopeLensHideCrosshair",1,config)!=0;
     menuFacingLog=GetPrivateProfileIntW(L"VR",L"MenuFacingLog",0,config)!=0; // off by default since December 7
     menuHandsLog=GetPrivateProfileIntW(L"VR",L"MenuHandsLog",0,config)!=0;
+    menuLiveView=GetPrivateProfileIntW(L"VR",L"MenuLiveView",1,config)!=0;
     menuPictures=GetPrivateProfileIntW(L"VR",L"MenuPictures",0,config)!=0;
-    menuInHand=GetPrivateProfileIntW(L"VR",L"MenuInHand",1,config)!=0;
+    menuInHand=GetPrivateProfileIntW(L"VR",L"MenuInHand",0,config)!=0;
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"MenuInHandCm",50,config);menuInHandCm=cm>=20&&cm<=150?cm:50;}
     throwLog=GetPrivateProfileIntW(L"VR",L"ThrowLog",0,config)!=0;
     projectileLog=GetPrivateProfileIntW(L"VR",L"ProjectileLog",0,config)!=0;
