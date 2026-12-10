@@ -104,11 +104,12 @@ inline void Install(uintptr_t base,const wchar_t* config) {
         {0x7302d0,(void*)&Stub8,&originals[8],"\x56\x8b\xf1\x80\xbe\xf4\x02\x00\x00\x00",10},
         {0x730510,(void*)&Stub9,&originals[9],"\x81\xec\x90\x00\x00\x00",6},
         {0x72f830,(void*)&Stub10,&originals[10],"\x8b\x49\x4c\x8b\x01",5},
-        {0x7c05f0,(void*)&Stub11,&originals[11],"\x55\x8b\xec\x51",4},
+        // 0x7C05F0 belongs to HudIsolationCheck::InitHook. Do not hook it
+        // again. The earlier 0x7294B0 attachment entry provides our observation.
         {0x72d620,(void*)&Stub12,&originals[12],"\x56\x57\x8b\xf9\x8b\x47\x6c",7},
     };
     if(fopen_s(&log,"DeusExHRVR-pocket-secretary-probe.log","a"))return;
-    fprintf(log,"\nPocketSecretaryProbe v1 ebook-only entry snapshots pid=%lu base=%08x cap=1200\n",GetCurrentProcessId(),unsigned(base));
+    fprintf(log,"\nPocketSecretaryProbe v2 ebook-only entry snapshots pid=%lu base=%08x cap=1200\n",GetCurrentProcessId(),unsigned(base));
     bool ok=true;unsigned created=0;
     for(auto& h:hooks)if(memcmp((void*)(base+h.address-0x400000),h.bytes,h.length)){fprintf(log,"signature mismatch %08x\n",unsigned(h.address));ok=false;}
     if(ok)for(auto& h:hooks){if(MH_CreateHook((void*)(base+h.address-0x400000),h.hook,h.original)!=MH_OK){ok=false;break;}++created;}
