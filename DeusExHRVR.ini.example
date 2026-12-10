@@ -105,34 +105,6 @@ ScopeTrackingGrace=250
 ScopeLensHideCrosshair=1
 ; Diagnostic, off by default: log the player's facing around menu open/close to DeusExHRVR-menu-facing.log.
 MenuFacingLog=0
-; Diagnostic, off by default: once a second while the in-game menu is open, whether the game still draws
-; the player's arms and whether live controller positions can be read, to DeusExHRVR-menu-hands.log.
-MenuHandsLog=0
-; Diagnostic, off by default: pictures of the headset image 2, 5 and 8 s after the in-game menu opens
-; (DeusExHRVR-menu-NN.bmp in the game folder, at most 12 a launch).
-MenuPictures=0
-; While the in-game menu is open you can look around the paused world (the view follows your head);
-; the menu screen stays where it opened. 0 = the view frozen when the menu opens, as before.
-MenuLiveView=1
-; First try: hide the in-game menu's full-screen black backdrop (in VR a black slab around the menu panel).
-; 0 = drawn as before.
-MenuHideBackdrop=1
-; First try: hide the game's letterbox border (off screen on a monitor; in VR a huge black frame around the
-; menu screen) while the in-game menu is open. 0 = drawn as before.
-MenuHideLetterbox=1
-; Diagnostic, off by default: 1.5 s after each of the first 3 menu openings, 600 interface draws (where each
-; lands on screen, whether it was hidden) to DeusExHRVR-menu-draws.log.
-MenuDrawsLog=0
-; Diagnostic, off by default: on each of the first 3 in-game menu openings, a scripted set of pictures
-; (DeusExHRVR-probe-NN-*.bmp): normal, without the menu's draws, without each kind of menu draw in turn,
-; normal again, and one 1 s after the menu closes; plus one recorded frame of the game's other draws
-; (DeusExHRVR-captures/). The menu flickers while it runs. Log: DeusExHRVR-menu-probe.log.
-MenuProbe=0
-; First try, on hold (a large black area comes with it), so off by default: the in-game menu held in the
-; off hand like a sign, MenuInHandCm wide (20-150). Bring it to your face for the usual screen. The menu
-; pointer still aims at the usual screen. 0 = the menu in front of you.
-MenuInHand=0
-MenuInHandCm=50
 ; Accepted in the headset: keep the player's facing through the game menu and for MenuTurnGuardMs after
 ; (0-1000, default 300); the VR menu pointer's mouse moves turned the player on leaving it. 0 = off.
 MenuTurnGuard=1

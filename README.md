@@ -508,24 +508,6 @@ grenade throw), `ProjectileLog` (one line per projectile shot), `RuntimePacingLo
 change, in `DeusExHRVR.log`) and `MenuPointerLog` (in-game menu pointer changes and stick-scroll steps) are 0
 unless set to 1. `ControllerBindingLog` stays on: it writes a few startup lines and the missing-hand-pose warning.
 
-**Look around during the in-game menu** (`MenuLiveView=1`, default; not headset tested). The game stops its camera while the menu (inventory, map, objectives, log) is open, which used to freeze the view: a picture in front of you with darkness around it. The mod now follows your head during the menu, so the paused world is drawn around you and you can look around it. The menu screen stays where it opened, and the menu pointer still lines up with it. `MenuLiveView=0` freezes the view as before.
-
-**No black backdrop behind the in-game menu** (`MenuHideBackdrop=1`, default; a first try, not headset tested). The menu's own file draws a half-transparent black rectangle over the whole screen to dim the world behind it; in VR that became a black slab around the menu panel. While the menu is open, the mod skips that draw (a single rectangle starting at the screen's top-left corner). `MenuHideBackdrop=0` draws it as before.
-
-**No black border around the in-game menu** (`MenuHideLetterbox=1`, default; a first try, not headset tested). The game has a "letterbox" interface file: an opaque black frame around the screen, reaching far beyond its edges. On a monitor it is off screen; in VR it became a huge black border around the menu screen. While the menu is open, the mod skips it. `MenuHideLetterbox=0` draws it as before. Diagnostic `MenuDrawsLog=1` (default 0) writes the menu's interface draws to `DeusExHRVR-menu-draws.log`.
-
-Diagnostic `MenuProbe=1` (default 0): on each of the first 3 in-game menu openings, a scripted set of headset pictures (`DeusExHRVR-probe-NN-*.bmp`) taken with the menu's draws hidden in turn, one recorded frame of the game's other draws (`DeusExHRVR-captures/`), and a picture 1 s after the menu closes, with head and menu positions in `DeusExHRVR-menu-probe.log`. The menu flickers briefly while it runs. It replaces `MenuPictures` while on.
-
-**Menu in your hand** (`MenuInHand=1`; default 0, off; a first try, on hold: a large black area comes with the menu). The in-game menu (inventory, map, objectives, log) is held in your off hand (left; right in left-handed mode) like a sign, 50 cm wide (`MenuInHandCm`, 20-150), its bottom edge just above your hand, fixed to it. Bring it within 10 cm of your face and it goes back to the usual screen in front of you. The game stops its camera while the menu is open, so the world behind stays still and the mod's hand model is not posed during the menu; the menu pointer still aims at the usual screen 2 m ahead, not at the menu in your hand. `MenuInHand=0` puts the menu back in front of you.
-
-**Menu pictures** (`MenuPictures=1`; default 0, off; a diagnostic). Saves the image sent to the headset (both eyes side by side) 2, 5 and 8 seconds after the in-game menu opens, as `DeusExHRVR-menu-01.bmp` and on in the game folder, at most 12 a launch. Each picture makes that one frame wait for the graphics card.
-
-**Menu hands log** (`MenuHandsLog=1`; default 0, off; a diagnostic for menus in the hand). Writes
-`DeusExHRVR-menu-hands.log` in the game folder, at most 600 lines: once a second while the in-game menu is open,
-how many times the game drew any actor and the player (his arms included), whether the mod's hand code ran, how many
-menu pieces were drawn, and a fresh headset and right-hand position read from the VR companion next to the positions
-the mod is using (which stop updating when the menu opens).
-
 **Menu facing log** (`MenuFacingLog=1`; default 0, off; a diagnostic). Writes
 `DeusExHRVR-menu-facing.log` in the game folder: the player's facing just before a game menu or
 the weapon wheel opens or closes, or the camera stops updating for over 0.2 s, and for 12 frames after, at most 800 lines a

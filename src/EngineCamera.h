@@ -16,9 +16,6 @@ void SetHandHudConfigured(bool enabled);
 Transport::RenderInfo OnPresent(uint64_t frame, bool capture);
 // Lens scope ([VR] ScopeLens=1): draws the scope's lens into the headset's copy of the pair.
 void DrawScopeLens(ID3D11DeviceContext* ctx, ID3D11Texture2D* target, unsigned eyeHeight, bool swap);
-// [VR] MenuPictures=1 (default 0): pictures of the headset image while the in-game menu is open.
-void MenuPictures(ID3D11DeviceContext* ctx, ID3D11Texture2D* target);
-void MenuProbe(ID3D11DeviceContext* ctx, ID3D11Texture2D* target);
 void SetChannel(Transport::Header* header);
 bool SnapTurnView(float& yaw);
 // Separate from gameplay classification: cover retains gameplay button bindings.

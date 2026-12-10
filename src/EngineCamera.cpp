@@ -1733,8 +1733,6 @@ struct Snapshot {
     bool handPointerValid[2]{};float handPointer[2][3]{}; // [0] right, [1] left
     CameraMath::Matrix tiltedWorld; // world before LevelFrozenView, still accepted by CreateHook
     bool leveled{};
-    // MenuLiveView: the in-game menu's screen stays where it opened (head pose at that moment, heading only).
-    bool menuAnchored{};Transport::Pose menuAnchor{};
     // Lens scope probe mode 2 (ScopeLens.h): the gun's scope as a third eye, for the
     // probe's extra replay only. Valid while a scoped gun is held outside the scope.
     Transport::Eye scopeEye{};bool scopeValid{};
@@ -5595,93 +5593,7 @@ CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
     return m;
 }
 
-// [VR] MenuHandsLog (default 0 = off): DeusExHRVR-menu-hands.log, at most 600 lines. A diagnostic for menus
-// in the hand (Mark, December 9: "Yes, build the log"). While the in-game menu is open the game's camera
-// update stops, and that update is the only place the mod stores new headset and controller positions
-// (current.tracking), so everything the mod places uses the positions from the moment the menu opened.
-// Once a second while the menu is open this records (1) whether the game still draws actors and the
-// player (his arms are part of the player's draw), and whether the mod's hand code runs on it, and
-// (2) whether live positions can still be read from the VR companion, next to the stored (frozen) ones.
-bool menuHandsLog{};unsigned menuHandsLines{};
-bool menuPictures{}; // [VR] MenuPictures (default 0): see MenuPictures below
-// [VR] MenuDrawsLog (default 0) and MenuHideBackdrop (default 1): see MenuBackdrop below.
-bool menuDrawsLog{},menuHideBackdrop{true};
-// [VR] MenuProbe (default 0): see MenuProbe below. Shared between Present and the interface draws.
-bool menuProbe{};
-// [VR] MenuHideLetterbox (default 1): see MenuBackdrop.
-bool menuHideLetterbox{true};
-std::atomic<unsigned> letterboxHidden{};
-std::atomic<uintptr_t> backdropMaterial{}; // the plain-colour fill material, learned from the backdrop draws
-std::atomic<int> probeHide{};          // 0 none, 1 every interface draw, 2+k the k-th material seen
-std::atomic<unsigned> probeHidden{};   // interface draws skipped by the probe
-std::atomic<bool> probeEffectsDue{};
-constexpr int probeMaterialCap=8;
-std::atomic<uintptr_t> probeMaterials[probeMaterialCap]{};std::atomic<unsigned> probeMaterialDraws[probeMaterialCap]{};
-std::atomic<uint64_t> menuActorDraws{},menuPlayerDraws{},menuModelHandCalls{},menuModelHandApplied{},menuUiDraws{};
-void MenuHandsLine(const char* format,...) {
-    if(!menuHandsLog||menuHandsLines>=600)return;
-    FILE* f{};if(fopen_s(&f,"DeusExHRVR-menu-hands.log",menuHandsLines?"a":"w"))return;
-    if(!menuHandsLines)fprintf(f,"# MenuHandsLog=0 turns this off. While the in-game menu is open, once a second: actors/player = game draws of any actor / of the player"
-        " (arms included); modelHand = the mod's hand code called / applied; ui = menu draws; live = a fresh position read from the VR companion"
-        " (ok/none), with the headset and right grip positions (metres, tracking space); stored = the positions the mod is using (frozen at menu open).\n");
-    ++menuHandsLines;fprintf(f,"%llu ",GetTickCount64());
-    va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);fputc('\n',f);fclose(f);
-}
-void MenuHandsTick() {
-    if(!menuHandsLog)return;
-    static uint64_t last{};static bool wasOpen{};static Transport::TrackingReader reader;
-    const auto now=GetTickCount64();
-    const bool open=gameMenuOpen.load();
-    if(open!=wasOpen) {
-        wasOpen=open;last=now;
-        MenuHandsLine("menu %s",open?"OPENED":"closed");
-        menuActorDraws=0;menuPlayerDraws=0;menuModelHandCalls=0;menuModelHandApplied=0;menuUiDraws=0;
-        return;
-    }
-    if(!open||now<last+1000)return;
-    last=now;
-    Transport::Tracking live{},stored{};bool read=false;
-    {std::lock_guard lock(stateMutex);stored=current.tracking;read=reader.Read(channel,live,now);}
-    const auto& lh=live.head.position;const auto& lg=live.rightGrip.pose.position;
-    const auto& sh=stored.head.position;const auto& sg=stored.rightGrip.pose.position;
-    MenuHandsLine("actors %llu player %llu modelHand %llu/%llu ui %llu | live %s head %.3f %.3f %.3f grip %.3f %.3f %.3f (grip valid %u) | stored head %.3f %.3f %.3f grip %.3f %.3f %.3f age %lld ms",
-        (unsigned long long)menuActorDraws.exchange(0),(unsigned long long)menuPlayerDraws.exchange(0),
-        (unsigned long long)menuModelHandCalls.exchange(0),(unsigned long long)menuModelHandApplied.exchange(0),(unsigned long long)menuUiDraws.exchange(0),
-        read?"ok":"none",lh.x,lh.y,lh.z,lg.x,lg.y,lg.z,read?unsigned(live.rightGrip.valid):0u,sh.x,sh.y,sh.z,sg.x,sg.y,sg.z,
-        stored.tick&&now>=stored.tick?(long long)(now-stored.tick):-1ll);
-}
-// [VR] MenuInHand (default 0 since December 9; 1 = on; 0 = the menu 2 m ahead as before) and MenuInHandCm (20-150, default 50): a
-// first try at the in-game menu (inventory, map, objectives, log) held in the off hand (left; right in
-// left-handed mode), like a sign: the whole menu screen on a 16:9 sheet MenuInHandCm wide, bottom edge 6 cm
-// above the grip on the thumb's side, fixed to the hand (CameraMath::HandSheetClipTransform, as
-// ReaderPage=0). Mark, December 9: "Yes, build it", after the MenuHandsLog run showed live positions
-// readable during the menu. The game's camera update (the only place the mod stores positions) stops
-// while the menu is open, so the hand's position is read live from the VR companion here; the eyes stay
-// at the frozen pose the frame is drawn from. Brought within 10 cm of the face (or behind it), or with no
-// fresh hand position, the menu goes back to the plane 2 m ahead. Not done: the menu pointer still aims at
-// that plane; the mod's hand model is not posed during the menu (its poses come from the camera update).
-// Default 0 since December 9 (on hold: a large black area comes with the menu; see the handoff).
-std::atomic<bool> menuInHand{false};std::atomic<unsigned> menuInHandCm{50};
-bool MenuLiveGrip(Transport::GripPose& grip) {
-    // Called for every menu draw (hundreds of thousands a second): read again only when the clock moves.
-    static Transport::TrackingReader reader; // stateMutex
-    thread_local Transport::GripPose cached{};thread_local uint64_t readAt{};
-    const auto now=GetTickCount64();
-    if(now!=readAt) {
-        readAt=now;Transport::Tracking live{};
-        std::lock_guard lock(stateMutex);
-        cached=reader.Read(channel,live,now)?(leftHanded?live.rightGrip:live.leftGrip):Transport::GripPose{};
-    }
-    grip=cached;return grip.valid!=0;
-}
 void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
-    if(menuHandsLog&&gameMenuOpen.load(std::memory_order_relaxed)) {
-        ++menuActorDraws;
-        auto instance=*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8);
-        bool isPlayer=false;{std::lock_guard lock(stateMutex);isPlayer=instance&&instance==current.playerInstance;}
-        if(isPlayer)++menuPlayerDraws;
-        MenuHandsTick();
-    }
     {
         // Riding along in a takedown: draw only his arms, and not his weapon. Only while the
         // camera code keeps confirming the hold, so a stall cannot leave him invisible.
@@ -5967,15 +5879,7 @@ void LeftHandedSummary() {
         leftHandedMirrored.load(),leftHandedMirrorFailed.load(),f(0,0),f(0,1),f(0,2),f(0,3),f(0,4),f(0,5),f(0,6),
         f(1,0),f(1,1),f(1,2),f(1,3),f(1,4),f(1,5),f(1,6));
 }
-bool TryModelHandInner(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n);
 bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n) {
-    const bool menu=menuHandsLog&&gameMenuOpen.load(std::memory_order_relaxed);
-    if(menu)++menuModelHandCalls;
-    const bool applied=TryModelHandInner(model,data,palette,n);
-    if(menu&&applied)++menuModelHandApplied;
-    return applied;
-}
-bool TryModelHandInner(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n) {
     CameraMath::Matrix target{},leftTarget{};bool leftValid=false;uint32_t gripBits{};
     {
         std::lock_guard lock(stateMutex);
@@ -7262,7 +7166,7 @@ void __fastcall UpdateHook(void* self,void*) {
         if(recenterRequested || !requested || screenReasons || gameMenuOpen)calibration.Cancel();
         current.active=false;
         current.nativeHeading=false;
-        current.leveled=false;current.menuAnchored=false;
+        current.leveled=false;
         current.inputIndex=~0u;
         weaponPose={};unarmedHandPose={};
         auto manager=static_cast<unsigned char*>(self);
@@ -8310,10 +8214,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
         // (PrimitiveHook) but is not an eye of the pair.
         if(scopeLensPass){drawing=previous;drawnEyes=previousEyes;return;}
         std::lock_guard lock(stateMutex);
-        if(pairInfo.mode==0){pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;
-            // MenuLiveView: the companion aims the menu pointer at the HUD plane of this head (NativeBridge
-            // GameMenuPointer::Plane), so it gets the menu's anchor; the eyes, which place the picture, stay live.
-            if(drawing.menuAnchored)pairInfo.tracking.head=drawing.menuAnchor;ExportThrowMarker(pairInfo,drawing);ExportCoverTarget(pairInfo,drawing);ExportHandPointers(pairInfo,drawing);}
+        if(pairInfo.mode==0){pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;ExportThrowMarker(pairInfo,drawing);ExportCoverTarget(pairInfo,drawing);ExportHandPointers(pairInfo,drawing);}
         if(pairInfo.tracking.id!=drawing.tracking.id)pairInfo.mode=2;
         pairInfo.eyeMask|=drawnEyes;
     }
@@ -8328,22 +8229,9 @@ void __fastcall MatricesHook(void* self,void*) {
     // Scaleform uses a perspective override here too. The correction operates
     // on its resulting clip coordinates, so the source projection may be either.
     unsigned eye=state[0x5ea]?0:1;
-    if(menuHandsLog&&gameMenuOpen.load(std::memory_order_relaxed)){++menuUiDraws;MenuHandsTick();}
-    else if(menuHandsLog)MenuHandsTick(); // notes the menu closing
     const bool fullHud=uiSnapshot.immersiveScoped||gameMenuOpen.load(std::memory_order_relaxed)||wheelOpen.load(std::memory_order_relaxed);
-    // MenuLiveView: the head moves during the menu, but its screen stays where it opened.
-    Transport::Tracking anchored;
-    const Transport::Tracking* hudTracking=&uiSnapshot.tracking;
-    if(uiSnapshot.menuAnchored){anchored=uiSnapshot.tracking;anchored.head=uiSnapshot.menuAnchor;hudTracking=&anchored;}
-    auto clipTransform=CameraMath::HudClipTransform(*hudTracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
+    auto clipTransform=CameraMath::HudClipTransform(uiSnapshot.tracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
     if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
-    else if(!uiHandTag && gameMenuOpen.load(std::memory_order_relaxed) && !wheelOpen.load(std::memory_order_relaxed) &&
-            !uiSnapshot.immersiveScoped && menuInHand.load(std::memory_order_relaxed)) {
-        Transport::GripPose grip{};CameraMath::Matrix sheet;
-        if(uiSnapshot.tracking.valid && MenuLiveGrip(grip) &&
-           CameraMath::HandSheetClipTransform(uiSnapshot.tracking,eye,grip.pose,menuInHandCm.load(std::memory_order_relaxed)/100.f,.06f,0.f,sheet))
-            clipTransform=sheet;
-    }
     else if(!uiHandTag && !fullHud && readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed)) {
         // ReaderOnly: once the moved reader's draws are being recognised, only they go to the hand
         // (uiReaderDraw); everything else stays on the HUD plane. Until then, or if that gave up,
@@ -8513,87 +8401,6 @@ void __fastcall MatricesHook(void* self,void*) {
     overrideMatrix=saved;state[0x5e9]=stereoEnabled;
     ++hudMatrices;
 }
-// The in-game menu's black area (Mark, December 9: "a clear black box around the menu, like a border").
-// The menu's movie (globalscaleformdatabase 87474, MainGameMenu) draws, as its third layer, a black
-// rectangle over the whole 1280x720 stage at 50% opacity: on a flat screen it dims the world behind
-// the menu; in VR it is a black slab on the menu screen. Its shape starts at the stage's top-left
-// corner and is one rectangle. MenuHideBackdrop (default 1; 0 = drawn as before): while the menu is
-// open, an interface draw of at most 6 indices whose origin lands at the top-left corner of the
-// screen (within 0.05 in screen units) is not drawn. A first try: which draws are the solid black
-// is not known offline (50% black alone would not be solid), so MenuDrawsLog (default 0) writes,
-// 1.5 s after each of the first 3 menu openings, 600 interface draws (origin on screen, size of
-// the draw's own scale, indices, material, hidden or not) to DeusExHRVR-menu-draws.log.
-// Render thread only.
-bool MenuBackdrop(void* self,unsigned char* state) {
-    if(!gameMenuOpen.load(std::memory_order_relaxed)||!(menuHideBackdrop||menuHideLetterbox||menuDrawsLog||menuProbe))return false;
-    static uint64_t openedAt{};static unsigned openings{},logged{};
-    static uint64_t seenOpen{};
-    const auto now=GetTickCount64();
-    if(seenOpen+500<now)openedAt=now; // the menu was closed (no draws seen for half a second)
-    seenOpen=now;
-    bool hide=false,letterbox=false;float x=0,y=0,sx=0,sy=0;unsigned indices=0;uintptr_t material=0;uint32_t flagsUsed=0;bool measured=false;
-    __try {
-        const auto primitive=static_cast<unsigned char*>(self);
-        const auto primitiveState=*reinterpret_cast<unsigned char**>(primitive+0x10);
-        const auto data=primitiveState?*reinterpret_cast<float**>(primitiveState+0x20):nullptr;
-        const auto params=primitiveState?*reinterpret_cast<float**>(primitiveState+0x1c):nullptr;
-        if(data&&params) {
-            const auto overrideMatrix=*reinterpret_cast<float**>(state+0x540);
-            const float* p=overrideMatrix?overrideMatrix:reinterpret_cast<float*>(state+0x440);
-            const float* world=reinterpret_cast<float*>(state+0x500);
-            const float* view=reinterpret_cast<float*>(state+0x480);
-            auto clip=[&](float ox,float oy,float& cx,float& cy)->bool{
-                const float o[4]={ox,oy,data[3],1};float a[4],b[4],c[4];
-                for(int j=0;j<4;++j)a[j]=o[0]*world[j]+o[1]*world[4+j]+o[2]*world[8+j]+o[3]*world[12+j];
-                for(int j=0;j<4;++j)b[j]=a[0]*view[j]+a[1]*view[4+j]+a[2]*view[8+j]+a[3]*view[12+j];
-                for(int j=0;j<4;++j)c[j]=b[0]*p[j]+b[1]*p[4+j]+b[2]*p[8+j]+b[3]*p[12+j];
-                if(!(c[3]>1e-6f))return false;cx=c[0]/c[3];cy=c[1]/c[3];return std::isfinite(cx)&&std::isfinite(cy);};
-            float ex=0,ey=0;
-            // Origin, and where 1280 px (25,600 twips) of the shape's own x and 720 px of its y land.
-            measured=clip(params[3],params[7],x,y)&&clip(params[3]+params[0]*25600.f+params[1]*14400.f,params[7]+params[4]*25600.f+params[5]*14400.f,ex,ey);
-            sx=ex-x;sy=ey-y;
-            indices=*reinterpret_cast<uint32_t*>(primitive+0x28);
-            material=*reinterpret_cast<uintptr_t*>(primitiveState+0xc);flagsUsed=*reinterpret_cast<uint32_t*>(primitiveState);
-            const bool backdrop=measured&&indices<=6&&std::abs(x+1.f)<.05f&&y>.95f&&y<1.05f;
-            if(backdrop)backdropMaterial=material;
-            hide=menuHideBackdrop&&backdrop;
-            // The game's "letterbox" movie (globalscaleformdatabase 87516): one opaque black frame whose hole
-            // is exactly the 1280x720 stage and whose outer edge reaches 2048 px beyond it. Off screen on a
-            // monitor; in VR a huge black border around the menu screen (Mark, December 9: "a clear black box
-            // around the menu, like a border"; MenuProbe run: the black goes when the plain-colour fill draws
-            // are hidden). Recognised as a plain-colour draw of 24 indices (the frame's 8 triangles) whose
-            // origin lands at -1,-0.75 on screen, as in both draw logs. A first try.
-            if(!hide&&menuHideLetterbox&&probeHide.load(std::memory_order_relaxed)!=20&&measured&&indices==24&&
-               std::abs(x+1.f)<.05f&&std::abs(y+.75f)<.05f){hide=true;++letterboxHidden;letterbox=true;}
-            if(menuProbe) {
-                // The menu's interface draws by material, in the order first seen (render thread only writes).
-                int k=0;for(;k<probeMaterialCap;k++) {
-                    const auto m=probeMaterials[k].load(std::memory_order_relaxed);
-                    if(m==material){++probeMaterialDraws[k];break;}
-                    if(!m){probeMaterials[k]=material;probeMaterialDraws[k]=1;break;}
-                }
-                const int mode=probeHide.load(std::memory_order_relaxed);
-                const bool solid=material&&material==backdropMaterial.load(std::memory_order_relaxed);
-                const bool group=(mode==1)||(mode>=2&&mode<2+probeMaterialCap&&k==mode-2)||
-                    (mode==31&&solid&&indices==24)||(mode==32&&solid&&indices==6)||(mode==33&&solid&&indices!=24&&indices!=6);
-                if(!hide&&group){hide=true;++probeHidden;}
-            }
-        }
-    } __except(EXCEPTION_EXECUTE_HANDLER) {hide=false;}
-    if(menuProbe&&!hide&&probeHide.load(std::memory_order_relaxed)==1){hide=true;++probeHidden;} // also draws not measured
-    if(menuDrawsLog&&openedAt&&now>=openedAt+1500&&openings<3) {
-        static unsigned thisOpening{};static uint64_t loggingFor{};
-        if(loggingFor!=openedAt){loggingFor=openedAt;thisOpening=0;++openings;
-            FILE* f{};if(!fopen_s(&f,"DeusExHRVR-menu-draws.log","a")){fprintf(f,"--- menu opening %u, %.1f s after it opened\n",openings,(now-openedAt)/1000.0);fclose(f);}}
-        if(thisOpening<600&&logged<1800) {
-            ++thisOpening;++logged;
-            FILE* f{};if(!fopen_s(&f,"DeusExHRVR-menu-draws.log","a")){
-                fprintf(f,"%u origin %s%.3f,%.3f full-stage extent %.3f,%.3f indices %u material %08x flags %08x eye %d%s\n",thisOpening,
-                    measured?"":"(unmeasured) ",x,y,sx,sy,indices,unsigned(material),flagsUsed,int(state[0x5ea]),letterbox?" HIDDEN (letterbox)":hide?" HIDDEN":"");fclose(f);}
-        }
-    }
-    return hide;
-}
 void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront,uint32_t flags) {
     auto primitive=static_cast<unsigned char*>(self);
     auto primitiveState=*reinterpret_cast<unsigned char**>(primitive+0x10);
@@ -8650,7 +8457,6 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     }
     auto device=*reinterpret_cast<unsigned char**>(VA(0x12ab940));
     auto state=*reinterpret_cast<unsigned char**>(device+0x150);
-    if(MenuBackdrop(self,state))return;
     // ReaderOnly: a draw of the moved reader movie is put back by a World translation that undoes
     // the move, then placed in the hand (uiReaderDraw in MatricesHook). Never a hand HUD piece.
     bool readerDraw=false;float readerSaved[16];
@@ -8833,43 +8639,9 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
 // only, the same as LevelReference, and rebuild the camera from the last update's
 // inputs. The eyes keep their offsets from the head, the game world stays where it
 // is and the screen comes out level. Runs under stateMutex, once per frozen pose.
-// [VR] MenuLiveView (default 1; 0 = the view frozen at the menu's opening, as before): while the in-game menu
-// is open the game still draws the world every frame (MenuHandsLog, December 9: ~1,000 actor draws a second)
-// but stops its camera update, the only place the mod takes in the headset, so the view froze: Mark, "like
-// being placed in a dark room with a big rectangle menu in front of me". Each frame of the menu the view is
-// rebuilt here from the live headset pose and the last update's camera, the same rebuild LevelMenu does
-// once, so the paused world is drawn around the player. The menu screen stays fixed in the room where it
-// opened (menuAnchor, heading only, as LevelMenu levelled it); with MenuInHand it is in the hand anyway.
-// Without a live pose this frame, the frozen and levelled view as before.
-bool menuLiveView=true;std::atomic<uint64_t> menuLiveFrames{};
 void LevelFrozenView(uint64_t frame) {
     if(updatedSincePresent || !current.active)presentsWithoutUpdate=0;else ++presentsWithoutUpdate;
     updatedSincePresent=false;
-    if(!gameMenuOpen)current.menuAnchored=false;
-    if(menuLiveView && gameMenuOpen && !wheelOpen && current.active && presentsWithoutUpdate>=1) {
-        static Transport::TrackingReader liveReader; // stateMutex
-        Transport::Tracking live{};
-        if(liveReader.Read(channel,live,GetTickCount64())) {
-            if(!current.menuAnchored) {
-                current.menuAnchor=current.tracking.head;current.menuAnchor.orientation=LevelHeading(current.tracking.head.orientation);
-                current.menuAnchored=true;
-                FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"menuLiveView started frame=%llu\n",frame);fclose(f);}
-            }
-            current.tiltedWorld=current.world; // the previous frame's view, still accepted by CreateHook
-            current.tracking=live;current.presentationTracking=live;
-            current.world=CameraMath::HeadWorld(lastRenderBase,reference,live.head,current.scale);
-            current.view=CameraMath::InverseRigid(current.world);
-            current.manager=lastManagerRaw;
-            for(int col=0;col<3;col++) {
-                float scale=0;for(int row=0;row<3;row++)scale+=current.manager.m[row*4+col]*lastOldView.m[row*4+col];
-                for(int row=0;row<3;row++)current.manager.m[row*4+col]=current.view.m[row*4+col]*scale;
-                current.manager.m[12+col]+=(current.view.m[12+col]-lastOldView.m[12+col])*scale;
-            }
-            current.leveled=true;
-            ++menuLiveFrames;
-            return;
-        }
-    }
     if(!levelMenu || !current.active || current.leveled)return;
     if(wheelOpen)return; // the wheel pauses gameplay; leave the view as it is
     bool menu=gameMenuOpen;
@@ -9111,15 +8883,6 @@ void Install() {
     scopeLensKeepMarkings=GetPrivateProfileIntW(L"VR",L"ScopeLensKeepMarkings",1,config)!=0;
     scopeLensHideCrosshair=GetPrivateProfileIntW(L"VR",L"ScopeLensHideCrosshair",1,config)!=0;
     menuFacingLog=GetPrivateProfileIntW(L"VR",L"MenuFacingLog",0,config)!=0; // off by default since December 7
-    menuHandsLog=GetPrivateProfileIntW(L"VR",L"MenuHandsLog",0,config)!=0;
-    menuLiveView=GetPrivateProfileIntW(L"VR",L"MenuLiveView",1,config)!=0;
-    menuDrawsLog=GetPrivateProfileIntW(L"VR",L"MenuDrawsLog",0,config)!=0;
-    menuHideBackdrop=GetPrivateProfileIntW(L"VR",L"MenuHideBackdrop",1,config)!=0;
-    menuProbe=GetPrivateProfileIntW(L"VR",L"MenuProbe",0,config)!=0;
-    menuHideLetterbox=GetPrivateProfileIntW(L"VR",L"MenuHideLetterbox",1,config)!=0;
-    menuPictures=GetPrivateProfileIntW(L"VR",L"MenuPictures",0,config)!=0;
-    menuInHand=GetPrivateProfileIntW(L"VR",L"MenuInHand",0,config)!=0;
-    {const unsigned cm=GetPrivateProfileIntW(L"VR",L"MenuInHandCm",50,config);menuInHandCm=cm>=20&&cm<=150?cm:50;}
     throwLog=GetPrivateProfileIntW(L"VR",L"ThrowLog",0,config)!=0;
     projectileLog=GetPrivateProfileIntW(L"VR",L"ProjectileLog",0,config)!=0;
     menuTurnGuardOn=GetPrivateProfileIntW(L"VR",L"MenuTurnGuard",1,config)!=0;
@@ -9494,98 +9257,6 @@ void Install() {
     }
 }
 }
-// [VR] MenuPictures (default 0 = off): pictures of the image sent to the headset (both eyes side by side)
-// while the in-game menu is open, so Claude can see what Mark sees (Mark, December 9, on the menu in the
-// hand's "enormous black screen around it": "I want you to do the capturing"). For each menu opening, 2,
-// 5 and 8 s after it opens: DeusExHRVR-menu-<n>.bmp in the game folder, at most 12 a launch. Each picture
-// stalls the frame it is taken on while the GPU finishes. Noted in DeusExHRVR-camera.log. Switch: menuPictures.
-void MenuPictures(ID3D11DeviceContext* ctx,ID3D11Texture2D* target) {
-    if(!menuPictures||menuProbe||!ctx||!target)return;
-    static uint64_t openedAt{};static unsigned taken{},thisOpening{};
-    const auto now=GetTickCount64();
-    if(!gameMenuOpen.load(std::memory_order_relaxed)){openedAt=0;return;}
-    if(!openedAt){openedAt=now;thisOpening=0;}
-    constexpr uint64_t at[3]={2000,5000,8000};
-    if(taken>=12||thisOpening>=3||now<openedAt+at[thisOpening])return;
-    ++thisOpening;++taken;
-    static auto& shot=*new ScopeLensProbe::Runtime;shot.Attach(ctx);
-    char path[64];snprintf(path,sizeof(path),"DeusExHRVR-menu-%02u.bmp",taken);
-    const bool ok=shot.Save(target,path,nullptr);
-    FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"menu picture %s ok=%d %.1f s after the menu opened menuInHand=%d\n",
-        path,int(ok),(now-openedAt)/1000.0,int(menuInHand.load()));fclose(f);}
-}
-// [VR] MenuProbe (default 0 = off; Mark, December 9: "Had we had a better plan, you could have set things
-// up to measure and screenshot much of this in one go"). One headset run answers the open menu questions:
-// is the solid black area beside the menu panel one of the menu's draws, which one, or something the game
-// draws; is it fixed in the room; is the world soft during the menu from blur or resolution. For each of the
-// first 3 menu openings, pictures of the headset image (DeusExHRVR-probe-NN-<what>.bmp in the game folder):
-// 2.0 s normal; 3.0 s every interface draw hidden; from 3.5 s every 0.5 s the interface draws of one
-// material hidden (up to 6 materials, in the order first seen); 6.5 s one frame of the game's other draws
-// recorded (DeusExHRVR-captures/effects-*.csv, as F8); 7.0 s normal again; and 1 s after the menu closes,
-// a gameplay picture. Then (MenuHideLetterbox checks) 7.5 s the letterbox shown again, 8.0, 8.5 and 9.0 s the
-// plain-colour fill draws of 24, 6 and other index counts hidden. A hide lasts 3 frames and the picture is taken on the third, so the menu flickers.
-// Each picture is logged with the live head and the menu's anchor to DeusExHRVR-menu-probe.log. Replaces
-// MenuPictures while on. Render thread (Present).
-void MenuProbe(ID3D11DeviceContext* ctx,ID3D11Texture2D* target) {
-    if(!menuProbe||!ctx||!target)return;
-    struct Step{uint32_t at;int mode;const char* what;};
-    static const Step steps[]={{2000,0,"normal"},{3000,1,"no-interface"},{3500,2,"no-material-1"},{4000,3,"no-material-2"},
-        {4500,4,"no-material-3"},{5000,5,"no-material-4"},{5500,6,"no-material-5"},{6000,7,"no-material-6"},
-        {6500,-1,"frame-recording"},{7000,0,"normal-again"},
-        // MenuHideLetterbox checks: the letterbox drawn again (before/after), and the plain-colour fill draws
-        // split by size, in case the black is another of them.
-        {7500,20,"letterbox-shown"},{8000,31,"no-fill-24"},{8500,32,"no-fill-6"},{9000,33,"no-fill-other"}};
-    constexpr int stepCount=int(sizeof(steps)/sizeof(steps[0]));
-    static uint64_t openedAt{},closedAt{};static int openings{},next{},pending=-1,frames{};static unsigned taken{};static bool afterClose{};
-    const auto now=GetTickCount64();
-    auto log=[](const char* text){FILE* f{};if(!fopen_s(&f,"DeusExHRVR-menu-probe.log","a")){fputs(text,f);fclose(f);}};
-    auto shoot=[&](const char* what,uint64_t since,int mode) {
-        if(taken>=40)return;
-        ++taken;
-        static auto& shot=*new ScopeLensProbe::Runtime;shot.Attach(ctx);
-        char path[96];snprintf(path,sizeof(path),"DeusExHRVR-probe-%02u-%s.bmp",taken,what);
-        const bool ok=shot.Save(target,path,nullptr);
-        Transport::Pose head{},anchor{};bool anchored=false,valid=false;
-        {std::lock_guard lock(stateMutex);head=current.tracking.head;valid=current.tracking.valid;anchor=current.menuAnchor;anchored=current.menuAnchored;}
-        auto heading=[](const Transport::Quaternion& q){return std::atan2(2.f*(q.w*q.y+q.x*q.z),1.f-2.f*(q.x*q.x+q.y*q.y))*57.2957795f;};
-        auto pitch=[](const Transport::Quaternion& q){return std::asin(std::clamp(2.f*(q.w*q.x-q.y*q.z),-1.f,1.f))*57.2957795f;};
-        char material[40]="";
-        if(mode>=2&&mode<2+probeMaterialCap){const auto m=probeMaterials[mode-2].load();snprintf(material,sizeof(material)," material %08x (%u draws so far)",unsigned(m),probeMaterialDraws[mode-2].load());}
-        char line[600];snprintf(line,sizeof(line),"%s ok=%d %.1f s %s; letterbox draws hidden %u; hidden draws %u%s; head%s %.3f %.3f %.3f heading %.1f pitch %.1f; menu anchor%s %.3f %.3f %.3f heading %.1f\n",
-            path,int(ok),since/1000.0,gameMenuOpen.load()?"after the menu opened":"after the menu closed",letterboxHidden.exchange(0),probeHidden.exchange(0),material,
-            valid?"":" (not valid)",head.position.x,head.position.y,head.position.z,heading(head.orientation),pitch(head.orientation),
-            anchored?"":" (none)",anchor.position.x,anchor.position.y,anchor.position.z,heading(anchor.orientation));
-        log(line);
-    };
-    if(!gameMenuOpen.load(std::memory_order_relaxed)) {
-        if(openedAt){openedAt=0;closedAt=now;afterClose=true;probeHide=0;pending=-1;}
-        if(afterClose&&now>=closedAt+1000){afterClose=false;shoot("after-close",now-closedAt,0);}
-        return;
-    }
-    if(!openedAt) {
-        openedAt=now;next=0;pending=-1;afterClose=false;++openings;
-        char line[96];snprintf(line,sizeof(line),"--- menu opening %d\n",openings);log(line);
-    }
-    if(openings>3)return;
-    if(pending>=0) {
-        if(++frames<3)return;
-        shoot(steps[pending].what,now-openedAt,steps[pending].mode);
-        probeHide=0;pending=-1;
-        return;
-    }
-    while(next<stepCount&&now>=openedAt+steps[next].at) {
-        const Step& s=steps[next++];
-        if(s.mode==-1){probeEffectsDue=true;log("frame recording requested\n");continue;}
-        if(s.mode>=2&&s.mode<2+probeMaterialCap&&!probeMaterials[s.mode-2].load())continue; // fewer materials than steps
-        if(s.mode==2) {
-            std::string table="materials seen so far:";
-            for(int k=0;k<probeMaterialCap;k++){const auto m=probeMaterials[k].load();if(!m)break;char b[48];snprintf(b,sizeof(b)," %d=%08x (%u draws)",k+1,unsigned(m),probeMaterialDraws[k].load());table+=b;}
-            log((table+"\n").c_str());
-        }
-        probeHidden=0;letterboxHidden=0;probeHide=s.mode;pending=next-1;frames=0;
-        break;
-    }
-}
 // Lens scope step 2b: called at Present with the copy of the pair that goes to the headset.
 // Half k of it is shown as eye (swap ? 1-k : k), with that eye's pose (the companion).
 void DrawScopeLens(ID3D11DeviceContext* ctx,ID3D11Texture2D* target,unsigned eyeHeight,bool swap) {
@@ -9646,16 +9317,8 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     if(screenReasons || gameMenuOpen || wheelOpen || !requested || recenterRequested || !fixedDialogueCamera.load())PublishDialogueDof(false);
     if(screenReasons || gameMenuOpen || !requested || recenterRequested)calibration.Cancel();
     LevelFrozenView(frame);
-    if(effectsCapture) {
-        SaveEffects(frame);
-        if(menuProbe){FILE* f{};if(!fopen_s(&f,"DeusExHRVR-menu-probe.log","a")){fprintf(f,"frame recording saved: DeusExHRVR-captures/effects-%lu-%llu.csv, %zu non-interface draws%s\n",
-            GetCurrentProcessId(),frame,effectCount,effectCount>=effectTrace.size()?" (FULL: later draws missing)":"");fclose(f);}}
-        effectCount=0;shaderTrace.End();
-    }
-    // MenuProbe: one frame of the game's non-interface draws during the menu, as F8 records them.
-    const bool effects=capture||(menuProbe&&probeEffectsDue.exchange(false));
-    effectsCapture=effects;
-    if(effects)shaderTrace.Begin(frame+1);
+    if(effectsCapture){SaveEffects(frame);effectCount=0;shaderTrace.End();}effectsCapture=capture;
+    if(capture)shaderTrace.Begin(frame+1);
     auto completed=pairInfo;pairInfo={};
     {
         // Only while the camera code keeps asking, so a menu or stall can never leave it dark.
