@@ -7,6 +7,14 @@
 namespace SecretaryExperiment::BoundaryRuntime {
 #if defined(_M_IX86)
 namespace Hooks=PocketSecretaryNativeHooks;
+struct Functional {
+    void (*arm)(uintptr_t movie,uint64_t generation,bool left,unsigned thread){};
+    void (*frame)(unsigned thread,uint64_t now,bool closed,bool gone,bool cleanupValid){};
+    void (*notice)(const Hooks::Notice&,bool entering,unsigned thread) noexcept{};
+    bool (*omit)(void*,unsigned thread) noexcept{};
+};
+inline Functional functional;
+inline bool draining{};
 inline FrameBoundaryAudit audit;
 inline uintptr_t image{};
 inline std::atomic<unsigned> phase{}; // 0 waiting, 1 ordinary book open, 2 closed
@@ -35,6 +43,15 @@ inline const char* ResultName(PocketSecretaryRenderFence::Result result){
     case R::Busy:return "busy";case R::Failed:return "wait-failed";case R::Complete:return "complete";
     }return "unknown";
 }
+inline bool MutationWindow(){
+    const unsigned thread=GetCurrentThreadId();
+    if(thread!=expectedThread.load()||!draining)return false;
+    const auto snapshot=audit.snapshot();
+    if(snapshot.overlap||snapshot.foreign)return false;
+    for(const auto& row:snapshot.rows)
+        if(row.incomplete||row.unbalanced||row.otherThreads||(row.entries&&row.firstThread!=thread))return false;
+    return PocketSecretaryRenderFence::SampleNative(image,true)==PocketSecretaryRenderFence::Result::Complete;
+}
 // Only the authoritative startup thread writes this file or reads non-atomic
 // session fields. Hook callbacks on other threads update atomic counters only.
 inline void PreFrame() noexcept {
@@ -43,20 +60,24 @@ inline void PreFrame() noexcept {
     expectedThread.store(startup);
     if(GetCurrentThreadId()!=startup)return;
     const unsigned current=phase.load();
-    if(!current||current>2||samples[current]>=120)return;
+    if(!current||current>2||draining)return;
+    const bool sampling=samples[current]<120;
+    if(!sampling&&!functional.frame)return;
     const auto snapshot=audit.snapshot();
     const auto result=PocketSecretaryRenderFence::SampleNative(image,true);
-    ++samples[current];
-    if(result==PocketSecretaryRenderFence::Result::Complete)++complete[current];
-    else if(result==PocketSecretaryRenderFence::Result::Busy)++busy[current];
-    else ++rejected[current];
-    const bool milestone=current!=lastPhase||samples[current]==8||samples[current]==32||samples[current]==120;
+    if(sampling){
+        ++samples[current];
+        if(result==PocketSecretaryRenderFence::Result::Complete)++complete[current];
+        else if(result==PocketSecretaryRenderFence::Result::Busy)++busy[current];
+        else ++rejected[current];
+    }
+    const bool milestone=sampling&&(current!=lastPhase||samples[current]==8||samples[current]==32||samples[current]==120);
     lastPhase=current;
     if(report&&milestone&&lines<8){
         ++lines;
-        std::fprintf(report,"boundary phase=%s generation=%llu left=%d samples=%u complete=%u busy=%u rejected=%u last=%s overlap=%u foreign=%u thread=%lu factory=DISABLED\n",
+        std::fprintf(report,"boundary phase=%s generation=%llu left=%d samples=%u complete=%u busy=%u rejected=%u last=%s overlap=%u foreign=%u thread=%lu factory=%s\n",
             current==1?"ordinary-open":"ordinary-closed",static_cast<unsigned long long>(generation),int(leftHand),
-            samples[current],complete[current],busy[current],rejected[current],ResultName(result),snapshot.overlap,snapshot.foreign,GetCurrentThreadId());
+            samples[current],complete[current],busy[current],rejected[current],ResultName(result),snapshot.overlap,snapshot.foreign,GetCurrentThreadId(),functional.frame?"GUARDED":"DISABLED");
         std::fprintf(report," ordinary identityRead=%d movie=%p resource=%p unregistered=%d resourceGone=%d cleanupClear=%d cleanupIncomplete=%d\n",
             int(identityRead.load()),reinterpret_cast<void*>(ordinaryMovie),reinterpret_cast<void*>(ordinaryResource),
             int(unregistered.load()),int(resourceGone.load()),int(cleanupClear.load()),int(cleanupIncomplete.load()));
@@ -66,11 +87,18 @@ inline void PreFrame() noexcept {
         }
         std::fflush(report);
     }
+    if(functional.frame){
+        draining=true;
+        functional.frame(startup,GetTickCount64(),current==2,unregistered.load()&&resourceGone.load(),
+            !cleanupIncomplete.load()&&(!unregistered.load()||cleanupClear.load()));
+        draining=false;
+    }
 }
 inline void Observe(const Hooks::Notice& notice,bool entering) noexcept {
     if(!ready.load(std::memory_order_acquire))return;
     if(entering&&notice.kind==Hooks::Kind::FrameBegin)PreFrame();
     audit.observe(notice.kind,entering,notice.completed,GetCurrentThreadId(),expectedThread.load());
+    if(functional.notice)functional.notice(notice,entering,GetCurrentThreadId());
     if(!phase.load()||GetCurrentThreadId()!=expectedThread.load()||!identityRead.load())return;
     if(notice.kind==Hooks::Kind::Unregister&&notice.count==1&&notice.args[0]==ordinaryMovie&&!unregistered.load()){
         if(entering){
@@ -88,7 +116,7 @@ inline void Observe(const Hooks::Notice& notice,bool entering) noexcept {
         if(notice.completed)resourceGone=true;else cleanupIncomplete=true;
     }
 }
-inline bool Omit(void*) noexcept {return false;} // Observation phase never bypasses game behavior.
+inline bool Omit(void* movie) noexcept {return functional.omit&&functional.omit(movie,GetCurrentThreadId());}
 inline void OrdinaryBook(bool open,void* controller,uint64_t serial,bool left) noexcept {
     if(!ready.load()||!controller||!serial)return;
     uint32_t startup{};
@@ -101,18 +129,21 @@ inline void OrdinaryBook(bool open,void* controller,uint64_t serial,bool left) n
         ordinaryMovie=valid?wrapper:0;ordinaryResource=valid?resource:0;identityRead=valid;
         expectedThread=startup;
         ordinary=controller;generation=serial;leftHand=left;phase.store(1);
+        if(valid&&functional.arm)functional.arm(ordinaryMovie,serial,left,startup);
     }else if(phase.load()==1&&ordinary==controller&&generation==serial)phase.store(2);
 }
-inline bool Install(uintptr_t base,const wchar_t* config){
+inline bool Install(uintptr_t base,const wchar_t* config,Functional functions={}){
     const bool enabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,config)!=0;
     if(!enabled)return PocketSecretaryNativeBindings::Install(base,config,false);
     image=base;
+    functional=functions;
     // Without the report this preparatory mode would impose hooks with no useful
     // evidence. Fail before installing extra hooks, preserving probe-only mode.
     if(fopen_s(&report,"DeusExHRVR-pocket-secretary-boundary.log","w")||!report){
         PocketSecretaryNativeBindings::Install(base,config,false);return false;
     }
-    std::fprintf(report,"independent-page boundary revision=1 mode=OBSERVE_ONLY factory=DISABLED reason=native-exclusion-not-established\n");
+    std::fprintf(report,"independent-page boundary revision=2 mode=%s factory=%s\n",
+        functional.frame?"FUNCTIONAL_SYNTHETIC":"OBSERVE_ONLY",functional.frame?"GUARDED":"DISABLED");
     const bool installed=PocketSecretaryNativeBindings::Install(base,config,true,{Observe,Omit});
     const bool probe=GetPrivateProfileIntW(L"VR",L"PocketSecretaryProbe",0,config)!=0;
     std::fprintf(report,"startup installed=%d experimentTargets=13 combinedTargets=%u image=%p\n",int(installed),probe?20u:13u,reinterpret_cast<void*>(base));

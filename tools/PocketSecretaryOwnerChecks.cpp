@@ -41,6 +41,7 @@ void* __fastcall factory(void* self,void*,void* desc,std::uint32_t act,unsigned 
         n.args[4]=reinterpret_cast<uintptr_t>(callback);n.args[5]=reinterpret_cast<uintptr_t>(token);
         adapter->observe(n,true,threadId,readCleanup);
         check(adapter->omit(&movie,threadId)&&!adapter->omit(&other,threadId),"adapter claims only matching constructor");
+        n.completed=true;adapter->observe(n,false,threadId,readCleanup);
     }else check(owner->claim(&movie,&resource,callback,token),"claim matching constructor");
     check(owner->omitControllers(&movie) && !owner->omitControllers(&other),"only owned controller omitted");
     if(mode!=NoReady)check(callback(&movie,"IReader_onASAPIReady",nullptr,0,token)==0,"early ready consumed");
@@ -240,6 +241,11 @@ int main(){
             Notice resourceEnd{Kind::ResourceDestroy,&resource};resourceEnd.completed=true;
             events.observe(resourceEnd,false,7,readCleanup);
             check(f.owner.releaseLease(true),"resource completion allows owned archive release");
+            const unsigned beforeReuse=cleanupReads;
+            events.observe(unregister,true,7,readCleanup);events.observe(unregister,false,7,readCleanup);
+            events.observe(resourceEnd,false,7,readCleanup);
+            check(!events.failed()&&cleanupReads==beforeReuse&&f.owner.state()==NativePageOwner::State::Retired,
+                  "retired pointer reuse cannot become a new owned cleanup");
         }
     }
     readable=true;

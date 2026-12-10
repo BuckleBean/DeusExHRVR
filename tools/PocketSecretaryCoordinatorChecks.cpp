@@ -1,0 +1,98 @@
+// Actual coordinator, fake native engine and private memory. No game calls.
+#include "../src/PocketSecretary/SyntheticCoordinator.h"
+#include <map>
+#include <cstdio>
+#include <cstdlib>
+using namespace SecretaryExperiment;
+using namespace PocketSecretaryNativeHooks;
+using namespace GamepadBridge;
+unsigned checks{},retains{},releases{},factories{},invokes{},shutdowns{},placed{},removed{},updates{},shown{},hidden{},styles{},inputEnds{};
+bool safe=true,eligible=true,readyCallback=true,nullFactory{},failText{},failPlace{},contextReadable=true,assetSettled=true;
+unsigned threadId=7;
+PageInputStatus status=PageInputStatus::Owned;
+PageInputCommand command=PageInputCommand::None;
+std::map<uintptr_t,uint32_t> memory;
+int movie{},resource{},asset{};
+SyntheticCoordinator* current{};
+void Check(bool good,const char* label){++checks;if(!good){std::printf("FAIL %s\n",label);std::exit(1);}}
+void str(uintptr_t address,const char* value){for(unsigned i=0;;++i){memory[address+i]=static_cast<unsigned char>(value[i]);if(!value[i])break;}}
+bool Read(uintptr_t address,uint32_t& value){if(!contextReadable)return false;auto i=memory.find(address);if(i==memory.end())return false;value=i->second;return true;}
+unsigned Thread(){return threadId;}
+void* __cdecl Lookup(uint32_t hash){Check(hash==0xcdde518e,"archive hash");return &asset;}
+void __cdecl Retain(void** p){Check(*p==&asset&&safe,"retain only cached asset at safe boundary");++retains;}
+bool __cdecl Settled(void* p){return p==&asset&&assetSettled;}
+int __cdecl Release(void** p){Check(*p==&asset&&safe,"release at safe boundary");++releases;return 0;}
+void __fastcall Drop(void*,void*,MovieValue*,void*){}
+void* __fastcall Factory(void* manager,void*,void* descriptor,uint32_t actor,unsigned flag,PageCallback callback,void* token,void* context){
+    ++factories;Check(safe&&manager==reinterpret_cast<void*>(0x2000)&&descriptor==reinterpret_cast<void*>(0x5000)&&actor==99&&flag==1&&!context,"validated independent factory arguments");
+    if(nullFactory)return nullptr;
+    Notice n{Kind::Constructor,&movie};n.count=7;n.args[3]=reinterpret_cast<uintptr_t>(&resource);
+    n.args[4]=reinterpret_cast<uintptr_t>(callback);n.args[5]=reinterpret_cast<uintptr_t>(token);
+    current->notice(n,true,threadId);
+    Check(current->omit(&movie,threadId)&&!current->omit(&asset,threadId),"only owned movie suppresses interaction controller");
+    if(readyCallback)Check(callback(&movie,"IReader_onASAPIReady",nullptr,0,token)==0,"ready-before-factory-return accepted");
+    n.completed=true;current->notice(n,false,threadId);return &movie;
+}
+bool __fastcall Invoke(void* self,void*,const char* path,MovieValue*,const MovieValue* args,unsigned count){
+    ++invokes;Check(self==&movie&&safe,"invoke only owned page at safe boundary");
+    if(std::strstr(path,"SetReadableData")){Check(count==2&&args[0].type==4&&args[1].type==4,"two borrowed text arguments");return !failText;}
+    Check(count==1&&args[0].type==3,"one numeric page command");return true;
+}
+void __fastcall Shutdown(void* self,void*,unsigned flag){
+    ++shutdowns;Check(safe&&self==&movie&&flag==1,"deferred shutdown of owned movie");
+    Notice n{Kind::Unregister,&resource};n.count=1;n.args[0]=reinterpret_cast<uintptr_t>(&movie);
+    current->notice(n,true,threadId);n.completed=true;current->notice(n,false,threadId);
+    Notice r{Kind::ResourceDestroy,&resource};current->notice(r,true,threadId);r.completed=true;current->notice(r,false,threadId);
+}
+bool Safe(){return safe;}bool Eligible(bool){return eligible;}
+uint64_t Request(){return 44;}PageInputStatus Status(uint64_t n){Check(n==44,"matching input token");return status;}
+bool End(uint64_t n){Check(n==44,"matching input release");++inputEnds;return true;}
+PageInputCommand Take(uint64_t n){Check(n==44,"matching command token");auto result=command;command=PageInputCommand::None;return result;}
+uint64_t Place(void*,void* m,bool left,uint64_t){Check(safe&&m==&movie&&left,"placement captures chosen hand");++placed;return failPlace?0:900;}
+bool Update(void*,void* m,uint64_t generation){Check(safe&&m==&movie&&generation==900,"placement generation");++updates;return true;}
+void Remove(void*,void*,uint64_t generation,bool){Check(safe&&generation==900,"placement retires at boundary");++removed;}
+bool Visible(void* m,bool show){Check(safe&&m==&movie,"visibility only on owned page");if(show)++shown;else ++hidden;return true;}
+void Style(void* m,uint64_t generation){Check(safe&&m==&movie&&generation==900,"style only owned page");++styles;}
+void Log(const char*){}
+struct Fixture {
+    SyntheticCoordinator coordinator{NativeContext{0x400000,Read},{Lookup,Retain,Settled,Release},
+        {reinterpret_cast<PageApi::Factory>(Factory),reinterpret_cast<PageApi::Shutdown>(Shutdown),Thread,
+        {reinterpret_cast<TextApi::Invoke>(Invoke),reinterpret_cast<ColorApi::Drop>(Drop)}},
+        {Safe,Eligible,Request,Status,End,Take,Place,Update,Remove,Visible,Style,Log}};
+    Fixture(){
+        retains=releases=factories=invokes=shutdowns=placed=removed=updates=shown=hidden=styles=inputEnds=0;
+        safe=eligible=readyCallback=contextReadable=assetSettled=true;nullFactory=failText=failPlace=false;threadId=7;status=PageInputStatus::Owned;command=PageInputCommand::None;
+        memory.clear();memory[0x1c90b00]=0x2000;memory[0x1a07b1c]=0x3000;memory[0x3008]=0;memory[0x3000]=0x4000;memory[0x4004]=99;memory[0x401c]=0x4100;
+        memory[0x6004]=0x7000;memory[0x6008]=0x5000;memory[0x6038]=0;memory[0x7018]=0x5000;memory[0x7020]=0x7100;
+        memory[0x5000]=0x8000;memory[0x5094]=9729;memory[0x5018]=0;str(0x8000,"scaleform\\inworld\\readables\\ireader\\ireader");str(0xe5b530,"pc-w\\");
+        memory[reinterpret_cast<uintptr_t>(&movie)+0x10]=0;memory[reinterpret_cast<uintptr_t>(&movie)+0x4c]=0;
+        current=&coordinator;coordinator.arm(0x6000,1,true,7);
+    }
+    void frame(uint64_t now,bool closed=false,bool gone=false){coordinator.frame(threadId,now,closed,gone,true);}
+    void open(){frame(100);frame(200,true,true);frame(300,true,true);Check(coordinator.state()==SyntheticCoordinator::State::Reading,"synthetic reader opened");}
+};
+int main(){
+    {Fixture f;safe=false;f.frame(100);Check(!retains&&!factories,"busy boundary does not acquire or create");safe=true;f.frame(101);Check(retains==1&&!factories,"retain while ordinary book lives");
+     f.frame(102,true,false);Check(!factories&&!inputEnds,"close request alone cannot create");f.frame(103,true,true);status=PageInputStatus::Requested;f.frame(104,true,true);Check(!factories,"pending input acknowledgment gates creation");
+     status=PageInputStatus::Owned;f.frame(105,true,true);Check(factories==1&&invokes==1&&placed==1&&styles==1&&shown==1&&hidden==1,"complete synthetic initialization through actual coordinator");
+     command=PageInputCommand::Next;safe=false;f.frame(106,true,true);Check(invokes==1&&command==PageInputCommand::Next,"busy boundary preserves queued page turn");
+     safe=true;f.frame(107,true,true);Check(invokes==2,"one native page turn after safe boundary");command=PageInputCommand::Close;f.frame(108,true,true);f.frame(109,true,true);f.frame(110,true,true);
+     Check(shutdowns==1&&removed==1&&inputEnds==1&&releases==1&&f.coordinator.state()==SyntheticCoordinator::State::Done,"close retires presentation input movie and resource lease once");}
+    {Fixture f;f.frame(100,true,true);Check(f.coordinator.state()==SyntheticCoordinator::State::Done&&!retains&&!factories,"closing before retention refuses creation");}
+    {Fixture f;f.frame(100);f.frame(200,true,true);status=PageInputStatus::Rejected;f.frame(201,true,true);Check(!factories&&inputEnds==1&&releases==1,"rejected input releases unused lease");}
+    {Fixture f;readyCallback=false;f.open();Check(!shown&&!placed,"waiting page stays hidden");command=PageInputCommand::Close;f.frame(301,true,true);f.frame(302,true,true);Check(shutdowns==1&&releases==1,"close during initialization works");}
+    {Fixture f;nullFactory=true;f.frame(100);f.frame(200,true,true);f.frame(300,true,true);Check(factories==1&&!shutdowns&&releases==1&&inputEnds==1,"null factory cleans up without guessed shutdown");}
+    {Fixture f;f.open();memory[0x4004]=100;f.frame(301,true,true);Check(f.coordinator.state()==SyntheticCoordinator::State::Blocked&&!shutdowns&&!releases&&inputEnds==1,"world identity change retains native storage and refuses stale calls");}
+    {Fixture f;readyCallback=false;f.open();f.frame(10300,true,true);f.frame(10301,true,true);Check(shutdowns==1&&releases==1&&!shown,"readiness timeout closes without exposing placeholder");}
+    {Fixture f;failText=true;f.open();f.frame(301,true,true);f.frame(302,true,true);Check(invokes==1&&shutdowns==1&&releases==1&&!shown,"text failure is never retried");}
+    {Fixture f;f.open();threadId=8;const auto old=updates;f.frame(301,true,true);Check(updates==old&&!shutdowns,"foreign-thread frame is inert");}
+    {Fixture f;memory[0x5018]=1;f.frame(100);Check(!retains&&!factories&&f.coordinator.state()==SyntheticCoordinator::State::Done,"child descriptor cannot enter root factory path");}
+    {Fixture f;memory[0x5094]=14162;f.frame(100);Check(!retains&&!factories,"wrong readable movie refused");}
+    {Fixture f;memory[0x3008]=1;f.frame(100);Check(!retains&&!factories,"unsupported player index cannot become an actor pointer");}
+    {Fixture f;status=PageInputStatus::Requested;f.frame(100);f.frame(200,true,true);f.frame(5200,true,true);Check(!factories&&releases==1&&inputEnds==1,"input handoff timeout releases unused native ownership");}
+    {Fixture f;failPlace=true;f.open();f.frame(301,true,true);f.frame(302,true,true);Check(!shown&&shutdowns==1&&releases==1,"placement failure closes hidden page");}
+    {Fixture f;f.frame(100);f.frame(200,true,true);assetSettled=false;f.frame(300,true,true);
+     Check(!factories&&!shutdowns&&!releases&&inputEnds==1&&f.coordinator.state()==SyntheticCoordinator::State::Done,"failed creation precondition relinquishes input without unsafe pending-asset release");
+     f.frame(400,true,true);Check(inputEnds==1&&!factories,"failed precondition cannot retry or hold input");}
+    std::printf("PASS %u actual synthetic coordinator checks\n",checks);
+}

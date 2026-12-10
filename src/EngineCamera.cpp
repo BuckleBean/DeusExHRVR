@@ -51,6 +51,7 @@
 #include "ScopeLensProbe.h"
 #include "ScopeLens.h"
 #include "PocketSecretary/BoundaryRuntime.h"
+#include "PocketSecretary/FunctionalRuntime.h"
 #include "ReaderSession.h"
 #include <windows.h>
 #include <MinHook.h>
@@ -5545,6 +5546,58 @@ bool ReaderClosed(void* self) {
     readerSession.close(ReaderSession::Source::Controller,self,session.generation);
     return true;
 }
+#if defined(_M_IX86)
+// These callbacks run only at the synthetic coordinator's freshly validated
+// pre-frame boundary. Render code consumes the existing copied reader state.
+bool IndependentEligible(bool allowReader){
+    const unsigned reasons=CurrentScreenReasons();
+    return readerInHand.load()&&!IndependentPageCalibrationBusy()&&
+        (reasons&~(allowReader?64u:0u))==0;
+}
+uint64_t IndependentPlace(void* owner,void* wrapper,bool left,uint64_t now){
+    if(readerSession.state().source!=ReaderSession::Source::None||!readerInHand.load()||
+        !HudIsolationCheck::LiveWrapper(wrapper))return 0;
+    const auto generation=readerSession.open(ReaderSession::Source::Independent,owner,1,left,now);
+    if(generation){readerLeftHand=left;readerKind=1;readerOpenTick=now;readerController=nullptr;readerOpen=true;}
+    return generation;
+}
+bool IndependentPlacementUpdate(void* owner,void* wrapper,uint64_t generation){
+    if(!readerSession.matches(ReaderSession::Source::Independent,owner,generation)||
+        !HudIsolationCheck::LiveWrapper(wrapper))return false;
+    ReaderUpdateWrapper(wrapper,generation);return !readerGaveUp.load();
+}
+void IndependentRemove(void* owner,void* wrapper,uint64_t generation,bool alive){
+    const bool ours=readerSession.matches(ReaderSession::Source::Independent,owner,generation);
+    if(alive&&HudIsolationCheck::LiveWrapper(wrapper)){
+        HudIsolationCheck::Write(wrapper,"_root._alpha",0);
+        double y{};
+        if(ours&&readerParked.load()&&HudIsolationCheck::Read(wrapper,"_root._y",y))
+            HudIsolationCheck::Write(wrapper,"_root._y",y-readerPark);
+    }
+    if(ours){
+        readerParked=false;readerUnparkTick=0;readerOpen=false;readerController=nullptr;
+        readerSession.close(ReaderSession::Source::Independent,owner,generation);
+    }
+}
+bool IndependentVisible(void* wrapper,bool show){
+    return HudIsolationCheck::LiveWrapper(wrapper)&&HudIsolationCheck::Write(wrapper,"_root._alpha",show?100:0);
+}
+void IndependentStyle(void* wrapper,uint64_t generation){
+    using namespace SecretaryExperiment;
+    if(!FunctionalRuntime::yellow||!HudIsolationCheck::LiveWrapper(wrapper))return;
+    const auto table=*reinterpret_cast<const uintptr_t* const*>(wrapper);
+    const ColorApi api{reinterpret_cast<ColorApi::Get>(table[23]),reinterpret_cast<ColorApi::Set>(table[24]),
+        NativeCalls::at<ColorApi::Drop>(0x858ab0)};
+    const auto result=FunctionalRuntime::theme.apply(api,wrapper,generation,0xe9b94f,true);
+    if(result==ReaderTextTheme::Result::Applied||result==ReaderTextTheme::Result::Unchanged)
+        FunctionalRuntime::Log("yellow title/body verified");
+    else if(result==ReaderTextTheme::Result::RestoreFailed)
+        FunctionalRuntime::Log("yellow failed; original colors could not both be restored");
+    else if(result==ReaderTextTheme::Result::Restored)
+        FunctionalRuntime::Log("yellow failed; both original colors restored");
+    else FunctionalRuntime::Log("yellow not applied; original colors untouched");
+}
+#endif
 // Render thread: true for a draw of the moved reader movie. Checks where the move's undo puts it.
 bool ReaderRecognise(unsigned char* primitiveState) {
     if(!primitiveState)return false;
@@ -9210,7 +9263,20 @@ void Install() {
     readerNoScroll=GetPrivateProfileIntW(L"VR",L"ReaderNoScroll",1,config)!=0;
     readerNoIntro=GetPrivateProfileIntW(L"VR",L"ReaderNoIntro",1,config)!=0;
     readerLog=GetPrivateProfileIntW(L"VR",L"ReaderLog",0,config)!=0;
+#if defined(_M_IX86)
+    const auto secretaryFunctions=SecretaryExperiment::FunctionalRuntime::Prepare(base,config,{
+        SecretaryExperiment::BoundaryRuntime::MutationWindow,IndependentEligible,
+        GamepadBridge::RequestIndependentPageInput,GamepadBridge::IndependentPageInputStatus,
+        GamepadBridge::ReleaseIndependentPageInput,GamepadBridge::TakeIndependentPageCommand,
+        IndependentPlace,IndependentPlacementUpdate,IndependentRemove,IndependentVisible,IndependentStyle,nullptr});
+    SecretaryExperiment::BoundaryRuntime::Install(base,config,secretaryFunctions);
+    if(SecretaryExperiment::BoundaryRuntime::report){
+        fprintf(SecretaryExperiment::BoundaryRuntime::report,"preparation=%s\n",SecretaryExperiment::FunctionalRuntime::preparation);
+        fflush(SecretaryExperiment::BoundaryRuntime::report);
+    }
+#else
     SecretaryExperiment::BoundaryRuntime::Install(base,config);
+#endif
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderNewsWidthCm",42,config);readerNewsCm=cm>=20&&cm<=150?cm:42;}
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderDeviceWidthCm",30,config);readerDeviceCm=cm>=20&&cm<=150?cm:30;}
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderInHandCm",60,config);readerInHandCm=cm>=20&&cm<=150?cm:60;}

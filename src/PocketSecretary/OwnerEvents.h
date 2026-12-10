@@ -17,6 +17,8 @@ class OwnerEvents {
     void* resource_{};
     unsigned thread_{};
     bool failed_{};
+    bool unregisterComplete_{},resourceComplete_{};
+    const Notice* constructorCall_{};
 public:
     using Read=bool(*)(uintptr_t,std::uint32_t&);
     explicit OwnerEvents(NativePageOwner& owner,unsigned thread):owner_(owner),thread_(thread){}
@@ -31,13 +33,14 @@ public:
         if(n.kind==Kind::Constructor&&entering&&n.count==7){
             if(owner_.claim(n.self,reinterpret_cast<void*>(n.args[3]),
                     reinterpret_cast<PageCallback>(n.args[4]),reinterpret_cast<void*>(n.args[5]))){
-                movie_=n.self;resource_=reinterpret_cast<void*>(n.args[3]);
+                movie_=n.self;resource_=reinterpret_cast<void*>(n.args[3]);constructorCall_=&n;
             }
         }
-        if(n.kind==Kind::Constructor&&!entering&&n.self==movie_&&movie_&&!n.completed){
-            failed_=true;owner_.invalidate();return;
+        if(n.kind==Kind::Constructor&&!entering&&constructorCall_==&n){
+            constructorCall_=nullptr;
+            if(!n.completed){failed_=true;owner_.invalidate();return;}
         }
-        if(n.kind==Kind::Unregister&&n.count==1&&reinterpret_cast<void*>(n.args[0])==movie_&&movie_){
+        if(n.kind==Kind::Unregister&&n.count==1&&reinterpret_cast<void*>(n.args[0])==movie_&&movie_&&!unregisterComplete_){
             if(entering){
                 Pending* slot=nullptr;for(auto& p:pending_)if(!p.call){slot=&p;break;}
                 if(!slot){failed_=true;owner_.invalidate();return;}
@@ -51,14 +54,15 @@ public:
                     const auto snapshot=p;p={};
                     if(!n.completed){failed_=true;owner_.invalidate();return;}
                     if(!owner_.unregistered(snapshot.movie,snapshot.input,snapshot.gfx))failed_=true;
+                    else unregisterComplete_=true;
                     return;
                 }
                 failed_=true;owner_.invalidate();
             }
         }
-        if(n.kind==Kind::ResourceDestroy&&!entering&&n.self==resource_&&resource_){
+        if(n.kind==Kind::ResourceDestroy&&!entering&&n.self==resource_&&resource_&&!resourceComplete_){
             if(!n.completed){failed_=true;owner_.invalidate();return;}
-            owner_.resourceDestroyed(resource_);
+            resourceComplete_=true;owner_.resourceDestroyed(resource_);
         }
     }
 };

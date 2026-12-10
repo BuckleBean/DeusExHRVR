@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <vector>
 #if defined(_M_IX86)
+#include "PocketSecretary/NativeCalls.h"
 unsigned creates{},queues{},applies{},removes{},disables{},failCreate{},failQueue{};
 bool failApply{},failRemove{},failDisable{};
 std::vector<void*> createdTargets,removedTargets;
@@ -29,6 +30,15 @@ void Reset(){
 void Extension(){}
 void ObserveNative(const PocketSecretaryNativeHooks::Notice&,bool) noexcept{}
 bool OmitNative(void*) noexcept{return false;}
+unsigned functionalFrames{};
+bool windowExpected{};
+void FunctionalFrame(unsigned,uint64_t,bool,bool,bool){
+    namespace R=SecretaryExperiment::BoundaryRuntime;
+    ++functionalFrames;
+    Check(R::draining&&R::MutationWindow()==windowExpected,"functional callback uses immediate native mutation-window check");
+    PocketSecretaryNativeHooks::Notice nested{PocketSecretaryNativeHooks::Kind::FrameBegin};
+    R::Observe(nested,true);nested.completed=true;R::Observe(nested,false);
+}
 int wmain(int argc,wchar_t** argv){
     Check(argc==2&&SetCurrentDirectoryW(argv[1]),"use isolated test output directory");
     FILE* resetLog{};Check(fopen_s(&resetLog,"DeusExHRVR-pocket-secretary-probe.log","wb")==0,"reset test-owned startup log");
@@ -41,6 +51,11 @@ int wmain(int argc,wchar_t** argv){
     const auto base=reinterpret_cast<uintptr_t>(memory);
     for(const auto& h:PocketSecretaryProbe::hooks)std::memcpy(memory+h.address-0x400000,h.bytes,h.length);
     for(const auto& h:PocketSecretaryNativeBindings::requests)std::memcpy(memory+h.address-0x400000,h.bytes,h.length);
+    for(const auto& h:SecretaryExperiment::NativeCalls::signatures)std::memcpy(memory+h.address-0x400000,h.bytes,h.length);
+    Check(SecretaryExperiment::NativeCalls::Validate(base),"actual native call bindings validate before hooks");
+    memory[0x5a6a50-0x400000]^=1;
+    Check(!SecretaryExperiment::NativeCalls::Validate(base),"native retain signature mismatch refuses functional preparation");
+    memory[0x5a6a50-0x400000]^=1;
     auto install=[&](const PocketSecretaryProbe::Hook* h=nullptr,size_t n=0){return PocketSecretaryProbe::Install(base,config,h,n);};
     setProbe(false);Check(install()&&creates==0&&applies==0,"both modes off install nothing");
     Reset();setProbe(true);Check(install()&&creates==12&&queues==12&&applies==1,"probe-only installs twelve entries");
@@ -118,6 +133,25 @@ int wmain(int argc,wchar_t** argv){
     for(unsigned i=0;i<140;++i){Runtime::Observe(frame,true);Runtime::Observe(frame,false);}
     Check(Runtime::samples[2]==120&&Runtime::lines==5,"runtime sampling and report milestones are bounded");
     Check(!Runtime::Omit(&controller),"observation never suppresses normal attachment");
+    Check(!Runtime::MutationWindow(),"outside pre-frame callback cannot authorize mutation");
+    Runtime::functional.frame=FunctionalFrame;
+    Runtime::Observe(frame,true);Runtime::Observe(frame,false);
+    Check(functionalFrames==1&&!Runtime::draining,"functional tick survives diagnostic cap without recursive drain");
+    const auto renderer=reinterpret_cast<uintptr_t>(memory+0x800000),graphics=reinterpret_cast<uintptr_t>(memory+0xa00000);
+    *reinterpret_cast<uintptr_t*>(memory+0xeaab48-0x400000)=renderer;
+    *reinterpret_cast<uintptr_t*>(memory+0x12ab940-0x400000)=graphics;
+    *reinterpret_cast<uintptr_t*>(renderer)=base+0xa976fc-0x400000;
+    *reinterpret_cast<uintptr_t*>(renderer-0x10)=base+0xa978a4-0x400000;
+    *reinterpret_cast<unsigned*>(graphics+0x178)=GetCurrentThreadId();
+    HANDLE completed=CreateEventW(nullptr,TRUE,TRUE,nullptr);Check(completed!=nullptr,"test-owned manual event");
+    *reinterpret_cast<uintptr_t*>(graphics+0x17c)=reinterpret_cast<uintptr_t>(completed);
+    *reinterpret_cast<uintptr_t*>(renderer+0x111584)=reinterpret_cast<uintptr_t>(completed);
+    windowExpected=true;Runtime::Observe(frame,true);Runtime::Observe(frame,false);
+    Check(functionalFrames==2,"validated native boundary reaches functional callback");
+    Check(ResetEvent(completed)!=FALSE,"reset test-owned event");windowExpected=false;
+    Runtime::Observe(frame,true);Runtime::Observe(frame,false);
+    Check(functionalFrames==3,"busy native event cannot reuse earlier completion");
+    Runtime::functional={};CloseHandle(completed);
     std::fclose(Runtime::report);Runtime::report=nullptr;Runtime::ready=false;
     Check(fopen_s(&f,"DeusExHRVR-pocket-secretary-boundary.log","rb")==0,"read actual test-owned boundary report");
     char boundaryData[32768]{};std::fread(boundaryData,1,sizeof(boundaryData)-1,f);std::fclose(f);
