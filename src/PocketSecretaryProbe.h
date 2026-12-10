@@ -1,20 +1,26 @@
 #pragma once
-// Observation only. No engine calls, changed arguments, or retained dereferenceable
-// game pointers. Entry snapshots; constructor fields are deliberately not read.
+// Probe observations do not call the engine or change arguments. Optional shared
+// hook extensions are supplied explicitly by the experiment installer; none are
+// supplied in probe-only mode. Constructor fields are deliberately not read.
 #include <windows.h>
 #include <MinHook.h>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <atomic>
+#include "PocketSecretaryHookPlan.h"
 namespace PocketSecretaryProbe {
+using Hook=PocketSecretaryHookPlan::Hook;
 #if defined(_M_IX86)
 inline uintptr_t image{};
+inline std::atomic<bool> startupAttempted{};
 inline SRWLOCK lock=SRWLOCK_INIT;
 inline FILE* log{};
 inline unsigned lines{}, sequence{};
 struct Tracked {uintptr_t instance{}; unsigned generation{}, updates{}, invokes{}, callbacks{};};
 inline Tracked tracked[32]{};
 inline void* originals[13]{};
+inline void* routes[13]{};
 inline uintptr_t Read(uintptr_t p) {
     __try {return *reinterpret_cast<const uintptr_t*>(p);}
     __except(EXCEPTION_EXECUTE_HANDLER){return 0;}
@@ -83,16 +89,12 @@ inline void __cdecl Observe(unsigned event,const uint32_t* frame) {
     __asm cld __asm sub esp,8 __asm push eax __asm push n \
     __asm call Observe __asm add esp,16 __asm fxrstor [esp] \
     __asm mov esp,[esp+512] __asm popfd __asm popad \
-    __asm jmp dword ptr [originals+n*4] }
+    __asm jmp dword ptr [routes+n*4] }
 PS_STUB(0) PS_STUB(1) PS_STUB(2) PS_STUB(3) PS_STUB(4) PS_STUB(5)
 PS_STUB(6) PS_STUB(7) PS_STUB(8) PS_STUB(9) PS_STUB(10) PS_STUB(11)
 PS_STUB(12)
 #undef PS_STUB
-struct Hook {uintptr_t address;void* hook;void** original;const char* bytes;size_t length;};
-inline void Install(uintptr_t base,const wchar_t* config) {
-    if(!GetPrivateProfileIntW(L"VR",L"PocketSecretaryProbe",0,config))return;
-    image=base;
-    Hook hooks[]={
+inline const Hook hooks[]={
         {0x731b80,(void*)&Stub0,&originals[0],"\x55\x8b\xec\x83\xe4\xf0",6},
         {0x7294b0,(void*)&Stub1,&originals[1],"\x83\xec\x08\x53\x57\x8b\xf9",7},
         {0x731980,(void*)&Stub2,&originals[2],"\x53\x8b\x5c\x24\x10",5},
@@ -108,17 +110,53 @@ inline void Install(uintptr_t base,const wchar_t* config) {
         // again. The earlier 0x7294B0 attachment entry provides our observation.
         {0x72d620,(void*)&Stub12,&originals[12],"\x56\x57\x8b\xf9\x8b\x47\x6c",7},
     };
-    if(fopen_s(&log,"DeusExHRVR-pocket-secretary-probe.log","a"))return;
-    fprintf(log,"\nPocketSecretaryProbe v2 ebook-only entry snapshots pid=%lu base=%08x cap=1200\n",GetCurrentProcessId(),unsigned(base));
-    bool ok=true;unsigned created=0;
-    for(auto& h:hooks)if(memcmp((void*)(base+h.address-0x400000),h.bytes,h.length)){fprintf(log,"signature mismatch %08x\n",unsigned(h.address));ok=false;}
-    if(ok)for(auto& h:hooks){if(MH_CreateHook((void*)(base+h.address-0x400000),h.hook,h.original)!=MH_OK){ok=false;break;}++created;}
-    if(ok)for(auto& h:hooks)if(MH_QueueEnableHook((void*)(base+h.address-0x400000))!=MH_OK){ok=false;break;}
-    if(ok)ok=MH_ApplyQueued()==MH_OK;
-    if(!ok)for(unsigned i=0;i<created;++i){auto p=(void*)(base+hooks[i].address-0x400000);MH_DisableHook(p);MH_RemoveHook(p);}
-    fprintf(log,"hooks=%s count=%u\n",ok?"enabled":"FAILED (removed)",created);fflush(log);
+inline bool Install(uintptr_t base,const wchar_t* config,const Hook* extensions=nullptr,size_t extensionCount=0) {
+    const bool probeEnabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryProbe",0,config)!=0;
+    if(!probeEnabled && !extensionCount)return true;
+    if(extensionCount && !extensions)return false;
+    if(startupAttempted.exchange(true))return false; // Includes failed/quarantined attempts; restart required.
+    image=base;
+    PocketSecretaryHookPlan::Plan plan;
+    if(probeEnabled)for(const auto& h:hooks){
+        void** route=nullptr;
+        for(unsigned i=0;i<13;++i)if(h.original==&originals[i])route=&routes[i];
+        if(!route || !plan.add(h,route))return false;
+    }
+    for(size_t i=0;i<extensionCount;++i)if(!plan.add(extensions[i],nullptr,true))return false;
+    // Existing probe-only logging is unchanged. The experiment supplies its own
+    // startup outcome when the probe is disabled; no unsolicited log is opened.
+    if(probeEnabled){
+        if(fopen_s(&log,"DeusExHRVR-pocket-secretary-probe.log","a"))return false;
+        fprintf(log,"\nPocketSecretaryProbe v2 ebook-only entry snapshots pid=%lu base=%08x cap=1200\n",GetCurrentProcessId(),unsigned(base));
+    }
+    struct Api {
+        uintptr_t base;unsigned created{};
+        void* target(const Hook& h)const{return reinterpret_cast<void*>(base+h.address-0x400000);}
+        bool matches(const Hook& h)const{
+            const bool ok=std::memcmp(target(h),h.bytes,h.length)==0;
+            if(!ok&&log)fprintf(log,"signature mismatch %08x\n",unsigned(h.address));
+            return ok;
+        }
+        bool create(const Hook& h){
+            if(MH_CreateHook(target(h),h.hook,h.original)!=MH_OK)return false;
+            ++created;return true;
+        }
+        bool queue(const Hook& h)const{return MH_QueueEnableHook(target(h))==MH_OK;}
+        bool apply()const{return MH_ApplyQueued()==MH_OK;}
+        bool remove(const Hook& h)const{return MH_RemoveHook(target(h))==MH_OK;}
+        bool disable(const Hook& h)const{const auto status=MH_DisableHook(target(h));return status==MH_OK||status==MH_ERROR_DISABLED;}
+    } api{base};
+    PocketSecretaryHookPlan::Cleanup cleanup{};
+    const bool ok=PocketSecretaryHookPlan::Install(plan,api,&cleanup);
+    const char* outcome=ok?"enabled":"FAILED (removed)";
+    using C=PocketSecretaryHookPlan::Cleanup;
+    if(cleanup==C::RemovalIncomplete)outcome="FAILED (removal incomplete)";
+    if(cleanup==C::RetainedDisabled)outcome="FAILED (disabled; trampolines retained)";
+    if(cleanup==C::RetainedActive)outcome="FAILED (disable incomplete; trampolines retained)";
+    if(log){fprintf(log,"hooks=%s count=%u\n",outcome,api.created);fflush(log);}
+    return ok;
 }
 #else
-inline void Install(uintptr_t,const wchar_t*){}
+inline bool Install(uintptr_t,const wchar_t*,const Hook* =nullptr,size_t count=0){return count==0;}
 #endif
 }

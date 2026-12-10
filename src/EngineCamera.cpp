@@ -50,7 +50,8 @@
 #include "ScreenMode.h"
 #include "ScopeLensProbe.h"
 #include "ScopeLens.h"
-#include "PocketSecretaryProbe.h"
+#include "PocketSecretary/BoundaryRuntime.h"
+#include "ReaderSession.h"
 #include <windows.h>
 #include <MinHook.h>
 #include <atomic>
@@ -186,6 +187,7 @@ std::atomic<bool> readerOnly{true},readerPage{true},readerNoScroll{true},readerL
 std::atomic<unsigned> readerNewsCm{42},readerDeviceCm{30};
 std::atomic<void*> readerController{};std::atomic<int> readerKind{}; // 1 e-reader, 2 newspaper
 std::atomic<uint64_t> readerOpenTick{};
+ReaderSession::Owner readerSession; // game-thread identity; never published as a render pointer
 // The page in UI clip units (left, bottom, right, top); game thread writes, render thread reads.
 std::atomic<float> readerRect[4]{};
 std::atomic<bool> readerParked{},readerGaveUp{},readerBadShift{};
@@ -5296,22 +5298,21 @@ void ReaderSetRect(float x0,float y0,float x1,float y1) {
     readerRect[0]=x0/640.f-1;readerRect[1]=1-y1/360.f;readerRect[2]=x1/640.f-1;readerRect[3]=1-y0/360.f;
 }
 // Game thread: after the open reader's base update.
-void ReaderAfterUpdate(void* self) {
-    if(!self||self!=readerController.load(std::memory_order_relaxed))return;
+void ReaderUpdateWrapper(void* wrapper,uint64_t generation) {
+    if(!generation||generation!=readerSession.state().generation)return;
     static uint64_t seenOpen{};static bool parked{},gaveUp{},everParked{},sized{},scrollNoted{};
     static double home{},target{};static uint64_t parkTick{};static unsigned seenAtPark{};
     static char limits[48]{};
     const uint64_t open=readerOpenTick.load(),now=GetTickCount64();
     const int kind=readerKind.load();
-    if(open!=seenOpen) {
-        seenOpen=open;parked=gaveUp=sized=scrollNoted=false;limits[0]=0;
+    if(generation!=seenOpen) {
+        seenOpen=generation;parked=gaveUp=everParked=sized=scrollNoted=false;home=target=0;limits[0]=0;
         readerGaveUp=false;readerBadShift=false;readerSeen=0;readerOnStage=0;readerOffStage=0;readerNotIdentity=0;
         for(int i=0;i<2;i++){readerDrawMin[i]=1e9f;readerDrawMax[i]=-1e9f;}
         // Until the live size is read: the e-reader's body; the newspaper's visible paper as measured
         // live on December 8 (X 217-1067, Y 142.2-1103.8; its height changes with the article).
         if(kind==1)ReaderSetRect(390.15f,39.45f,904.55f,639.45f);else ReaderSetRect(217,142.2f,1067,1103.8f);
     }
-    void* wrapper=HudIsolationCheck::rootVtable?HudIsolationCheck::LiveWrapper(*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+0x20)):nullptr;
     if(!wrapper) {
         if(!gaveUp){gaveUp=true;readerGaveUp=true;ReaderLogf("no movie wrapper (vtable %08x): reader stays as before\n",unsigned(HudIsolationCheck::rejectedVtable));}
         return;
@@ -5353,14 +5354,14 @@ void ReaderAfterUpdate(void* self) {
                 if(ok)++finished;else writeFailed=true;
             }
         }
-        if(formNoted!=open&&(counted&&count>0||now-open>=1500)) {
-            formNoted=open;
+        if(formNoted!=generation&&(counted&&count>0||now-open>=1500)) {
+            formNoted=generation;
             ReaderLogf("newspaper running animations: list %s %.0f, entries reached as %s, finished %d, not reached %d%s\n",
                 counted?"length":"length NOT READ",count,form==0?"_tweenList.N":form==1?"_tweenList[N]":"NEITHER FORM",finished,missing,
                 writeFailed?", a time write FAILED":"");
         }
-        if(speedNoted!=open) {
-            speedNoted=open;
+        if(speedNoted!=generation) {
+            speedNoted=generation;
             double after{},scale{};
             const bool readAfter=HudIsolationCheck::Read(wrapper,ts,after);
             double engine{};HudIsolationCheck::Read(wrapper,"_global.TweenEngine",engine);
@@ -5473,8 +5474,8 @@ void ReaderAfterUpdate(void* self) {
                 placed=HudIsolationCheck::Write(wrapper,"_root.newsReader_mc.legendManager_mc._x",lx)&&
                        HudIsolationCheck::Write(wrapper,"_root.newsReader_mc.legendManager_mc._y",ly);
             }
-            if(controlsNoted!=open&&now-open>=1500) {
-                controlsNoted=open;
+            if(controlsNoted!=generation&&now-open>=1500) {
+                controlsNoted=generation;
                 ReaderLogf("newspaper controls %s: prompts at x %.1f y %.1f (%s hand); Scroll hidden %s (width %.1f), Exit width %.1f, Exit x was %s %.1f\n",
                     placed?"moved below the paper":"NOT MOVED (paper not read)",lx,ly,left?"left":"right",hid?"ok":"FAILED",scrollW,exitW,
                     exitRead?"read":"NOT READ",exitX);
@@ -5489,8 +5490,8 @@ void ReaderAfterUpdate(void* self) {
             double x{};const bool read=HudIsolationCheck::Read(wrapper,"_root.IReader_mc.close_btn_mc._x",x);
             bool wrote=true;
             if(!read||x!=want)wrote=HudIsolationCheck::Write(wrapper,"_root.IReader_mc.close_btn_mc._x",want);
-            if(controlsNoted!=open&&now-open>=1500) {
-                controlsNoted=open;
+            if(controlsNoted!=generation&&now-open>=1500) {
+                controlsNoted=generation;
                 ReaderLogf("e-book Close prompt at x %.1f y %.1f (%s hand): %s, was %s %.1f\n",want,wantY,left?"left":"right",
                     wrote?"ok":"write FAILED",read?"read":"NOT READ",x);
             }
@@ -5521,9 +5522,16 @@ void ReaderAfterUpdate(void* self) {
     if(now-parkTick>1500&&readerSeen.load()==seenAtPark){unpark("no moved draw seen in 1.5 s");gaveUp=true;readerGaveUp=true;return;}
     if(std::abs(y-target)>0.5&&!HudIsolationCheck::Write(wrapper,"_root._y",target)){unpark("write failed");gaveUp=true;readerGaveUp=true;}
 }
+void ReaderAfterUpdate(void* self) {
+    const auto session=readerSession.state();
+    if(!readerSession.matches(ReaderSession::Source::Controller,self,session.generation))return;
+    void* wrapper=HudIsolationCheck::rootVtable?HudIsolationCheck::LiveWrapper(*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+0x20)):nullptr;
+    ReaderUpdateWrapper(wrapper,session.generation);
+}
 // Game thread, from the reader's close: put its movie back if this code moved it.
-void ReaderClosed(void* self) {
-    if(!self||self!=readerController.load())return;
+bool ReaderClosed(void* self) {
+    const auto session=readerSession.state();
+    if(!readerSession.matches(ReaderSession::Source::Controller,self,session.generation))return false;
     if(readerParked.load()) {
         void* wrapper=HudIsolationCheck::rootVtable?HudIsolationCheck::LiveWrapper(*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+0x20)):nullptr;
         double y{};
@@ -5534,6 +5542,8 @@ void ReaderClosed(void* self) {
         readerSeen.load(),readerOnStage.load(),readerOffStage.load(),readerNotIdentity.load(),int(readerGaveUp.load()),
         readerDrawMin[0].load(),readerDrawMax[0].load(),readerDrawMin[1].load(),readerDrawMax[1].load());
     readerController=nullptr;
+    readerSession.close(ReaderSession::Source::Controller,self,session.generation);
+    return true;
 }
 // Render thread: true for a draw of the moved reader movie. Checks where the move's undo puts it.
 bool ReaderRecognise(unsigned char* primitiveState) {
@@ -8711,10 +8721,22 @@ void __cdecl NoteScreen(int index,void* self) {
     if(index<2)gameMenuOpen=open;
     else if(index<6) {
         if(open) {
-            readerLeftHand=GamepadBridge::LastInteractWasLeft();
-            readerKind=index<4?1:2;readerOpenTick=GetTickCount64();readerController=self;
-        } else ReaderClosed(self);
-        readerOpen=open;
+            const bool left=GamepadBridge::LastInteractWasLeft();
+            const int kind=index<4?1:2;
+            const auto now=GetTickCount64();
+            const auto generation=readerSession.open(ReaderSession::Source::Controller,self,kind,left,now);
+            if(generation){
+                readerLeftHand=left;readerKind=kind;readerOpenTick=now;readerController=self;
+                readerOpen=true;
+                if(kind==1)SecretaryExperiment::BoundaryRuntime::OrdinaryBook(true,self,generation,left);
+            }
+        } else {
+            const auto closing=readerSession.state();
+            if(ReaderClosed(self)){
+                readerOpen=false;
+                if(closing.kind==1)SecretaryExperiment::BoundaryRuntime::OrdinaryBook(false,self,closing.generation,closing.left);
+            }
+        }
     }
     else wheelOpen=open;
     FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")) {
@@ -9188,7 +9210,7 @@ void Install() {
     readerNoScroll=GetPrivateProfileIntW(L"VR",L"ReaderNoScroll",1,config)!=0;
     readerNoIntro=GetPrivateProfileIntW(L"VR",L"ReaderNoIntro",1,config)!=0;
     readerLog=GetPrivateProfileIntW(L"VR",L"ReaderLog",0,config)!=0;
-    PocketSecretaryProbe::Install(base,config);
+    SecretaryExperiment::BoundaryRuntime::Install(base,config);
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderNewsWidthCm",42,config);readerNewsCm=cm>=20&&cm<=150?cm:42;}
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderDeviceWidthCm",30,config);readerDeviceCm=cm>=20&&cm<=150?cm:30;}
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"ReaderInHandCm",60,config);readerInHandCm=cm>=20&&cm<=150?cm:60;}
@@ -9697,6 +9719,10 @@ void SetShaderSwapDevice(ID3D11Device* device){
     }
 }
 bool ImmersiveScopeButton(){return GetTickCount64()<scopePulseUntil.load();}
+bool IndependentPageCalibrationBusy(){
+    std::lock_guard lock(stateMutex);
+    return handCalibrateArmed.load()!=0||calibration.Busy();
+}
 // Arms hands calibration from a bindable [Buttons] target. Out here with the
 // other exported entry points: inside the anonymous namespace above it had
 // internal linkage and GamepadBridge could not see it.

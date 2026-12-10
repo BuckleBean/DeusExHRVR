@@ -592,6 +592,11 @@ ReaderControlsOnBorder=1
 ReaderLog=0
 ; Observation-only e-book lifecycle probe; 0 installs no probe hooks and writes no probe log.
 PocketSecretaryProbe=0
+; Independent page preparation: this revision ONLY observes native frame/lifetime boundaries.
+; It does not create a page or capture secretary text. First ordinary e-book reading arms it.
+; Log: DeusExHRVR-pocket-secretary-boundary.log; bounded samples and summary blocks.
+; 0 = no extra experiment hooks or boundary log; restart required.
+PocketSecretaryIndependentExperiment=0
 ; EXPERIMENTAL, USE AT YOUR OWN RISK. Multiplies the resolution your VR runtime asks for
 ; (1.0 to 2.0). Costs far more GPU power: 1.25 is 56% more pixels, 1.5 is 125% more.
 ; This 32-bit game can stutter, run out of memory or crash at higher values. If it

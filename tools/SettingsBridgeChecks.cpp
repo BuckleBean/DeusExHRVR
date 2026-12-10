@@ -1,12 +1,18 @@
 #include "LiveWorldScale.h"
 // Exercise the actual game-side consumer and final XInput merge, without a game.
+#include <windows.h>
+// Controller checks must never inject desktop keyboard or mouse input.
+UINT WINAPI TestSendInput(UINT count,LPINPUT,int){return count;}
+#define SendInput TestSendInput
 #include "../src/GamepadBridge.cpp"
+#undef SendInput
 #include <cassert>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <utility>
 namespace EngineCamera {
+bool IndependentPageCalibrationBusy(){return false;}
 bool nativeCover{};bool NativeCoverControls(){return nativeCover;}
 bool dialogue{},available=true;
 bool DialogueEnabled(){return dialogue;}
@@ -79,6 +85,7 @@ unsigned recenterCount{};void Recenter(){++recenterCount;}
 }
 XINPUT_GAMEPAD physical{};
 DWORD WINAPI RealGet(DWORD,XINPUT_STATE* s){*s={};s->Gamepad=physical;return ERROR_SUCCESS;}
+bool ReadVR(XINPUT_GAMEPAD& pad){XINPUT_GAMEPAD physicalSample{};return GamepadBridge::Read(pad,physicalSample,false);}
 int wmain(int argc,wchar_t** argv) {
     EngineCamera::scale.Request(300);EngineCamera::scale.BeginCamera();
     assert(argc==2);std::filesystem::path dir=argv[1];std::filesystem::create_directories(dir);
@@ -242,13 +249,13 @@ int wmain(int argc,wchar_t** argv) {
     }
     GamepadBridge::buttonTarget[0]=XINPUT_GAMEPAD_X;
     t={};t.tick=GetTickCount64();t.gamepad.valid=1;t.gamepad.buttons=XINPUT_GAMEPAD_A;
-    Transport::WriteTracking(&h,t);XINPUT_GAMEPAD visualPad{};GamepadBridge::Read(visualPad);
+    Transport::WriteTracking(&h,t);XINPUT_GAMEPAD visualPad{};ReadVR(visualPad);
     assert(visualPad.wButtons==XINPUT_GAMEPAD_X&&GamepadBridge::InteractionVisualHeld(GetTickCount64()));
     t.tick=GetTickCount64();t.gamepad.buttons=XINPUT_GAMEPAD_X;Transport::WriteTracking(&h,t);
-    visualPad={};GamepadBridge::Read(visualPad);assert(!GamepadBridge::InteractionVisualHeld(GetTickCount64()));
+    visualPad={};ReadVR(visualPad);assert(!GamepadBridge::InteractionVisualHeld(GetTickCount64()));
     GamepadBridge::rightTriggerTarget=XINPUT_GAMEPAD_X;t.gamepad.buttons=0;t.gamepad.rightTrigger=255;
-    Transport::WriteTracking(&h,t);visualPad={};GamepadBridge::Read(visualPad);assert(GamepadBridge::InteractionVisualHeld(GetTickCount64()));
-    t.tick=1;Transport::WriteTracking(&h,t);visualPad={};GamepadBridge::Read(visualPad);assert(!GamepadBridge::InteractionVisualHeld(GetTickCount64()));
+    Transport::WriteTracking(&h,t);visualPad={};ReadVR(visualPad);assert(GamepadBridge::InteractionVisualHeld(GetTickCount64()));
+    t.tick=1;Transport::WriteTracking(&h,t);visualPad={};ReadVR(visualPad);assert(!GamepadBridge::InteractionVisualHeld(GetTickCount64()));
     // Left grip: Interact only for a press that starts while the left hand owns the prompt.
     {
         const WORD LB=XINPUT_GAMEPAD_LEFT_SHOULDER,X=XINPUT_GAMEPAD_X,Y=XINPUT_GAMEPAD_Y;
@@ -300,12 +307,12 @@ int wmain(int argc,wchar_t** argv) {
         }
         // A left-hand Interact counts as held but must not curl the right hand's fingers.
         EngineCamera::leftOwns=true;t={};t.tick=GetTickCount64();t.gamepad.valid=1;t.gamepad.buttons=LB;Transport::WriteTracking(&h,t);
-        visualPad={};GamepadBridge::Read(visualPad);
+        visualPad={};ReadVR(visualPad);
         assert(!EngineCamera::gameSprint); // the physical left grip is LB in the raw pad, but is not sprint
         assert(visualPad.wButtons==X&&GamepadBridge::InteractionHeld(GetTickCount64())&&!GamepadBridge::InteractionVisualHeld(GetTickCount64()));
         assert(GamepadBridge::LastInteractWasLeft());
         EngineCamera::leftOwns=false;t.tick=GetTickCount64();t.gamepad.buttons=0;Transport::WriteTracking(&h,t);
-        visualPad={};GamepadBridge::Read(visualPad);assert(!GamepadBridge::InteractionHeld(GetTickCount64()));
+        visualPad={};ReadVR(visualPad);assert(!GamepadBridge::InteractionHeld(GetTickCount64()));
         // Carrying with the left hand: the left trigger throws, the right does the left's job.
         const auto savedLeftTrigger=GamepadBridge::leftTriggerTarget;
         GamepadBridge::leftTriggerTarget=GamepadBridge::TargetLT;GamepadBridge::rightTriggerTarget=GamepadBridge::TargetRT;

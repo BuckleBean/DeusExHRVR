@@ -1,4 +1,6 @@
 #include "GamepadBridge.h"
+#include "OwnedKeyState.h"
+#include "PocketSecretary/InputControl.h"
 #include "LeftCarry.h"
 #include "DirectionConfig.h"
 #include "EngineCamera.h"
@@ -105,6 +107,9 @@ bool enabled{},configured{},installed{},connected{};
 DWORD packet{};XINPUT_GAMEPAD previous{};
 uint64_t polls{},changes{},retryTick{};
 bool calibrationInputBlocked{},menuBlocked{};
+std::atomic<bool> independentInputEnabled{};
+SecretaryExperiment::InputControl independentInput;
+bool independentExclusive{},independentScopeWait{},independentCalibrationWait{};
 SettingsMenu::InputGate menuGate;
 wchar_t configPath[MAX_PATH]{};
 int imageBrightness{},imageContrast{}; // [VR] Brightness and Contrast
@@ -122,7 +127,7 @@ constexpr uint32_t TargetLT=1u<<16, TargetRT=1u<<17;
 // binding. The key is held while the target is, and only while the game is in front.
 constexpr uint32_t TargetQuickSave=1u<<18;
 constexpr uint32_t TargetHandCalibrate=1u<<19;
-bool quickSaveWanted{},quickSaveDown{};uint64_t quickSaveSyncAt{};
+bool quickSaveWanted{};OwnedKeyState::Key quickSaveKey;uint64_t quickSaveSyncAt{};
 struct ButtonSource {const wchar_t* key;uint16_t bit;};
 // "bit" is what the stock mapper emits for that physical control.
 constexpr ButtonSource buttonSources[]={
@@ -391,16 +396,17 @@ bool GameInForeground() {
 }
 // Presses or releases F5 to match the QuickSave target (by scan code, which the
 // game's keyboard input and window messages both see).
-void SyncQuickSave() {
+bool SyncQuickSave() {
     quickSaveSyncAt=GetTickCount64();
-    bool want=quickSaveWanted && GameInForeground();
+    const bool want=quickSaveWanted && GameInForeground();
     quickSaveWanted=false;
-    if(want==quickSaveDown)return;
-    INPUT input{};input.type=INPUT_KEYBOARD;input.ki.wScan=0x3f; // F5
-    input.ki.dwFlags=KEYEVENTF_SCANCODE|(want?0:KEYEVENTF_KEYUP);
-    bool sent=SendInput(1,&input,sizeof(input))==1;
-    if(sent || !want)quickSaveDown=want;
-    InputLog("quickSave F5 %s%s",want?"down":"up",sent?"":" (SendInput failed)");
+    return quickSaveKey.sync(want,[](bool down){
+        INPUT input{};input.type=INPUT_KEYBOARD;input.ki.wScan=0x3f;
+        input.ki.dwFlags=KEYEVENTF_SCANCODE|(down?0:KEYEVENTF_KEYUP);
+        const bool sent=SendInput(1,&input,sizeof(input))==1;
+        InputLog("quickSave F5 %s%s",down?"down":"up",sent?"":" (SendInput failed)");
+        return sent;
+    });
 }
 void SnapTurn(XINPUT_GAMEPAD& pad) {
     auto now=GetTickCount64();float yaw=0;
@@ -442,14 +448,61 @@ void StickButtons(XINPUT_GAMEPAD& pad) {
         if(target)Emit(pad,target,true,BYTE(255));
     }
 }
-bool Read(XINPUT_GAMEPAD& pad) {
-    if(!enabled || !channel){PublishInteraction(false,0);return false;}
+void ResetPageScroll();
+bool ClearIndependentPendingInput(){
+    for(size_t i=0;i<buttonCount;++i){
+        buttonWasDown[i]=false;buttonDownAt[i]=buttonTapUntil[i]=0;plainPress[i]=false;
+    }
+    ResetThrowHold();
+    if(leftGripWeapon||supportGripWeapon)EngineCamera::SetLeftHandOnWeapon(false);
+    leftGripInteract=leftGripWeapon=leftGripWait=leftGripPrevious=false;
+    supportGripWeapon=supportGripWait=supportGripPrevious=false;
+    interactPrevious=false;PublishInteraction(false,0);
+    snapArmed=false;EngineCamera::CancelDirectSnap();EngineCamera::SetGameSprintHeld(false);
+    ResetPageScroll();quickSaveWanted=false;
+    return SyncQuickSave(); // Failed key-up retains ownership and prevents acknowledgment.
+}
+SecretaryExperiment::PhysicalPad PagePad(const XINPUT_GAMEPAD& p){
+    return {p.wButtons,p.bLeftTrigger,p.bRightTrigger,p.sThumbLX,p.sThumbLY,p.sThumbRX,p.sThumbRY};
+}
+XINPUT_GAMEPAD GamePad(const SecretaryExperiment::PhysicalPad& p){
+    return {p.buttons,p.leftTrigger,p.rightTrigger,p.lx,p.ly,p.rx,p.ry};
+}
+void RouteIndependentInput(XINPUT_GAMEPAD& raw,bool vrAvailable,XINPUT_GAMEPAD& physical,bool physicalAvailable){
+    if(!independentInput.needsRouting())return;
+    const bool calibrationRequested=vrAvailable&&latest.controllerButtons==3&&!independentInput.ownsSources();
+    const bool eligible=independentInputEnabled.load()&&enabled&&channel&&GameInForeground()&&!menuBlocked&&
+        !calibrationInputBlocked&&!calibrationRequested&&!EngineCamera::IndependentPageCalibrationBusy();
+    const auto routed=independentInput.step({PagePad(raw),vrAvailable},{PagePad(physical),physicalAvailable},
+        eligible,ClearIndependentPendingInput);
+    raw=GamePad(routed.vr);physical=GamePad(routed.physical);independentExclusive=routed.exclusive;
+    if(independentExclusive){
+        independentScopeWait=true;
+        if(vrAvailable&&latest.controllerButtons)independentCalibrationWait=true;
+        PublishInteraction(false,0);snapArmed=false;EngineCamera::CancelDirectSnap();
+    }
+}
+bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
+    independentExclusive=false;
+    if(!enabled || !channel){
+        RouteIndependentInput(pad,false,physical,physicalAvailable);
+        PublishInteraction(false,0);return independentExclusive;
+    }
     Transport::Tracking sample{};
     if(Transport::ReadTracking(channel,sample))latest=sample;
     auto now=GetTickCount64();
     bool fresh=latest.tick && now>=latest.tick && now-latest.tick<250;
     Transport::ReadMenu(channel,menuGate.latest);
     menuBlocked=menuGate.Blocked(now);
+    XINPUT_GAMEPAD raw{};
+    const bool vrAvailable=fresh&&latest.gamepad.valid;
+    if(vrAvailable){
+        static_assert(sizeof(raw)==sizeof(Transport::Gamepad)-sizeof(uint32_t));
+        std::memcpy(&raw,&latest.gamepad.buttons,sizeof(raw));
+    }
+    RouteIndependentInput(raw,vrAvailable,physical,physicalAvailable);
+    if(independentExclusive){pad={};connected=true;return true;}
+    if(vrAvailable&&!latest.controllerButtons)independentCalibrationWait=false;
     if(menuBlocked){
         PublishInteraction(false,0);
         pad={};quickSaveWanted=false;
@@ -459,9 +512,9 @@ bool Read(XINPUT_GAMEPAD& pad) {
     }
     if(fresh && latest.gamepad.valid) {
         static_assert(sizeof(pad)==sizeof(Transport::Gamepad)-sizeof(uint32_t));
-        std::memcpy(&pad,&latest.gamepad.buttons,sizeof(pad));connected=true;
+        pad=raw;connected=true;
         if(swapSticks){std::swap(pad.sThumbLX,pad.sThumbRX);std::swap(pad.sThumbLY,pad.sThumbRY);}
-        if(latest.controllerButtons==3)calibrationInputBlocked=true;
+        if(latest.controllerButtons==3&&!independentCalibrationWait)calibrationInputBlocked=true;
         if(calibrationInputBlocked){
             PublishInteraction(false,0);
             pad={};
@@ -471,7 +524,9 @@ bool Read(XINPUT_GAMEPAD& pad) {
             return true;
         }
         ApplyButtons(pad);
-        if(EngineCamera::ImmersiveScopeButton())pad.wButtons|=XINPUT_GAMEPAD_RIGHT_THUMB;
+        const bool scopePulse=EngineCamera::ImmersiveScopeButton();
+        if(independentScopeWait){if(!scopePulse)independentScopeWait=false;}
+        else if(scopePulse)pad.wButtons|=XINPUT_GAMEPAD_RIGHT_THUMB;
         if(snapEnabled)SnapTurn(pad);
         else if(stickUpTarget || stickDownTarget)StickButtons(pad);
     }
@@ -495,14 +550,22 @@ std::atomic<unsigned> menuReasons{};std::atomic<uint64_t> menuReasonsAt{};
 GameMenuPointer::StickScroll scroller;
 void SendWheel(int notches){INPUT i{};i.type=INPUT_MOUSE;i.mi.dwFlags=MOUSEEVENTF_WHEEL;i.mi.mouseData=DWORD(notches*WHEEL_DELTA);SendInput(1,&i,sizeof(i));}
 }
+void ResetPageScroll(){scroller={};}
 DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     DWORD result=originalGet(index,state);
     if(index || !state)return result;
     std::lock_guard lock(guard);XINPUT_GAMEPAD pad{};
-    bool active=Read(pad);
+    XINPUT_GAMEPAD physical=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
+    bool active=Read(pad,physical,result==ERROR_SUCCESS);
+    if(result==ERROR_SUCCESS)state->Gamepad=physical;
     SyncQuickSave(); // also releases F5 when input stops or the game loses focus
     if(!active){EngineCamera::SetGameSprintHeld(false);return result;}
     ++polls;
+    if(independentExclusive){
+        EngineCamera::SetGameSprintHeld(false);
+        pad={};if(std::memcmp(&pad,&previous,sizeof(pad))){previous=pad;++packet;++changes;}
+        state->Gamepad=pad;state->dwPacketNumber=packet;return ERROR_SUCCESS;
+    }
     if(result==ERROR_SUCCESS) {
         const auto& real=state->Gamepad;
         pad.wButtons|=real.wButtons;
@@ -563,6 +626,29 @@ void Install() {
 }
 }
 void EnableInteractionVisual(bool on){interactionVisualEnabled=on;interactionVisualPress=0;}
+uint64_t RequestIndependentPageInput(){return independentInputEnabled.load()?independentInput.begin():0;}
+bool ReleaseIndependentPageInput(uint64_t token){return independentInput.end(token);}
+PageInputStatus IndependentPageInputStatus(uint64_t token){
+    using S=SecretaryExperiment::InputControl::Status;
+    switch(independentInput.status(token)){
+        case S::Requested:return PageInputStatus::Requested;
+        case S::Owned:return PageInputStatus::Owned;
+        case S::Rejected:return PageInputStatus::Rejected;
+        default:return PageInputStatus::Ended;
+    }
+}
+PageInputCommand TakeIndependentPageCommand(uint64_t token){
+    const auto item=independentInput.take(token);
+    using M=SecretaryExperiment::PageCommandMailbox;
+    if(item.kind==M::Kind::Cancel)return PageInputCommand::Cancel;
+    if(item.kind!=M::Kind::Command)return PageInputCommand::None;
+    switch(item.command){
+        case SecretaryExperiment::PageCommand::Previous:return PageInputCommand::Previous;
+        case SecretaryExperiment::PageCommand::Next:return PageInputCommand::Next;
+        case SecretaryExperiment::PageCommand::Close:return PageInputCommand::Close;
+    }
+    return PageInputCommand::None;
+}
 bool LastInteractWasLeft(){return lastInteractLeft.load();}
 bool InteractionHeld(uint64_t now){auto tick=interactionPress.load(std::memory_order_relaxed);return tick&&now>=tick&&now-tick<250;}
 bool InteractionVisualHeld(uint64_t now){auto tick=interactionVisualPress.load(std::memory_order_relaxed);return tick&&now>=tick&&now-tick<250;}
@@ -577,6 +663,7 @@ void SetChannel(Transport::Header* header) {
     NativeMenuPointer::Update({},false,GetTickCount64());
     if(!configured) {
         GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,configPath,nullptr);
+        independentInputEnabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,configPath)!=0;
         imageBrightness=ImageAdjust::Read(L"Brightness",configPath);imageContrast=ImageAdjust::Read(L"Contrast",configPath);
         developerEnabled=GetPrivateProfileIntW(L"VR",L"DeveloperMenu",0,configPath)!=0;
         developerConfigured=developerStartup=DeveloperSettings::Read(configPath);
@@ -733,7 +820,7 @@ void MenuTick(unsigned screenReasons) {
 void OnPresent(bool capture) {
     std::lock_guard lock(guard);Install();
     // If the game stops polling the controller while F5 is held, release it here.
-    if(quickSaveDown && GetTickCount64()-quickSaveSyncAt>250){quickSaveWanted=false;SyncQuickSave();}
+    if(quickSaveKey.down() && GetTickCount64()-quickSaveSyncAt>250){quickSaveWanted=false;SyncQuickSave();}
     if(capture) {
         InputLog("enabled=%d installed=%d connected=%d polls=%llu changes=%llu packet=%lu lastButtons=%04x sticks=%d,%d/%d,%d triggers=%u,%u",
             enabled,installed,connected,polls,changes,packet,previous.wButtons,previous.sThumbLX,previous.sThumbLY,

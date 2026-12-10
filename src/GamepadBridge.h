@@ -7,6 +7,14 @@ bool InteractionVisualHeld(uint64_t now);
 bool InteractionHeld(uint64_t now);
 // The most recent Interact press came from the left grip.
 bool LastInteractWasLeft();
+// Development independent-reader input handoff. Default off through
+// PocketSecretaryIndependentExperiment. No engine calls while its mailbox locks.
+enum class PageInputStatus { Ended, Requested, Owned, Rejected };
+enum class PageInputCommand { None, Previous, Next, Close, Cancel };
+uint64_t RequestIndependentPageInput();
+bool ReleaseIndependentPageInput(uint64_t token);
+PageInputStatus IndependentPageInputStatus(uint64_t token);
+PageInputCommand TakeIndependentPageCommand(uint64_t token);
 void SetChannel(Transport::Header* header);
 void OnPresent(bool capture);
 void MenuTick(unsigned screenReasons);

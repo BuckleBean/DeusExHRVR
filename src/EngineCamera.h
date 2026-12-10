@@ -35,6 +35,7 @@ bool ImmersiveScopeButton();
 // Arms hands calibration. Called from GamepadBridge so the trigger can be a
 // bindable [Buttons] target instead of a pose gesture or an INI edit.
 void ArmHandCalibration();
+bool IndependentPageCalibrationBusy();
 // Grenade landing marker (ThrowAim.h). GamepadBridge reports while the throw
 // button is held past its hold delay, and how long it was held at release.
 bool ThrowMarkerEnabled();

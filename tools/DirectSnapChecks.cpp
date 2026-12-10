@@ -9,10 +9,16 @@ HWND TestForeground(){return reinterpret_cast<HWND>(1);}
 DWORD TestWindowThread(HWND,DWORD* pid){*pid=testFocus?GetCurrentProcessId():0;return 1;}
 #define GetForegroundWindow TestForeground
 #define GetWindowThreadProcessId TestWindowThread
+#include <windows.h>
+// Controller checks must never inject desktop keyboard or mouse input.
+UINT WINAPI TestSendInput(UINT count,LPINPUT,int){return count;}
+#define SendInput TestSendInput
 #include "../src/GamepadBridge.cpp"
+#undef SendInput
 #undef GetForegroundWindow
 #undef GetWindowThreadProcessId
 namespace EngineCamera {
+bool IndependentPageCalibrationBusy(){return false;}
 bool nativeCover{};bool NativeCoverControls(){return nativeCover;}
 bool view=true;float requestedAngle{};unsigned requests{},cancels{};
 bool DialogueEnabled(){return false;}bool DialogueAvailable(){return true;}void SetDialogueEnabled(bool){}
