@@ -508,6 +508,8 @@ grenade throw), `ProjectileLog` (one line per projectile shot), `RuntimePacingLo
 change, in `DeusExHRVR.log`) and `MenuPointerLog` (in-game menu pointer changes and stick-scroll steps) are 0
 unless set to 1. `ControllerBindingLog` stays on: it writes a few startup lines and the missing-hand-pose warning.
 
+**Menu in your hand** (`MenuInHand=1`, default; a first try, not headset tested). The in-game menu (inventory, map, objectives, log) is held in your off hand (left; right in left-handed mode) like a sign, 50 cm wide (`MenuInHandCm`, 20-150), its bottom edge just above your hand, fixed to it. Bring it within 10 cm of your face and it goes back to the usual screen in front of you. The game stops its camera while the menu is open, so the world behind stays still and the mod's hand model is not posed during the menu; the menu pointer still aims at the usual screen 2 m ahead, not at the menu in your hand. `MenuInHand=0` puts the menu back in front of you.
+
 **Menu hands log** (`MenuHandsLog=1`; default 0, off; a diagnostic for menus in the hand). Writes
 `DeusExHRVR-menu-hands.log` in the game folder, at most 600 lines: once a second while the in-game menu is open,
 how many times the game drew any actor and the player (his arms included), whether the mod's hand code ran, how many

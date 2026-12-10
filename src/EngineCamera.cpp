@@ -5634,6 +5634,29 @@ void MenuHandsTick() {
         read?"ok":"none",lh.x,lh.y,lh.z,lg.x,lg.y,lg.z,read?unsigned(live.rightGrip.valid):0u,sh.x,sh.y,sh.z,sg.x,sg.y,sg.z,
         stored.tick&&now>=stored.tick?(long long)(now-stored.tick):-1ll);
 }
+// [VR] MenuInHand (default 1; 0 = the menu 2 m ahead as before) and MenuInHandCm (20-150, default 50): a
+// first try at the in-game menu (inventory, map, objectives, log) held in the off hand (left; right in
+// left-handed mode), like a sign: the whole menu screen on a 16:9 sheet MenuInHandCm wide, bottom edge 6 cm
+// above the grip on the thumb's side, fixed to the hand (CameraMath::HandSheetClipTransform, as
+// ReaderPage=0). Mark, December 9: "Yes, build it", after the MenuHandsLog run showed live positions
+// readable during the menu. The game's camera update (the only place the mod stores positions) stops
+// while the menu is open, so the hand's position is read live from the VR companion here; the eyes stay
+// at the frozen pose the frame is drawn from. Brought within 10 cm of the face (or behind it), or with no
+// fresh hand position, the menu goes back to the plane 2 m ahead. Not done: the menu pointer still aims at
+// that plane; the mod's hand model is not posed during the menu (its poses come from the camera update).
+std::atomic<bool> menuInHand{true};std::atomic<unsigned> menuInHandCm{50};
+bool MenuLiveGrip(Transport::GripPose& grip) {
+    // Called for every menu draw (hundreds of thousands a second): read again only when the clock moves.
+    static Transport::TrackingReader reader; // stateMutex
+    thread_local Transport::GripPose cached{};thread_local uint64_t readAt{};
+    const auto now=GetTickCount64();
+    if(now!=readAt) {
+        readAt=now;Transport::Tracking live{};
+        std::lock_guard lock(stateMutex);
+        cached=reader.Read(channel,live,now)?(leftHanded?live.rightGrip:live.leftGrip):Transport::GripPose{};
+    }
+    grip=cached;return grip.valid!=0;
+}
 void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
     if(menuHandsLog&&gameMenuOpen.load(std::memory_order_relaxed)) {
         ++menuActorDraws;
@@ -8290,6 +8313,13 @@ void __fastcall MatricesHook(void* self,void*) {
     const bool fullHud=uiSnapshot.immersiveScoped||gameMenuOpen.load(std::memory_order_relaxed)||wheelOpen.load(std::memory_order_relaxed);
     auto clipTransform=CameraMath::HudClipTransform(uiSnapshot.tracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
     if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
+    else if(!uiHandTag && gameMenuOpen.load(std::memory_order_relaxed) && !wheelOpen.load(std::memory_order_relaxed) &&
+            !uiSnapshot.immersiveScoped && menuInHand.load(std::memory_order_relaxed)) {
+        Transport::GripPose grip{};CameraMath::Matrix sheet;
+        if(uiSnapshot.tracking.valid && MenuLiveGrip(grip) &&
+           CameraMath::HandSheetClipTransform(uiSnapshot.tracking,eye,grip.pose,menuInHandCm.load(std::memory_order_relaxed)/100.f,.06f,0.f,sheet))
+            clipTransform=sheet;
+    }
     else if(!uiHandTag && !fullHud && readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed)) {
         // ReaderOnly: once the moved reader's draws are being recognised, only they go to the hand
         // (uiReaderDraw); everything else stays on the HUD plane. Until then, or if that gave up,
@@ -8942,6 +8972,8 @@ void Install() {
     scopeLensHideCrosshair=GetPrivateProfileIntW(L"VR",L"ScopeLensHideCrosshair",1,config)!=0;
     menuFacingLog=GetPrivateProfileIntW(L"VR",L"MenuFacingLog",0,config)!=0; // off by default since December 7
     menuHandsLog=GetPrivateProfileIntW(L"VR",L"MenuHandsLog",0,config)!=0;
+    menuInHand=GetPrivateProfileIntW(L"VR",L"MenuInHand",1,config)!=0;
+    {const unsigned cm=GetPrivateProfileIntW(L"VR",L"MenuInHandCm",50,config);menuInHandCm=cm>=20&&cm<=150?cm:50;}
     throwLog=GetPrivateProfileIntW(L"VR",L"ThrowLog",0,config)!=0;
     projectileLog=GetPrivateProfileIntW(L"VR",L"ProjectileLog",0,config)!=0;
     menuTurnGuardOn=GetPrivateProfileIntW(L"VR",L"MenuTurnGuard",1,config)!=0;
