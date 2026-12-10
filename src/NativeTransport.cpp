@@ -130,6 +130,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     p.context->CopyResource(p.shared.Get(),pair);
     EngineCamera::DrawScopeLens(p.context.Get(),p.shared.Get(),h,swap);
     EngineCamera::MenuPictures(p.context.Get(),p.shared.Get());
+    EngineCamera::MenuProbe(p.context.Get(),p.shared.Get());
     p.context->Flush();
     p.header->frameId=p.frame;p.header->swapEyes=swap;
     p.header->rendered=rendered;

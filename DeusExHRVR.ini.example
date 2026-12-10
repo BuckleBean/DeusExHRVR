@@ -120,6 +120,11 @@ MenuHideBackdrop=1
 ; Diagnostic, off by default: 1.5 s after each of the first 3 menu openings, 600 interface draws (where each
 ; lands on screen, whether it was hidden) to DeusExHRVR-menu-draws.log.
 MenuDrawsLog=0
+; Diagnostic, off by default: on each of the first 3 in-game menu openings, a scripted set of pictures
+; (DeusExHRVR-probe-NN-*.bmp): normal, without the menu's draws, without each kind of menu draw in turn,
+; normal again, and one 1 s after the menu closes; plus one recorded frame of the game's other draws
+; (DeusExHRVR-captures/). The menu flickers while it runs. Log: DeusExHRVR-menu-probe.log.
+MenuProbe=0
 ; First try, on hold (a large black area comes with it), so off by default: the in-game menu held in the
 ; off hand like a sign, MenuInHandCm wide (20-150). Bring it to your face for the usual screen. The menu
 ; pointer still aims at the usual screen. 0 = the menu in front of you.

@@ -5606,6 +5606,13 @@ bool menuHandsLog{};unsigned menuHandsLines{};
 bool menuPictures{}; // [VR] MenuPictures (default 0): see MenuPictures below
 // [VR] MenuDrawsLog (default 0) and MenuHideBackdrop (default 1): see MenuBackdrop below.
 bool menuDrawsLog{},menuHideBackdrop{true};
+// [VR] MenuProbe (default 0): see MenuProbe below. Shared between Present and the interface draws.
+bool menuProbe{};
+std::atomic<int> probeHide{};          // 0 none, 1 every interface draw, 2+k the k-th material seen
+std::atomic<unsigned> probeHidden{};   // interface draws skipped by the probe
+std::atomic<bool> probeEffectsDue{};
+constexpr int probeMaterialCap=8;
+std::atomic<uintptr_t> probeMaterials[probeMaterialCap]{};std::atomic<unsigned> probeMaterialDraws[probeMaterialCap]{};
 std::atomic<uint64_t> menuActorDraws{},menuPlayerDraws{},menuModelHandCalls{},menuModelHandApplied{},menuUiDraws{};
 void MenuHandsLine(const char* format,...) {
     if(!menuHandsLog||menuHandsLines>=600)return;
@@ -8514,7 +8521,7 @@ void __fastcall MatricesHook(void* self,void*) {
 // the draw's own scale, indices, material, hidden or not) to DeusExHRVR-menu-draws.log.
 // Render thread only.
 bool MenuBackdrop(void* self,unsigned char* state) {
-    if(!gameMenuOpen.load(std::memory_order_relaxed)||!(menuHideBackdrop||menuDrawsLog))return false;
+    if(!gameMenuOpen.load(std::memory_order_relaxed)||!(menuHideBackdrop||menuDrawsLog||menuProbe))return false;
     static uint64_t openedAt{};static unsigned openings{},logged{};
     static uint64_t seenOpen{};
     const auto now=GetTickCount64();
@@ -8544,8 +8551,19 @@ bool MenuBackdrop(void* self,unsigned char* state) {
             indices=*reinterpret_cast<uint32_t*>(primitive+0x28);
             material=*reinterpret_cast<uintptr_t*>(primitiveState+0xc);flagsUsed=*reinterpret_cast<uint32_t*>(primitiveState);
             hide=menuHideBackdrop&&measured&&indices<=6&&std::abs(x+1.f)<.05f&&y>.95f&&y<1.05f;
+            if(menuProbe) {
+                // The menu's interface draws by material, in the order first seen (render thread only writes).
+                int k=0;for(;k<probeMaterialCap;k++) {
+                    const auto m=probeMaterials[k].load(std::memory_order_relaxed);
+                    if(m==material){++probeMaterialDraws[k];break;}
+                    if(!m){probeMaterials[k]=material;probeMaterialDraws[k]=1;break;}
+                }
+                const int mode=probeHide.load(std::memory_order_relaxed);
+                if(!hide&&(mode==1||(mode>=2&&k==mode-2))){hide=true;++probeHidden;}
+            }
         }
     } __except(EXCEPTION_EXECUTE_HANDLER) {hide=false;}
+    if(menuProbe&&!hide&&probeHide.load(std::memory_order_relaxed)==1){hide=true;++probeHidden;} // also draws not measured
     if(menuDrawsLog&&openedAt&&now>=openedAt+1500&&openings<3) {
         static unsigned thisOpening{};static uint64_t loggingFor{};
         if(loggingFor!=openedAt){loggingFor=openedAt;thisOpening=0;++openings;
@@ -9080,6 +9098,7 @@ void Install() {
     menuLiveView=GetPrivateProfileIntW(L"VR",L"MenuLiveView",1,config)!=0;
     menuDrawsLog=GetPrivateProfileIntW(L"VR",L"MenuDrawsLog",0,config)!=0;
     menuHideBackdrop=GetPrivateProfileIntW(L"VR",L"MenuHideBackdrop",1,config)!=0;
+    menuProbe=GetPrivateProfileIntW(L"VR",L"MenuProbe",0,config)!=0;
     menuPictures=GetPrivateProfileIntW(L"VR",L"MenuPictures",0,config)!=0;
     menuInHand=GetPrivateProfileIntW(L"VR",L"MenuInHand",0,config)!=0;
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"MenuInHandCm",50,config);menuInHandCm=cm>=20&&cm<=150?cm:50;}
@@ -9463,7 +9482,7 @@ void Install() {
 // 5 and 8 s after it opens: DeusExHRVR-menu-<n>.bmp in the game folder, at most 12 a launch. Each picture
 // stalls the frame it is taken on while the GPU finishes. Noted in DeusExHRVR-camera.log. Switch: menuPictures.
 void MenuPictures(ID3D11DeviceContext* ctx,ID3D11Texture2D* target) {
-    if(!menuPictures||!ctx||!target)return;
+    if(!menuPictures||menuProbe||!ctx||!target)return;
     static uint64_t openedAt{};static unsigned taken{},thisOpening{};
     const auto now=GetTickCount64();
     if(!gameMenuOpen.load(std::memory_order_relaxed)){openedAt=0;return;}
@@ -9476,6 +9495,74 @@ void MenuPictures(ID3D11DeviceContext* ctx,ID3D11Texture2D* target) {
     const bool ok=shot.Save(target,path,nullptr);
     FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"menu picture %s ok=%d %.1f s after the menu opened menuInHand=%d\n",
         path,int(ok),(now-openedAt)/1000.0,int(menuInHand.load()));fclose(f);}
+}
+// [VR] MenuProbe (default 0 = off; Mark, December 9: "Had we had a better plan, you could have set things
+// up to measure and screenshot much of this in one go"). One headset run answers the open menu questions:
+// is the solid black area beside the menu panel one of the menu's draws, which one, or something the game
+// draws; is it fixed in the room; is the world soft during the menu from blur or resolution. For each of the
+// first 3 menu openings, pictures of the headset image (DeusExHRVR-probe-NN-<what>.bmp in the game folder):
+// 2.0 s normal; 3.0 s every interface draw hidden; from 3.5 s every 0.5 s the interface draws of one
+// material hidden (up to 6 materials, in the order first seen); 6.5 s one frame of the game's other draws
+// recorded (DeusExHRVR-captures/effects-*.csv, as F8); 7.0 s normal again; and 1 s after the menu closes,
+// a gameplay picture. A hide lasts 3 frames and the picture is taken on the third, so the menu flickers.
+// Each picture is logged with the live head and the menu's anchor to DeusExHRVR-menu-probe.log. Replaces
+// MenuPictures while on. Render thread (Present).
+void MenuProbe(ID3D11DeviceContext* ctx,ID3D11Texture2D* target) {
+    if(!menuProbe||!ctx||!target)return;
+    struct Step{uint32_t at;int mode;const char* what;};
+    static const Step steps[]={{2000,0,"normal"},{3000,1,"no-interface"},{3500,2,"no-material-1"},{4000,3,"no-material-2"},
+        {4500,4,"no-material-3"},{5000,5,"no-material-4"},{5500,6,"no-material-5"},{6000,7,"no-material-6"},
+        {6500,-1,"frame-recording"},{7000,0,"normal-again"}};
+    constexpr int stepCount=int(sizeof(steps)/sizeof(steps[0]));
+    static uint64_t openedAt{},closedAt{};static int openings{},next{},pending=-1,frames{};static unsigned taken{};static bool afterClose{};
+    const auto now=GetTickCount64();
+    auto log=[](const char* text){FILE* f{};if(!fopen_s(&f,"DeusExHRVR-menu-probe.log","a")){fputs(text,f);fclose(f);}};
+    auto shoot=[&](const char* what,uint64_t since,int mode) {
+        if(taken>=40)return;
+        ++taken;
+        static auto& shot=*new ScopeLensProbe::Runtime;shot.Attach(ctx);
+        char path[96];snprintf(path,sizeof(path),"DeusExHRVR-probe-%02u-%s.bmp",taken,what);
+        const bool ok=shot.Save(target,path,nullptr);
+        Transport::Pose head{},anchor{};bool anchored=false,valid=false;
+        {std::lock_guard lock(stateMutex);head=current.tracking.head;valid=current.tracking.valid;anchor=current.menuAnchor;anchored=current.menuAnchored;}
+        auto heading=[](const Transport::Quaternion& q){return std::atan2(2.f*(q.w*q.y+q.x*q.z),1.f-2.f*(q.x*q.x+q.y*q.y))*57.2957795f;};
+        auto pitch=[](const Transport::Quaternion& q){return std::asin(std::clamp(2.f*(q.w*q.x-q.y*q.z),-1.f,1.f))*57.2957795f;};
+        char material[40]="";
+        if(mode>=2){const auto m=probeMaterials[mode-2].load();snprintf(material,sizeof(material)," material %08x (%u draws so far)",unsigned(m),probeMaterialDraws[mode-2].load());}
+        char line[512];snprintf(line,sizeof(line),"%s ok=%d %.1f s %s; hidden draws %u%s; head%s %.3f %.3f %.3f heading %.1f pitch %.1f; menu anchor%s %.3f %.3f %.3f heading %.1f\n",
+            path,int(ok),since/1000.0,gameMenuOpen.load()?"after the menu opened":"after the menu closed",probeHidden.exchange(0),material,
+            valid?"":" (not valid)",head.position.x,head.position.y,head.position.z,heading(head.orientation),pitch(head.orientation),
+            anchored?"":" (none)",anchor.position.x,anchor.position.y,anchor.position.z,heading(anchor.orientation));
+        log(line);
+    };
+    if(!gameMenuOpen.load(std::memory_order_relaxed)) {
+        if(openedAt){openedAt=0;closedAt=now;afterClose=true;probeHide=0;pending=-1;}
+        if(afterClose&&now>=closedAt+1000){afterClose=false;shoot("after-close",now-closedAt,0);}
+        return;
+    }
+    if(!openedAt) {
+        openedAt=now;next=0;pending=-1;afterClose=false;++openings;
+        char line[96];snprintf(line,sizeof(line),"--- menu opening %d\n",openings);log(line);
+    }
+    if(openings>3)return;
+    if(pending>=0) {
+        if(++frames<3)return;
+        shoot(steps[pending].what,now-openedAt,steps[pending].mode);
+        probeHide=0;pending=-1;
+        return;
+    }
+    while(next<stepCount&&now>=openedAt+steps[next].at) {
+        const Step& s=steps[next++];
+        if(s.mode==-1){probeEffectsDue=true;log("frame recording requested\n");continue;}
+        if(s.mode>=2&&!probeMaterials[s.mode-2].load())continue; // fewer materials than steps
+        if(s.mode==2) {
+            std::string table="materials seen so far:";
+            for(int k=0;k<probeMaterialCap;k++){const auto m=probeMaterials[k].load();if(!m)break;char b[48];snprintf(b,sizeof(b)," %d=%08x (%u draws)",k+1,unsigned(m),probeMaterialDraws[k].load());table+=b;}
+            log((table+"\n").c_str());
+        }
+        probeHidden=0;probeHide=s.mode;pending=next-1;frames=0;
+        break;
+    }
 }
 // Lens scope step 2b: called at Present with the copy of the pair that goes to the headset.
 // Half k of it is shown as eye (swap ? 1-k : k), with that eye's pose (the companion).
@@ -9537,8 +9624,16 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     if(screenReasons || gameMenuOpen || wheelOpen || !requested || recenterRequested || !fixedDialogueCamera.load())PublishDialogueDof(false);
     if(screenReasons || gameMenuOpen || !requested || recenterRequested)calibration.Cancel();
     LevelFrozenView(frame);
-    if(effectsCapture){SaveEffects(frame);effectCount=0;shaderTrace.End();}effectsCapture=capture;
-    if(capture)shaderTrace.Begin(frame+1);
+    if(effectsCapture) {
+        SaveEffects(frame);
+        if(menuProbe){FILE* f{};if(!fopen_s(&f,"DeusExHRVR-menu-probe.log","a")){fprintf(f,"frame recording saved: DeusExHRVR-captures/effects-%lu-%llu.csv, %zu non-interface draws%s\n",
+            GetCurrentProcessId(),frame,effectCount,effectCount>=effectTrace.size()?" (FULL: later draws missing)":"");fclose(f);}}
+        effectCount=0;shaderTrace.End();
+    }
+    // MenuProbe: one frame of the game's non-interface draws during the menu, as F8 records them.
+    const bool effects=capture||(menuProbe&&probeEffectsDue.exchange(false));
+    effectsCapture=effects;
+    if(effects)shaderTrace.Begin(frame+1);
     auto completed=pairInfo;pairInfo={};
     {
         // Only while the camera code keeps asking, so a menu or stall can never leave it dark.
