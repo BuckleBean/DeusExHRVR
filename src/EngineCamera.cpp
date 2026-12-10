@@ -5608,6 +5608,10 @@ bool menuPictures{}; // [VR] MenuPictures (default 0): see MenuPictures below
 bool menuDrawsLog{},menuHideBackdrop{true};
 // [VR] MenuProbe (default 0): see MenuProbe below. Shared between Present and the interface draws.
 bool menuProbe{};
+// [VR] MenuHideLetterbox (default 1): see MenuBackdrop.
+bool menuHideLetterbox{true};
+std::atomic<unsigned> letterboxHidden{};
+std::atomic<uintptr_t> backdropMaterial{}; // the plain-colour fill material, learned from the backdrop draws
 std::atomic<int> probeHide{};          // 0 none, 1 every interface draw, 2+k the k-th material seen
 std::atomic<unsigned> probeHidden{};   // interface draws skipped by the probe
 std::atomic<bool> probeEffectsDue{};
@@ -8521,13 +8525,13 @@ void __fastcall MatricesHook(void* self,void*) {
 // the draw's own scale, indices, material, hidden or not) to DeusExHRVR-menu-draws.log.
 // Render thread only.
 bool MenuBackdrop(void* self,unsigned char* state) {
-    if(!gameMenuOpen.load(std::memory_order_relaxed)||!(menuHideBackdrop||menuDrawsLog||menuProbe))return false;
+    if(!gameMenuOpen.load(std::memory_order_relaxed)||!(menuHideBackdrop||menuHideLetterbox||menuDrawsLog||menuProbe))return false;
     static uint64_t openedAt{};static unsigned openings{},logged{};
     static uint64_t seenOpen{};
     const auto now=GetTickCount64();
     if(seenOpen+500<now)openedAt=now; // the menu was closed (no draws seen for half a second)
     seenOpen=now;
-    bool hide=false;float x=0,y=0,sx=0,sy=0;unsigned indices=0;uintptr_t material=0;uint32_t flagsUsed=0;bool measured=false;
+    bool hide=false,letterbox=false;float x=0,y=0,sx=0,sy=0;unsigned indices=0;uintptr_t material=0;uint32_t flagsUsed=0;bool measured=false;
     __try {
         const auto primitive=static_cast<unsigned char*>(self);
         const auto primitiveState=*reinterpret_cast<unsigned char**>(primitive+0x10);
@@ -8550,7 +8554,17 @@ bool MenuBackdrop(void* self,unsigned char* state) {
             sx=ex-x;sy=ey-y;
             indices=*reinterpret_cast<uint32_t*>(primitive+0x28);
             material=*reinterpret_cast<uintptr_t*>(primitiveState+0xc);flagsUsed=*reinterpret_cast<uint32_t*>(primitiveState);
-            hide=menuHideBackdrop&&measured&&indices<=6&&std::abs(x+1.f)<.05f&&y>.95f&&y<1.05f;
+            const bool backdrop=measured&&indices<=6&&std::abs(x+1.f)<.05f&&y>.95f&&y<1.05f;
+            if(backdrop)backdropMaterial=material;
+            hide=menuHideBackdrop&&backdrop;
+            // The game's "letterbox" movie (globalscaleformdatabase 87516): one opaque black frame whose hole
+            // is exactly the 1280x720 stage and whose outer edge reaches 2048 px beyond it. Off screen on a
+            // monitor; in VR a huge black border around the menu screen (Mark, December 9: "a clear black box
+            // around the menu, like a border"; MenuProbe run: the black goes when the plain-colour fill draws
+            // are hidden). Recognised as a plain-colour draw of 24 indices (the frame's 8 triangles) whose
+            // origin lands at -1,-0.75 on screen, as in both draw logs. A first try.
+            if(!hide&&menuHideLetterbox&&probeHide.load(std::memory_order_relaxed)!=20&&measured&&indices==24&&
+               std::abs(x+1.f)<.05f&&std::abs(y+.75f)<.05f){hide=true;++letterboxHidden;letterbox=true;}
             if(menuProbe) {
                 // The menu's interface draws by material, in the order first seen (render thread only writes).
                 int k=0;for(;k<probeMaterialCap;k++) {
@@ -8559,7 +8573,10 @@ bool MenuBackdrop(void* self,unsigned char* state) {
                     if(!m){probeMaterials[k]=material;probeMaterialDraws[k]=1;break;}
                 }
                 const int mode=probeHide.load(std::memory_order_relaxed);
-                if(!hide&&(mode==1||(mode>=2&&k==mode-2))){hide=true;++probeHidden;}
+                const bool solid=material&&material==backdropMaterial.load(std::memory_order_relaxed);
+                const bool group=(mode==1)||(mode>=2&&mode<2+probeMaterialCap&&k==mode-2)||
+                    (mode==31&&solid&&indices==24)||(mode==32&&solid&&indices==6)||(mode==33&&solid&&indices!=24&&indices!=6);
+                if(!hide&&group){hide=true;++probeHidden;}
             }
         }
     } __except(EXCEPTION_EXECUTE_HANDLER) {hide=false;}
@@ -8572,7 +8589,7 @@ bool MenuBackdrop(void* self,unsigned char* state) {
             ++thisOpening;++logged;
             FILE* f{};if(!fopen_s(&f,"DeusExHRVR-menu-draws.log","a")){
                 fprintf(f,"%u origin %s%.3f,%.3f full-stage extent %.3f,%.3f indices %u material %08x flags %08x eye %d%s\n",thisOpening,
-                    measured?"":"(unmeasured) ",x,y,sx,sy,indices,unsigned(material),flagsUsed,int(state[0x5ea]),hide?" HIDDEN":"");fclose(f);}
+                    measured?"":"(unmeasured) ",x,y,sx,sy,indices,unsigned(material),flagsUsed,int(state[0x5ea]),letterbox?" HIDDEN (letterbox)":hide?" HIDDEN":"");fclose(f);}
         }
     }
     return hide;
@@ -9099,6 +9116,7 @@ void Install() {
     menuDrawsLog=GetPrivateProfileIntW(L"VR",L"MenuDrawsLog",0,config)!=0;
     menuHideBackdrop=GetPrivateProfileIntW(L"VR",L"MenuHideBackdrop",1,config)!=0;
     menuProbe=GetPrivateProfileIntW(L"VR",L"MenuProbe",0,config)!=0;
+    menuHideLetterbox=GetPrivateProfileIntW(L"VR",L"MenuHideLetterbox",1,config)!=0;
     menuPictures=GetPrivateProfileIntW(L"VR",L"MenuPictures",0,config)!=0;
     menuInHand=GetPrivateProfileIntW(L"VR",L"MenuInHand",0,config)!=0;
     {const unsigned cm=GetPrivateProfileIntW(L"VR",L"MenuInHandCm",50,config);menuInHandCm=cm>=20&&cm<=150?cm:50;}
@@ -9504,7 +9522,8 @@ void MenuPictures(ID3D11DeviceContext* ctx,ID3D11Texture2D* target) {
 // 2.0 s normal; 3.0 s every interface draw hidden; from 3.5 s every 0.5 s the interface draws of one
 // material hidden (up to 6 materials, in the order first seen); 6.5 s one frame of the game's other draws
 // recorded (DeusExHRVR-captures/effects-*.csv, as F8); 7.0 s normal again; and 1 s after the menu closes,
-// a gameplay picture. A hide lasts 3 frames and the picture is taken on the third, so the menu flickers.
+// a gameplay picture. Then (MenuHideLetterbox checks) 7.5 s the letterbox shown again, 8.0, 8.5 and 9.0 s the
+// plain-colour fill draws of 24, 6 and other index counts hidden. A hide lasts 3 frames and the picture is taken on the third, so the menu flickers.
 // Each picture is logged with the live head and the menu's anchor to DeusExHRVR-menu-probe.log. Replaces
 // MenuPictures while on. Render thread (Present).
 void MenuProbe(ID3D11DeviceContext* ctx,ID3D11Texture2D* target) {
@@ -9512,7 +9531,10 @@ void MenuProbe(ID3D11DeviceContext* ctx,ID3D11Texture2D* target) {
     struct Step{uint32_t at;int mode;const char* what;};
     static const Step steps[]={{2000,0,"normal"},{3000,1,"no-interface"},{3500,2,"no-material-1"},{4000,3,"no-material-2"},
         {4500,4,"no-material-3"},{5000,5,"no-material-4"},{5500,6,"no-material-5"},{6000,7,"no-material-6"},
-        {6500,-1,"frame-recording"},{7000,0,"normal-again"}};
+        {6500,-1,"frame-recording"},{7000,0,"normal-again"},
+        // MenuHideLetterbox checks: the letterbox drawn again (before/after), and the plain-colour fill draws
+        // split by size, in case the black is another of them.
+        {7500,20,"letterbox-shown"},{8000,31,"no-fill-24"},{8500,32,"no-fill-6"},{9000,33,"no-fill-other"}};
     constexpr int stepCount=int(sizeof(steps)/sizeof(steps[0]));
     static uint64_t openedAt{},closedAt{};static int openings{},next{},pending=-1,frames{};static unsigned taken{};static bool afterClose{};
     const auto now=GetTickCount64();
@@ -9528,9 +9550,9 @@ void MenuProbe(ID3D11DeviceContext* ctx,ID3D11Texture2D* target) {
         auto heading=[](const Transport::Quaternion& q){return std::atan2(2.f*(q.w*q.y+q.x*q.z),1.f-2.f*(q.x*q.x+q.y*q.y))*57.2957795f;};
         auto pitch=[](const Transport::Quaternion& q){return std::asin(std::clamp(2.f*(q.w*q.x-q.y*q.z),-1.f,1.f))*57.2957795f;};
         char material[40]="";
-        if(mode>=2){const auto m=probeMaterials[mode-2].load();snprintf(material,sizeof(material)," material %08x (%u draws so far)",unsigned(m),probeMaterialDraws[mode-2].load());}
-        char line[512];snprintf(line,sizeof(line),"%s ok=%d %.1f s %s; hidden draws %u%s; head%s %.3f %.3f %.3f heading %.1f pitch %.1f; menu anchor%s %.3f %.3f %.3f heading %.1f\n",
-            path,int(ok),since/1000.0,gameMenuOpen.load()?"after the menu opened":"after the menu closed",probeHidden.exchange(0),material,
+        if(mode>=2&&mode<2+probeMaterialCap){const auto m=probeMaterials[mode-2].load();snprintf(material,sizeof(material)," material %08x (%u draws so far)",unsigned(m),probeMaterialDraws[mode-2].load());}
+        char line[600];snprintf(line,sizeof(line),"%s ok=%d %.1f s %s; letterbox draws hidden %u; hidden draws %u%s; head%s %.3f %.3f %.3f heading %.1f pitch %.1f; menu anchor%s %.3f %.3f %.3f heading %.1f\n",
+            path,int(ok),since/1000.0,gameMenuOpen.load()?"after the menu opened":"after the menu closed",letterboxHidden.exchange(0),probeHidden.exchange(0),material,
             valid?"":" (not valid)",head.position.x,head.position.y,head.position.z,heading(head.orientation),pitch(head.orientation),
             anchored?"":" (none)",anchor.position.x,anchor.position.y,anchor.position.z,heading(anchor.orientation));
         log(line);
@@ -9554,13 +9576,13 @@ void MenuProbe(ID3D11DeviceContext* ctx,ID3D11Texture2D* target) {
     while(next<stepCount&&now>=openedAt+steps[next].at) {
         const Step& s=steps[next++];
         if(s.mode==-1){probeEffectsDue=true;log("frame recording requested\n");continue;}
-        if(s.mode>=2&&!probeMaterials[s.mode-2].load())continue; // fewer materials than steps
+        if(s.mode>=2&&s.mode<2+probeMaterialCap&&!probeMaterials[s.mode-2].load())continue; // fewer materials than steps
         if(s.mode==2) {
             std::string table="materials seen so far:";
             for(int k=0;k<probeMaterialCap;k++){const auto m=probeMaterials[k].load();if(!m)break;char b[48];snprintf(b,sizeof(b)," %d=%08x (%u draws)",k+1,unsigned(m),probeMaterialDraws[k].load());table+=b;}
             log((table+"\n").c_str());
         }
-        probeHidden=0;probeHide=s.mode;pending=next-1;frames=0;
+        probeHidden=0;letterboxHidden=0;probeHide=s.mode;pending=next-1;frames=0;
         break;
     }
 }

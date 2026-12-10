@@ -117,6 +117,9 @@ MenuLiveView=1
 ; First try: hide the in-game menu's full-screen black backdrop (in VR a black slab around the menu panel).
 ; 0 = drawn as before.
 MenuHideBackdrop=1
+; First try: hide the game's letterbox border (off screen on a monitor; in VR a huge black frame around the
+; menu screen) while the in-game menu is open. 0 = drawn as before.
+MenuHideLetterbox=1
 ; Diagnostic, off by default: 1.5 s after each of the first 3 menu openings, 600 interface draws (where each
 ; lands on screen, whether it was hidden) to DeusExHRVR-menu-draws.log.
 MenuDrawsLog=0
