@@ -7,6 +7,7 @@
 #include <vector>
 #if defined(_M_IX86)
 #include "PocketSecretary/NativeCalls.h"
+#include "PocketSecretary/PickupNativeBindings.h"
 unsigned creates{},queues{},applies{},removes{},disables{},failCreate{},failQueue{};
 bool failApply{},failRemove{},failDisable{};
 std::vector<void*> createdTargets,removedTargets;
@@ -51,6 +52,7 @@ int wmain(int argc,wchar_t** argv){
     const auto base=reinterpret_cast<uintptr_t>(memory);
     for(const auto& h:PocketSecretaryProbe::hooks)std::memcpy(memory+h.address-0x400000,h.bytes,h.length);
     for(const auto& h:PocketSecretaryNativeBindings::requests)std::memcpy(memory+h.address-0x400000,h.bytes,h.length);
+    for(const auto& h:SecretaryExperiment::PickupNativeBindings::requests)std::memcpy(memory+h.address-0x400000,h.bytes,h.length);
     for(const auto& h:SecretaryExperiment::NativeCalls::signatures)std::memcpy(memory+h.address-0x400000,h.bytes,h.length);
     Check(SecretaryExperiment::NativeCalls::Validate(base),"actual native call bindings validate before hooks");
     memory[0x5a6a50-0x400000]^=1;
@@ -97,6 +99,17 @@ int wmain(int argc,wchar_t** argv){
     Reset();failApply=true;
     Check(!PocketSecretaryNativeBindings::Install(base,config,true,events)&&creates==20&&disables==20&&
           removes==0&&!PocketSecretaryNativeHooks::active,"failed combined startup leaves lifecycle observers inactive");
+    Reset();
+    const auto& pickup=SecretaryExperiment::PickupNativeBindings::requests;
+    Check(PocketSecretaryNativeBindings::Install(base,config,true,events,pickup,std::size(pickup))&&creates==44&&queues==44&&applies==1,
+          "real pickups and existing probe share one transaction with 44 unique hooks");
+    Reset();failCreate=44;
+    Check(!PocketSecretaryNativeBindings::Install(base,config,true,events,pickup,std::size(pickup))&&creates==44&&removes==43&&applies==0&&!PocketSecretaryNativeHooks::active,
+          "last pickup hook failure rolls back whole union without activating observers");
+    Reset();setProbe(false);
+    Check(PocketSecretaryNativeBindings::Install(base,config,true,events,pickup,std::size(pickup))&&creates==37,
+          "real pickups do not require the optional twelve-hook probe");
+    setProbe(true);
     Reset();
     namespace Runtime=SecretaryExperiment::BoundaryRuntime;
     using Kind=PocketSecretaryNativeHooks::Kind;
@@ -148,9 +161,15 @@ int wmain(int argc,wchar_t** argv){
     *reinterpret_cast<uintptr_t*>(renderer+0x111584)=reinterpret_cast<uintptr_t>(completed);
     windowExpected=true;Runtime::Observe(frame,true);Runtime::Observe(frame,false);
     Check(functionalFrames==2,"validated native boundary reaches functional callback");
+    const auto oldPhase=Runtime::phase.load();Runtime::phase=0;Runtime::functional.pickups=true;
+    Runtime::Observe(frame,true);Runtime::Observe(frame,false);
+    Check(functionalFrames==3&&Runtime::phase==0,"real-pickup frame runs cold without opening any ordinary e-book");
+    Runtime::OrdinaryBook(true,&controller,99,false);
+    Check(Runtime::phase==0,"ordinary books cannot arm the synthetic experiment in real-pickup mode");
+    Runtime::functional.pickups=false;Runtime::phase=oldPhase;
     Check(ResetEvent(completed)!=FALSE,"reset test-owned event");windowExpected=false;
     Runtime::Observe(frame,true);Runtime::Observe(frame,false);
-    Check(functionalFrames==3,"busy native event cannot reuse earlier completion");
+    Check(functionalFrames==4,"busy native event cannot reuse earlier completion");
     Check(!Runtime::AwaitMutationWindow(),"bounded wait refused outside reviewed callback");
     Runtime::draining=true;
     Check(!Runtime::AwaitMutationWindow(),"unsignaled manual event times out without admission");

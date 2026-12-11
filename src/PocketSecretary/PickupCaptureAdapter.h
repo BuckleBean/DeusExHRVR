@@ -1,0 +1,137 @@
+#pragma once
+#include "PickupNativeHooks.h"
+#include "PickupCaptureLedger.h"
+#include "NativeSecretaryQueue.h"
+
+namespace SecretaryExperiment {
+#if defined(_M_IX86)
+// Serialized observation only. Admission must prove the native action's hand;
+// this class never infers it from timestamps or global last-interact history.
+// No page, read-effect, notification, inventory or world mutation calls.
+template<size_t Capacity=8> class PickupCaptureAdapter {
+    using H=PickupNativeHooks::Notice;
+    using K=PickupNativeHooks::Kind;
+    using Ledger=PickupCaptureLedger<Capacity>;
+public:
+    struct Admission {bool proven{},left{};};
+    using Admit=Admission(*)(uint32_t component,uint32_t actor,uint32_t target);
+    using AdmitContext=Admission(*)(void*,uint32_t component,uint32_t actor,uint32_t target);
+private:
+    struct Queue {bool used{},flushing{};uint32_t inventory{},pointer{},count{};uint64_t generation{};};
+    struct Frame {
+        K kind{};void* self{};uint64_t epoch{},token{};int quantity{};bool quantitySeen{},captured{};
+        uint32_t container{},data{},ordinal{},id{};typename Ledger::Queue queue;
+        SecretaryCapture::Message message;
+    };
+    SecretaryCapture memory_;NativeSecretaryQueue decoder_;Admit admit_{};
+    AdmitContext admitContext_{};void* admissionContext_{};
+    Ledger ledger_;std::array<Queue,Capacity> queues_{};
+    std::array<Frame,32> stack_{};size_t depth_{};unsigned overflow_{};
+    std::array<uint64_t,Capacity> tokens_{};
+    uint64_t epoch_{},serial_{};bool failed_{};
+    bool caller(uintptr_t actual,uint32_t preferred)const{return uint64_t(memory_.image)+preferred-0x400000u==actual;}
+    typename Ledger::Queue key(const Queue& q)const{return {epoch_,q.inventory,q.generation};}
+    Queue* find(uint32_t inventory){for(auto& q:queues_)if(q.used&&q.inventory==inventory)return &q;return nullptr;}
+    void fail(){failed_=true;ledger_.changeWorld(0);}
+    void collect(){for(auto& t:tokens_)if(t&&ledger_.retire(t))t=0;}
+    Frame* world(){for(size_t i=depth_;i;--i)if(stack_[i-1].kind==K::WorldAcquire)return &stack_[i-1];return nullptr;}
+    void enqueue(Frame& frame,const H& n){
+        const auto inventory=uint32_t(uintptr_t(n.self));uint32_t loader{},pointer{},count{},id{};
+        if(n.count!=1||!memory_.field(n.args[0],12,4,id)||
+           !memory_.field(inventory,0x2814,4,loader)||!memory_.field(inventory,0x2818,4,pointer)){fail();return;}
+        Queue* q=find(inventory);
+        if(!loader){
+            if(q||serial_==UINT64_MAX){fail();return;}
+            for(auto& candidate:queues_)if(!candidate.used){q=&candidate;break;}
+            if(!q){fail();return;}
+            *q={true,false,inventory,0,0,++serial_};
+        }else{
+            if(!q||q->flushing||!pointer||!memory_.field(pointer,0,4,count)||count!=q->count||
+               (q->pointer&&q->pointer!=pointer)){fail();return;}
+            q->pointer=pointer;
+        }
+        uint64_t token{};
+        // Match the exact acquisition data/container inside the world function's
+        // own +2C call. A nested nonmatching InventoryAdd masks outer provenance.
+        for(size_t i=depth_-1;i;--i){auto& parent=stack_[i-1];
+            if(parent.kind==K::InventoryAdd){
+                if(parent.container==inventory&&parent.data==n.args[0]&&caller(n.caller,0x776d5a))token=parent.token;
+                break;
+            }
+            if(parent.kind==K::WorldAcquire)break;
+        }
+        frame.queue=key(*q);frame.ordinal=q->count;frame.id=id;
+        if(!ledger_.append(frame.queue,q->count,id,token)){fail();return;}
+        ++q->count;
+    }
+public:
+    PickupCaptureAdapter(SecretaryCapture reader,Admit admit):memory_(reader),decoder_{reader},admit_(admit){}
+    PickupCaptureAdapter(SecretaryCapture reader,AdmitContext admit,void* context)
+        :memory_(reader),decoder_{reader},admitContext_(admit),admissionContext_(context){}
+    void changeWorld(uint64_t epoch){epoch_=epoch;failed_=false;queues_={};tokens_={};ledger_.changeWorld(epoch);}
+    bool failed()const{return failed_||ledger_.saturated();}
+    auto take(){return failed()?std::optional<typename Ledger::Ready>{}:ledger_.take();}
+    void notice(const H& n,bool entering){
+        if(entering){
+            if(depth_==stack_.size()||overflow_){++overflow_;fail();return;}
+            auto& f=stack_[depth_++];f={};f.kind=n.kind;f.self=n.self;f.epoch=epoch_;
+            if(!epoch_||failed_)return;
+            if(n.kind==K::WorldAcquire){
+                uint32_t actor{},target{};
+                const auto component=uint32_t(uintptr_t(n.self));
+                if(!memory_.field(component,8,4,actor)||!actor||!memory_.field(component,0x50,4,target)||!target)return;
+                const auto admission=admitContext_?admitContext_(admissionContext_,component,actor,target):
+                    admit_?admit_(component,actor,target):Admission{};
+                f.token=ledger_.begin(epoch_,admission.left,admission.proven);
+                if(f.token){for(auto& t:tokens_)if(!t){t=f.token;break;}}
+            }else if(n.kind==K::InventoryAdd){
+                // Current frame is InventoryAdd, so nearest world is its caller scope.
+                auto* w=world();
+                if(w&&w->epoch==epoch_&&w->self==n.self&&w->token&&n.count==7&&caller(n.caller,0x6717b9)&&
+                   n.args[3]==0&&n.args[4]==0&&n.args[5]==8&&n.args[6]==0){
+                    if(!memory_.field(uint32_t(uintptr_t(n.self)),0x10,4,f.container))return;
+                    f.token=w->token;f.data=n.args[2];
+                }
+            }else if(n.kind==K::Enqueue)enqueue(f,n);
+            else if(n.kind==K::Flush){
+                auto* q=find(uint32_t(uintptr_t(n.self)));NativeSecretaryQueue::Snapshot snapshot;
+                // The engine polls empty inventories too, and a save may already
+                // contain an unobserved load. Neither can prove a pickup.
+                if(!q)return;
+                if(q->flushing||!decoder_.snapshot(q->inventory,snapshot)||snapshot.count!=q->count||
+                   (q->pointer&&q->pointer!=snapshot.queue)){fail();return;}
+                q->pointer=snapshot.queue;q->flushing=true;f.queue=key(*q);
+            }else if(n.kind==K::Journal&&caller(n.caller,0x7766cc)&&n.count==4){
+                auto* q=find(n.inventory);NativeSecretaryQueue::Snapshot snapshot;
+                if(!q)return;
+                if(!q->flushing||!decoder_.snapshot(n.inventory,snapshot)||snapshot.queue!=q->pointer||snapshot.count!=q->count){fail();return;}
+                f.queue=key(*q);f.ordinal=n.ordinal;f.id=n.args[0];
+                f.captured=decoder_.capture(snapshot,n.ordinal,n.args[0],n.args[1],n.args[2],f.message);
+            }
+            return;
+        }
+        if(overflow_){--overflow_;return;}
+        if(!depth_){fail();return;}
+        auto& f=stack_[depth_-1];
+        if(f.kind!=n.kind||f.self!=n.self){fail();return;}
+        if(!failed_&&f.epoch==epoch_){
+            if(!n.completed)fail();
+            else if(n.kind==K::InventoryAdd&&f.token){
+                auto* w=world();
+                if(!w||w->token!=f.token||w->quantitySeen)fail();
+                else{w->quantitySeen=true;w->quantity=int16_t(n.result&0xffff);}
+            }else if(n.kind==K::WorldAcquire&&f.token){
+                ledger_.settle(f.token,f.quantity,f.quantitySeen&&(n.result&255)!=0);
+            }else if(n.kind==K::Journal&&f.captured){
+                ledger_.journal(f.queue,f.ordinal,f.id,n.args[2],(n.result&255)!=0,std::move(f.message));
+            }else if(n.kind==K::Flush&&f.queue.generation){
+                ledger_.finishQueue(f.queue);auto* q=find(uint32_t(f.queue.inventory));
+                if(q&&q->generation==f.queue.generation)*q={};else fail();
+            }
+            collect();
+        }
+        f={};--depth_;
+    }
+};
+#endif
+}

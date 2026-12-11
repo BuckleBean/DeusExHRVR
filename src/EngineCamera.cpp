@@ -5579,8 +5579,16 @@ void IndependentRemove(void* owner,void* wrapper,uint64_t generation,bool alive)
         readerSession.close(ReaderSession::Source::Independent,owner,generation);
     }
 }
+unsigned independentVisibleDrawBaseline{};
 bool IndependentVisible(void* wrapper,bool show){
-    return HudIsolationCheck::LiveWrapper(wrapper)&&HudIsolationCheck::Write(wrapper,"_root._alpha",show?100:0);
+    if(!HudIsolationCheck::LiveWrapper(wrapper)||!HudIsolationCheck::Write(wrapper,"_root._alpha",show?100:0))return false;
+    if(show)independentVisibleDrawBaseline=readerOnStage.load();
+    return true;
+}
+bool IndependentPresented(void* owner,void* wrapper,uint64_t generation){
+    return readerSession.matches(ReaderSession::Source::Independent,owner,generation)&&
+        HudIsolationCheck::LiveWrapper(wrapper)&&readerParked.load()&&!readerGaveUp.load()&&
+        readerOnStage.load()!=independentVisibleDrawBaseline;
 }
 void IndependentStyle(void* wrapper,uint64_t generation){
     using namespace SecretaryExperiment;
@@ -5588,7 +5596,7 @@ void IndependentStyle(void* wrapper,uint64_t generation){
     const auto table=*reinterpret_cast<const uintptr_t* const*>(wrapper);
     const ColorApi api{reinterpret_cast<ColorApi::Get>(table[23]),reinterpret_cast<ColorApi::Set>(table[24]),
         NativeCalls::at<ColorApi::Drop>(0x858ab0)};
-    const auto result=FunctionalRuntime::theme.apply(api,wrapper,generation,0xe9b94f,true);
+    const auto result=FunctionalRuntime::Theme().apply(api,wrapper,generation,0xe9b94f,true);
     if(result==ReaderTextTheme::Result::Applied||result==ReaderTextTheme::Result::Unchanged)
         FunctionalRuntime::Log("yellow title/body verified");
     else if(result==ReaderTextTheme::Result::RestoreFailed)
@@ -9268,7 +9276,8 @@ void Install() {
         SecretaryExperiment::BoundaryRuntime::MutationWindow,IndependentEligible,
         GamepadBridge::RequestIndependentPageInput,GamepadBridge::IndependentPageInputStatus,
         GamepadBridge::ReleaseIndependentPageInput,GamepadBridge::TakeIndependentPageCommand,
-        IndependentPlace,IndependentPlacementUpdate,IndependentRemove,IndependentVisible,IndependentStyle,nullptr});
+        IndependentPlace,IndependentPlacementUpdate,IndependentRemove,IndependentVisible,IndependentStyle,nullptr,
+        nullptr,nullptr,IndependentPresented,nullptr});
     SecretaryExperiment::BoundaryRuntime::Install(base,config,secretaryFunctions);
     if(SecretaryExperiment::BoundaryRuntime::report){
         fprintf(SecretaryExperiment::BoundaryRuntime::report,"preparation=%s\n",SecretaryExperiment::FunctionalRuntime::preparation);

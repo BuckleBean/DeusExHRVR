@@ -25,11 +25,17 @@ static_assert(sizeof(requests)/sizeof(requests[0])==static_cast<unsigned>(H::Kin
 inline std::atomic<bool> attempted{};
 // The coordinator must provide stable callbacks and all non-hook prerequisites.
 // This function does not authorize factory calls or infer native mutation safety.
-inline bool Install(uintptr_t base,const wchar_t* config,bool experiment,H::Callbacks events={}){
+inline bool Install(uintptr_t base,const wchar_t* config,bool experiment,H::Callbacks events={},
+                    const PocketSecretaryProbe::Hook* extra=nullptr,size_t extraCount=0){
     if(!experiment)return PocketSecretaryProbe::Install(base,config);
     if(!events.observe || !events.omitAttachment || attempted.exchange(true))return false;
     H::callbacks=events;
-    const bool installed=PocketSecretaryProbe::Install(base,config,requests,sizeof(requests)/sizeof(requests[0]));
+    constexpr size_t ordinaryCount=sizeof(requests)/sizeof(requests[0]);
+    PocketSecretaryProbe::Hook combined[64]{};
+    if(extraCount>64-ordinaryCount||(extraCount&&!extra))return false;
+    for(size_t i=0;i<ordinaryCount;++i)combined[i]=requests[i];
+    for(size_t i=0;i<extraCount;++i)combined[ordinaryCount+i]=extra[i];
+    const bool installed=PocketSecretaryProbe::Install(base,config,combined,ordinaryCount+extraCount);
     if(installed)H::active.store(true,std::memory_order_release);
     return installed;
 }

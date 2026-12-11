@@ -1,5 +1,7 @@
 // Actual coordinator, fake native engine and private memory. No game calls.
 #include "../src/PocketSecretary/SyntheticCoordinator.h"
+#include "../src/PocketSecretary/CapturedPages.h"
+#include "../src/PocketSecretary/PickupRuntime.h"
 #include <map>
 #include <cstdio>
 #include <cstdlib>
@@ -9,12 +11,15 @@ using namespace GamepadBridge;
 unsigned checks{},retains{},releases{},factories{},invokes{},shutdowns{},placed{},removed{},updates{},shown{},hidden{},styles{},inputEnds{};
 bool safe=true,eligible=true,readyCallback=true,nullFactory{},failText{},failPlace{},contextReadable=true,assetSettled=true;
 unsigned waits{};bool completeWait{},changeDuringWait{};
+unsigned readEffects{};bool drewPage{},changeDuringRead{};
 unsigned threadId=7;
 PageInputStatus status=PageInputStatus::Owned;
 PageInputCommand command=PageInputCommand::None;
 std::map<uintptr_t,uint32_t> memory;
 int movie{},resource{},asset{};
 SyntheticCoordinator* current{};
+std::string deliveredTitle,deliveredBody;
+PageCallback lastCallback{};void* lastCallbackToken{};
 void Check(bool good,const char* label){++checks;if(!good){std::printf("FAIL %s\n",label);std::exit(1);}}
 void str(uintptr_t address,const char* value){for(unsigned i=0;;++i){memory[address+i]=static_cast<unsigned char>(value[i]);if(!value[i])break;}}
 bool Read(uintptr_t address,uint32_t& value){if(!contextReadable)return false;auto i=memory.find(address);if(i==memory.end())return false;value=i->second;return true;}
@@ -25,6 +30,7 @@ bool __cdecl Settled(void* p){return p==&asset&&assetSettled;}
 int __cdecl Release(void** p){Check(*p==&asset&&safe,"release at safe boundary");++releases;return 0;}
 void __fastcall Drop(void*,void*,MovieValue*,void*){}
 void* __fastcall Factory(void* manager,void*,void* descriptor,uint32_t actor,unsigned flag,PageCallback callback,void* token,void* context){
+    lastCallback=callback;lastCallbackToken=token;
     ++factories;Check(safe&&manager==reinterpret_cast<void*>(0x2000)&&descriptor==reinterpret_cast<void*>(0x5000)&&actor==99&&flag==1&&!context,"validated independent factory arguments");
     if(nullFactory)return nullptr;
     Notice n{Kind::Constructor,&movie};n.count=7;n.args[3]=reinterpret_cast<uintptr_t>(&resource);
@@ -36,7 +42,9 @@ void* __fastcall Factory(void* manager,void*,void* descriptor,uint32_t actor,uns
 }
 bool __fastcall Invoke(void* self,void*,const char* path,MovieValue*,const MovieValue* args,unsigned count){
     ++invokes;Check(self==&movie&&safe,"invoke only owned page at safe boundary");
-    if(std::strstr(path,"SetReadableData")){Check(count==2&&args[0].type==4&&args[1].type==4,"two borrowed text arguments");return !failText;}
+    if(std::strstr(path,"SetReadableData")){Check(count==2&&args[0].type==4&&args[1].type==4,"two borrowed text arguments");
+        const char* title{};const char* body{};std::memcpy(&title,&args[0].number,sizeof(title));std::memcpy(&body,&args[1].number,sizeof(body));
+        deliveredTitle=title;deliveredBody=body;return !failText;}
     Check(count==1&&args[0].type==3,"one numeric page command");return true;
 }
 void __fastcall Shutdown(void* self,void*,unsigned flag){
@@ -57,26 +65,71 @@ void Style(void* m,uint64_t generation){Check(safe&&m==&movie&&generation==900,"
 void Log(const char*){}
 bool Pending(uint64_t n){Check(n==44,"pending query preserves matching ownership");return command!=PageInputCommand::None;}
 bool Await(){++waits;if(changeDuringWait)memory[0x4004]=100;safe=completeWait;return safe;}
+bool Presented(void*,void* m,uint64_t generation){Check(m==&movie&&generation==900,"presentation evidence belongs to this page");return drewPage;}
+void OnPresented(){++readEffects;if(changeDuringRead)memory[0x4004]=100;}
 
 struct Fixture {
     SyntheticCoordinator coordinator{NativeContext{0x400000,Read},{Lookup,Retain,Settled,Release},
         {reinterpret_cast<PageApi::Factory>(Factory),reinterpret_cast<PageApi::Shutdown>(Shutdown),Thread,
         {reinterpret_cast<TextApi::Invoke>(Invoke),reinterpret_cast<ColorApi::Drop>(Drop)}},
-        {Safe,Eligible,Request,Status,End,Take,Place,Update,Remove,Visible,Style,Log,Pending,Await}};
-    Fixture(){
+        {Safe,Eligible,Request,Status,End,Take,Place,Update,Remove,Visible,Style,Log,Pending,Await,Presented,OnPresented}};
+    Fixture(bool arm=true){
+        deliveredTitle.clear();deliveredBody.clear();
         waits=0;completeWait=changeDuringWait=false;
+        readEffects=0;drewPage=changeDuringRead=false;
         retains=releases=factories=invokes=shutdowns=placed=removed=updates=shown=hidden=styles=inputEnds=0;
         safe=eligible=readyCallback=contextReadable=assetSettled=true;nullFactory=failText=failPlace=false;threadId=7;status=PageInputStatus::Owned;command=PageInputCommand::None;
         memory.clear();memory[0x1c90b00]=0x2000;memory[0x1a07b1c]=0x3000;memory[0x3008]=0;memory[0x3000]=0x4000;memory[0x4004]=99;memory[0x401c]=0;
         memory[0x6004]=0x7000;memory[0x6008]=0x5000;memory[0x6038]=0;memory[0x7018]=0x5000;memory[0x7020]=0x7100;
         memory[0x5000]=0x8000;memory[0x5094]=9729;memory[0x5018]=0;str(0x8000,"scaleform\\inworld\\readables\\ireader\\ireader");str(0xe5b530,"pc-w\\");
         memory[reinterpret_cast<uintptr_t>(&movie)+0x10]=0;memory[reinterpret_cast<uintptr_t>(&movie)+0x4c]=0;
-        current=&coordinator;coordinator.arm(0x6000,1,true,7);
+        current=&coordinator;if(arm)coordinator.arm(0x6000,1,true,7);
     }
     void frame(uint64_t now,bool closed=false,bool gone=false){coordinator.frame(threadId,now,closed,gone,true);}
     void open(){frame(100);frame(200,true,true);frame(300,true,true);Check(coordinator.state()==SyntheticCoordinator::State::Reading,"synthetic reader opened");}
 };
+#include "PocketSecretaryPickupRuntimeChecks.h"
 int main(){
+    PickupRuntimeChecks::Run();
+    {Fixture f(false);
+     Check(f.coordinator.beginCaptured(0x5000,{"Secretary","Body"},true,7,1),"read-effects presentation test starts captured page");
+     f.frame(100);f.frame(200);f.frame(201);
+     Check(shown==1&&!readEffects,"visible property alone does not mark a message read");
+     drewPage=true;f.frame(202);f.frame(203);
+     Check(readEffects==1,"confirmed drawing runs read effects once before later commands");
+     command=PageInputCommand::Close;f.frame(204);f.frame(205);
+     Check(readEffects==1&&f.coordinator.disposed(),"close cannot repeat native read effects");}
+    {Fixture f(false);
+     Check(f.coordinator.beginCaptured(0x5000,{"Secretary","Body"},true,7,1),"transition read-effects test starts captured page");
+     f.frame(100);f.frame(200);drewPage=changeDuringRead=true;command=PageInputCommand::Next;
+     const auto before=invokes;f.frame(201);
+     Check(readEffects==1&&invokes==before&&!shutdowns&&inputEnds==1&&f.coordinator.state()==SyntheticCoordinator::State::Blocked,
+        "world-changing read script prevents subsequent stale movie calls");}
+    {Fixture f(false);
+     CapturedPages<2> pages({0x400000,Read},{Lookup,Retain,Settled,Release},
+        {reinterpret_cast<PageApi::Factory>(Factory),reinterpret_cast<PageApi::Shutdown>(Shutdown),Thread,
+        {reinterpret_cast<TextApi::Invoke>(Invoke),reinterpret_cast<ColorApi::Drop>(Drop)}},
+        {Safe,Eligible,Request,Status,End,Take,Place,Update,Remove,Visible,Style,Log,Pending,Await});
+     void* retiredToken{};
+     for(unsigned i=0;i<2;++i){
+        Check(pages.submitLoaded(0x5000,{"Secretary "+std::to_string(i),"Body "+std::to_string(i)},true,7),"successive captured session accepted");
+        current=&pages.active()->coordinator;
+        Check(!pages.submitLoaded(0x5000,{"overlap","body"},true,7),"second page waits for preceding teardown");
+        pages.frame(7,100);pages.frame(7,200);
+        Check(deliveredTitle=="Secretary "+std::to_string(i)&&deliveredBody=="Body "+std::to_string(i),"successive session uses its own text");
+        if(retiredToken)Check(lastCallback(&movie,"IReader_StopInteracting",nullptr,0,retiredToken)==-1,"old callback cannot close later captured page");
+        retiredToken=lastCallbackToken;command=PageInputCommand::Close;pages.frame(7,201);pages.frame(7,202);
+        Check(!pages.active()&&retains==releases,"successive page releases controls and archive before advancing");
+     }
+     Check(shown==2&&styles==2&&shutdowns==2&&!pages.available(),"bounded successive sessions each display style and close once");}
+    {Fixture f(false);memory.erase(0x6004);memory.erase(0x6008);
+     Check(f.coordinator.beginCaptured(0x5000,{"Secretary subject","Sender\r\nExact message <bytes>"},true,7,42),"captured message retains artwork without any ordinary reader");
+     f.frame(100);f.frame(200);Check(shown==1&&deliveredTitle=="Secretary subject"&&deliveredBody=="Sender\r\nExact message <bytes>","captured text reaches existing page API exactly");
+     Check(!f.coordinator.beginCaptured(0x5000,{"other","body"},true,7,43),"live callback storage cannot be reused for another message");
+     command=PageInputCommand::Close;f.frame(201);f.frame(202);
+     Check(f.coordinator.disposed()&&shutdowns==1&&releases==1&&inputEnds==1,"captured page completes accepted close and reference cleanup");}
+    {Fixture f(false);safe=false;Check(!f.coordinator.beginCaptured(0x5000,{"a","b"},true,7,1)&&!retains,"captured entry refuses busy boundary");}
+    {Fixture f(false);Check(!f.coordinator.beginCaptured(0x5000,{"a",std::string("b\0c",3)},true,7,1)&&!retains,"captured entry rejects embedded NUL instead of silently truncating");}
     {Fixture f;safe=false;f.frame(100);Check(!retains&&!factories,"busy boundary does not acquire or create");safe=true;f.frame(101);Check(retains==1&&!factories,"retain while ordinary book lives");
      f.frame(102,true,false);Check(!factories&&!inputEnds,"close request alone cannot create");f.frame(103,true,true);status=PageInputStatus::Requested;f.frame(104,true,true);Check(!factories,"pending input acknowledgment gates creation");
      status=PageInputStatus::Owned;f.frame(105,true,true);Check(factories==1&&invokes==1&&placed==1&&styles==1&&shown==1&&hidden==1,"complete synthetic initialization through actual coordinator");

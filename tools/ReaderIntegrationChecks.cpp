@@ -65,6 +65,10 @@ void HookChecks(){
     Check(!Install(mismatch,invalid)&&invalid.matchesCount==0,"invalid plan is inert");
     Plan alias;alias.add(a,&routeA);b.original=&originalA;
     Check(!alias.add(b),"distinct hooks cannot overwrite the same original slot");
+    Plan full;void* originals[65]{};bool accepted=true;
+    for(unsigned i=0;i<64;++i)accepted&=full.add({100+i,reinterpret_cast<void*>(std::uintptr_t(1000+i)),&originals[i],"12345",5});
+    Check(accepted&&full.size()==64,"combined reader and pickup hook plan has room for 64 entries");
+    Check(!full.add({164,reinterpret_cast<void*>(1064),&originals[64],"12345",5})&&!full.valid(),"hook-plan overflow fails without writing beyond storage");
 }
 int main(){
     HookChecks();

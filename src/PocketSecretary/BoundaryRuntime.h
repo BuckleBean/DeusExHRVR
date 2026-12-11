@@ -12,6 +12,10 @@ struct Functional {
     void (*frame)(unsigned thread,uint64_t now,bool closed,bool gone,bool cleanupValid){};
     void (*notice)(const Hooks::Notice&,bool entering,unsigned thread) noexcept{};
     bool (*omit)(void*,unsigned thread) noexcept{};
+    bool pickups{};
+    const PocketSecretaryProbe::Hook* extra{};
+    size_t extraCount{};
+    void (*installed)(bool){};
 };
 inline Functional functional;
 inline bool draining{};
@@ -80,7 +84,7 @@ inline void PreFrame() noexcept {
     if(!PocketSecretaryRenderFence::Read32(image+0xe50700-0x400000,startup)||!startup)return;
     expectedThread.store(startup);
     if(GetCurrentThreadId()!=startup)return;
-    const unsigned current=phase.load();
+    const unsigned current=functional.pickups?2:phase.load();
     if(!current||current>2||draining)return;
     const bool sampling=samples[current]<120;
     if(!sampling&&!functional.frame)return;
@@ -139,6 +143,7 @@ inline void Observe(const Hooks::Notice& notice,bool entering) noexcept {
 }
 inline bool Omit(void* movie) noexcept {return functional.omit&&functional.omit(movie,GetCurrentThreadId());}
 inline void OrdinaryBook(bool open,void* controller,uint64_t serial,bool left) noexcept {
+    if(functional.pickups)return;
     if(!ready.load()||!controller||!serial)return;
     uint32_t startup{};
     if(!PocketSecretaryRenderFence::Read32(image+0xe50700-0x400000,startup)||startup!=GetCurrentThreadId())return;
@@ -154,7 +159,8 @@ inline void OrdinaryBook(bool open,void* controller,uint64_t serial,bool left) n
     }else if(phase.load()==1&&ordinary==controller&&generation==serial)phase.store(2);
 }
 inline bool Install(uintptr_t base,const wchar_t* config,Functional functions={}){
-    const bool enabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,config)!=0;
+    const bool enabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,config)!=0||
+        GetPrivateProfileIntW(L"VR",L"PocketSecretaryInHand",0,config)!=0;
     if(!enabled)return PocketSecretaryNativeBindings::Install(base,config,false);
     image=base;
     functional=functions;
@@ -164,12 +170,15 @@ inline bool Install(uintptr_t base,const wchar_t* config,Functional functions={}
         PocketSecretaryNativeBindings::Install(base,config,false);return false;
     }
     std::fprintf(report,"independent-page boundary revision=2 mode=%s factory=%s\n",
-        functional.frame?"FUNCTIONAL_SYNTHETIC":"OBSERVE_ONLY",functional.frame?"GUARDED":"DISABLED");
-    const bool installed=PocketSecretaryNativeBindings::Install(base,config,true,{Observe,Omit});
+        functional.pickups?"REAL_PICKUPS":functional.frame?"FUNCTIONAL_SYNTHETIC":"OBSERVE_ONLY",functional.frame?"GUARDED":"DISABLED");
+    const bool installed=PocketSecretaryNativeBindings::Install(base,config,true,{Observe,Omit},functions.extra,functions.extraCount);
     const bool probe=GetPrivateProfileIntW(L"VR",L"PocketSecretaryProbe",0,config)!=0;
-    std::fprintf(report,"startup installed=%d experimentTargets=13 combinedTargets=%u image=%p\n",int(installed),probe?20u:13u,reinterpret_cast<void*>(base));
+    std::fprintf(report,"startup installed=%d experimentTargets=%u combinedTargets=%u image=%p\n",int(installed),
+        unsigned(13+functions.extraCount),unsigned((probe?20u:13u)+functions.extraCount),reinterpret_cast<void*>(base));
     std::fflush(report);
-    ready.store(installed,std::memory_order_release);return installed;
+    ready.store(installed,std::memory_order_release);
+    if(functions.installed)functions.installed(installed);
+    return installed;
 }
 #else
 inline bool Install(uintptr_t base,const wchar_t* config){return PocketSecretaryProbe::Install(base,config);}

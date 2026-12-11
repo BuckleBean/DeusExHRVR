@@ -126,6 +126,28 @@ int wmain(int argc,wchar_t** argv){
     Check(RequestIndependentPageInput()==0,"default-off API refuses input ownership");
     XINPUT_GAMEPAD vr{};vr.wButtons=XINPUT_GAMEPAD_A;Feed(vr);
     Check((Poll().wButtons&XINPUT_GAMEPAD_A)!=0,"ordinary input remains unchanged with experiment off");
+    Check(!LastPickupInputDelivery().sequence,"pickup delivery observation is default off");
+    EnablePickupInputObservation(true);remapActive=true;
+    buttonTarget[0]=buttonTarget[2]=XINPUT_GAMEPAD_X;
+    Feed(vr);XINPUT_STATE delivered{};GetHook(0,&delivered);
+    auto delivery=LastPickupInputDelivery();
+    Check(delivery.success&&delivery.output==reinterpret_cast<uintptr_t>(&delivered)&&delivery.sources==2&&!delivery.physicalInteract,
+          "final delivery records right remapped source and exact output buffer");
+    auto sequence=delivery.sequence;
+    vr.wButtons=XINPUT_GAMEPAD_X;Feed(vr);Poll();delivery=LastPickupInputDelivery();
+    Check(delivery.sequence>sequence&&delivery.sources==1,"left mapped source has distinct delivered poll identity");
+    vr.wButtons=XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X;Feed(vr);Poll();
+    Check(LastPickupInputDelivery().sources==3,"simultaneous hands stay ambiguous");
+    physicalPad.wButtons=XINPUT_GAMEPAD_X;vr.wButtons=XINPUT_GAMEPAD_A;Feed(vr);Poll();
+    Check(LastPickupInputDelivery().physicalInteract&&LastPickupInputDelivery().sources==2,"physical contribution survives merge as separate evidence");
+    physicalPad={};foreground=false;Feed(vr);Poll();
+    Check(!LastPickupInputDelivery().sources,"focus loss withholds pickup hand association without changing original pad behavior");
+    foreground=true;EnablePickupInputObservation(false);
+    Check(!LastPickupInputDelivery().sequence,"disabled delivery observation exposes no old sample");
+    EnablePickupInputObservation(true);
+    Check(!LastPickupInputDelivery().sequence,"re-enabling observation requires a new poll");
+    EnablePickupInputObservation(false);remapActive=false;buttonTarget[0]=buttonTarget[2]=0;
+    Feed({});Poll();vr={};vr.wButtons=XINPUT_GAMEPAD_A;
     // Map a page button to both destructive side effects: page ownership must
     // bypass this actual mapper, not merely erase its eventual pad output.
     remapActive=true;buttonTarget[0]=TargetQuickSave|TargetHandCalibrate;

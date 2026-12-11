@@ -6,7 +6,7 @@
 #include <optional>
 
 namespace SecretaryExperiment {
-// One retained instance per launch. All engine calls originate at the reviewed
+// One retained instance per page; never reuse its callback storage. All engine calls originate at the reviewed
 // pre-frame boundary. Hooks only claim/observe identities; input posts values.
 class SyntheticCoordinator {
 public:
@@ -26,6 +26,8 @@ public:
         void (*log)(const char* event);
         bool (*pendingCommand)(uint64_t){};
         bool (*awaitSafe)(){}; // one bounded wait per frame, pending work only
+        bool (*presented)(void* owner,void* wrapper,uint64_t generation){};
+        void (*onPresented)(){};
 
     };
 private:
@@ -42,6 +44,8 @@ private:
     unsigned thread_{};
     uint64_t ordinaryGeneration_{},input_{},presentation_{},requestedAt_{};
     bool left_{},closeRequested_{},hidden_{},commandsBound_{};
+    bool captured_{},presentationReported_{};OwnedMessage capturedMessage_;
+    bool allowReader()const{return presentation_!=0||(!captured_&&(state_==State::Armed||state_==State::Retained));}
     void log(const char* event){if(services_.log)services_.log(event);}
     void releaseInput(){if(input_){services_.releaseInput(input_);input_=0;}}
     void removePresentation(){
@@ -61,6 +65,22 @@ public:
         :context_(context),services_(services),lease_(lease),owner_(page,lease_){}
     State state()const{return state_;}
     bool active()const{return state_!=State::Dormant&&state_!=State::Done;}
+    bool disposed()const{return state_==State::Done&&!lease_.owns()&&!input_&&!presentation_;}
+    // Caller keeps the loaded artwork alive through this call. We acquire our
+    // OWN reference before it can release its loading reference. No ordinary
+    // e-book interaction/controller is required for a captured message.
+    bool beginCaptured(uint32_t descriptor,OwnedMessage text,bool left,unsigned thread,uint64_t generation){
+        if(state_!=State::Dormant||!thread||!generation||!services_.safe()||!services_.eligible(false)||
+           text.title.size()+text.body.size()>65536||text.title.find('\0')!=std::string::npos||
+           text.body.find('\0')!=std::string::npos||!context_.prefix()||!context_.descriptor(descriptor))return false;
+        NativeContext::Identity live;
+        if(!context_.identity(live))return false;
+        thread_=thread;captured_=true;left_=left;ordinaryGeneration_=generation;descriptor_=descriptor;identity_=live;
+        capturedMessage_=std::move(text);events_.emplace(owner_,thread);
+        if(!lease_.acquire(0xcdde518e,thread,true)){state_=State::Done;return false;}
+        if(!lease_.settled(thread)){state_=State::Blocked;log("blocked: captured-page archive unexpectedly pending; retained");return false;}
+        state_=State::Retained;log("captured message and archive retained");return true;
+    }
     void arm(uintptr_t ordinaryMovie,uint64_t generation,bool left,unsigned thread){
         if(state_!=State::Dormant||!ordinaryMovie||!generation||!thread)return;
         ordinaryMovie_=ordinaryMovie;ordinaryGeneration_=generation;left_=left;thread_=thread;
@@ -79,11 +99,11 @@ public:
         if(!active()||thread!=thread_)return;
         if(state_==State::Blocked){if(services_.safe())removePresentation();return;}
         if(events_&&events_->failed()){invalidate("blocked: incomplete native lifetime");return;}
-        if(!cleanupValid){invalidate("blocked: ordinary cleanup invalid");return;}
+        if(!captured_&&!cleanupValid){invalidate("blocked: ordinary cleanup invalid");return;}
         // Releasing our input mailbox is not a native rendering mutation. Once
         // unregister has completed, do not wait for another render sample.
         if(owner_.state()==NativePageOwner::State::Retired)releaseInput();
-        if(!services_.eligible(state_==State::Armed||state_==State::Retained||presentation_!=0))
+        if(!services_.eligible(allowReader()))
             refuse("cancel: gameplay eligibility lost");
         // Identity checks never call the engine. Losing the world/manager is not
         // permission to shut down through old pointers; keep native storage alive.
@@ -94,7 +114,7 @@ public:
         }
         const bool pending=input_&&services_.pendingCommand&&services_.pendingCommand(input_);
         const bool work=state_==State::Armed||
-            (state_==State::Retained&&(closeRequested_||(ordinaryClosed&&ordinaryGone)))||
+            (state_==State::Retained&&(closeRequested_||captured_||(ordinaryClosed&&ordinaryGone)))||
             (state_==State::InputPending&&services_.inputStatus(input_)!=GamepadBridge::PageInputStatus::Requested)||
             (state_==State::Reading&&(pending||closeRequested_||owner_.cancelling()||owner_.readyToDeliver()||
                 (owner_.state()==NativePageOwner::State::Open&&!commandsBound_)))||
@@ -107,7 +127,7 @@ public:
             if(!context_.identity(after)||!NativeContext::same(current,after)){
                 invalidate("blocked: identity changed during render wait");return;
             }
-            if(!services_.eligible(state_==State::Armed||state_==State::Retained||presentation_!=0))
+            if(!services_.eligible(allowReader()))
                 refuse("cancel: gameplay eligibility lost during render wait");
         }
         if(state_==State::Armed){
@@ -123,7 +143,7 @@ public:
         }
         if(state_==State::Retained){
             if(closeRequested_){lease_.release(thread_,true);state_=State::Done;log("cancelled before creation");return;}
-            if(!ordinaryClosed||!ordinaryGone)return;
+            if(!captured_&&(!ordinaryClosed||!ordinaryGone))return;
             input_=services_.requestInput();
             if(!input_){closeRequested_=true;log("refused: input handoff unavailable");return;}
             requestedAt_=now;state_=State::InputPending;log("input requested");return;
@@ -138,7 +158,7 @@ public:
             if(!context_.descriptor(descriptor_)){invalidate("blocked: retained descriptor invalid");return;}
             FactoryContext factory{reinterpret_cast<void*>(identity_.manager),reinterpret_cast<void*>(descriptor_),identity_.actor,1,nullptr,true};
             state_=State::Reading;log("factory begin");
-            if(!owner_.begin(factory,message(),!left_,true,true,thread_)){
+            if(!owner_.begin(factory,captured_?std::move(capturedMessage_):message(),!left_,true,true,thread_)){
                 if(owner_.state()==NativePageOwner::State::Blocked){invalidate("blocked: factory identity mismatch");return;}
                 if(owner_.state()==NativePageOwner::State::Idle){
                     releaseInput();
@@ -185,8 +205,18 @@ public:
         }
         if(!services_.safe())return;
         if(!services_.updatePlacement(this,owner_.movie(),presentation_)){refuse("cancel: hand placement ownership lost");return;}
-        if(hidden_){if(!services_.visible(owner_.movie(),true)){refuse("cancel: page visibility failed");return;}hidden_=false;log("synthetic page initialized");}
+        if(hidden_){if(!services_.visible(owner_.movie(),true)){refuse("cancel: page visibility failed");return;}hidden_=false;log(captured_?"captured page initialized":"synthetic page initialized");}
         if(!services_.safe())return;
+        if(captured_&&!presentationReported_&&services_.presented&&services_.onPresented&&
+           services_.presented(this,owner_.movie(),presentation_)){
+            presentationReported_=true; // Native effects can reenter or change the world.
+            services_.onPresented();
+            NativeContext::Identity after;
+            if(!context_.identity(after)||!NativeContext::same(identity_,after)){
+                invalidate("blocked: world changed during secretary read effects");return;
+            }
+            if(state_!=State::Reading||!owner_.alive()||!services_.safe())return;
+        }
         const auto command=services_.takeCommand(input_);
         using C=GamepadBridge::PageInputCommand;
         if(command==C::Cancel){refuse("cancel: command mailbox overflow");return;}

@@ -38,6 +38,25 @@ enum class LeftGrip {Normal,Interact,Swallow};
 bool leftGripInteract{},leftGripWeapon{},leftGripWait{},leftGripPrevious{};
 LeftCarry::TriggerSwap carryTriggers;
 std::atomic<bool> lastInteractLeft{};bool interactPrevious{};
+std::atomic<bool> pickupInputObservation{};
+std::atomic<uint64_t> pickupObservationRevision{};
+thread_local PickupInputDelivery pickupDelivery;
+thread_local uint64_t pickupDeliveryRevision{};
+thread_local uint64_t pickupPollSequence{};
+unsigned pickupMappedSources{};
+unsigned ButtonHand(size_t i){return i==2||i==3||i==4||i==6?1u:2u;}
+void RecordPickupDelivery(DWORD index,XINPUT_STATE* state,DWORD result,unsigned sources,bool physical){
+    if(!pickupInputObservation.load(std::memory_order_relaxed))return;
+    pickupDeliveryRevision=pickupObservationRevision.load();
+    pickupDelivery={};
+    if(pickupPollSequence==UINT64_MAX)return;
+    pickupDelivery.sequence=++pickupPollSequence;pickupDelivery.output=reinterpret_cast<uintptr_t>(state);
+    pickupDelivery.index=index;pickupDelivery.success=state&&result==ERROR_SUCCESS;
+    if(pickupDelivery.success){
+        pickupDelivery.buttons=state->Gamepad.wButtons;
+        if(state->Gamepad.wButtons&XINPUT_GAMEPAD_X){pickupDelivery.sources=sources;pickupDelivery.physicalInteract=physical;}
+    }
+}
 // Left-handed mode: the support hand is the right one, so the right grip (RB) gets the
 // weapon hold and the left grip keeps only Interact. Same rules, its own state.
 bool supportGripWeapon{},supportGripWait{},supportGripPrevious{};
@@ -243,7 +262,8 @@ void LoadButtons() {
         remapActive,buttonTarget[0],buttonTarget[1],buttonTarget[2],buttonTarget[3],buttonTarget[4],buttonTarget[5],
         buttonTarget[6],buttonTarget[7],leftTriggerTarget,rightTriggerTarget);
 }
-void Emit(XINPUT_GAMEPAD& out,uint32_t target,bool pressed,BYTE analog) {
+void Emit(XINPUT_GAMEPAD& out,uint32_t target,bool pressed,BYTE analog,unsigned source=4) {
+    if(pressed&&(target&XINPUT_GAMEPAD_X))pickupMappedSources|=source;
     if(pressed && (target&0xffff))out.wButtons|=static_cast<WORD>(target&0xffff);
     if(pressed && (target&TargetQuickSave))quickSaveWanted=true;
     // Idempotent while already armed, so a held button cannot starve the hold.
@@ -298,10 +318,11 @@ void ApplyButtons(XINPUT_GAMEPAD& pad) {
         return;
     }
     if(!remapActive){
+        if(pad.wButtons&XINPUT_GAMEPAD_X)pickupMappedSources|=1;
         ResetThrowHold();
         const auto grip=LeftGripStep((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,(allReasons&128)!=0);
         if(grip!=LeftGrip::Normal)pad.wButtons&=~XINPUT_GAMEPAD_LEFT_SHOULDER;
-        if(grip==LeftGrip::Interact)pad.wButtons|=XINPUT_GAMEPAD_X;
+        if(grip==LeftGrip::Interact){pad.wButtons|=XINPUT_GAMEPAD_X;pickupMappedSources|=1;}
         if(EngineCamera::LeftHanded()&&SupportGripStep((pad.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0,(allReasons&128)!=0)!=LeftGrip::Normal)
             pad.wButtons&=~XINPUT_GAMEPAD_RIGHT_SHOULDER;
         carryTriggers.Apply(CarrySwap((allReasons&128)!=0),pad.bLeftTrigger,pad.bRightTrigger);
@@ -319,7 +340,7 @@ void ApplyButtons(XINPUT_GAMEPAD& pad) {
         if(buttonSources[i].bit==XINPUT_GAMEPAD_LEFT_SHOULDER) {
             const auto grip=LeftGripStep(on,wheel);
             if(grip!=LeftGrip::Normal) {
-                if(grip==LeftGrip::Interact)Emit(pad,XINPUT_GAMEPAD_X,true,BYTE(255));
+                if(grip==LeftGrip::Interact)Emit(pad,XINPUT_GAMEPAD_X,true,BYTE(255),1);
                 buttonWasDown[i]=on;buttonTapUntil[i]=0;plainPress[i]=false;
                 continue;
             }
@@ -347,7 +368,7 @@ void ApplyButtons(XINPUT_GAMEPAD& pad) {
             if(r.throwPulse)Emit(pad,XINPUT_GAMEPAD_RIGHT_SHOULDER,true,BYTE(255));
             if(r.tapped&&buttonTapTarget[i])buttonTapUntil[i]=now+120;
             if(on)buttonTapUntil[i]=0;
-            if(now<buttonTapUntil[i])Emit(pad,buttonTapTarget[i],true,BYTE(255));
+            if(now<buttonTapUntil[i])Emit(pad,buttonTapTarget[i],true,BYTE(255),ButtonHand(i));
             buttonWasDown[i]=on;
             continue;
         }
@@ -361,15 +382,16 @@ void ApplyButtons(XINPUT_GAMEPAD& pad) {
         if(!on && buttonWasDown[i] && buttonTapTarget[i] && now-buttonDownAt[i]<uint64_t(buttonHoldMs[i]))
             buttonTapUntil[i]=now+120; // released before the hold delay: it was a tap
         buttonWasDown[i]=on;
-        if(now<buttonTapUntil[i])Emit(pad,buttonTapTarget[i],true,BYTE(255));
+        if(now<buttonTapUntil[i])Emit(pad,buttonTapTarget[i],true,BYTE(255),ButtonHand(i));
         if(on && buttonHoldMs[i]>0 && now-buttonDownAt[i]<uint64_t(buttonHoldMs[i]))on=false;
-        Emit(pad,buttonTarget[i],on,on?BYTE(255):BYTE(0));
+        Emit(pad,buttonTarget[i],on,on?BYTE(255):BYTE(0),ButtonHand(i));
     }
     EngineCamera::SetThrowAiming(aiming);
     BYTE leftValue=in.bLeftTrigger,rightValue=in.bRightTrigger;
-    carryTriggers.Apply(CarrySwap(wheel),leftValue,rightValue);
-    Emit(pad,leftTriggerTarget,leftValue>127,leftValue);
-    Emit(pad,rightTriggerTarget,rightValue>127,rightValue);
+    const bool swapCarry=CarrySwap(wheel);
+    carryTriggers.Apply(swapCarry,leftValue,rightValue);
+    Emit(pad,leftTriggerTarget,leftValue>127,leftValue,swapCarry?4:1);
+    Emit(pad,rightTriggerTarget,rightValue>127,rightValue,swapCarry?4:2);
 }
 
 // ---- Local patch: snap turn via one injected relative mouse move ----
@@ -483,6 +505,7 @@ void RouteIndependentInput(XINPUT_GAMEPAD& raw,bool vrAvailable,XINPUT_GAMEPAD& 
     }
 }
 bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
+    pickupMappedSources=0;
     independentExclusive=false;
     if(!enabled || !channel){
         RouteIndependentInput(pad,false,physical,physicalAvailable);
@@ -553,19 +576,20 @@ void SendWheel(int notches){INPUT i{};i.type=INPUT_MOUSE;i.mi.dwFlags=MOUSEEVENT
 void ResetPageScroll(){scroller={};}
 DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     DWORD result=originalGet(index,state);
-    if(index || !state)return result;
+    if(index || !state){RecordPickupDelivery(index,state,result,0,false);return result;}
     std::lock_guard lock(guard);XINPUT_GAMEPAD pad{};
     XINPUT_GAMEPAD physical=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
     bool active=Read(pad,physical,result==ERROR_SUCCESS);
     if(result==ERROR_SUCCESS)state->Gamepad=physical;
     SyncQuickSave(); // also releases F5 when input stops or the game loses focus
-    if(!active){EngineCamera::SetGameSprintHeld(false);return result;}
+    if(!active){EngineCamera::SetGameSprintHeld(false);RecordPickupDelivery(index,state,result,0,(physical.wButtons&XINPUT_GAMEPAD_X)!=0);return result;}
     ++polls;
     if(independentExclusive){
         EngineCamera::SetGameSprintHeld(false);
         pad={};if(std::memcmp(&pad,&previous,sizeof(pad))){previous=pad;++packet;++changes;}
-        state->Gamepad=pad;state->dwPacketNumber=packet;return ERROR_SUCCESS;
+        state->Gamepad=pad;state->dwPacketNumber=packet;RecordPickupDelivery(index,state,ERROR_SUCCESS,0,false);return ERROR_SUCCESS;
     }
+    unsigned mappedSources=(pad.wButtons&XINPUT_GAMEPAD_X)?pickupMappedSources:0;
     if(result==ERROR_SUCCESS) {
         const auto& real=state->Gamepad;
         pad.wButtons|=real.wButtons;
@@ -596,6 +620,8 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
        std::abs(int(pad.sThumbRX))>16000||std::abs(int(pad.sThumbRY))>16000)NativeMenuPointer::padInputTick=GetTickCount64();
     if(std::memcmp(&pad,&previous,sizeof(pad))){previous=pad;++packet;++changes;}
     state->Gamepad=pad;state->dwPacketNumber=packet;
+    if(pickupInputObservation.load()&&!GameInForeground())mappedSources=0;
+    RecordPickupDelivery(index,state,ERROR_SUCCESS,mappedSources,(physical.wButtons&XINPUT_GAMEPAD_X)!=0);
     return ERROR_SUCCESS;
 }
 DWORD WINAPI SetHook(DWORD index,XINPUT_VIBRATION* vibration) {
@@ -654,6 +680,8 @@ PageInputCommand TakeIndependentPageCommand(uint64_t token){
     return PageInputCommand::None;
 }
 bool LastInteractWasLeft(){return lastInteractLeft.load();}
+void EnablePickupInputObservation(bool on){pickupObservationRevision.fetch_add(1);pickupInputObservation.store(on);}
+PickupInputDelivery LastPickupInputDelivery(){return pickupInputObservation.load()&&pickupDeliveryRevision==pickupObservationRevision.load()?pickupDelivery:PickupInputDelivery{};}
 bool InteractionHeld(uint64_t now){auto tick=interactionPress.load(std::memory_order_relaxed);return tick&&now>=tick&&now-tick<250;}
 bool InteractionVisualHeld(uint64_t now){auto tick=interactionVisualPress.load(std::memory_order_relaxed);return tick&&now>=tick&&now-tick<250;}
 namespace {
@@ -667,7 +695,8 @@ void SetChannel(Transport::Header* header) {
     NativeMenuPointer::Update({},false,GetTickCount64());
     if(!configured) {
         GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,configPath,nullptr);
-        independentInputEnabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,configPath)!=0;
+        independentInputEnabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,configPath)!=0||
+            GetPrivateProfileIntW(L"VR",L"PocketSecretaryInHand",0,configPath)!=0;
         imageBrightness=ImageAdjust::Read(L"Brightness",configPath);imageContrast=ImageAdjust::Read(L"Contrast",configPath);
         developerEnabled=GetPrivateProfileIntW(L"VR",L"DeveloperMenu",0,configPath)!=0;
         developerConfigured=developerStartup=DeveloperSettings::Read(configPath);

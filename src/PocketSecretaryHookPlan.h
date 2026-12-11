@@ -9,7 +9,7 @@ struct Hook {std::uintptr_t address;void* hook;void** original;const char* bytes
 // forwards to the extension, which receives the SAME original trampoline.
 struct Binding {Hook hook{};void** route{};void** alias{};void* extension{};bool extended{};};
 class Plan {
-    Binding entries_[32]{};
+    Binding entries_[64]{};
     std::size_t count_{};
     bool valid_=true;
     bool reject(){valid_=false;return false;}
@@ -29,7 +29,7 @@ public:
                 return reject();
             b.alias=h.original;b.extension=h.hook;b.extended=true;return true;
         }
-        if(count_==32)return reject();
+        if(count_==64)return reject();
         entries_[count_++]={h,route,nullptr,nullptr,extension};return true;
     }
     bool valid()const{return valid_;}

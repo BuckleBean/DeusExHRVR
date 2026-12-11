@@ -7,6 +7,15 @@ bool InteractionVisualHeld(uint64_t now);
 bool InteractionHeld(uint64_t now);
 // The most recent Interact press came from the left grip.
 bool LastInteractWasLeft();
+// Opt-in observation only. The native input adapter must match output buffer,
+// producer, accepted ring serial and action; this is NOT an admitted pickup.
+struct PickupInputDelivery {
+    uint64_t sequence{};uintptr_t output{};uint32_t index{};
+    uint16_t buttons{};unsigned sources{}; // 1 left, 2 right, 4 unknown; bitwise
+    bool success{},physicalInteract{};
+};
+void EnablePickupInputObservation(bool enabled);
+PickupInputDelivery LastPickupInputDelivery(); // calling thread's most recent poll
 // Development independent-reader input handoff. Default off through
 // PocketSecretaryIndependentExperiment. No engine calls while its mailbox locks.
 enum class PageInputStatus { Ended, Requested, Owned, Rejected };
