@@ -30,6 +30,12 @@ inline const PocketSecretaryHookPlan::Hook requests[]={
     {0x655900,(void*)&H::Promote,&H::originals[unsigned(H::Kind::Promote)],"\x83\xec\x30\x53\x56\x8b\xf1\x33",8},
     {0x7765a0,(void*)&H::InventoryCancel,&H::originals[unsigned(H::Kind::InventoryCancel)],"\x56\x57\x8b\xf9\x8b\xb7\x14\x28",8},
     {0x776750,(void*)&H::InventoryDestroy,&H::originals[unsigned(H::Kind::InventoryDestroy)],"\x56\x8b\xf1\x8b\x46\x04\x57\xc7",8},
+    {0x6d59f0,(void*)&H::LootOpen,&H::originals[unsigned(H::Kind::LootOpen)],"\x53\x56\x57\x8b\x7c\x24\x10\x8b",8},
+    {0x7f2c40,(void*)&H::LootBind,&H::originals[unsigned(H::Kind::LootBind)],"\x8b\x44\x24\x04\x89\x41\x30\x33",8},
+    {0x6d55b0,(void*)&H::LootTransfer,&H::originals[unsigned(H::Kind::LootTransfer)],"\x83\xec\x0c\x53\x56\x57\x8b\xf9",8},
+    {0x6d4bd0,(void*)&H::LootUpdate,&H::originals[unsigned(H::Kind::LootUpdate)],"\x56\x8b\xf1\x83\x7e\x08\x00\x0f",8},
+    {0x6d4b70,(void*)&H::LootCloseEvent,&H::originals[unsigned(H::Kind::LootCloseEvent)],"\x56\x8b\xf1\x8b\x4c\x24\x08\x8b",8},
+    {0x6d59d0,(void*)&H::LootClear,&H::originals[unsigned(H::Kind::LootClear)],"\x56\x8d\x71\x04\x8b\xce\xe8\x65",8},
 };
 static_assert(sizeof(requests)/sizeof(requests[0])==unsigned(H::Kind::Count));
 #endif

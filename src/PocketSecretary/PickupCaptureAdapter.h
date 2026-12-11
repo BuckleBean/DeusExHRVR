@@ -5,15 +5,16 @@
 
 namespace SecretaryExperiment {
 #if defined(_M_IX86)
-// Serialized observation only. Admission must prove the native action's hand;
-// this class never infers it from timestamps or global last-interact history.
+// Serialized observation only. World admission proves the action hand; loot
+// admission supplies a separately validated session and its opening-hand snapshot.
 // No page, read-effect, notification, inventory or world mutation calls.
 template<size_t Capacity=8> class PickupCaptureAdapter {
     using H=PickupNativeHooks::Notice;
     using K=PickupNativeHooks::Kind;
     using Ledger=PickupCaptureLedger<Capacity>;
 public:
-    struct Admission {bool proven{},left{};};
+    struct Admission {bool proven{},left{};uint64_t lootSession{};};
+    using AdmitLoot=Admission(*)(void*,uint32_t component);
     struct Counts {unsigned acquisitions{},attributedEnqueues{},decoded{},journalAdded{},earlyFlushes{},cachedCompletions{};};
     using Admit=Admission(*)(uint32_t component,uint32_t actor,uint32_t target);
     using AdmitContext=Admission(*)(void*,uint32_t component,uint32_t actor,uint32_t target);
@@ -22,11 +23,11 @@ private:
     struct Frame {
         K kind{};void* self{};uint64_t epoch{},token{};int quantity{};bool quantitySeen{},captured{};
         uint32_t container{},data{},ordinal{},id{};typename Ledger::Queue queue;
-        bool earlyFlush{},completionClaimed{};
+        bool earlyFlush{},completionClaimed{},loot{};
         SecretaryCapture::Message message;
     };
     SecretaryCapture memory_;NativeSecretaryQueue decoder_;Admit admit_{};
-    AdmitContext admitContext_{};void* admissionContext_{};
+    AdmitContext admitContext_{};void* admissionContext_{};AdmitLoot admitLoot_{};
     Ledger ledger_;std::array<Queue,Capacity> queues_{};
     std::array<Frame,32> stack_{};size_t depth_{};unsigned overflow_{};
     std::array<uint64_t,Capacity> tokens_{};
@@ -54,8 +55,8 @@ private:
             q->pointer=pointer;
         }
         uint64_t token{};
-        // Match the exact acquisition data/container inside the world function's
-        // own +2C call. A nested nonmatching InventoryAdd masks outer provenance.
+        // Match the exact acquisition data/container inside the admitted inventory
+        // +2C call. A nested nonmatching InventoryAdd masks outer provenance.
         for(size_t i=depth_-1;i;--i){auto& parent=stack_[i-1];
             if(parent.kind==K::InventoryAdd){
                 if(parent.container==inventory&&parent.data==n.args[0]&&caller(n.caller,0x776d5a))token=parent.token;
@@ -72,6 +73,7 @@ public:
     PickupCaptureAdapter(SecretaryCapture reader,Admit admit):memory_(reader),decoder_{reader},admit_(admit){}
     PickupCaptureAdapter(SecretaryCapture reader,AdmitContext admit,void* context)
         :memory_(reader),decoder_{reader},admitContext_(admit),admissionContext_(context){}
+    void lootAdmission(AdmitLoot admit){admitLoot_=admit;}
     void changeWorld(uint64_t epoch){epoch_=epoch;failed_=false;queues_={};tokens_={};ledger_.changeWorld(epoch);}
     bool failed()const{return failed_||ledger_.saturated();}
     const Counts& counts()const{return counts_;}
@@ -112,6 +114,14 @@ public:
                    n.args[3]==0&&n.args[4]==0&&n.args[5]==8&&n.args[6]==0){
                     if(!memory_.field(uint32_t(uintptr_t(n.self)),0x10,4,f.container))return;
                     f.token=w->token;f.data=n.args[2];
+                }else if(admitLoot_&&n.count==7&&caller(n.caller,0x6d562c)&&
+                         n.args[3]==0&&n.args[4]==0&&n.args[5]==1&&n.args[6]==1){
+                    const auto component=uint32_t(uintptr_t(n.self));
+                    const auto admission=admitLoot_(admissionContext_,component);
+                    if(!admission.proven||!admission.lootSession||!memory_.field(component,0x10,4,f.container))return;
+                    f.token=ledger_.begin(epoch_,admission.left,true,admission.lootSession);
+                    f.loot=true;f.data=n.args[2];
+                    if(f.token){++counts_.acquisitions;for(auto& t:tokens_)if(!t){t=f.token;break;}}
                 }
             }else if(n.kind==K::Enqueue)enqueue(f,n);
             else if(n.kind==K::Flush){
@@ -154,9 +164,11 @@ public:
         if(!failed_&&f.epoch==epoch_){
             if(!n.completed)fail();
             else if(n.kind==K::InventoryAdd&&f.token){
-                auto* w=world();
-                if(!w||w->token!=f.token||w->quantitySeen)fail();
-                else{w->quantitySeen=true;w->quantity=int16_t(n.result&0xffff);}
+                if(f.loot)ledger_.settle(f.token,int16_t(n.result&0xffff),true);
+                else{auto* w=world();
+                    if(!w||w->token!=f.token||w->quantitySeen)fail();
+                    else{w->quantitySeen=true;w->quantity=int16_t(n.result&0xffff);}
+                }
             }else if(n.kind==K::WorldAcquire&&f.token){
                 ledger_.settle(f.token,f.quantity,f.quantitySeen&&(n.result&255)!=0);
             }else if(n.kind==K::Journal&&f.captured){

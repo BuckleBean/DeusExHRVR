@@ -159,6 +159,11 @@ inline void Frame(unsigned thread,uint64_t now) {
     if(!waiting){waiting=pipeline->take();if(waiting)Log("confirmed secretary copied; waiting for safe page opening");}
     if(!waiting)return;
     if(waiting->epoch!=epoch){waiting.reset();return;}
+    if(waiting->lootSession){
+        const auto state=pipeline->lootState(waiting->lootSession);
+        if(state==LootSessionAdapter::State::Cancelled){Log("loot page discarded: session cancelled");waiting.reset();return;}
+        if(state!=LootSessionAdapter::State::Closed||!pipeline->lootUiReleased())return;
+    }
     if(!services.eligible(false)||!BoundaryRuntime::MutationWindow())return;
     if(!artwork){
         artwork.emplace(context,artworkApi,thread);
@@ -195,13 +200,13 @@ inline void Frame(unsigned thread,uint64_t now) {
     const bool accepted=pages->submitLoaded(artwork->descriptor(),std::move(text),left,thread);
     char line[128]{};sprintf_s(line,"page submitted id=%u left=%d accepted=%d",reading.id,int(left),int(accepted));Log(line);
 }
-inline bool Prepare(uintptr_t base,SyntheticCoordinator::Services supplied){
+inline bool Prepare(uintptr_t base,SyntheticCoordinator::Services supplied,bool lootEnabled=false){
     if(!PickupNativeCalls::Validate(base))return false;
     context={base};data={{uint32_t(base),PickupNativeCalls::Read}};
     artworkApi=PickupNativeCalls::Artwork();
     readApi={Current,BoundaryRuntime::MutationWindow,ReadState,Discover,MarkRead,PickupNativeCalls::Script()};
     services=supplied;services.onPresented=Presented;
-    pipeline.emplace(data.reader,GamepadBridge::LastPickupInputDelivery);
+    pipeline.emplace(data.reader,GamepadBridge::LastPickupInputDelivery,GamepadBridge::LastInteractWasLeft,lootEnabled);
     pages.emplace(context,NativeCalls::Lease(),NativeCalls::Page(),services);
     enabled=true;return true;
 }

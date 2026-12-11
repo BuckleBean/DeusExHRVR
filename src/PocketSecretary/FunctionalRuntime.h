@@ -70,7 +70,7 @@ inline BoundaryRuntime::Functional Prepare(uintptr_t base,const wchar_t* config,
     services.awaitSafe=BoundaryRuntime::AwaitMutationWindow;
     if(pickups){
         services.log=PickupRuntime::Log;
-        if(!PickupRuntime::Prepare(base,services)){preparation="real pickups refused: native call signature mismatch";return {};}
+        if(!PickupRuntime::Prepare(base,services,GetPrivateProfileIntW(L"VR",L"PocketSecretaryLootInHand",1,config)!=0)){preparation="real pickups refused: native call signature mismatch";return {};}
         preparation="real pickups prepared; cold assets, native read effects and repeated pages require live validation";
         return {nullptr,Frame,Notice,Omit,true,PickupNativeBindings::requests,
             sizeof(PickupNativeBindings::requests)/sizeof(PickupNativeBindings::requests[0]),PickupRuntime::Installed};

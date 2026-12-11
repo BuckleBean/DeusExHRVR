@@ -5,16 +5,16 @@
 
 namespace SecretaryExperiment {
 // Main-thread observation ledger. No game/journal/read-effect calls. Tokens must
-// come from native adapters that prove admitted interaction and world acquisition;
-// passing a remembered hand is not such proof. Overflow refuses auto-display only.
+// come from native adapters that validate world acquisition or a player loot
+// session; passing a hand alone is not such proof. Overflow refuses auto-display only.
 template<size_t Capacity=8> class PickupCaptureLedger {
     static_assert(Capacity>0);
 public:
     struct Queue {uint64_t epoch{},inventory{},generation{};
         bool operator==(const Queue&)const=default;};
-    struct Ready {uint64_t epoch{},transaction{},order{};bool left{};SecretaryCapture::Message message;};
+    struct Ready {uint64_t epoch{},transaction{},order{};bool left{};SecretaryCapture::Message message;uint64_t lootSession{};};
 private:
-    struct Transaction {uint64_t token{};bool left{},settled{},accepted{};};
+    struct Transaction {uint64_t token{};bool left{},settled{},accepted{};uint64_t lootSession{};};
     struct Entry {bool used{},captured{};Queue queue;uint32_t ordinal{},id{};uint64_t transaction{};SecretaryCapture::Message message;};
     std::array<Transaction,Capacity> transactions_{};
     std::array<Entry,Capacity> entries_{};
@@ -23,7 +23,7 @@ private:
     Transaction* transaction(uint64_t token){for(auto& t:transactions_)if(token&&t.token==token)return &t;return nullptr;}
     void publish(Entry& e,Transaction& t){
         if(t.accepted&&!saturated_&&readySerial_!=UINT64_MAX){
-            for(auto& r:ready_)if(!r){r=Ready{epoch_,t.token,++readySerial_,t.left,std::move(e.message)};e={};return;}
+            for(auto& r:ready_)if(!r){r=Ready{epoch_,t.token,++readySerial_,t.left,std::move(e.message),t.lootSession};e={};return;}
             saturated_=true;
         }
         e={};
@@ -31,9 +31,9 @@ private:
 public:
     void changeWorld(uint64_t epoch){epoch_=epoch;transactions_={};entries_={};ready_={};saturated_=false;}
     bool saturated()const{return saturated_;}
-    uint64_t begin(uint64_t epoch,bool left,bool admittedInteraction){
+    uint64_t begin(uint64_t epoch,bool left,bool admittedInteraction,uint64_t lootSession=0){
         if(!epoch_||epoch!=epoch_||!admittedInteraction||saturated_||serial_==UINT64_MAX)return 0;
-        for(auto& t:transactions_)if(!t.token){t={++serial_,left,false,false};return t.token;}
+        for(auto& t:transactions_)if(!t.token){t={++serial_,left,false,false,lootSession};return t.token;}
         saturated_=true;return 0;
     }
     bool append(Queue q,uint32_t ordinal,uint32_t id,uint64_t token){

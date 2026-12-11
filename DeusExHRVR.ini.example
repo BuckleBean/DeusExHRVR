@@ -592,6 +592,10 @@ ReaderControlsOnBorder=1
 ReaderLog=0
 ; Observation-only e-book lifecycle probe; 0 installs no probe hooks and writes no probe log.
 PocketSecretaryProbe=0
+; Include secretary transfers from the loot interface when PocketSecretaryInHand=1.
+; Open after loot closes, in the hand selected when loot opened. 0 disables only this route.
+; Default 1; restart required.
+PocketSecretaryLootInHand=1
 ; One-shot synthetic page experiment: first ordinary e-book reading arms a test message.
 ; After closing that book, wait for the separate test page in the same hand. No secretary/journal changes.
 ; 0 = no synthetic experiment; real pickups use PocketSecretaryInHand independently. Restart required.

@@ -101,13 +101,13 @@ int wmain(int argc,wchar_t** argv){
           removes==0&&!PocketSecretaryNativeHooks::active,"failed combined startup leaves lifecycle observers inactive");
     Reset();
     const auto& pickup=SecretaryExperiment::PickupNativeBindings::requests;
-    Check(PocketSecretaryNativeBindings::Install(base,config,true,events,pickup,std::size(pickup))&&creates==44&&queues==44&&applies==1,
-          "real pickups and existing probe share one transaction with 44 unique hooks");
-    Reset();failCreate=44;
-    Check(!PocketSecretaryNativeBindings::Install(base,config,true,events,pickup,std::size(pickup))&&creates==44&&removes==43&&applies==0&&!PocketSecretaryNativeHooks::active,
+    Check(PocketSecretaryNativeBindings::Install(base,config,true,events,pickup,std::size(pickup))&&creates==50&&queues==50&&applies==1,
+          "real pickups and existing probe share one transaction with 50 unique hooks");
+    Reset();failCreate=50;
+    Check(!PocketSecretaryNativeBindings::Install(base,config,true,events,pickup,std::size(pickup))&&creates==50&&removes==49&&applies==0&&!PocketSecretaryNativeHooks::active,
           "last pickup hook failure rolls back whole union without activating observers");
     Reset();setProbe(false);
-    Check(PocketSecretaryNativeBindings::Install(base,config,true,events,pickup,std::size(pickup))&&creates==37,
+    Check(PocketSecretaryNativeBindings::Install(base,config,true,events,pickup,std::size(pickup))&&creates==43,
           "real pickups do not require the optional twelve-hook probe");
     setProbe(true);
     Reset();
@@ -126,7 +126,7 @@ int wmain(int argc,wchar_t** argv){
         HANDLE locked=CreateFileW(L"DeusExHRVR-pocket-secretary-boundary.log",GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
         Check(locked!=INVALID_HANDLE_VALUE,"hold test report unwritable without altering permissions");
         Runtime::Functional pickupFunctions{};pickupFunctions.pickups=true;pickupFunctions.extra=pickup;pickupFunctions.extraCount=std::size(pickup);
-        Check(Runtime::Install(base,config,pickupFunctions)&&creates==37&&Runtime::ready&&Runtime::report==nullptr&&PocketSecretaryProbe::log==nullptr,
+        Check(Runtime::Install(base,config,pickupFunctions)&&creates==43&&Runtime::ready&&Runtime::report==nullptr&&PocketSecretaryProbe::log==nullptr,
             "pickup hooks active without probe or experiment; absent/off/unwritable report never disables feature");
         CloseHandle(locked);
         Check(fopen_s(&sentinel,"DeusExHRVR-pocket-secretary-boundary.log","rb")==0,"read preserved test report");

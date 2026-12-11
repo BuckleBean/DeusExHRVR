@@ -11,7 +11,7 @@ using Word=uint32_t;
 enum class Kind : unsigned { Enqueue, Flush, Journal, WorldAcquire, InventoryAdd,
     Producer, SlotUpdate, RingWrite, SlotReset, Dispatch, Evaluate, Pickup,
     InventoryLookup, ActionRequest, ActionSubmit, EventDispatch, QueueFront, QueueBack,
-    QueuePop, QueueClear, ManagerClear, Promote, InventoryCancel, InventoryDestroy, Count };
+    QueuePop, QueueClear, ManagerClear, Promote, InventoryCancel, InventoryDestroy, LootOpen, LootBind, LootTransfer, LootUpdate, LootCloseEvent, LootClear, Count };
 struct Notice {
     Kind kind;void* self{};Word args[7]{};unsigned count{};
     uintptr_t caller{};Word ordinal{},inventory{},result{};bool completed{};
@@ -100,6 +100,10 @@ SECRETARY_INPUT_ONE(ActionSubmit)
 SECRETARY_INPUT_ONE(QueueFront)
 SECRETARY_INPUT_ONE(QueueBack)
 SECRETARY_INPUT_ONE(ManagerClear)
+SECRETARY_INPUT_ONE(LootOpen)
+SECRETARY_INPUT_ONE(LootBind)
+SECRETARY_INPUT_ONE(LootTransfer)
+SECRETARY_INPUT_ONE(LootCloseEvent)
 #undef SECRETARY_INPUT_ONE
 inline Word __fastcall SlotReset(void* self,void*){
     Scope s(Kind::SlotReset,self,{},uintptr_t(_ReturnAddress()));
@@ -122,6 +126,8 @@ SECRETARY_ACTION_ZERO(QueueClear)
 SECRETARY_ACTION_ZERO(Promote)
 SECRETARY_ACTION_ZERO(InventoryCancel)
 SECRETARY_ACTION_ZERO(InventoryDestroy)
+SECRETARY_ACTION_ZERO(LootUpdate)
+SECRETARY_ACTION_ZERO(LootClear)
 #undef SECRETARY_ACTION_ZERO
 inline Word __cdecl InventoryLookup(Word actor){
     Scope s(Kind::InventoryLookup,nullptr,{actor},uintptr_t(_ReturnAddress()));

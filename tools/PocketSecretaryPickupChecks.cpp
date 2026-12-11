@@ -64,7 +64,9 @@ void ArtworkMemory(){
 #include "PocketSecretaryPickupAdapterChecks.h"
 #include "PocketSecretaryPickupInputChecks.h"
 #include "PocketSecretaryPickupReadChecks.h"
+#include "PocketSecretaryPickupLootChecks.h"
 int main(){
+    PickupLootChecks::Run();
     PickupReadChecks::Run();
     PickupInputChecks::Run();
     PickupAdapterChecks::Run();

@@ -81,7 +81,9 @@ inline void Run(){
     const Hook one[]={{H::Kind::Producer,(void*)H::Producer},{H::Kind::SlotUpdate,(void*)H::SlotUpdate},
         {H::Kind::Dispatch,(void*)H::Dispatch},{H::Kind::Pickup,(void*)H::Pickup},
         {H::Kind::ActionSubmit,(void*)H::ActionSubmit},{H::Kind::QueueFront,(void*)H::QueueFront},
-        {H::Kind::QueueBack,(void*)H::QueueBack},{H::Kind::ManagerClear,(void*)H::ManagerClear}};
+        {H::Kind::QueueBack,(void*)H::QueueBack},{H::Kind::ManagerClear,(void*)H::ManagerClear},
+        {H::Kind::LootOpen,(void*)H::LootOpen},{H::Kind::LootBind,(void*)H::LootBind},
+        {H::Kind::LootTransfer,(void*)H::LootTransfer},{H::Kind::LootCloseEvent,(void*)H::LootCloseEvent}};
     for(auto h:one){H::originals[unsigned(h.kind)]=(void*)Fake1;
         Check(reinterpret_cast<H::This1>(h.detour)(&instance,0x9988)==0x12340002&&last.kind==h.kind&&last.completed,"input/action thiscall one-argument ABI");}
     const Hook two[]={{H::Kind::RingWrite,(void*)H::RingWrite},{H::Kind::Evaluate,(void*)H::Evaluate},{H::Kind::ActionRequest,(void*)H::ActionRequest}};
@@ -89,7 +91,8 @@ inline void Run(){
         Check(reinterpret_cast<H::This2>(h.detour)(&instance,11,22)==0xaabbccdd&&last.kind==h.kind&&last.completed,"input/action thiscall two-argument ABI");}
     const Hook zero[]={{H::Kind::SlotReset,(void*)H::SlotReset},{H::Kind::QueuePop,(void*)H::QueuePop},
         {H::Kind::QueueClear,(void*)H::QueueClear},{H::Kind::Promote,(void*)H::Promote},
-        {H::Kind::InventoryCancel,(void*)H::InventoryCancel},{H::Kind::InventoryDestroy,(void*)H::InventoryDestroy}};
+        {H::Kind::InventoryCancel,(void*)H::InventoryCancel},{H::Kind::InventoryDestroy,(void*)H::InventoryDestroy},
+        {H::Kind::LootUpdate,(void*)H::LootUpdate},{H::Kind::LootClear,(void*)H::LootClear}};
     for(auto h:zero){H::originals[unsigned(h.kind)]=(void*)Fake0;
         Check(reinterpret_cast<H::This0>(h.detour)(&instance)==0x12340001&&last.kind==h.kind&&last.completed,"input/action thiscall zero-argument ABI");}
     H::originals[unsigned(H::Kind::InventoryLookup)]=(void*)FakeCdecl1;
