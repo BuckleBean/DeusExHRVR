@@ -3,13 +3,12 @@
 #include <array>
 
 namespace SecretaryExperiment {
-// Constructs per-instance filters through the native movie API; no script helpers.
-// Parent filters keep child arrow color animations warm without changing input.
+// Native Color transforms tint owned control instances; no filter/composite path.
+// Alpha and input are preserved. Header is an independent transaction.
 class ReaderAccentTheme {
 public:
     using Create=bool(*)(void*,MovieValue*,const char*,const MovieValue*,unsigned);
-    using ReadArray=bool(__thiscall*)(void*,const char*,unsigned,MovieValue*,unsigned);
-    struct Api:ReaderBackdropTheme::Api {Create create{};ReadArray readArray{};};
+    struct Api:ReaderBackdropTheme::Api {Create create{};};
     enum class Result {Refused,Applied,Restored,RestoreFailed,LostOwner};
     static constexpr const char* targets[]={
         "scrollBar_mc.leftArrow_mc","scrollBar_mc.rightArrow_mc","scrollBar_mc.scroller_mc",
@@ -17,18 +16,15 @@ public:
         "close_btn_mc.bg_outline_mc","close_btn_mc.icon_mc","pc_close_btn.base_mc","pc_close_btn.rollover_mc",
         "scrollBar_mc.__psTrack"};
     static constexpr const char* labels[]={"scrollBar_mc.currentPageIndex_txt","close_btn_mc.textField","pc_close_btn.textField"};
-    static constexpr double matrix[20]={
-        .299*233/255,.587*233/255,.114*233/255,0,0,
-        .299*185/255,.587*185/255,.114*185/255,0,0,
-        .299*79/255,.587*79/255,.114*79/255,0,0,
-        0,0,0,1,0};
+    static constexpr const char* fields[]={"ra","ga","ba","aa","rb","gb","bb","ab"};
 private:
     Api api_{};void* movie_{};uint64_t session_{};bool attempted_{},headerCreated_{},headerOnly_{};
-    unsigned touchedFilters_{},touchedLabels_{};std::array<double,3> originals_{};
+    unsigned touchedControls_{},touchedLabels_{};std::array<double,3> originals_{};
+    std::array<std::array<double,8>,std::size(targets)> transforms_{};
     const char* stage_="preflight";unsigned target_{};
     static constexpr const char* root="_root.IReader_mc";
     static constexpr const char* header="_root.IReader_mc.__psHeader";
-    static constexpr const char* scratch="_root.__psAccentMatrix";
+    static constexpr const char* scratch="_root.__psControlTransform";
 
     bool live()const{return api_.valid&&api_.valid(movie_,session_);}
     static MovieValue num(double n){MovieValue v{};v.type=3;v.number=n;return v;}
@@ -42,32 +38,32 @@ private:
     bool absent(const std::string& p){MovieValue v{};get(p,v);const bool empty=v.type==0;drop(v);return empty&&live();}
     bool object(const std::string& p,MovieValue& v){return get(p,v)&&(v.type&0x40)&&v.interfacePtr;}
     static std::string path(const char* name){return std::string(root)+"."+name;}
-    static std::string saved(unsigned i){return "_root.__psAccentSaved"+std::to_string(i);}
+    static std::string saved(unsigned i){return "_root.__psControlColor"+std::to_string(i);}
     bool create(MovieValue& v,const char* name,const MovieValue* args,unsigned count){
         return live()&&api_.create(movie_,&v,name,args,count)&&(v.type&0x40)&&v.interfacePtr&&live();
     }
-    bool verifyMatrix(unsigned i){
-        stage_="read filter count";double n{};const auto p=path(targets[i])+".filters";
-        if(!number(p+".length",n)||n!=1)return false;
-        MovieValue filter{};stage_="read filter array";
-        bool ok=live()&&api_.readArray(movie_,p.c_str(),0,&filter,1);
-        if(!ok){drop(filter);return false;}
-        stage_="bind filter readback";
-        ok=ok&&(filter.type&0x40)&&filter.interfacePtr&&set(scratch,filter);drop(filter);
+    bool readTransform(unsigned i,std::array<double,8>& values){
+        MovieValue v{};const bool got=invoke(saved(i)+".getTransform",v);
+        const bool bound=got&&(v.type&0x40)&&v.interfacePtr&&set(scratch,v);drop(v);
+        if(!bound)return false;
+        for(unsigned j=0;j<8;++j)if(!number(std::string(scratch)+"."+fields[j],values[j]))return false;
+        return true;
+    }
+    bool putTransform(unsigned i,const std::array<double,8>& values){
+        MovieValue v{};bool ok=create(v,"Object",nullptr,0)&&set(scratch,v);drop(v);
+        for(unsigned j=0;ok&&j<8;++j)ok=write(std::string(scratch)+"."+fields[j],values[j]);
         if(!ok)return false;
-        stage_="read matrix array";MovieValue values[20]{};
-        ok=live()&&api_.readArray(movie_,(std::string(scratch)+".matrix").c_str(),0,values,20);
-        for(unsigned j=0;j<20;++j){ok=ok&&values[j].type==3&&std::isfinite(values[j].number)&&std::abs(values[j].number-matrix[j])<.001;drop(values[j]);}
-        return ok&&live();
+        const bool got=object(scratch,v);
+        ok=got&&call(saved(i)+".setTransform",{v});drop(v);
+        std::array<double,8> actual{};const bool read=readTransform(i,actual);
+        for(unsigned j=0;j<8;++j)ok=ok&&std::abs(actual[j]-values[j])<.01;
+        return ok&&read;
     }
     bool restore(){bool ok=true;
         if(headerCreated_)ok=write(std::string(header)+"._alpha",0)&&ok;
-        for(unsigned i=0;i<touchedFilters_;++i){MovieValue v{};const bool got=object(saved(i),v);
-            const bool wrote=got&&set(path(targets[i])+".filters",v);drop(v);double n{};
-            const bool read=number(path(targets[i])+".filters.length",n);ok=wrote&&read&&n==0&&ok;
-        }
-        for(unsigned i=0;i<touchedLabels_;++i)ok=write(path(labels[i])+".textColor",originals_[i])&&ok;
-        return ok;
+        for(unsigned i=0;i<touchedControls_&&live();++i)ok=putTransform(i,transforms_[i])&&ok;
+        for(unsigned i=0;i<touchedLabels_&&live();++i)ok=write(path(labels[i])+".textColor",originals_[i])&&ok;
+        return ok&&live();
     }
     bool bindTrack(){
         // Sprite 66 is unnamed, at authored depth 9 inside the scrollbar.
@@ -87,23 +83,21 @@ private:
     }
     bool perform(){
         if(!absent(scratch)||!bindTrack())return false;
-        // Reject existing filters rather than replacing unknown effects.
-        stage_="capture control filters";
-        for(unsigned i=0;i<std::size(targets);++i){target_=i;double count{};
-            if(!absent(saved(i))||!number(path(targets[i])+".filters.length",count)||count!=0)return false;
-            MovieValue v{};const bool got=object(path(targets[i])+".filters",v);
-            const bool bound=got&&set(saved(i),v);drop(v);if(!bound)return false;
+        stage_="capture control transforms";
+        for(unsigned i=0;i<std::size(targets);++i){target_=i;
+            if(!absent(saved(i)))return false;
+            MovieValue clip{},color{};const bool got=object(path(targets[i]),clip);
+            const bool made=got&&create(color,"Color",&clip,1);drop(clip);
+            const bool bound=made&&set(saved(i),color);drop(color);
+            if(!bound||!readTransform(i,transforms_[i]))return false;
         }
         stage_="capture labels";
         for(unsigned i=0;i<std::size(labels);++i)if(!number(path(labels[i])+".textColor",originals_[i])||originals_[i]<0||originals_[i]>0xffffff||std::floor(originals_[i])!=originals_[i])return false;
         for(unsigned i=0;i<std::size(targets);++i){target_=i;
-            MovieValue values[20]{},m{},filter{},filters{};
-            for(unsigned j=0;j<20;++j)values[j]=num(matrix[j]);
-            stage_="construct matrix Array";bool ok=create(m,"Array",values,20);
-            if(ok){stage_="construct ColorMatrixFilter";ok=create(filter,"flash.filters.ColorMatrixFilter",&m,1);}drop(m);
-            if(ok){stage_="construct filters Array";ok=create(filters,"Array",&filter,1);}drop(filter);
-            if(ok){stage_="assign control filters";touchedFilters_=i+1;ok=set(path(targets[i])+".filters",filters);}drop(filters);
-            if(!ok||!verifyMatrix(i))return false;
+            // Constant gold RGB; retain both original alpha terms exactly.
+            const std::array<double,8> gold{0,0,0,transforms_[i][3],233,185,79,transforms_[i][7]};
+            stage_="apply and verify control transform";touchedControls_=i+1;
+            if(!putTransform(i,gold))return false;
         }
         stage_="ivory labels";
         for(unsigned i=0;i<std::size(labels);++i){touchedLabels_=i+1;if(!write(path(labels[i])+".textColor",0xeee7d5))return false;}
@@ -129,7 +123,7 @@ public:
     const char* stage()const{return stage_;}unsigned target()const{return target_;}
     Result apply(Api api,void* movie,uint64_t session,bool headerOnly=false){
         if(attempted_||!movie||!session||!api.properties.get||!api.properties.set||!api.properties.drop||!api.calls.invoke||!api.valid)return Result::Refused;
-        if(!headerOnly&&(!api.create||!api.readArray))return Result::Refused;
+        if(!headerOnly&&!api.create)return Result::Refused;
         headerOnly_=headerOnly;api_=api;movie_=movie;session_=session;if(!live())return Result::Refused;attempted_=true;
         if(headerOnly_?performHeader():perform())return Result::Applied;
         if(!live())return Result::LostOwner;

@@ -190,7 +190,7 @@ inline void Frame(unsigned thread,uint64_t now) {
     std::string header;
     if(!waiting->message.sender.empty())header+="From: "+waiting->message.sender+"\n";
     if(!waiting->message.recipient.empty())header+="To: "+waiting->message.recipient+"\n";
-    if(!header.empty())text.body=header+"\n"+text.body;
+    if(!header.empty()){text.metadataCharacters=ReaderCharacterCount(header);text.body=header+"\n"+text.body;}
     waiting.reset();
     const bool accepted=pages->submitLoaded(artwork->descriptor(),std::move(text),left,thread);
     char line[128]{};sprintf_s(line,"page submitted id=%u left=%d accepted=%d",reading.id,int(left),int(accepted));Log(line);

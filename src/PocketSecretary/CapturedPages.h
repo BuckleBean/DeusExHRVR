@@ -3,6 +3,7 @@
 #include "ReaderTextTheme.h"
 #include "ReaderBackdropTheme.h"
 #include "ReaderAccentTheme.h"
+#include "ReaderMetadataTheme.h"
 #include <array>
 
 namespace SecretaryExperiment {
@@ -13,7 +14,8 @@ namespace SecretaryExperiment {
 template<size_t Capacity=256> class CapturedPages {
 public:
     struct Session {
-        SyntheticCoordinator coordinator;ReaderTextTheme theme;ReaderBackdropTheme backdrop;ReaderAccentTheme accents,header;
+        SyntheticCoordinator coordinator;ReaderTextTheme theme;ReaderBackdropTheme backdrop;ReaderAccentTheme accents,header;ReaderMetadataTheme metadata;
+        unsigned metadataCharacters{},bodyCharacters{};
         Session(NativeContext context,LeaseApi lease,PageApi page,SyntheticCoordinator::Services services)
             :coordinator(context,lease,page,services){}
     };
@@ -30,6 +32,7 @@ public:
     bool submitLoaded(uint32_t descriptor,OwnedMessage text,bool left,unsigned thread){
         if(!available())return false;
         auto& slot=sessions_[used_++];slot.emplace(context_,lease_,page_,services_);active_=&*slot;
+        active_->metadataCharacters=text.metadataCharacters;active_->bodyCharacters=ReaderCharacterCount(text.body);
         const bool accepted=active_->coordinator.beginCaptured(descriptor,std::move(text),left,thread,used_);
         if(!accepted&&(active_->coordinator.state()==SyntheticCoordinator::State::Dormant||active_->coordinator.disposed()))active_=nullptr;
         return accepted;

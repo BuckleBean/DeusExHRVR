@@ -20,6 +20,7 @@ inline bool CopyEngineString(std::uint32_t address,ReadByte read,std::size_t lim
 }
 struct OwnedMessage {
     std::string title,body;
+    unsigned metadataCharacters{}; // Only the explicitly prepended From/To prefix.
     bool capture(std::uint32_t titleAddress,std::uint32_t bodyAddress,ReadByte read,std::size_t limit){
         std::string t,b;
         if(!CopyEngineString(titleAddress,read,limit,t)||!CopyEngineString(bodyAddress,read,limit,b))return false;

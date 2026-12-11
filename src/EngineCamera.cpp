@@ -5618,7 +5618,10 @@ void IndependentStyle(void* wrapper,uint64_t generation){
             sprintf_s(line,"secretary theme backing rollback result=%u",unsigned(restored));PickupRuntime::Log(line);
         }
         if((text==ReaderTextTheme::Result::Applied||text==ReaderTextTheme::Result::Unchanged)&&SecretaryStyleValid(wrapper,generation)){
-            const ReaderAccentTheme::Api accentApi{{api,{NativeCalls::at<TextApi::Invoke>(0x72f830),api.drop},SecretaryStyleValid},NativeCalls::CreateMovieObject,NativeCalls::at<ReaderAccentTheme::ReadArray>(0x72f8b0)};
+            const ReaderAccentTheme::Api accentApi{{api,{NativeCalls::at<TextApi::Invoke>(0x72f830),api.drop},SecretaryStyleValid},NativeCalls::CreateMovieObject};
+            const auto metadata=session.metadata.apply(accentApi,wrapper,generation,session.metadataCharacters,session.bodyCharacters);
+            sprintf_s(line,"secretary theme amber metadata result=%u stage=%s chars=%u",unsigned(metadata),session.metadata.stage(),session.metadataCharacters);PickupRuntime::Log(line);
+            if(!SecretaryStyleValid(wrapper,generation))return;
             const auto header=session.header.apply(accentApi,wrapper,generation,true);
             sprintf_s(line,"secretary theme header result=%u stage=%s",unsigned(header),session.header.stage());PickupRuntime::Log(line);
             if(!SecretaryStyleValid(wrapper,generation))return;
