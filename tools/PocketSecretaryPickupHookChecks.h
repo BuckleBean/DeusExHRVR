@@ -6,6 +6,8 @@ namespace H=SecretaryExperiment::PickupNativeHooks;
 inline int instance;
 inline unsigned calls{},entries{},exits{},aborted{};
 inline bool throwing{};
+inline bool repair{};inline unsigned repairChecks{};
+inline bool Complete(void* self)noexcept{++repairChecks;return repair&&self==&instance;}
 inline H::Notice last{};
 inline void Observe(const H::Notice& n,bool entering)noexcept{
     SetLastError(999);if(entering)++entries;else{++exits;if(!n.completed)++aborted;}
@@ -93,6 +95,16 @@ inline void Run(){
     H::originals[unsigned(H::Kind::InventoryLookup)]=(void*)FakeCdecl1;
     H::originals[unsigned(H::Kind::EventDispatch)]=(void*)FakeCdecl3;
     Check(H::InventoryLookup(11)==0xaabbccdd&&H::EventDispatch(11,22,33)==0xaabbccdd,"cdecl hooks preserve exact original returns");
-    H::active=false;
+    H::completeCached=Complete;repair=true;
+    auto prior=calls;
+    Check(reinterpret_cast<H::This1>(H::Enqueue)(&instance,0x9988)==0x12340002&&calls==prior+2&&repairChecks==1,
+        "cached repair calls original enqueue once then observed flush once and preserves EAX");
+    repair=false;prior=calls;
+    reinterpret_cast<H::This1>(H::Enqueue)(&instance,0x9988);
+    Check(calls==prior+1&&repairChecks==2,"ordinary enqueue has no added native flush");
+    H::active=false;repair=true;prior=calls;
+    reinterpret_cast<H::This1>(H::Enqueue)(&instance,0x9988);
+    Check(calls==prior+1&&repairChecks==2,"off switch suppresses completion repair as well as observation");
+    H::completeCached=nullptr;repair=false;
 }
 }

@@ -41,7 +41,17 @@ inline void Run(SecretaryExperiment::SecretaryCapture reader,SecretaryExperiment
         H::Notice world{H::Kind::WorldAcquire,reinterpret_cast<void*>(component)};begin(world);
         H::Notice add{H::Kind::InventoryAdd,world.self};add.count=7;add.args[0]=9;add.args[1]=1;add.args[2]=0x60000;add.args[5]=8;add.caller=0x6717b9;begin(add);
         H::Notice enqueue{H::Kind::Enqueue,reinterpret_cast<void*>(0x10000)};enqueue.count=1;enqueue.args[0]=0x60000;enqueue.caller=0x776d5a;begin(enqueue);
-        Word(0x12814,0x20000);Word(0x12818,0x21000);Word(0x21000,1);Word(0x21008,0x22000);Word(0x22000,42);
+        Word(0x12818,0x21000);Word(0x21000,1);Word(0x21008,0x22000);Word(0x22000,42);
+        if(queued){
+            H::Notice early{H::Kind::Flush,enqueue.self};early.caller=0x81f1f6;begin(early);end(early);
+            Check(!pipeline->failed(),"composed pipeline accepts early cached callback as no-op");
+        }
+        Word(0x12814,0x20000);
+        if(queued){
+            Word(0x20000,0x7768b0);Word(0x20004,0x10000);Word(0x20008,0x23000);
+            Check(pipeline->claimCachedCompletion(0x10000,[](uint32_t h){return h==0x23000;}),
+                "composed controller/action/capture pipeline authorizes cached completion only after loader publication");
+        }
         H::Notice flush{H::Kind::Flush,enqueue.self};begin(flush);
         H::Notice journal{H::Kind::Journal,reinterpret_cast<void*>(0x70000)};journal.count=4;journal.args[0]=42;journal.args[1]=2;journal.args[2]=1;
         journal.caller=0x7766cc;journal.inventory=0x10000;begin(journal);end(journal);

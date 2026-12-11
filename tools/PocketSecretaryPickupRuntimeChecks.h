@@ -61,6 +61,7 @@ inline void Run(){
     memory[0xd024]=0;memory[0xd028]=0;memory[0xd02c]=0;memory[0xd030]=0;
     R::Frame(threadId,1);Check(R::epoch&&R::world.actor==99&&!requests,"cold runtime establishes world without unsolicited archive loads");
     for(unsigned i=0;i<2;++i){
+        if(i){R::ChangeWorld({});R::Frame(threadId,100);Check(R::world.actor==99&&!R::database,"reload establishes new lifetime without a retained message database");}
         memory[0xc004]=2;Ready(42,true);assetSettled=false;
         R::Frame(threadId,10+i*100);Check(!R::pages->active()&&R::waiting,"pending assets leave ordinary gameplay and pickup waiting");
         assetSettled=true;R::Frame(threadId,11+i*100);
@@ -70,11 +71,12 @@ inline void Run(){
         Check(deliveredTitle=="Captured subject"&&deliveredBody=="From: Sender\nTo: Recipient\n\nCaptured body","runtime supplies captured subject, sender, recipient and body");
         drewPage=true;command=PageInputCommand::Close;R::Frame(threadId,14+i*100);R::Frame(threadId,15+i*100);drewPage=false;
         Check(!R::pages->active()&&marked==i+1&&memory[0xc004]==1,"actual runtime applies read state and releases each page on close");
+        Check(!R::database&&!R::effects&&retains-releases==1,"closed page releases message database and script owner but keeps reader artwork");
     }
-    Check(requests==2&&retains-releases==2,"successive pages share exactly two retained archive references");
+    Check(requests==3&&retains-releases==1,"successive pages reacquire database while sharing only artwork");
     Ready(42,true);memory[0x4004]=100;R::Frame(threadId,300);
     Check(!R::waiting&&!R::pages->active()&&marked==2,"world change discards pending secretary without read effects");
-    Check(R::artwork->release(true)&&R::database->release(true,true)&&retains==releases,"test releases retained archive references explicitly");
+    Check(R::artwork->release(true)&&!R::database&&retains==releases,"test releases final artwork reference explicitly");
     R::effects.reset();R::waiting.reset();R::pages.reset();R::pipeline.reset();R::artwork.reset();R::database.reset();
     B::draining=false;CloseHandle(complete);Check(VirtualFree(image,0,MEM_RELEASE)!=FALSE,"release private renderer fixture");
     current=nullptr;

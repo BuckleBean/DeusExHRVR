@@ -21,6 +21,10 @@ using Observe=void(*)(const Notice&,bool) noexcept;
 // disable. All originals always run, including when observation is disabled.
 inline std::atomic<bool> active{};
 inline Observe observe{};
+// Opt-in continuation for an observed cached callback that arrived before the
+// original Enqueue published its loader. Original return and observation scope
+// survive the completion; ordinary/disabled enqueue calls remain unchanged.
+inline bool (*completeCached)(void*) noexcept{};
 inline void* originals[unsigned(Kind::Count)]{};
 template<class F> F original(Kind kind){return reinterpret_cast<F>(originals[unsigned(kind)]);}
 using This0=Word(__thiscall*)(void*);
@@ -47,13 +51,17 @@ public:
     ~Scope(){send(false);}
     Word complete(Word result){notice.result=result;notice.completed=true;return result;}
 };
-inline Word __fastcall Enqueue(void* self,void*,Word data){
-    Scope s(Kind::Enqueue,self,{data},uintptr_t(_ReturnAddress()));
-    return s.complete(original<This1>(Kind::Enqueue)(self,data));
-}
 inline Word __fastcall Flush(void* self,void*){
     Scope s(Kind::Flush,self,{},uintptr_t(_ReturnAddress()));
     return s.complete(original<This0>(Kind::Flush)(self));
+}
+inline Word __fastcall Enqueue(void* self,void*,Word data){
+    Scope s(Kind::Enqueue,self,{data},uintptr_t(_ReturnAddress()));
+    const Word result=original<This1>(Kind::Enqueue)(self,data);
+    const auto error=GetLastError();
+    if(active.load(std::memory_order_acquire)&&completeCached&&completeCached(self))Flush(self,nullptr);
+    SetLastError(error);
+    return s.complete(result);
 }
 inline Word __fastcall WorldAcquire(void* self,void*){
     Scope s(Kind::WorldAcquire,self,{},uintptr_t(_ReturnAddress()));

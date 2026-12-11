@@ -11,6 +11,11 @@ inline bool Validate(uintptr_t base){
         {0x7d07f0,"\x8b\x44\x24\x08\x56\x8b\xf1\x8b",8},
         {0x7d4fd0,"\x51\x56\x57\x8b\xf1\x0f\xb7\x0e",8},
         {0x7d1160,"\xe9\xeb\xfc\xff\xff",5},
+        // Cached-loader continuation relies on this publication/callback order.
+        {0x776974,"\x89\x86\x14\x28\x00\x00",6},
+        {0x776613,"\x83\xbe\x14\x28\x00\x00\x00",7},
+        {0x81f1f4,"\xff\xd0\x83\xc4\x08",5},
+        {0x81f100,"\xff\xd0\x83\xc4\x08",5},
     };
     if(!NativeCalls::Validate(base))return false;
     for(const auto& s:signatures)if(!NativeCalls::Match(base+s.address-0x400000,s.bytes,s.length))return false;

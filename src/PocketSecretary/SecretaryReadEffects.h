@@ -33,6 +33,7 @@ public:
     SecretaryReadEffects(const SecretaryReadEffects&)=delete;
     State state()const{return state_;}
     bool ownsTemporary()const{return temporary_.owns();}
+    bool canReleaseDatabase()const{return !temporary_.owns()&&state_!=State::InFlight&&state_!=State::Uncertain;}
     bool begin(const Identity& identity,const Effects& effects,bool presented,bool retainedEmailDatabase,unsigned thread){
         if(state_!=State::Idle||!presented||!retainedEmailDatabase||!thread_||thread!=thread_||
            !api_.current||!api_.safe||!api_.readState||!api_.discover||!api_.markRead||!current(identity))return false;

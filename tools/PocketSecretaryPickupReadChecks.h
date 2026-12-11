@@ -13,6 +13,7 @@ inline bool Safe(){return safe;}
 inline bool State(const R::Identity& id,uint32_t& value){uint32_t entry{};return data.journal(id,entry,value);}
 inline bool Discover(const R::Identity&,uint32_t id){
     order.push_back("discover"+std::to_string(id));
+    Check(!currentOwner->canReleaseDatabase(),"in-flight read effects keep database even before script construction");
     Check(!currentOwner->begin(identity,effect,true,true,7),"read effects cannot reenter from discoveries");return true;
 }
 inline bool Mark(const R::Identity& id){
@@ -48,6 +49,7 @@ inline void Run(){
         Check(!owner.begin(identity,effect,true,false,7)&&order.empty(),"no script pointers without retained definitions");
         moveJournal=true;
         Check(owner.begin(identity,effect,true,true,7)&&owner.state()==R::State::Complete&&!owner.ownsTemporary(),"discoveries and optional native script complete");
+        Check(owner.canReleaseDatabase(),"completed script allows database release");
         Check(order==std::vector<std::string>({"discover71","discover72","construct","evaluate","mark","destroy"}),"native effect order and mark-before-destroy preserved");
         uint32_t old{},fresh{};data.reader.word(0x140004,4,old);data.reader.word(0x150004,4,fresh);
         Check(old==2&&fresh==1,"final read write re-resolves moved journal storage");
@@ -61,6 +63,7 @@ inline void Run(){
         Check(order.back()=="destroy"&&order[order.size()-2]=="evaluate","interrupted script is not marked read or retried");}
     Reset();{R owner(Api(),7);currentOwner=&owner;delayCleanup=true;
         Check(!owner.begin(identity,effect,true,true,7)&&owner.state()==R::State::CleanupPending&&owner.ownsTemporary(),"lost mutation window retains script storage for safe cleanup");
+        Check(!owner.canReleaseDatabase(),"deferred script cleanup prevents database release");
         safe=true;Check(!owner.cleanup(8)&&owner.cleanup(7)&&owner.state()==R::State::Interrupted,"only creator thread completes deferred cleanup");}
 }
 }

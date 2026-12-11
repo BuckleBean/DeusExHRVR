@@ -21,6 +21,9 @@ public:
     bool failed()const{return disabled_||input_.failed()||actions_.failed()||capture_.failed();}
     const auto& inputCounts()const{return input_.counts();}
     const auto& captureCounts()const{return capture_.counts();}
+    bool claimCachedCompletion(uint32_t inventory,bool(*ready)(uint32_t)){
+        return !failed()&&capture_.claimCachedCompletion(inventory,ready);
+    }
     void notice(const PickupNativeHooks::Notice& n,bool entering){
         if(disabled_)return;
         // Enter outer correlation first; acquisition can claim its action ticket.

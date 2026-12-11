@@ -14,7 +14,7 @@ template<size_t Capacity=8> class PickupCaptureAdapter {
     using Ledger=PickupCaptureLedger<Capacity>;
 public:
     struct Admission {bool proven{},left{};};
-    struct Counts {unsigned acquisitions{},attributedEnqueues{},decoded{},journalAdded{};};
+    struct Counts {unsigned acquisitions{},attributedEnqueues{},decoded{},journalAdded{},earlyFlushes{},cachedCompletions{};};
     using Admit=Admission(*)(uint32_t component,uint32_t actor,uint32_t target);
     using AdmitContext=Admission(*)(void*,uint32_t component,uint32_t actor,uint32_t target);
 private:
@@ -22,6 +22,7 @@ private:
     struct Frame {
         K kind{};void* self{};uint64_t epoch{},token{};int quantity{};bool quantitySeen{},captured{};
         uint32_t container{},data{},ordinal{},id{};typename Ledger::Queue queue;
+        bool earlyFlush{},completionClaimed{};
         SecretaryCapture::Message message;
     };
     SecretaryCapture memory_;NativeSecretaryQueue decoder_;Admit admit_{};
@@ -62,7 +63,7 @@ private:
             }
             if(parent.kind==K::WorldAcquire)break;
         }
-        frame.queue=key(*q);frame.ordinal=q->count;frame.id=id;
+        frame.queue=key(*q);frame.ordinal=q->count;frame.id=id;frame.token=token;
         if(token)++counts_.attributedEnqueues;
         if(!ledger_.append(frame.queue,q->count,id,token)){fail();return;}
         ++q->count;
@@ -74,6 +75,21 @@ public:
     void changeWorld(uint64_t epoch){epoch_=epoch;failed_=false;queues_={};tokens_={};ledger_.changeWorld(epoch);}
     bool failed()const{return failed_||ledger_.saturated();}
     const Counts& counts()const{return counts_;}
+    // Called only after this original Enqueue returned, with its scope still on
+    // the stack. No polling, stale pointer retry, or guessed message insertion.
+    bool claimCachedCompletion(uint32_t inventory,bool(*ready)(uint32_t)){
+        if(failed()||!depth_||overflow_||!ready)return false;
+        auto& f=stack_[depth_-1];auto* q=find(inventory);
+        if(f.kind!=K::Enqueue||uintptr_t(f.self)!=inventory||f.epoch!=epoch_||
+           !f.token||!f.earlyFlush||f.completionClaimed||!q||q->flushing||key(*q)!=f.queue)return false;
+        NativeSecretaryQueue::Snapshot snapshot,again;uint32_t callback{},owner{},handle{};
+        if(!decoder_.snapshot(inventory,snapshot)||snapshot.queue!=q->pointer||snapshot.count!=q->count||
+           !memory_.field(snapshot.loader,0,4,callback)||!caller(callback,0x7768b0)||
+           !memory_.field(snapshot.loader,4,4,owner)||owner!=inventory||
+           !memory_.field(snapshot.loader,8,4,handle)||!handle||!ready(handle))return false;
+        if(!decoder_.snapshot(inventory,again)||again!=snapshot)return false;
+        f.completionClaimed=true;++counts_.cachedCompletions;return true;
+    }
     auto take(){return failed()?std::optional<typename Ledger::Ready>{}:ledger_.take();}
     void notice(const H& n,bool entering){
         if(entering){
@@ -103,6 +119,21 @@ public:
                 // The engine polls empty inventories too, and a save may already
                 // contain an unobserved load. Neither can prove a pickup.
                 if(!q)return;
+                uint32_t loader{};
+                if(!memory_.field(q->inventory,0x2814,4,loader)){fail();return;}
+                if(!loader){
+                    // 81F1F4 (or 81F100) calls back before 776974 publishes
+                    // the loader. Native 776613 simply returns in this case.
+                    auto* en=depth_>=2?&stack_[depth_-2]:nullptr;
+                    uint32_t pointer{},count{};
+                    if(en&&en->kind==K::Enqueue&&en->self==n.self&&en->epoch==epoch_&&en->queue==key(*q)&&
+                       (caller(n.caller,0x81f1f6)||caller(n.caller,0x81f102))&&
+                       memory_.field(q->inventory,0x2818,4,pointer)&&pointer&&
+                       memory_.field(pointer,0,4,count)&&count==q->count&&(!q->pointer||q->pointer==pointer)){
+                        q->pointer=pointer;en->earlyFlush=true;++counts_.earlyFlushes;return;
+                    }
+                    fail();return;
+                }
                 if(q->flushing||!decoder_.snapshot(q->inventory,snapshot)||snapshot.count!=q->count||
                    (q->pointer&&q->pointer!=snapshot.queue)){fail();return;}
                 q->pointer=snapshot.queue;q->flushing=true;f.queue=key(*q);

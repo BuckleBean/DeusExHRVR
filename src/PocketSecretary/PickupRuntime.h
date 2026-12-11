@@ -39,6 +39,7 @@ inline void Log(const char* event){
 inline void ChangeWorld(const NativeContext::Identity& next){
     if(epoch==UINT64_MAX){pipeline->disable();return;}
     ++epoch;world=next;inventory=0;diagnosticQueue=0;waiting.reset();pipeline->changeWorld(epoch);
+    failedReported=false;
     if(pages&&pages->active())pages->active()->coordinator.invalidate("blocked: secretary world lifetime changed");
     Log("world lifetime changed; old pickup tickets discarded");
 }
@@ -116,8 +117,20 @@ inline void Observe(const PickupNativeHooks::Notice& n,bool entering) noexcept {
         }
     }catch(...){pipeline->disable();Log("capture disabled: observer exception; normal interaction retained");}
 }
+inline bool CachedReady(uint32_t handle){return artworkApi.settled&&artworkApi.settled(reinterpret_cast<void*>(handle));}
+inline bool CompleteCached(void* self) noexcept {
+    if(!pipeline||GetCurrentThreadId()!=BoundaryRuntime::expectedThread.load()||foreignMutation.load())return false;
+    NativeContext::Identity live;
+    if(!world.player||!context.identity(live)||!NativeContext::same(world,live))return false;
+    try{
+        if(!pipeline->claimCachedCompletion(uint32_t(uintptr_t(self)),CachedReady))return false;
+        Log("cached pickup completion: early callback deferred until loader published");
+        return true;
+    }catch(...){pipeline->disable();Log("cached completion refused: observer exception");return false;}
+}
 inline void Installed(bool success){
     PickupNativeHooks::observe=Observe;
+    PickupNativeHooks::completeCached=CompleteCached;
     PickupNativeHooks::active.store(success,std::memory_order_release);
     GamepadBridge::EnablePickupInputObservation(success);
     Log(success?"real pickup observation enabled":"real pickup observation not installed");
@@ -131,6 +144,13 @@ inline void Frame(unsigned thread,uint64_t now) {
     }else if(!world.player||!NativeContext::same(world,live))ChangeWorld(live);
     if(effects)effects->cleanup(thread);
     pages->frame(thread,now);
+    // Owned text is independent of the database. Release our extra reference
+    // once no page/read-effect script can use definitions from that database.
+    if(database&&!pages->active()&&!waiting&&(!effects||effects->canReleaseDatabase())&&BoundaryRuntime::MutationWindow()){
+        if(database->release(true,true)){
+            effects.reset();database.reset();Log("idle message database reference released");
+        }
+    }
     if(pipeline->failed()){
         if(!failedReported){Log("pickup capture refused: provenance or lifetime check failed");failedReported=true;}
         return;
@@ -142,13 +162,15 @@ inline void Frame(unsigned thread,uint64_t now) {
     if(!services.eligible(false)||!BoundaryRuntime::MutationWindow())return;
     if(!artwork){
         artwork.emplace(context,artworkApi,thread);
+        artwork->begin(true,true);
+    }
+    if(!database){
         database.emplace(context,artworkApi,thread);
         loadStarted=now;
-        artwork->begin(true,true);database->begin(true,true);
+        database->begin(true,true);
         Log("requested reader artwork and retained message database");
     }
-    // Requests are callback-free; poll without blocking the frame. These two
-    // shared references stay alive for the enabled feature's process lifetime.
+    // Callback-free requests; artwork remains shared, database is per reading.
     if(!artwork->poll(true)||!database->poll(true)){
         if(artwork->state()==ReaderArtwork::State::Failed||!database->owns()||now<loadStarted||now-loadStarted>15000){
             Log("capture disabled: cold assets failed or exceeded 15 seconds; any pending native references retained");
