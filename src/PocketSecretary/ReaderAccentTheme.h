@@ -14,7 +14,8 @@ public:
     static constexpr const char* targets[]={
         "scrollBar_mc.leftArrow_mc","scrollBar_mc.rightArrow_mc","scrollBar_mc.scroller_mc",
         "scrollBar_mc.leftTrigger_mc","scrollBar_mc.rightTrigger_mc",
-        "close_btn_mc.bg_outline_mc","close_btn_mc.icon_mc","pc_close_btn.base_mc","pc_close_btn.rollover_mc"};
+        "close_btn_mc.bg_outline_mc","close_btn_mc.icon_mc","pc_close_btn.base_mc","pc_close_btn.rollover_mc",
+        "scrollBar_mc.__psTrack"};
     static constexpr const char* labels[]={"scrollBar_mc.currentPageIndex_txt","close_btn_mc.textField","pc_close_btn.textField"};
     static constexpr double matrix[20]={
         .299*233/255,.587*233/255,.114*233/255,0,0,
@@ -68,8 +69,24 @@ private:
         for(unsigned i=0;i<touchedLabels_;++i)ok=write(path(labels[i])+".textColor",originals_[i])&&ok;
         return ok;
     }
+    bool bindTrack(){
+        // Sprite 66 is unnamed, at authored depth 9 inside the scrollbar.
+        // Bind this owned instance only; never change shared shape 60 (also used by arrows).
+        stage_="track lookup";const auto track=path("scrollBar_mc.__psTrack");
+        if(!absent(track))return false;
+        MovieValue v{};const bool got=invoke(path("scrollBar_mc.getInstanceAtDepth"),v,{num(-16375)});
+        const bool bound=got&&(v.type&0x40)&&v.interfacePtr&&set(track,v);drop(v);
+        if(!bound)return false;
+        stage_="track geometry";double depth{},x{},y{},w{},h{},rotation{};
+        if(!number(track+".getDepth",depth,true)||depth!=-16375||
+           !number(track+"._x",x)||!number(track+"._y",y)||
+           !number(track+"._width",w)||!number(track+"._height",h)||
+           !number(track+"._rotation",rotation)||std::abs(x-92)>1||std::abs(y-15.55)>1||
+           std::abs(w-319.6838)>1||std::abs(h-19.950)>1||std::abs(rotation)>.01)return false;
+        return true;
+    }
     bool perform(){
-        if(!absent(scratch))return false;
+        if(!absent(scratch)||!bindTrack())return false;
         // Reject existing filters rather than replacing unknown effects.
         stage_="capture control filters";
         for(unsigned i=0;i<std::size(targets);++i){target_=i;double count{};

@@ -4,11 +4,14 @@
 #include <deque>
 namespace AccentChecks {
 using T=SecretaryExperiment::ReaderAccentTheme;using V=SecretaryExperiment::MovieValue;
+constexpr unsigned targetCount=unsigned(std::size(T::targets));
+static_assert(targetCount==10);
 struct Object{int target=-1;bool matrix{},filter{},filters{};std::array<double,20> values{};};
 struct Movie{
     bool live=true,header{},collision{},lie{},badGeometry{},badHelper{},restoreFails{};
+    bool trackCollision{},trackMissing{};unsigned trackBadField{};
     unsigned calls{},fail{},lose{},acquired{},released{},draws{};double alpha=100;
-    std::array<bool,9> filtered{};std::array<std::array<double,20>,9> matrices{};
+    std::array<bool,targetCount> filtered{};std::array<std::array<double,20>,targetCount> matrices{};
     std::array<double,3> labels{0x123456,0x234567,0x345678};
     std::deque<Object> objects;std::map<std::string,Object*> aliases;
 };
@@ -23,7 +26,8 @@ inline void fresh(Movie& m,V& v,int i=-1,bool matrix=false){m.objects.emplace_ba
 inline std::string path(const char* s){return std::string("_root.IReader_mc.")+s;}
 inline bool __fastcall get(void* p,void*,V* out,const char* name){
     auto& m=*static_cast<Movie*>(p);start(m);*out={};const std::string s=name;bool found=false;
-    for(unsigned i=0;i<9;++i){const auto t=path(T::targets[i]);
+    for(unsigned i=0;i<targetCount;++i){const auto t=path(T::targets[i]);
+        if(i==9&&!m.aliases.contains(t))continue;
         if(s==t){fresh(m,*out,int(i));found=true;}
         if(s==t+".filters"){fresh(m,*out);found=true;}
         if(s==t+".filters.length"){num(*out,m.filtered[i]?1:0);found=true;}
@@ -32,6 +36,13 @@ inline bool __fastcall get(void* p,void*,V* out,const char* name){
     }
     for(unsigned i=0;i<3;++i)if(s==path(T::labels[i])+".textColor"){num(*out,m.labels[i]);found=true;}
     if(auto it=m.aliases.find(s);it!=m.aliases.end()){object(m,*out,it->second);found=true;}
+    if(s==path("scrollBar_mc.__psTrack")&&m.trackCollision){fresh(m,*out);found=true;}
+    const char* fields[]={"._x","._y","._width","._height","._rotation"};
+    const double values[]={92,15.55,319.6838,19.950,0};
+    for(unsigned i=0;i<std::size(fields);++i)if(s==path("scrollBar_mc.__psTrack")+fields[i]){
+        check(m.aliases.contains(path("scrollBar_mc.__psTrack")),"geometry follows track binding");
+        num(*out,values[i]+(m.trackBadField==i+1?10:0));found=true;
+    }
     if(s.starts_with("_root.__psAccentMatrix.")){
         if(auto it=m.aliases.find("_root.__psAccentMatrix");it!=m.aliases.end()){
             auto k=s.substr(std::strlen("_root.__psAccentMatrix."));num(*out,k=="length"?20:it->second->values[std::stoul(k)]);found=true;
@@ -45,17 +56,21 @@ inline bool __fastcall get(void* p,void*,V* out,const char* name){
 }
 inline bool __fastcall set(void* p,void*,const char* name,const V* v){
     auto& m=*static_cast<Movie*>(p);start(m);const std::string s=name;bool found=false;
-    if(s=="_root.__psAccentMatrix"||s.starts_with("_root.__psAccentSaved")){check(v->type==0x48,"accent managed alias type");m.aliases[s]=data(*v);found=true;}
+    if(s=="_root.__psAccentMatrix"||s.starts_with("_root.__psAccentSaved")||s==path("scrollBar_mc.__psTrack")){check(v->type==0x48,"accent managed alias type");m.aliases[s]=data(*v);found=true;}
     else if(s.starts_with("_root.__psAccentMatrix.")){m.aliases.at("_root.__psAccentMatrix")->values[std::stoul(s.substr(std::strlen("_root.__psAccentMatrix.")))]=v->number;found=true;}
     if(s=="_root.IReader_mc.__psHeader._alpha"&&m.header){m.alpha=v->number;found=true;}
-    for(unsigned i=0;i<9;++i)if(s==path(T::targets[i])+".filters"){if(data(*v)->filters){m.filtered[i]=true;m.matrices[i]=data(*v)->values;if(m.lie)m.matrices[i][0]=99;}
+    for(unsigned i=0;i<targetCount;++i)if(s==path(T::targets[i])+".filters"){if(data(*v)->filters){m.filtered[i]=true;m.matrices[i]=data(*v)->values;if(m.lie)m.matrices[i][0]=99;}
         else {check(data(*v)->target==-1&&!data(*v)->matrix,"restore original empty filters only");if(!m.restoreFails)m.filtered[i]=false;}found=true;}
     for(unsigned i=0;i<3;++i)if(s==path(T::labels[i])+".textColor"){m.labels[i]=v->number;found=true;}
     check(found,"known accent setter only");return finish(m)&&found;
 }
 inline bool __fastcall invoke(void* p,void*,const char* name,V* out,const V* args,unsigned count){
     auto& m=*static_cast<Movie*>(p);start(m);*out={};const std::string s=name;bool found=true;
-    if(s=="_root.IReader_mc.getNextHighestDepth")num(*out,2);
+    if(s==path("scrollBar_mc.getInstanceAtDepth")){
+        check(count==1&&args[0].type==3&&args[0].number==-16375,"track lookup uses owned scrollbar and authored depth offset");
+        if(!m.trackMissing)fresh(m,*out,9);
+    }else if(s==path("scrollBar_mc.__psTrack.getDepth"))num(*out,m.trackBadField==6?-16374:-16375);
+    else if(s=="_root.IReader_mc.getNextHighestDepth")num(*out,2);
     else if(s=="_root.IReader_mc.createEmptyMovieClip"){
         check(count==2&&args[1].number==2,"header uses queried free depth");m.header=true;fresh(m,*out);
     }else if(s=="_root.IReader_mc.__psHeader.getDepth")num(*out,2);
@@ -79,7 +94,7 @@ inline bool create(void* p,V* out,const char* name,const V* args,unsigned count)
 }
 inline bool __fastcall readArray(void* p,void*,const char* name,unsigned startIndex,V* out,unsigned count){
     auto& m=*static_cast<Movie*>(p);start(m);check(startIndex==0,"array read begins at zero");const std::string s=name;bool found=false;
-    for(unsigned i=0;i<9;++i)if(s==path(T::targets[i])+".filters"){
+    for(unsigned i=0;i<targetCount;++i)if(s==path(T::targets[i])+".filters"){
         check(count==1&&m.filtered[i],"read applied filter");fresh(m,out[0]);data(out[0])->filter=true;data(out[0])->values=m.matrices[i];found=true;
     }
     if(s=="_root.__psAccentMatrix.matrix"){
@@ -110,6 +125,14 @@ inline void Run(){
         check(c.apply(api(),&m,11)==T::Result::Restored&&m.alpha==100,"control failure leaves gold header visible");
         check(!m.filtered[0]&&m.filtered[4]==(kind==2),"control rollback preserves preexisting filters");check(m.acquired==m.released,"separate operations release values");}
     {Movie m;active=&m;m.lie=true;m.restoreFails=true;T t;check(t.apply(api(),&m,11)==T::Result::RestoreFailed&&m.filtered[0],"persistent restoration failure explicit");}
+    for(unsigned kind=0;kind<9;++kind){Movie m;active=&m;T h,c;
+        check(h.apply(api(),&m,11,true)==T::Result::Applied,"header succeeds before track refusal");
+        m.trackCollision=kind==0;m.trackMissing=kind==1;m.trackBadField=kind>=2&&kind<8?kind-1:0;m.filtered[9]=kind==8;
+        check(c.apply(api(),&m,11)==T::Result::Restored,"track collision, missing object, wrong geometry/depth or existing filter refuses controls");
+        check(m.alpha==100,"track refusal preserves independent header");
+        for(unsigned i=0;i<targetCount;++i)check(m.filtered[i]==(i==9&&kind==8),"track refusal preserves original control filters");
+        check(m.acquired==m.released,"track refusal releases managed values");
+    }
     // Parent filter maps any child tween RGB to the same hue; alpha and black survive.
     for(const auto rgb: {std::array<double,3>{0,0,0},{65,142,146},{192,224,226},{255,255,255}}){double out[3]{};for(unsigned row=0;row<3;++row)for(unsigned c=0;c<3;++c)out[row]+=T::matrix[row*5+c]*rgb[c];
         check(std::abs(out[0]*185-out[1]*233)<.01&&std::abs(out[0]*79-out[2]*233)<.01,"rest and highlight both gold hue");}
