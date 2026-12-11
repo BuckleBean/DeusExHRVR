@@ -5590,12 +5590,35 @@ bool IndependentPresented(void* owner,void* wrapper,uint64_t generation){
         HudIsolationCheck::LiveWrapper(wrapper)&&readerParked.load()&&!readerGaveUp.load()&&
         readerOnStage.load()!=independentVisibleDrawBaseline;
 }
+bool SecretaryStyleValid(void* wrapper,uint64_t generation){
+    using namespace SecretaryExperiment;
+    if(!PickupRuntime::enabled||!PickupRuntime::pages||!PickupRuntime::pages->active())return false;
+    auto& page=PickupRuntime::pages->active()->coordinator;
+    return readerSession.matches(ReaderSession::Source::Independent,&page,generation)&&
+        page.stylingOwner(wrapper,generation)&&HudIsolationCheck::LiveWrapper(wrapper)&&BoundaryRuntime::MutationWindow();
+}
 void IndependentStyle(void* wrapper,uint64_t generation){
     using namespace SecretaryExperiment;
     if(!FunctionalRuntime::yellow||!HudIsolationCheck::LiveWrapper(wrapper))return;
     const auto table=*reinterpret_cast<const uintptr_t* const*>(wrapper);
     const ColorApi api{reinterpret_cast<ColorApi::Get>(table[23]),reinterpret_cast<ColorApi::Set>(table[24]),
         NativeCalls::at<ColorApi::Drop>(0x858ab0)};
+    if(PickupRuntime::enabled){
+        if(!SecretaryStyleValid(wrapper,generation))return;
+        auto& session=*PickupRuntime::pages->active();
+        const auto backing=session.backdrop.apply({api,{NativeCalls::at<TextApi::Invoke>(0x72f830),api.drop},SecretaryStyleValid},wrapper,generation);
+        char line[256]{};sprintf_s(line,"secretary theme backdrop result=%u stage=%s lookup=%d type=%u alias=%d size=%.2fx%.2f",
+            unsigned(backing),session.backdrop.stage(),int(session.backdrop.lookupOk()),session.backdrop.lookupType(),
+            int(session.backdrop.aliasOk()),session.backdrop.width(),session.backdrop.height());PickupRuntime::Log(line);
+        if(backing!=ReaderBackdropTheme::Result::Applied||!SecretaryStyleValid(wrapper,generation))return;
+        const auto text=session.theme.apply(api,wrapper,generation,0xe9b94f,0xeee7d5,true,SecretaryStyleValid);
+        sprintf_s(line,"secretary theme gold title / ivory body result=%u",unsigned(text));PickupRuntime::Log(line);
+        if(text!=ReaderTextTheme::Result::Applied&&text!=ReaderTextTheme::Result::Unchanged&&SecretaryStyleValid(wrapper,generation)){
+            const auto restored=session.backdrop.restore();
+            sprintf_s(line,"secretary theme backing rollback result=%u",unsigned(restored));PickupRuntime::Log(line);
+        }
+        return;
+    }
     const auto result=FunctionalRuntime::Theme().apply(api,wrapper,generation,0xe9b94f,true);
     if(result==ReaderTextTheme::Result::Applied||result==ReaderTextTheme::Result::Unchanged)
         FunctionalRuntime::Log("yellow title/body verified");

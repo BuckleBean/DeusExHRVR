@@ -66,6 +66,11 @@ public:
     State state()const{return state_;}
     bool active()const{return state_!=State::Dormant&&state_!=State::Done;}
     bool disposed()const{return state_==State::Done&&!lease_.owns()&&!input_&&!presentation_;}
+    bool stylingOwner(void* movie,uint64_t generation)const{
+        NativeContext::Identity live;
+        return presentation_==generation&&generation&&!closeRequested_&&state_!=State::Blocked&&
+            owner_.alive()&&!owner_.cancelling()&&owner_.movie()==movie&&context_.identity(live)&&NativeContext::same(identity_,live);
+    }
     // Caller keeps the loaded artwork alive through this call. We acquire our
     // OWN reference before it can release its loading reference. No ordinary
     // e-book interaction/controller is required for a captured message.
@@ -202,6 +207,7 @@ public:
             presentation_=services_.place(this,owner_.movie(),left_,now);
             if(!presentation_){refuse("cancel: hand placement unavailable");return;}
             if(services_.style)services_.style(owner_.movie(),presentation_);
+            if(!stylingOwner(owner_.movie(),presentation_))return;
         }
         if(!services_.safe())return;
         if(!services_.updatePlacement(this,owner_.movie(),presentation_)){refuse("cancel: hand placement ownership lost");return;}

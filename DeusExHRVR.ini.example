@@ -597,7 +597,8 @@ PocketSecretaryProbe=0
 ; Log: DeusExHRVR-pocket-secretary-boundary.log; bounded samples and summary blocks.
 ; 0 = no extra experiment hooks or boundary log; restart required.
 PocketSecretaryIndependentExperiment=0
-; Optional gold title/body on the synthetic page only; no normal book or artwork recoloring.
+; Secretary theme: dark backing, thin gold outline/title, ivory body. 0 keeps original styling.
+; Synthetic experiment retains gold title/body only. Ordinary e-books are unchanged. Restart required.
 PocketSecretaryYellow=0
 ; EXPERIMENTAL, USE AT YOUR OWN RISK. Multiplies the resolution your VR runtime asks for
 ; (1.0 to 2.0). Costs far more GPU power: 1.25 is 56% more pixels, 1.5 is 125% more.

@@ -1,6 +1,7 @@
 #pragma once
 #include "SyntheticCoordinator.h"
 #include "ReaderTextTheme.h"
+#include "ReaderBackdropTheme.h"
 #include <array>
 
 namespace SecretaryExperiment {
@@ -11,7 +12,7 @@ namespace SecretaryExperiment {
 template<size_t Capacity=256> class CapturedPages {
 public:
     struct Session {
-        SyntheticCoordinator coordinator;ReaderTextTheme theme;
+        SyntheticCoordinator coordinator;ReaderTextTheme theme;ReaderBackdropTheme backdrop;
         Session(NativeContext context,LeaseApi lease,PageApi page,SyntheticCoordinator::Services services)
             :coordinator(context,lease,page,services){}
     };

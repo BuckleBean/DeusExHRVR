@@ -14,14 +14,17 @@ private:
     std::uint64_t session_{};
     std::uint32_t original_[2]{};
     bool attempted_{},busy_{},pending_{};
+    bool(*guard_)(void*,std::uint64_t){};
+    bool live()const{return !guard_||guard_(wrapper_,session_);}
     bool restoreValues(const ColorApi& api){
         bool good=true;
         // Attempt BOTH restorations even if the first fails. A false setter may
         // have mutated the property, so always perform the subsequent readback.
         for(unsigned i=0;i<2;++i){
+            if(!live())return false;
             const bool wrote=WriteRGB(api,wrapper_,paths[i],original_[i]);
             std::uint32_t value{};
-            const bool read=ReadRGB(api,wrapper_,paths[i],value);
+            const bool read=live()&&ReadRGB(api,wrapper_,paths[i],value);
             good=(wrote&&read&&value==original_[i])&&good;
         }
         pending_=!good;return good;
@@ -33,22 +36,28 @@ public:
     ReaderTextTheme& operator=(const ReaderTextTheme&)=delete;
     Result apply(const ColorApi& api,void* wrapper,std::uint64_t session,
                  std::uint32_t rgb,bool mutationSafe){
-        if(attempted_||busy_||!wrapper||!session||!mutationSafe||rgb>0xFFFFFF||!valid(api))return Result::Refused;
-        attempted_=busy_=true;wrapper_=wrapper;session_=session;
+        return apply(api,wrapper,session,rgb,rgb,mutationSafe);
+    }
+    Result apply(const ColorApi& api,void* wrapper,std::uint64_t session,
+                 std::uint32_t title,std::uint32_t body,bool mutationSafe,bool(*guard)(void*,std::uint64_t)=nullptr){
+        const std::uint32_t colors[2]={title,body};
+        if(attempted_||busy_||!wrapper||!session||!mutationSafe||title>0xFFFFFF||body>0xFFFFFF||!valid(api))return Result::Refused;
+        attempted_=busy_=true;wrapper_=wrapper;session_=session;guard_=guard;
         // No mutation until both originals have been captured.
         for(unsigned i=0;i<2;++i){
-            if(!ReadRGB(api,wrapper_,paths[i],original_[i])){busy_=false;return Result::NotReadable;}
+            if(!live()||!ReadRGB(api,wrapper_,paths[i],original_[i])){busy_=false;return Result::NotReadable;}
         }
-        if(original_[0]==rgb&&original_[1]==rgb){busy_=false;return Result::Unchanged;}
+        if(original_[0]==title&&original_[1]==body){busy_=false;return Result::Unchanged;}
         pending_=true;
         bool good=true;
         for(unsigned i=0;i<2;++i){
-            if(original_[i]!=rgb&&!WriteRGB(api,wrapper_,paths[i],rgb)){good=false;break;}
+            if(!live()){good=false;break;}
+            if(original_[i]!=colors[i]&&!WriteRGB(api,wrapper_,paths[i],colors[i])){good=false;break;}
         }
         // Verify the pair after writing; do not report success from only one field.
         if(good)for(unsigned i=0;i<2;++i){
             std::uint32_t value{};
-            if(!ReadRGB(api,wrapper_,paths[i],value)||value!=rgb){good=false;break;}
+            if(!live()||!ReadRGB(api,wrapper_,paths[i],value)||value!=colors[i]){good=false;break;}
         }
         Result result=Result::Applied;
         if(!good)result=restoreValues(api)?Result::Restored:Result::RestoreFailed;
