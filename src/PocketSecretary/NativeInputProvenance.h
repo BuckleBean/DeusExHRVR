@@ -45,12 +45,18 @@ public:
     void resetSlot(uint32_t slot){if(slot==slot_){slot_=0;ring_={};}producer_={};}
     bool producerCompleted(uint32_t object,uint64_t beforeSequence,bool completed,
                            const GamepadBridge::PickupInputDelivery& delivery){
-        producer_={};uint32_t index{},buttons{},converted{},conversionDisabled{};
+        uint32_t index{},buttons{},converted{},conversionDisabled{};
+        // 4AC680 updates ALL devices before it merges any input slot. A failed
+        // or inactive controller 1-3 must not erase controller zero's sample.
+        // Failure of the tracked device itself still invalidates its old proof.
+        if(!reader_.field(object,0x88,4,index)){producer_={};return false;}
+        if(index){if(producer_.object==object)producer_={};return false;}
+        producer_={};
         if(!epoch_||!completed||!delivery.success||delivery.sequence<=beforeSequence||delivery.index||
            delivery.output!=uint64_t(object)+0x90||delivery.physicalInteract||
            (delivery.sources!=1&&delivery.sources!=2)||!(delivery.buttons&0x4000)||
            !reader_.global(0xe514cc,conversionDisabled)||(conversionDisabled&255)||
-           !reader_.field(object,0x88,4,index)||index||!reader_.field(object,0x94,2,buttons)||buttons!=delivery.buttons||
+           !reader_.field(object,0x94,2,buttons)||buttons!=delivery.buttons||
            !byte(object,6,converted)||!converted||converted>127)return false;
         producer_={object,delivery.sequence,delivery.sources};return true;
     }

@@ -28,6 +28,7 @@ inline SyntheticCoordinator::Services services;
 inline ReaderArtwork::Api artworkApi;
 inline SecretaryReadEffects::Api readApi;
 inline unsigned events{},seen[unsigned(PickupNativeHooks::Kind::Count)]{};
+inline uintptr_t diagnosticQueue{};
 inline bool failedReported{};
 inline void Log(const char* event){
     if(BoundaryRuntime::report&&events++<256){
@@ -37,7 +38,7 @@ inline void Log(const char* event){
 }
 inline void ChangeWorld(const NativeContext::Identity& next){
     if(epoch==UINT64_MAX){pipeline->disable();return;}
-    ++epoch;world=next;inventory=0;waiting.reset();pipeline->changeWorld(epoch);
+    ++epoch;world=next;inventory=0;diagnosticQueue=0;waiting.reset();pipeline->changeWorld(epoch);
     if(pages&&pages->active())pages->active()->coordinator.invalidate("blocked: secretary world lifetime changed");
     Log("world lifetime changed; old pickup tickets discarded");
 }
@@ -90,6 +91,20 @@ inline void Observe(const PickupNativeHooks::Notice& n,bool entering) noexcept {
                data.reader.field(n.result,0x10,4,container)&&container)inventory=container;
         }
         pipeline->notice(n,entering);
+        // Flush is asynchronous: its outcome can occur after the pickup callback
+        // has returned. Record these boundaries as well, never message contents.
+        if(!entering&&n.kind==K::Enqueue)diagnosticQueue=uintptr_t(n.self);
+        const bool queuedFlush=n.kind==K::Flush&&diagnosticQueue&&diagnosticQueue==uintptr_t(n.self);
+        if(!entering&&(n.kind==K::Pickup||n.kind==K::Enqueue||queuedFlush)){
+            if(queuedFlush)diagnosticQueue=0;
+            const auto& input=pipeline->inputCounts();const auto& capture=pipeline->captureCounts();
+            char line[256]{};
+            sprintf_s(line,"progress kind=%u complete=%d producer=%u ring=%u binding=%u hand=%u request=%u acquisition=%u attributedQueue=%u decoded=%u added=%u journalCalls=%u refused=%d",
+                unsigned(n.kind),int(n.completed),input.producerAccepted,input.ringAttributed,input.bindingAccepted,
+                input.pickupAttributed,input.requestClaimed,capture.acquisitions,capture.attributedEnqueues,
+                capture.decoded,capture.journalAdded,seen[unsigned(K::Journal)],int(pipeline->failed()));
+            Log(line);
+        }
         if(!entering&&n.kind==K::Pickup){
             char line[200]{};sprintf_s(line,"pickup callback complete=%d request=%u worldAcquire=%u enqueue=%u journal=%u refused=%d",
                 int(n.completed),seen[unsigned(K::ActionRequest)],seen[unsigned(K::WorldAcquire)],

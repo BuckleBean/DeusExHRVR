@@ -19,6 +19,8 @@ public:
     void changeWorld(uint64_t epoch){input_.changeWorld(epoch);actions_.changeWorld(epoch);capture_.changeWorld(epoch);}
     void disable(){disabled_=true;}
     bool failed()const{return disabled_||input_.failed()||actions_.failed()||capture_.failed();}
+    const auto& inputCounts()const{return input_.counts();}
+    const auto& captureCounts()const{return capture_.counts();}
     void notice(const PickupNativeHooks::Notice& n,bool entering){
         if(disabled_)return;
         // Enter outer correlation first; acquisition can claim its action ticket.

@@ -25,8 +25,12 @@ inline void Run(){
         Word(slot+0x10,address(serial));Word(slot+0x14,address(serial-1));
         Word(address(serial-1)+0x68,serial-1);Word(address(serial-1)+2,0,1);Word(address(serial-1)+36,0,1);
     };
+    // Native 4AC680 polls every controller before merging slot zero. A dormant
+    // controller can return without making any GetState call of its own.
+    Word(otherDevice+0x88,1);
+    Check(!proof.producerCompleted(otherDevice,delivery.sequence,false,delivery),"inactive second controller has no valid sample");
     write(1,true);auto press=proof.rising(slot);
-    Check(press&&press->left&&press->sequence==1&&!proof.rising(slot),"accepted rising edge consumes immutable poll once");
+    Check(press&&press->left&&press->sequence==1&&!proof.rising(slot),"inactive-controller polling preserves the local accepted rising edge");
     delivery.sequence=2;delivery.sources=2;proof.producerCompleted(device,1,true,delivery);write(2,false);
     Check(!proof.rising(slot),"unrecognized ring writer cannot claim VR hand");
     delivery.sequence=3;proof.producerCompleted(device,2,true,delivery);write(3,true);
@@ -47,8 +51,14 @@ inline void Run(){
     Check(!proof.rising(slot),"alternate pickup binding withholds attribution");
     Word(otherDevice+40,0,1);write(17,true);
     press=proof.rising(slot);Check(press&&press->sequence==5,"full serial handles reused ring position");
+    delivery.sequence=6;proof.producerCompleted(device,5,true,delivery);
+    auto foreign=delivery;foreign.output=otherDevice+0x90;foreign.index=1;foreign.sequence=7;
+    Check(!proof.producerCompleted(otherDevice,6,true,foreign),"successful nonlocal controller cannot replace local ownership");
+    write(18,true);press=proof.rising(slot);Check(press&&press->sequence==6,"local ownership survives a different controller's successful poll");
+    Check(!proof.producerCompleted(device,6,false,delivery),"local producer failure clears its own stale evidence");
+    write(19,true);Check(!proof.rising(slot),"failed local update cannot reuse earlier valid input");
     proof.resetSlot(slot);Check(!proof.rising(slot),"slot reset invalidates retained native provenance");
-    proof.changeWorld(2);Check(!proof.producerCompleted(device,5,true,delivery),"old polling sequence cannot masquerade as a new producer completion");
+    delivery.sequence=5;proof.changeWorld(2);Check(!proof.producerCompleted(device,5,true,delivery),"old polling sequence cannot masquerade as a new producer completion");
     Word(0xe514cc,1);delivery.sequence=6;
     Check(!proof.producerCompleted(device,5,true,delivery),"disabled native conversion cannot claim a fresh input sample");Word(0xe514cc,0);
     // Full native-observation path: producer -> merge/ring -> expression -> callback.
@@ -69,6 +79,13 @@ inline void Run(){
     auto fire=[&](bool forced,bool differentBinding){
         auto end=[&](H::Notice& n){n.completed=true;n.result=1;leave(n);};
         H::Notice producer{H::Kind::Producer,reinterpret_cast<void*>(device)};producer.count=1;enter(producer);++latest.sequence;end(producer);
+        // Same sequence as the game's device loop, including idle pads after
+        // the active pad. Carries through the full input/action/capture pipeline.
+        for(unsigned index=1;index<4;++index){
+            const auto unused=otherDevice+index*0x1000;Word(unused+0x88,index);
+            H::Notice idle{H::Kind::Producer,reinterpret_cast<void*>(unused)};idle.count=1;enter(idle);
+            idle.completed=true;idle.result=0;leave(idle);
+        }
         H::Notice update{H::Kind::SlotUpdate,reinterpret_cast<void*>(slot)};update.count=1;update.args[0]=serial;enter(update);
         Word(address(serial)+0x68,UINT32_MAX);
         H::Notice writer{H::Kind::RingWrite,update.self};writer.count=2;writer.args[0]=serial;writer.args[1]=source;writer.caller=0x4ad76b;enter(writer);

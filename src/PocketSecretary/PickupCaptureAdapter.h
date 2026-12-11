@@ -14,6 +14,7 @@ template<size_t Capacity=8> class PickupCaptureAdapter {
     using Ledger=PickupCaptureLedger<Capacity>;
 public:
     struct Admission {bool proven{},left{};};
+    struct Counts {unsigned acquisitions{},attributedEnqueues{},decoded{},journalAdded{};};
     using Admit=Admission(*)(uint32_t component,uint32_t actor,uint32_t target);
     using AdmitContext=Admission(*)(void*,uint32_t component,uint32_t actor,uint32_t target);
 private:
@@ -29,6 +30,7 @@ private:
     std::array<Frame,32> stack_{};size_t depth_{};unsigned overflow_{};
     std::array<uint64_t,Capacity> tokens_{};
     uint64_t epoch_{},serial_{};bool failed_{};
+    Counts counts_;
     bool caller(uintptr_t actual,uint32_t preferred)const{return uint64_t(memory_.image)+preferred-0x400000u==actual;}
     typename Ledger::Queue key(const Queue& q)const{return {epoch_,q.inventory,q.generation};}
     Queue* find(uint32_t inventory){for(auto& q:queues_)if(q.used&&q.inventory==inventory)return &q;return nullptr;}
@@ -61,6 +63,7 @@ private:
             if(parent.kind==K::WorldAcquire)break;
         }
         frame.queue=key(*q);frame.ordinal=q->count;frame.id=id;
+        if(token)++counts_.attributedEnqueues;
         if(!ledger_.append(frame.queue,q->count,id,token)){fail();return;}
         ++q->count;
     }
@@ -70,6 +73,7 @@ public:
         :memory_(reader),decoder_{reader},admitContext_(admit),admissionContext_(context){}
     void changeWorld(uint64_t epoch){epoch_=epoch;failed_=false;queues_={};tokens_={};ledger_.changeWorld(epoch);}
     bool failed()const{return failed_||ledger_.saturated();}
+    const Counts& counts()const{return counts_;}
     auto take(){return failed()?std::optional<typename Ledger::Ready>{}:ledger_.take();}
     void notice(const H& n,bool entering){
         if(entering){
@@ -83,6 +87,7 @@ public:
                 const auto admission=admitContext_?admitContext_(admissionContext_,component,actor,target):
                     admit_?admit_(component,actor,target):Admission{};
                 f.token=ledger_.begin(epoch_,admission.left,admission.proven);
+                if(f.token)++counts_.acquisitions;
                 if(f.token){for(auto& t:tokens_)if(!t){t=f.token;break;}}
             }else if(n.kind==K::InventoryAdd){
                 // Current frame is InventoryAdd, so nearest world is its caller scope.
@@ -107,6 +112,7 @@ public:
                 if(!q->flushing||!decoder_.snapshot(n.inventory,snapshot)||snapshot.queue!=q->pointer||snapshot.count!=q->count){fail();return;}
                 f.queue=key(*q);f.ordinal=n.ordinal;f.id=n.args[0];
                 f.captured=decoder_.capture(snapshot,n.ordinal,n.args[0],n.args[1],n.args[2],f.message);
+                if(f.captured)++counts_.decoded;
             }
             return;
         }
@@ -123,6 +129,7 @@ public:
             }else if(n.kind==K::WorldAcquire&&f.token){
                 ledger_.settle(f.token,f.quantity,f.quantitySeen&&(n.result&255)!=0);
             }else if(n.kind==K::Journal&&f.captured){
+                if(n.result&255)++counts_.journalAdded;
                 ledger_.journal(f.queue,f.ordinal,f.id,n.args[2],(n.result&255)!=0,std::move(f.message));
             }else if(n.kind==K::Flush&&f.queue.generation){
                 ledger_.finishQueue(f.queue);auto* q=find(uint32_t(f.queue.inventory));
