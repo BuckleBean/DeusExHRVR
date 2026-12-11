@@ -3,11 +3,13 @@
 #include <array>
 
 namespace SecretaryExperiment {
-// Uses this movie's existing ColorShortcuts helper; never changes its class.
+// Constructs per-instance filters through the native movie API; no script helpers.
 // Parent filters keep child arrow color animations warm without changing input.
 class ReaderAccentTheme {
 public:
-    using Api=ReaderBackdropTheme::Api;
+    using Create=bool(*)(void*,MovieValue*,const char*,const MovieValue*,unsigned);
+    using ReadArray=bool(__thiscall*)(void*,const char*,unsigned,MovieValue*,unsigned);
+    struct Api:ReaderBackdropTheme::Api {Create create{};ReadArray readArray{};};
     enum class Result {Refused,Applied,Restored,RestoreFailed,LostOwner};
     static constexpr const char* targets[]={
         "scrollBar_mc.leftArrow_mc","scrollBar_mc.rightArrow_mc","scrollBar_mc.scroller_mc",
@@ -20,13 +22,13 @@ public:
         .299*79/255,.587*79/255,.114*79/255,0,0,
         0,0,0,1,0};
 private:
-    Api api_{};void* movie_{};uint64_t session_{};bool attempted_{},headerCreated_{};
+    Api api_{};void* movie_{};uint64_t session_{};bool attempted_{},headerCreated_{},headerOnly_{};
     unsigned touchedFilters_{},touchedLabels_{};std::array<double,3> originals_{};
     const char* stage_="preflight";unsigned target_{};
     static constexpr const char* root="_root.IReader_mc";
     static constexpr const char* header="_root.IReader_mc.__psHeader";
     static constexpr const char* scratch="_root.__psAccentMatrix";
-    static constexpr const char* helper="_global.caurina.transitions.properties.ColorShortcuts";
+
     bool live()const{return api_.valid&&api_.valid(movie_,session_);}
     static MovieValue num(double n){MovieValue v{};v.type=3;v.number=n;return v;}
     void drop(MovieValue& v){if((v.type&0x40)&&v.interfacePtr&&live()){void* data{};std::memcpy(&data,&v.number,sizeof(data));api_.properties.drop(v.interfacePtr,&v,data);}v={};}
@@ -40,10 +42,22 @@ private:
     bool object(const std::string& p,MovieValue& v){return get(p,v)&&(v.type&0x40)&&v.interfacePtr;}
     static std::string path(const char* name){return std::string(root)+"."+name;}
     static std::string saved(unsigned i){return "_root.__psAccentSaved"+std::to_string(i);}
-    bool verifyMatrix(unsigned i){double n{};const std::string p=path(targets[i])+".filters";
+    bool create(MovieValue& v,const char* name,const MovieValue* args,unsigned count){
+        return live()&&api_.create(movie_,&v,name,args,count)&&(v.type&0x40)&&v.interfacePtr&&live();
+    }
+    bool verifyMatrix(unsigned i){
+        stage_="read filter count";double n{};const auto p=path(targets[i])+".filters";
         if(!number(p+".length",n)||n!=1)return false;
-        for(unsigned j=0;j<20;++j)if(!number(p+".0.matrix."+std::to_string(j),n)||std::abs(n-matrix[j])>.001)return false;
-        return true;
+        MovieValue filter{};stage_="read filter array";
+        bool ok=live()&&api_.readArray(movie_,p.c_str(),0,&filter,1);
+        if(!ok){drop(filter);return false;}
+        stage_="bind filter readback";
+        ok=ok&&(filter.type&0x40)&&filter.interfacePtr&&set(scratch,filter);drop(filter);
+        if(!ok)return false;
+        stage_="read matrix array";MovieValue values[20]{};
+        ok=live()&&api_.readArray(movie_,(std::string(scratch)+".matrix").c_str(),0,values,20);
+        for(unsigned j=0;j<20;++j){ok=ok&&values[j].type==3&&std::isfinite(values[j].number)&&std::abs(values[j].number-matrix[j])<.001;drop(values[j]);}
+        return ok&&live();
     }
     bool restore(){bool ok=true;
         if(headerCreated_)ok=write(std::string(header)+"._alpha",0)&&ok;
@@ -55,7 +69,7 @@ private:
         return ok;
     }
     bool perform(){
-        if(!absent(header)||!absent(scratch))return false;
+        if(!absent(scratch))return false;
         // Reject existing filters rather than replacing unknown effects.
         stage_="capture control filters";
         for(unsigned i=0;i<std::size(targets);++i){target_=i;double count{};
@@ -65,18 +79,21 @@ private:
         }
         stage_="capture labels";
         for(unsigned i=0;i<std::size(labels);++i)if(!number(path(labels[i])+".textColor",originals_[i])||originals_[i]<0||originals_[i]>0xffffff||std::floor(originals_[i])!=originals_[i])return false;
-        stage_="gold control filters";
-        for(unsigned i=0;i<std::size(targets);++i){target_=i;MovieValue target{},m{};
-            if(!object(path(targets[i]),target)){drop(target);return false;}
-            const bool got=invoke(std::string(helper)+".getObjectMatrix",m,{target});
-            bool ok=got&&(m.type&0x40)&&m.interfacePtr&&set(scratch,m);drop(m);
-            double length{};ok=ok&&number(std::string(scratch)+".length",length)&&length==20;
-            for(unsigned j=0;ok&&j<20;++j)ok=write(std::string(scratch)+"."+std::to_string(j),matrix[j]);
-            if(ok){ok=object(scratch,m);if(ok){touchedFilters_=i+1;ok=call(std::string(helper)+".setObjectMatrix",{target,m});}drop(m);}
-            drop(target);if(!ok||!verifyMatrix(i))return false;
+        for(unsigned i=0;i<std::size(targets);++i){target_=i;
+            MovieValue values[20]{},m{},filter{},filters{};
+            for(unsigned j=0;j<20;++j)values[j]=num(matrix[j]);
+            stage_="construct matrix Array";bool ok=create(m,"Array",values,20);
+            if(ok){stage_="construct ColorMatrixFilter";ok=create(filter,"flash.filters.ColorMatrixFilter",&m,1);}drop(m);
+            if(ok){stage_="construct filters Array";ok=create(filters,"Array",&filter,1);}drop(filter);
+            if(ok){stage_="assign control filters";touchedFilters_=i+1;ok=set(path(targets[i])+".filters",filters);}drop(filters);
+            if(!ok||!verifyMatrix(i))return false;
         }
         stage_="ivory labels";
         for(unsigned i=0;i<std::size(labels);++i){touchedLabels_=i+1;if(!write(path(labels[i])+".textColor",0xeee7d5))return false;}
+        return true;
+    }
+    bool performHeader(){
+        stage_="header preflight";if(!absent(header))return false;
         stage_="header cover";
         // Shape57 occupies only x70.9..526,y69.2..116. Title begins y120.55.
         // A half-pixel overhang covers its antialiased edge without covering text.
@@ -93,10 +110,11 @@ private:
     }
 public:
     const char* stage()const{return stage_;}unsigned target()const{return target_;}
-    Result apply(Api api,void* movie,uint64_t session){
+    Result apply(Api api,void* movie,uint64_t session,bool headerOnly=false){
         if(attempted_||!movie||!session||!api.properties.get||!api.properties.set||!api.properties.drop||!api.calls.invoke||!api.valid)return Result::Refused;
-        api_=api;movie_=movie;session_=session;if(!live())return Result::Refused;attempted_=true;
-        if(perform())return Result::Applied;
+        if(!headerOnly&&(!api.create||!api.readArray))return Result::Refused;
+        headerOnly_=headerOnly;api_=api;movie_=movie;session_=session;if(!live())return Result::Refused;attempted_=true;
+        if(headerOnly_?performHeader():perform())return Result::Applied;
         if(!live())return Result::LostOwner;
         const bool ok=restore();return !live()?Result::LostOwner:ok?Result::Restored:Result::RestoreFailed;
     }

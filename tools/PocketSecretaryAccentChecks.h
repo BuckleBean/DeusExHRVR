@@ -4,7 +4,7 @@
 #include <deque>
 namespace AccentChecks {
 using T=SecretaryExperiment::ReaderAccentTheme;using V=SecretaryExperiment::MovieValue;
-struct Object{int target=-1;bool matrix{};std::array<double,20> values{};};
+struct Object{int target=-1;bool matrix{},filter{},filters{};std::array<double,20> values{};};
 struct Movie{
     bool live=true,header{},collision{},lie{},badGeometry{},badHelper{},restoreFails{};
     unsigned calls{},fail{},lose{},acquired{},released{},draws{};double alpha=100;
@@ -48,18 +48,14 @@ inline bool __fastcall set(void* p,void*,const char* name,const V* v){
     if(s=="_root.__psAccentMatrix"||s.starts_with("_root.__psAccentSaved")){check(v->type==0x48,"accent managed alias type");m.aliases[s]=data(*v);found=true;}
     else if(s.starts_with("_root.__psAccentMatrix.")){m.aliases.at("_root.__psAccentMatrix")->values[std::stoul(s.substr(std::strlen("_root.__psAccentMatrix.")))]=v->number;found=true;}
     if(s=="_root.IReader_mc.__psHeader._alpha"&&m.header){m.alpha=v->number;found=true;}
-    for(unsigned i=0;i<9;++i)if(s==path(T::targets[i])+".filters"){check(data(*v)->target==-1&&!data(*v)->matrix,"restore original empty filters only");if(!m.restoreFails)m.filtered[i]=false;found=true;}
+    for(unsigned i=0;i<9;++i)if(s==path(T::targets[i])+".filters"){if(data(*v)->filters){m.filtered[i]=true;m.matrices[i]=data(*v)->values;if(m.lie)m.matrices[i][0]=99;}
+        else {check(data(*v)->target==-1&&!data(*v)->matrix,"restore original empty filters only");if(!m.restoreFails)m.filtered[i]=false;}found=true;}
     for(unsigned i=0;i<3;++i)if(s==path(T::labels[i])+".textColor"){m.labels[i]=v->number;found=true;}
     check(found,"known accent setter only");return finish(m)&&found;
 }
 inline bool __fastcall invoke(void* p,void*,const char* name,V* out,const V* args,unsigned count){
     auto& m=*static_cast<Movie*>(p);start(m);*out={};const std::string s=name;bool found=true;
-    if(s=="_global.caurina.transitions.properties.ColorShortcuts.getObjectMatrix"){
-        check(count==1&&data(args[0])->target>=0,"matrix getter called on owned control");fresh(m,*out,-1,true);if(m.badHelper)found=false;
-    }else if(s=="_global.caurina.transitions.properties.ColorShortcuts.setObjectMatrix"){
-        check(count==2&&data(args[1])->matrix,"matrix setter typed arguments");const auto i=data(args[0])->target;
-        check(i>=0&&i<9,"matrix affects only named control decoration");m.filtered[i]=true;m.matrices[i]=data(args[1])->values;if(m.lie)m.matrices[i][0]=99;
-    }else if(s=="_root.IReader_mc.getNextHighestDepth")num(*out,2);
+    if(s=="_root.IReader_mc.getNextHighestDepth")num(*out,2);
     else if(s=="_root.IReader_mc.createEmptyMovieClip"){
         check(count==2&&args[1].number==2,"header uses queried free depth");m.header=true;fresh(m,*out);
     }else if(s=="_root.IReader_mc.__psHeader.getDepth")num(*out,2);
@@ -71,21 +67,49 @@ inline bool __fastcall invoke(void* p,void*,const char* name,V* out,const V* arg
     check(found||m.badHelper,"known existing helper or clip method only");return finish(m)&&found;
 }
 inline void __fastcall drop(void* p,void*,V*,void*){auto& m=*static_cast<Movie*>(p);check(m.live,"accent no release after owner loss");++m.released;}
-inline T::Api api(){using namespace SecretaryExperiment;return {{reinterpret_cast<ColorApi::Get>(get),reinterpret_cast<ColorApi::Set>(set),reinterpret_cast<ColorApi::Drop>(drop)},{reinterpret_cast<TextApi::Invoke>(invoke),reinterpret_cast<ColorApi::Drop>(drop)},valid};}
+inline bool create(void* p,V* out,const char* name,const V* args,unsigned count){
+    auto& m=*static_cast<Movie*>(p);start(m);*out={};bool ok=!m.badHelper;
+    if(ok){fresh(m,*out);auto& o=*data(*out);const std::string n=name;
+        if(n=="Array"&&count==20){o.matrix=true;for(unsigned i=0;i<20;++i){check(args[i].type==3,"matrix constructor numeric arguments");o.values[i]=args[i].number;}}
+        else if(n=="flash.filters.ColorMatrixFilter"&&count==1){check(data(args[0])->matrix,"filter constructor matrix");o.filter=true;o.values=data(args[0])->values;}
+        else if(n=="Array"&&count==1){check(data(args[0])->filter,"filter list constructor object argument");o.filters=true;o.values=data(args[0])->values;}
+        else check(false,"known constructor only");
+    }
+    return finish(m)&&ok;
+}
+inline bool __fastcall readArray(void* p,void*,const char* name,unsigned startIndex,V* out,unsigned count){
+    auto& m=*static_cast<Movie*>(p);start(m);check(startIndex==0,"array read begins at zero");const std::string s=name;bool found=false;
+    for(unsigned i=0;i<9;++i)if(s==path(T::targets[i])+".filters"){
+        check(count==1&&m.filtered[i],"read applied filter");fresh(m,out[0]);data(out[0])->filter=true;data(out[0])->values=m.matrices[i];found=true;
+    }
+    if(s=="_root.__psAccentMatrix.matrix"){
+        check(count==20,"read full matrix");const auto* f=m.aliases.at("_root.__psAccentMatrix");check(f->filter,"matrix alias is a filter");
+        for(unsigned i=0;i<20;++i)num(out[i],f->values[i]);found=true;
+    }
+    check(found,"native array path known");return finish(m)&&found;
+}
+inline T::Api api(){using namespace SecretaryExperiment;return {{{reinterpret_cast<ColorApi::Get>(get),reinterpret_cast<ColorApi::Set>(set),reinterpret_cast<ColorApi::Drop>(drop)},{reinterpret_cast<TextApi::Invoke>(invoke),reinterpret_cast<ColorApi::Drop>(drop)},valid},create,reinterpret_cast<T::ReadArray>(readArray)};}
 inline bool original(const Movie& m){for(bool b:m.filtered)if(b)return false;return m.labels==std::array<double,3>{0x123456,0x234567,0x345678}&&(!m.header||m.alpha==0);}
-inline void Run(){unsigned calls{};
-    {Movie m,ordinary;active=&m;T t;check(t.apply(api(),&ordinary,11)==T::Result::Refused&&m.calls==0,"ordinary reader excluded");check(t.apply(api(),&m,12)==T::Result::Refused,"stale accent generation excluded");
-        const auto r=t.apply(api(),&m,11);if(r!=T::Result::Applied)std::printf("accent result %u stage %s\n",unsigned(r),t.stage());
-        check(r==T::Result::Applied&&m.header&&m.alpha==100&&m.draws==7,"complete accent transaction");calls=m.calls;
-        for(bool b:m.filtered)check(b,"all control decorations filtered");for(double n:m.labels)check(n==0xeee7d5,"labels ivory");
-        check(m.acquired==m.released,"successful accent results released");check(t.apply(api(),&m,11)==T::Result::Refused,"accent applies once");check(ordinary.calls==0,"ordinary object untouched");}
-    std::printf("Accent transaction: %u API positions, each checked for failure and owner loss\n",calls);
-    for(unsigned i=1;i<=calls;++i){Movie m;m.fail=i;active=&m;T t;auto r=t.apply(api(),&m,11);check(r==T::Result::Applied||original(m),"each false return including after mutation restores accents");check(m.acquired==m.released,"accent failure releases all live managed values");}
-    for(unsigned i=1;i<=calls;++i){Movie m;m.lose=i;active=&m;T t;check(t.apply(api(),&m,11)==T::Result::LostOwner,"each owner loss terminates accent calls");}
-    for(unsigned kind=0;kind<4;++kind){Movie m;active=&m;m.collision=kind==0;m.lie=kind==1;m.badGeometry=kind==2;m.badHelper=kind==3;T t;
-        check(t.apply(api(),&m,11)==T::Result::Restored&&original(m),"collision, false readback, geometry or helper failure rolls back");check(m.acquired==m.released,"refused accents release results");}
-    {Movie m;active=&m;m.lie=true;m.restoreFails=true;T t;check(t.apply(api(),&m,11)==T::Result::RestoreFailed&&m.filtered[0],"persistent restoration failure explicitly reported");}
-    {Movie m;active=&m;m.filtered[4]=true;T t;check(t.apply(api(),&m,11)==T::Result::Restored&&m.filtered[4]&&!m.filtered[0]&&!m.header,"existing filters preserved without styling");}
+inline void Run(){
+    for(bool headerOnly:{false,true}){
+        unsigned calls{};
+        {Movie m,ordinary;active=&m;T t;check(t.apply(api(),&ordinary,11,headerOnly)==T::Result::Refused&&m.calls==0,"ordinary reader excluded");check(t.apply(api(),&m,12,headerOnly)==T::Result::Refused,"stale generation excluded");
+            check(t.apply(api(),&m,11,headerOnly)==T::Result::Applied,"independent transaction applied");calls=m.calls;
+            if(headerOnly)check(m.header&&m.alpha==100&&m.draws==7&&!m.filtered[0],"header independent of controls");
+            else {check(!m.header,"controls do not create header");for(bool b:m.filtered)check(b,"all controls filtered");for(double n:m.labels)check(n==0xeee7d5,"labels ivory");}
+            check(m.acquired==m.released,"success releases managed values");check(t.apply(api(),&m,11,headerOnly)==T::Result::Refused,"attempt once");}
+        std::printf("Accent %s: %u API positions, each checked for failure and owner loss\n",headerOnly?"header":"controls",calls);
+        for(unsigned i=1;i<=calls;++i){Movie m;m.fail=i;active=&m;T t;auto r=t.apply(api(),&m,11,headerOnly);check(r==T::Result::Applied||original(m),"false return after mutation rolls back own transaction");check(m.acquired==m.released,"failure releases live values");}
+        for(unsigned i=1;i<=calls;++i){Movie m;m.lose=i;active=&m;T t;check(t.apply(api(),&m,11,headerOnly)==T::Result::LostOwner,"owner loss stops all calls");}
+    }
+    for(unsigned kind=0;kind<2;++kind){Movie m;active=&m;m.collision=kind==0;m.badGeometry=kind==1;T h,c;
+        check(h.apply(api(),&m,11,true)==T::Result::Restored&&original(m),"header failures restore header");
+        check(c.apply(api(),&m,11)==T::Result::Applied&&m.filtered[0],"header failure does not block controls");}
+    for(unsigned kind=0;kind<3;++kind){Movie m;active=&m;T h,c;check(h.apply(api(),&m,11,true)==T::Result::Applied,"header first");
+        m.lie=kind==0;m.badHelper=kind==1;m.filtered[4]=kind==2;
+        check(c.apply(api(),&m,11)==T::Result::Restored&&m.alpha==100,"control failure leaves gold header visible");
+        check(!m.filtered[0]&&m.filtered[4]==(kind==2),"control rollback preserves preexisting filters");check(m.acquired==m.released,"separate operations release values");}
+    {Movie m;active=&m;m.lie=true;m.restoreFails=true;T t;check(t.apply(api(),&m,11)==T::Result::RestoreFailed&&m.filtered[0],"persistent restoration failure explicit");}
     // Parent filter maps any child tween RGB to the same hue; alpha and black survive.
     for(const auto rgb: {std::array<double,3>{0,0,0},{65,142,146},{192,224,226},{255,255,255}}){double out[3]{};for(unsigned row=0;row<3;++row)for(unsigned c=0;c<3;++c)out[row]+=T::matrix[row*5+c]*rgb[c];
         check(std::abs(out[0]*185-out[1]*233)<.01&&std::abs(out[0]*79-out[2]*233)<.01,"rest and highlight both gold hue");}
