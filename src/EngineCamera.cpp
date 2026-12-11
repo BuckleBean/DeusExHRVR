@@ -5617,6 +5617,10 @@ void IndependentStyle(void* wrapper,uint64_t generation){
             const auto restored=session.backdrop.restore();
             sprintf_s(line,"secretary theme backing rollback result=%u",unsigned(restored));PickupRuntime::Log(line);
         }
+        if((text==ReaderTextTheme::Result::Applied||text==ReaderTextTheme::Result::Unchanged)&&SecretaryStyleValid(wrapper,generation)){
+            const auto accents=session.accents.apply({api,{NativeCalls::at<TextApi::Invoke>(0x72f830),api.drop},SecretaryStyleValid},wrapper,generation);
+            sprintf_s(line,"secretary theme accents result=%u stage=%s target=%u",unsigned(accents),session.accents.stage(),session.accents.target());PickupRuntime::Log(line);
+        }
         return;
     }
     const auto result=FunctionalRuntime::Theme().apply(api,wrapper,generation,0xe9b94f,true);

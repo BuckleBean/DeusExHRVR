@@ -2,6 +2,7 @@
 #include "SyntheticCoordinator.h"
 #include "ReaderTextTheme.h"
 #include "ReaderBackdropTheme.h"
+#include "ReaderAccentTheme.h"
 #include <array>
 
 namespace SecretaryExperiment {
@@ -12,7 +13,7 @@ namespace SecretaryExperiment {
 template<size_t Capacity=256> class CapturedPages {
 public:
     struct Session {
-        SyntheticCoordinator coordinator;ReaderTextTheme theme;ReaderBackdropTheme backdrop;
+        SyntheticCoordinator coordinator;ReaderTextTheme theme;ReaderBackdropTheme backdrop;ReaderAccentTheme accents;
         Session(NativeContext context,LeaseApi lease,PageApi page,SyntheticCoordinator::Services services)
             :coordinator(context,lease,page,services){}
     };

@@ -1,5 +1,6 @@
 #include "../src/PocketSecretary/ReaderTextTheme.h"
 #include "../src/PocketSecretary/ReaderBackdropTheme.h"
+#include "../src/PocketSecretary/ReaderAccentTheme.h"
 #include <cstdio>
 #include <cstdlib>
 #include <initializer_list>
@@ -30,8 +31,10 @@ bool __fastcall set(void* p,void*,const char* path,const MovieValue* in){
 void __fastcall drop(void*,void*,MovieValue*,void*){check(false,"unmanaged fixture should not drop");}
 bool original(const Movie& m){return m.colors[0]==0x123456&&m.colors[1]==0x654321;}
 #include "PocketSecretaryBackdropChecks.h"
+#include "PocketSecretaryAccentChecks.h"
 int main(){
     BackdropChecks::Run();
+    AccentChecks::Run();
     api={reinterpret_cast<ColorApi::Get>(get),reinterpret_cast<ColorApi::Set>(set),reinterpret_cast<ColorApi::Drop>(drop)};
     {Movie m;ReaderTextTheme t;
      check(t.apply(api,&m,11,0xE9B94F,0xEEE7D5,true)==R::Applied&&m.colors[0]==0xE9B94F&&m.colors[1]==0xEEE7D5,"gold title and ivory body applied independently");
