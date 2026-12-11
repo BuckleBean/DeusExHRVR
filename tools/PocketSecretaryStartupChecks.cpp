@@ -113,10 +113,30 @@ int wmain(int argc,wchar_t** argv){
     Reset();
     namespace Runtime=SecretaryExperiment::BoundaryRuntime;
     using Kind=PocketSecretaryNativeHooks::Kind;
+    Check(WritePrivateProfileStringW(L"VR",L"PocketSecretaryInHand",L"0",config)!=FALSE,"reset test pickup setting");
     Check(WritePrivateProfileStringW(L"VR",L"PocketSecretaryIndependentExperiment",L"0",config)!=FALSE,"write default-off runtime option");
     Check(Runtime::Install(base,config)&&creates==12&&!Runtime::ready&&Runtime::report==nullptr,"actual runtime off preserves probe-only and opens no new report");
-    Reset();
+    // Exercise real pickup installation with absent/off logging and an unwritable optional log.
+    FILE* sentinel{};Check(fopen_s(&sentinel,"DeusExHRVR-pocket-secretary-boundary.log","wb")==0,"create test-owned preserved log");
+    std::fputs("preserve-existing-log",sentinel);std::fclose(sentinel);
+    for(unsigned mode=0;mode<3;++mode){
+        Reset();setProbe(false);Runtime::ready=false;
+        Check(WritePrivateProfileStringW(L"VR",L"PocketSecretaryInHand",L"1",config)!=FALSE,"enable pickups independently of experiment");
+        Check(WritePrivateProfileStringW(L"VR",L"PocketSecretaryBoundaryLog",mode==0?nullptr:mode==1?L"0":L"1",config)!=FALSE,"select absent, off or requested diagnostics");
+        HANDLE locked=CreateFileW(L"DeusExHRVR-pocket-secretary-boundary.log",GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
+        Check(locked!=INVALID_HANDLE_VALUE,"hold test report unwritable without altering permissions");
+        Runtime::Functional pickupFunctions{};pickupFunctions.pickups=true;pickupFunctions.extra=pickup;pickupFunctions.extraCount=std::size(pickup);
+        Check(Runtime::Install(base,config,pickupFunctions)&&creates==37&&Runtime::ready&&Runtime::report==nullptr&&PocketSecretaryProbe::log==nullptr,
+            "pickup hooks active without probe or experiment; absent/off/unwritable report never disables feature");
+        CloseHandle(locked);
+        Check(fopen_s(&sentinel,"DeusExHRVR-pocket-secretary-boundary.log","rb")==0,"read preserved test report");
+        char preserved[32]{};std::fread(preserved,1,sizeof(preserved)-1,sentinel);std::fclose(sentinel);
+        Check(std::strcmp(preserved,"preserve-existing-log")==0,"quiet startup neither truncates nor writes existing report");
+    }
+    Reset();setProbe(true);Runtime::ready=false;
+    Check(WritePrivateProfileStringW(L"VR",L"PocketSecretaryInHand",L"0",config)!=FALSE,"restore observation-only test mode");
     Check(WritePrivateProfileStringW(L"VR",L"PocketSecretaryIndependentExperiment",L"1",config)!=FALSE,"enable isolated runtime observation option");
+    Check(WritePrivateProfileStringW(L"VR",L"PocketSecretaryBoundaryLog",L"1",config)!=FALSE,"enable optional report for diagnostic tests");
     Check(Runtime::Install(base,config)&&creates==20&&Runtime::ready,"actual runtime installs shared union and activates observer");
     *reinterpret_cast<unsigned*>(memory+0xe50700-0x400000)=GetCurrentThreadId();
     unsigned char controller[0x24]{},movie[0x50]{},resource[4]{},unrelated[0x24]{};
@@ -180,6 +200,14 @@ int wmain(int argc,wchar_t** argv){
     Check(PocketSecretaryRenderFence::SampleNative(base,true,9)==PocketSecretaryRenderFence::Result::Unvalidated,
         "native adapter refuses wait budgets above eight milliseconds");
     Runtime::draining=false;
+    auto* savedReport=Runtime::report;Runtime::report=nullptr;
+    Runtime::functional.pickups=true;windowExpected=true;
+    const auto previousFrames=functionalFrames;Runtime::Observe(frame,true);Runtime::Observe(frame,false);
+    Check(functionalFrames==previousFrames+1,"real pickup frame and mutation guards remain active with logging off");
+    Runtime::draining=true;Check(Runtime::AwaitMutationWindow(),"quiet mode still validates and waits for native completion");
+    *reinterpret_cast<unsigned*>(renderer+0x40)=1;
+    Check(!Runtime::AwaitMutationWindow(),"quiet mode still refuses unsafe active frame");
+    *reinterpret_cast<unsigned*>(renderer+0x40)=0;Runtime::draining=false;Runtime::report=savedReport;
     Runtime::functional={};CloseHandle(completed);
     std::fclose(Runtime::report);Runtime::report=nullptr;Runtime::ready=false;
     Check(fopen_s(&f,"DeusExHRVR-pocket-secretary-boundary.log","rb")==0,"read actual test-owned boundary report");

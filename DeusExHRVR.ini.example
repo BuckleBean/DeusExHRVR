@@ -594,9 +594,11 @@ ReaderLog=0
 PocketSecretaryProbe=0
 ; One-shot synthetic page experiment: first ordinary e-book reading arms a test message.
 ; After closing that book, wait for the separate test page in the same hand. No secretary/journal changes.
-; Log: DeusExHRVR-pocket-secretary-boundary.log; bounded samples and summary blocks.
-; 0 = no extra experiment hooks or boundary log; restart required.
+; 0 = no synthetic experiment; real pickups use PocketSecretaryInHand independently. Restart required.
 PocketSecretaryIndependentExperiment=0
+; Optional startup/pickup/style/cleanup diagnostics; 0 = no boundary file access (default).
+; 1 writes DeusExHRVR-pocket-secretary-boundary.log; restart required. Does not enable a page mode.
+PocketSecretaryBoundaryLog=0
 ; Secretary theme: dark backing, gold outline/title/header/controls, ivory body/labels. 0 keeps original styling.
 ; Synthetic experiment retains gold title/body only. Ordinary e-books are unchanged. Restart required.
 PocketSecretaryYellow=0

@@ -65,9 +65,9 @@ inline bool AwaitMutationWindow(){
     for(const auto& row:snapshot.rows)
         if(row.incomplete||row.unbalanced||row.otherThreads||(row.entries&&row.firstThread!=GetCurrentThreadId()))return false;
     LARGE_INTEGER start{},end{},frequency{};
-    QueryPerformanceCounter(&start);
+    if(report)QueryPerformanceCounter(&start);
     const auto result=PocketSecretaryRenderFence::SampleNative(image,true,8);
-    QueryPerformanceCounter(&end);QueryPerformanceFrequency(&frequency);
+    if(report){QueryPerformanceCounter(&end);QueryPerformanceFrequency(&frequency);}
     const bool admitted=result==PocketSecretaryRenderFence::Result::Complete&&MutationWindow();
     static unsigned waitLines{};
     if(report&&waitLines++<64){
@@ -164,18 +164,16 @@ inline bool Install(uintptr_t base,const wchar_t* config,Functional functions={}
     if(!enabled)return PocketSecretaryNativeBindings::Install(base,config,false);
     image=base;
     functional=functions;
-    // Without the report this preparatory mode would impose hooks with no useful
-    // evidence. Fail before installing extra hooks, preserving probe-only mode.
-    if(fopen_s(&report,"DeusExHRVR-pocket-secretary-boundary.log","w")||!report){
-        PocketSecretaryNativeBindings::Install(base,config,false);return false;
-    }
-    std::fprintf(report,"independent-page boundary revision=2 mode=%s factory=%s\n",
+    // Logging is optional; filesystem availability must not gate the feature.
+    const bool logging=GetPrivateProfileIntW(L"VR",L"PocketSecretaryBoundaryLog",0,config)!=0;
+    if(logging)fopen_s(&report,"DeusExHRVR-pocket-secretary-boundary.log","w");
+    if(report)std::fprintf(report,"independent-page boundary revision=2 mode=%s factory=%s\n",
         functional.pickups?"REAL_PICKUPS":functional.frame?"FUNCTIONAL_SYNTHETIC":"OBSERVE_ONLY",functional.frame?"GUARDED":"DISABLED");
     const bool installed=PocketSecretaryNativeBindings::Install(base,config,true,{Observe,Omit},functions.extra,functions.extraCount);
     const bool probe=GetPrivateProfileIntW(L"VR",L"PocketSecretaryProbe",0,config)!=0;
-    std::fprintf(report,"startup installed=%d experimentTargets=%u combinedTargets=%u image=%p\n",int(installed),
+    if(report){std::fprintf(report,"startup installed=%d experimentTargets=%u combinedTargets=%u image=%p\n",int(installed),
         unsigned(13+functions.extraCount),unsigned((probe?20u:13u)+functions.extraCount),reinterpret_cast<void*>(base));
-    std::fflush(report);
+    std::fflush(report);}
     ready.store(installed,std::memory_order_release);
     if(functions.installed)functions.installed(installed);
     return installed;
