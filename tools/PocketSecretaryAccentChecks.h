@@ -114,7 +114,10 @@ inline void Run(){
         {Movie m,ordinary;active=&m;T t;check(t.apply(api(),&ordinary,11,headerOnly)==T::Result::Refused&&m.calls==0,"ordinary reader excluded");check(t.apply(api(),&m,12,headerOnly)==T::Result::Refused,"stale generation excluded");
             check(t.apply(api(),&m,11,headerOnly)==T::Result::Applied,"independent transaction applied");calls=m.calls;
             if(headerOnly)check(m.header&&m.alpha==100&&m.draws==7&&m.transforms==m.originals,"header independent of controls");
-            else {check(!m.header,"controls do not create header");for(unsigned i=0;i<targetCount;++i)check(m.transforms[i]==std::array<double,8>{0,0,0,m.originals[i][3],233,185,79,m.originals[i][7]},"gold RGB with both alpha terms preserved");for(double n:m.labels)check(n==0xeee7d5,"labels ivory");}
+            else {check(!m.header,"controls do not create header");for(unsigned i=0;i<targetCount;++i){
+                if(std::strcmp(T::targets[i],"close_btn_mc.icon_mc")==0)check(m.transforms[i]==m.originals[i],"button glyph keeps original RGB and alpha contrast");
+                else check(m.transforms[i]==std::array<double,8>{0,0,0,m.originals[i][3],233,185,79,m.originals[i][7]},"surrounding gold controls preserve both alpha terms");
+            }for(double n:m.labels)check(n==0xeee7d5,"labels ivory");}
             check(m.acquired==m.released,"success releases managed values");check(t.apply(api(),&m,11,headerOnly)==T::Result::Refused,"attempt once");}
         std::printf("Accent %s: %u API positions, each checked for failure and owner loss\n",headerOnly?"header":"controls",calls);
         for(unsigned i=1;i<=calls;++i){Movie m;m.fail=i;active=&m;T t;auto r=t.apply(api(),&m,11,headerOnly);check(r==T::Result::Applied||original(m),"false return after mutation rolls back own transaction");check(m.acquired==m.released,"failure releases live values");}

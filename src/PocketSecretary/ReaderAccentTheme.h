@@ -94,8 +94,11 @@ private:
         stage_="capture labels";
         for(unsigned i=0;i<std::size(labels);++i)if(!number(path(labels[i])+".textColor",originals_[i])||originals_[i]<0||originals_[i]>0xffffff||std::floor(originals_[i])!=originals_[i])return false;
         for(unsigned i=0;i<std::size(targets);++i){target_=i;
-            // Constant gold RGB; retain both original alpha terms exactly.
-            const std::array<double,8> gold{0,0,0,transforms_[i][3],233,185,79,transforms_[i][7]};
+            // The button icon contains its letter and background in one artwork.
+            // Keep its original transform so the letter retains its contrast.
+            // Other controls use constant gold RGB, preserving both alpha terms.
+            const auto gold=std::strcmp(targets[i],"close_btn_mc.icon_mc")==0?transforms_[i]:
+                std::array<double,8>{0,0,0,transforms_[i][3],233,185,79,transforms_[i][7]};
             stage_="apply and verify control transform";touchedControls_=i+1;
             if(!putTransform(i,gold))return false;
         }
