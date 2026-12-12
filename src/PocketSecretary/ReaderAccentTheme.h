@@ -11,7 +11,7 @@ public:
     struct Api:ReaderBackdropTheme::Api {Create create{};};
     enum class Result {Refused,Applied,Restored,RestoreFailed,LostOwner};
     static constexpr const char* targets[]={
-        "scrollBar_mc.leftArrow_mc","scrollBar_mc.rightArrow_mc","scrollBar_mc.scroller_mc",
+        "scrollBar_mc.leftArrow_mc.bg_mc","scrollBar_mc.rightArrow_mc.bg_mc","scrollBar_mc.scroller_mc",
         "scrollBar_mc.leftTrigger_mc","scrollBar_mc.rightTrigger_mc",
         "close_btn_mc.bg_outline_mc","close_btn_mc.icon_mc","pc_close_btn.base_mc","pc_close_btn.rollover_mc",
         "scrollBar_mc.__psTrack"};
@@ -94,10 +94,13 @@ private:
         stage_="capture labels";
         for(unsigned i=0;i<std::size(labels);++i)if(!number(path(labels[i])+".textColor",originals_[i])||originals_[i]<0||originals_[i]>0xffffff||std::floor(originals_[i])!=originals_[i])return false;
         for(unsigned i=0;i<std::size(targets);++i){target_=i;
-            // The button icon contains its letter and background in one artwork.
-            // Keep its original transform so the letter retains its contrast.
-            // Other controls use constant gold RGB, preserving both alpha terms.
-            const auto gold=std::strcmp(targets[i],"close_btn_mc.icon_mc")==0?transforms_[i]:
+            // B and LT/RT contain lettering inside the same artwork: preserve
+            // their original contrast. Arrow tint targets only the named bg_mc,
+            // leaving the separate arrow glyph untouched. Alpha is preserved.
+            const bool icon=std::strcmp(targets[i],"close_btn_mc.icon_mc")==0||
+                std::strcmp(targets[i],"scrollBar_mc.leftTrigger_mc")==0||
+                std::strcmp(targets[i],"scrollBar_mc.rightTrigger_mc")==0;
+            const auto gold=icon?transforms_[i]:
                 std::array<double,8>{0,0,0,transforms_[i][3],233,185,79,transforms_[i][7]};
             stage_="apply and verify control transform";touchedControls_=i+1;
             if(!putTransform(i,gold))return false;

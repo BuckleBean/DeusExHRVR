@@ -12,6 +12,7 @@
 void Check(bool value,const char* name){if(!value){fprintf(stderr,"FAIL %s\n",name);std::exit(1);}}
 bool Near(float a,float b){return std::abs(a-b)<0.0001f;}
 #include "GamepadChecks.h"
+#include "TerminalKeyboardChecks.h"
 #include "ImmersiveScope.h"
 #include "WeaponCalibrationChecks.h"
 int main(int argc,char** argv) {
@@ -68,6 +69,7 @@ int main(int argc,char** argv) {
         sample.valid=false;Check(!sample.Matches(1,2,42),"uninitialized native heading rejected");
     }
     CheckGamepadMapping();
+    CheckTerminalKeyboard();
     CheckWeaponCalibration();
     {
         ImmersiveScope::Gesture gesture;Transport::Tracking t{};

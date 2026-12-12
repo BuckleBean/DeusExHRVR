@@ -1,0 +1,90 @@
+#include "TerminalKeyboardRuntime.h"
+#include <cstdlib>
+#include <vector>
+static unsigned checks{};
+void Check(bool b,const char* s){++checks;if(!b){fprintf(stderr,"FAIL %s\n",s);exit(1);}}
+#include "TerminalKeyboardChecks.h"
+#if defined(_M_IX86)
+using namespace TerminalKeyboard;
+using namespace TerminalKeyboard::Runtime;
+static bool validState=true,shown=true,stick=true,hit=true,setResult=true;
+static double state=0;static unsigned drops{},enters{},events{},sets{},passedMode{},refreshes{};
+static Value passed{};static void* passedMovie{};static const char* passedPath{};
+static std::string hitPath,action;static Value argument{};
+static Value Bool(bool b){Value v{};v.type=2;*reinterpret_cast<unsigned char*>(&v.data)=b;return v;}
+static bool __fastcall FakeGet(void*,void*,Value* v,const char* path){
+    const std::string p=path;*v={};
+    Check(p.find("password")==std::string::npos,"adapter never queries password");
+    if(p.ends_with("m_iCurrentState")){*v=Num(state);return validState;}
+    if(p.ends_with("m_isKeyboardShown_bln")){*v=Bool(shown);return true;}
+    if(p.ends_with("m_registerStickInput_bln")){*v=Bool(stick);return true;}
+    if(p=="_root._xmouse"){*v=Num(543.25);return true;}
+    if(p=="_root._ymouse"){*v=Num(278.75);return true;}
+    if(p.ends_with("._visible")){*v=Bool(p.substr(0,p.size()-9)+".hitTest"==hitPath);return true;}
+    if(p.ends_with(".letter_txt.text")){*v=String("Q");v->type|=0x40;v->owner=reinterpret_cast<void*>(7);return true;}
+    return false;
+}
+static void __fastcall FakeDrop(void*,void*,Value*,void*){++drops;}
+static bool __fastcall FakeInvoke(void*,void*,const char* p,Value* out,const Value* args,unsigned count){
+    *out={};const std::string path=p;
+    if(path.ends_with(".onControllerStatusChanged")){Check(count==0,"layout refresh has no arguments");++refreshes;return true;}
+    if(path.ends_with(".hitTest")){Check(count==2&&args[0].data==543.25&&args[1].data==278.75,"hitTest receives movie's current stage coordinates");*out=Bool(hit&&path==hitPath);return true;}
+    Check(count==1,"key action takes one argument");action=p;argument=*args;++enters;return true;
+}
+static bool __fastcall FakeSet(void* movie,void*,const char* path,const Value* v,unsigned mode){
+    passedMovie=movie;passedPath=path;passed=*v;passedMode=mode;++sets;return setResult;
+}
+static unsigned __fastcall FakeEvent(void*,void*,const void*){++events;return 0x1234abcd;}
+static float __fastcall FakeAdvance(void*,void*,float dt,unsigned flags){Check(dt==.125f&&flags==17,"advance ABI preserves arguments");return .75f;}
+static void NativeChecks(){
+    image=0x400000;getValue=reinterpret_cast<GetFn>(FakeGet);invokeValue=reinterpret_cast<InvokeFn>(FakeInvoke);dropValue=reinterpret_cast<DropFn>(FakeDrop);
+    originalSet=reinterpret_cast<Set>(FakeSet);originalEvent=reinterpret_cast<Event>(FakeEvent);originalAdvance=reinterpret_cast<Advance>(FakeAdvance);
+    alignas(4) unsigned char wrapper[0x50]{},descriptor[0x98]{};void* movie=reinterpret_cast<void*>(0x12345000);
+    *reinterpret_cast<void**>(wrapper+8)=descriptor;*reinterpret_cast<unsigned*>(descriptor+0x94)=9580;*reinterpret_cast<void**>(wrapper+0x4c)=movie;
+    Value mouse=Bool(true);const char* mode="_global.isPCMouseKeyboard";
+    for(uintptr_t caller:{0x7305deu,0x72f906u,0x732066u}){
+        Check(SetImpl(movie,wrapper,caller,mode,&mouse,2),"mode setter returns original result");
+        Check(passed.type==2&&passed.data==0&&passedMode==2&&passedMovie==movie&&passedPath==mode,"authenticated active keyboard receives controller mode only");
+        Check(*reinterpret_cast<unsigned char*>(&mouse.data)==1,"source value not mutated");
+    }
+    state=1;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(passed.data==mouse.data&&refreshes==1,"closed keyboard restores mouse mode and layout");
+    SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(refreshes==1,"restoration refresh happens only once");state=0;
+    validState=false;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(passed.data==mouse.data,"failed state query passes native mode");validState=true;
+    *reinterpret_cast<unsigned*>(descriptor+0x94)=9729;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(passed.data==mouse.data,"ordinary e-book untouched");*reinterpret_cast<unsigned*>(descriptor+0x94)=9580;
+    SetImpl(movie,wrapper,0x7305de,"other",&mouse,1);Check(passed.data==mouse.data,"unrelated property untouched");
+    SetImpl(movie,wrapper,0x123,mode,&mouse,1);Check(passed.data==mouse.data,"unknown caller untouched");
+    SetImpl(movie,nullptr,0x7305de,mode,&mouse,1);Check(passed.data==mouse.data,"invalid wrapper safely rejected");
+    setResult=false;Check(!SetImpl(movie,wrapper,0x7305de,mode,&mouse,1),"native failure preserved");setResult=true;
+    unsigned before{},after{},savedEsi{};bool result{};
+    auto hook=&SetHook;const Value* arg=&mouse;
+    __asm mov before,esp
+    __asm push esi
+    __asm mov esi,13579bdfh
+    __asm push 2
+    __asm push arg
+    __asm push mode
+    __asm mov ecx,movie
+    __asm call hook
+    __asm mov result,al
+    __asm mov savedEsi,esi
+    __asm pop esi
+    __asm mov after,esp
+    Check(before==after&&savedEsi==0x13579bdf&&result,"naked setter preserves ESI, stack and bool return");
+    Check(passedMovie==movie&&passed.data==mouse.data&&passedMode==2,"naked setter preserves this and all three stack arguments");
+    MovieApi api{movie};hitPath=std::string(login)+"m_keyboard_mc.key_1_4_mc.hitTest";
+    Check(Click(api)&&enters==1&&action==std::string(login)+"OnKeyboardPressed"&&(argument.type&0x3f)==4&&drops==1,"managed key label passed to native action and released once");
+    shown=false;Check(!Click(api)&&enters==1,"incomplete opening rejects key");shown=true;
+    stick=false;Check(!Click(api)&&enters==1,"closing keyboard rejects key");stick=true;
+    hitPath=std::string(login)+"buttonB.hitTest";
+    Check(Click(api)&&argument.type==3&&argument.data==66&&action==std::string(login)+"doKeyDown","cancel invokes existing keyboard cancel");
+    MouseEvent e{1};clicks.press(reinterpret_cast<uintptr_t>(movie),GetTickCount64());
+    Check(EventHook(wrapper,nullptr,&e)==0x1234abcd&&clicks.movie==0,"movement forwarded and stale queue cleared");
+    e.type=5;Check(EventHook(wrapper,nullptr,&e)==0x1234abcd,"controller/key events forwarded unmodified");
+    Check(AdvanceHook(movie,nullptr,.125f,17)==.75f,"advance ABI forwards float return");
+}
+#endif
+int main(){CheckTerminalKeyboard();
+#if defined(_M_IX86)
+NativeChecks();
+#endif
+printf("PASS terminal keyboard %u assertions\n",checks);}

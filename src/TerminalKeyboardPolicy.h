@@ -1,0 +1,36 @@
+#pragma once
+#include <cstdint>
+#include <cmath>
+
+namespace TerminalKeyboard {
+// One native movie input pass: Move, button edges, then Advance. Never keep a
+// movie alive or dereference a cached movie. A new Move invalidates old work.
+struct ClickQueue {
+    uintptr_t movie{};uint64_t tick{};
+    void move(){movie=0;}
+    void press(uintptr_t m,uint64_t now){movie=m;tick=now;}
+    bool take(uintptr_t m,uint64_t now){
+        if(movie!=m)return false;
+        movie=0;return now>=tick&&now-tick<=250;
+    }
+};
+inline bool Preserve(bool identified,bool validState,double state){
+    // LOGIN=0 is set before the opening tween. The visible flag is set only
+    // when that tween completes, too late to protect opening from a mode swap.
+    return identified&&validState&&state==0;
+}
+// Adapter supplies movie-local hit tests and native actions. No password access,
+// copied layout, screen-resolution assumptions, or synthetic keyboard events.
+template<class Api> bool Click(Api& api){
+    double x{},y{};
+    if(!api.ready()||!api.mouse(x,y)||!std::isfinite(x)||!std::isfinite(y))return false;
+    if(api.hit("m_keyboard_mc.keyValidate_mc",x,y))return api.character("\n");
+    // Verified buildKeyboard layout: rows 0..3, at most ten columns.
+    for(unsigned row=0;row<4;++row)for(unsigned col=0;col<10;++col)
+        if(api.keyHit(row,col,x,y))return api.keyCharacter(row,col);
+    if(api.hit("buttonLT",x,y))return api.character("\b");
+    if(api.hit("buttonB",x,y))return api.button(66);
+    if(api.hit("buttonA",x,y))return api.button(65);
+    return false; // Background and password field clicks cannot dismiss/focus it.
+}
+}

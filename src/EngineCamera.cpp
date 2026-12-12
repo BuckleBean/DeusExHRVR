@@ -70,6 +70,7 @@
 #include "ImmersiveScope.h"
 #include "ScopeState.h"
 #include "NativeMenuPointer.h"
+#include "TerminalKeyboardPointer.h"
 #include "MenuTurnGuard.h"
 #include "WeaponCalibration.h"
 #include "HandMeshDiagnostic.h"
@@ -8931,6 +8932,7 @@ void Install() {
         // HandHud in [VR] (default 1): HUD on the hands (1) or the game's own (0).
         // The hooks are installed either way; the VR settings menu switches it live.
         wchar_t hudConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,hudConfig,nullptr);
+        TerminalKeyboard::Install(base,hudConfig);
         handHudSetting=GetPrivateProfileIntW(L"VR",L"HandHud",1,hudConfig)!=0;
         HudIsolationCheck::Install(base,true,handHudSetting.load());
         HudIsolationCheck::afterUpdate=&ReaderAfterUpdate;

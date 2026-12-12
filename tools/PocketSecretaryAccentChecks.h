@@ -115,7 +115,7 @@ inline void Run(){
             check(t.apply(api(),&m,11,headerOnly)==T::Result::Applied,"independent transaction applied");calls=m.calls;
             if(headerOnly)check(m.header&&m.alpha==100&&m.draws==7&&m.transforms==m.originals,"header independent of controls");
             else {check(!m.header,"controls do not create header");for(unsigned i=0;i<targetCount;++i){
-                if(std::strcmp(T::targets[i],"close_btn_mc.icon_mc")==0)check(m.transforms[i]==m.originals[i],"button glyph keeps original RGB and alpha contrast");
+                if(i==3||i==4||i==6)check(m.transforms[i]==m.originals[i],"B and LT/RT glyphs keep original RGB and alpha contrast");
                 else check(m.transforms[i]==std::array<double,8>{0,0,0,m.originals[i][3],233,185,79,m.originals[i][7]},"surrounding gold controls preserve both alpha terms");
             }for(double n:m.labels)check(n==0xeee7d5,"labels ivory");}
             check(m.acquired==m.released,"success releases managed values");check(t.apply(api(),&m,11,headerOnly)==T::Result::Refused,"attempt once");}

@@ -127,6 +127,8 @@ StickScroll=1
 StickScrollTerminal=1
 ; The pointer on computers, keypads and hacking. 0 = off.
 TerminalPointer=1
+; Keep the terminal password keyboard open with pointer + Xbox input. 0 restores native switching. Restart required.
+TerminalKeyboardPointer=1
 ; With ScopeLens=1: Lens (default) or FullView (the scope fills the headset). Also in
 ; VR Settings > View & HUD > Camera & scope > Scope.
 ScopeStyle=Lens

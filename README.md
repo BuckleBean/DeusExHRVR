@@ -498,6 +498,13 @@ those three screens apart).
 computers, keypads and hacking. As on those menus, pulling the right trigger while pointing at the
 screen is a click and is kept from the game.
 
+**Terminal password keyboard** (`TerminalKeyboardPointer=1`, default 1; `0` restores native input
+switching; restart required; requires `TerminalPointer=1`). While the virtual keyboard is open,
+moving the pointer keeps it open. Click its characters or Enter, or continue using Xbox navigation
+and buttons. The keyboard's footer actions also support clicks. Outside the open login keyboard,
+ordinary terminal mouse/controller behavior is preserved. This uses the game's existing key actions;
+the mod does not read, store or log the password. No new diagnostic log is enabled. VR validation pending.
+
 **Facing kept through game menus** (`MenuTurnGuard=1`, default 1; `0` = as before; not headset
 tested; `MenuTurnGuardMs`, 0-1000, default 300). Leaving the game's menu used to turn the player
 whenever the VR menu pointer had moved the mouse while the menu was up (shown by the menu facing log,

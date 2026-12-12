@@ -1,0 +1,32 @@
+#pragma once
+#include "TerminalKeyboardPolicy.h"
+#include <string>
+inline void CheckTerminalKeyboard(){
+    using namespace TerminalKeyboard;
+    Check(Preserve(true,true,0)&&!Preserve(true,true,1)&&!Preserve(false,true,0)&&!Preserve(true,false,0),"keyboard mode only for identified active login, including opening tween");
+    ClickQueue q;q.press(11,100);
+    Check(!q.take(12,101)&&q.take(11,101)&&!q.take(11,101),"click belongs to one movie and is consumed once");
+    q.press(11,100);q.move();Check(!q.take(11,101),"next movie movement cancels abandoned click");
+    q.press(11,100);Check(!q.take(11,351),"stalled click expires");
+    q.press(11,100);Check(!q.take(11,99),"backwards time rejects click");
+    struct Fake {
+        bool enabled=true,coords=true;int row=-1,col=-1;std::string target,action;unsigned actions{};
+        bool ready(){return enabled;}bool mouse(double& x,double& y){x=500;y=300;return coords;}
+        bool hit(const char* p,double,double){return target==p;}
+        bool keyHit(unsigned r,unsigned c,double,double){return int(r)==row&&int(c)==col;}
+        bool keyCharacter(unsigned r,unsigned c){++actions;action=std::to_string(r)+":"+std::to_string(c);return true;}
+        bool character(const char* s){++actions;action=s;return true;}
+        bool button(unsigned n){++actions;action=std::to_string(n);return true;}
+    } f;
+    Check(!Click(f)&&!f.actions,"background click does not type or close keyboard");
+    for(int r=0;r<4;++r)for(int c=0;c<10;++c){f.row=r;f.col=c;f.actions=0;
+        Check(Click(f)&&f.actions==1&&f.action==std::to_string(r)+":"+std::to_string(c),"live key hit dispatches one existing character action");}
+    f.row=f.col=-1;
+    f.target="m_keyboard_mc.keyValidate_mc";Check(Click(f)&&f.action=="\n","Enter uses keyboard validation action");
+    f.target="buttonLT";Check(Click(f)&&f.action=="\b","delete uses existing backspace action");
+    f.target="buttonB";Check(Click(f)&&f.action=="66","cancel uses Xbox cancel action");
+    f.target="buttonA";Check(Click(f)&&f.action=="65","footer select retains Xbox action");
+    f.actions=0;f.enabled=false;Check(!Click(f)&&!f.actions,"opening, closing and inactive keyboard reject click");
+    f.enabled=true;f.coords=false;Check(!Click(f)&&!f.actions,"unavailable cursor fails closed");
+    puts("PASS terminal keyboard scope, click lifetime, all key positions, Enter/delete/cancel and failed-query safety");
+}
