@@ -498,6 +498,11 @@ those three screens apart).
 computers, keypads and hacking. As on those menus, pulling the right trigger while pointing at the
 screen is a click and is kept from the game.
 
+The password keyboard keeps the VR pointer visible while aimed at the active keyboard,
+including after letter clicks and Xbox backspace/navigation. Enter uses its L-shaped
+visible key area; transparent artwork over nearby letters cannot submit a password.
+Leaving the keyboard, losing the ray/focus or stale input restores native cursor behavior.
+
 **Terminal password keyboard** (`TerminalKeyboardPointer=1`, default 1; `0` restores native input
 switching; restart required; requires `TerminalPointer=1`). While the virtual keyboard is open,
 moving the pointer keeps it open. Click its characters or Enter, or continue using Xbox navigation

@@ -1,5 +1,6 @@
 #pragma once
 #include "SharedPair.h"
+#include "TerminalKeyboardPointerState.h"
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -42,11 +43,12 @@ struct CursorState {
     // x,y: 0-1 on the game image; px,py: the cursor position in screen pixels; padInput: controller
     // navigation since the last call; deadZone: how far (0-1 of the image) a still pointer may drift.
     template<class Place,class Nudge,class Button>
-    void Update(bool active,bool pressed,float x,float y,LONG px,LONG py,bool padInput,float deadZone,Place place,Nudge nudge,Button button) {
+    void Update(bool active,bool pressed,float x,float y,LONG px,LONG py,bool padInput,float deadZone,Place place,Nudge nudge,Button button,bool coexist=false) {
         if(!active){armed=false;positioned=false;engaged=false;anchored=false;if(down&&button(MOUSEEVENTF_LEFTUP))down=false;return;}
         if(!pressed)armed=true;
         const bool want=pressed&&armed;
-        if(padInput&&!down){engaged=false;anchored=false;}
+        if(coexist)engaged=true; // keyboard retains both inputs; no raw mouse nudge needed
+        if(!coexist&&padInput&&!down){engaged=false;anchored=false;}
         if(!anchored){anchorX=x;anchorY=y;anchored=true;}
         if(!engaged&&(want||std::hypot(x-anchorX,y-anchorY)>deadZone)) {
             if(!place(px,py))return;
@@ -82,10 +84,11 @@ inline void Update(const Transport::MenuState& m,bool eligible,uint64_t now) {
             INPUT input{};input.type=INPUT_MOUSE;input.mi.dx=dx;input.mi.dy=dy;input.mi.dwFlags=flags;
             return SendInput(1,&input,sizeof(input))==1;
         };
+        TerminalKeyboard::cursorLease.ray=active?now:0;
         cursorState.Update(active,m.pointerDown!=0,m.pointerX,m.pointerY,px,py,padInput,deadZone,
             [](LONG cx,LONG cy){return SetCursorPos(cx,cy)!=0;},
             [&]{const bool ok=send(6,0,MOUSEEVENTF_MOVE)&&send(-6,0,MOUSEEVENTF_MOVE);if(ok)sentMoves+=2;return ok;},
-            [&](DWORD flags){return send(0,0,flags);});
+            [&](DWORD flags){return send(0,0,flags);},TerminalKeyboard::cursorLease.active(now));
         if(state.down){state.Update(false,false,0,0,[&](LONG,LONG,DWORD f){return send(0,0,f);});}
         return;
     }
@@ -100,6 +103,7 @@ inline void Update(const Transport::MenuState& m,bool eligible,uint64_t now) {
         desktop.right=desktop.left+GetSystemMetrics(SM_CXVIRTUALSCREEN);desktop.bottom=desktop.top+GetSystemMetrics(SM_CYVIRTUALSCREEN);
         active=active&&Position(m.pointerX,m.pointerY,client,origin,desktop,x,y);
     }
+    TerminalKeyboard::cursorLease.ray=active?now:0;
     state.Update(active,m.pointerDown!=0,x,y,[](LONG dx,LONG dy,DWORD flags){
         INPUT input{};input.type=INPUT_MOUSE;input.mi.dx=dx;input.mi.dy=dy;input.mi.dwFlags=flags;
         const bool sent=SendInput(1,&input,sizeof(input))==1;

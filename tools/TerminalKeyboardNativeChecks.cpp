@@ -10,6 +10,7 @@ using namespace TerminalKeyboard::Runtime;
 static bool validState=true,shown=true,stick=true,hit=true,setResult=true;
 static double state=0;static unsigned drops{},enters{},events{},sets{},passedMode{},refreshes{};
 static Value passed{};static void* passedMovie{};static const char* passedPath{};
+static double enterX=160,enterY=32;
 static std::string hitPath,action;static Value argument{};
 static Value Bool(bool b){Value v{};v.type=2;*reinterpret_cast<unsigned char*>(&v.data)=b;return v;}
 static bool __fastcall FakeGet(void*,void*,Value* v,const char* path){
@@ -18,6 +19,8 @@ static bool __fastcall FakeGet(void*,void*,Value* v,const char* path){
     if(p.ends_with("m_iCurrentState")){*v=Num(state);return validState;}
     if(p.ends_with("m_isKeyboardShown_bln")){*v=Bool(shown);return true;}
     if(p.ends_with("m_registerStickInput_bln")){*v=Bool(stick);return true;}
+    if(p.ends_with("keyValidate_mc._xmouse")){*v=Num(enterX);return true;}
+    if(p.ends_with("keyValidate_mc._ymouse")){*v=Num(enterY);return true;}
     if(p=="_root._xmouse"){*v=Num(543.25);return true;}
     if(p=="_root._ymouse"){*v=Num(278.75);return true;}
     if(p.ends_with("._visible")){*v=Bool(p.substr(0,p.size()-9)+".hitTest"==hitPath);return true;}
@@ -36,7 +39,50 @@ static bool __fastcall FakeSet(void* movie,void*,const char* path,const Value* v
 }
 static unsigned __fastcall FakeEvent(void*,void*,const void*){++events;return 0x1234abcd;}
 static float __fastcall FakeAdvance(void*,void*,float dt,unsigned flags){Check(dt==.125f&&flags==17,"advance ABI preserves arguments");return .75f;}
+static bool TestForeground(){return true;}
+static unsigned regA{},regB{},regC{},regD{},regS{},regI{},flagsAfter{};
+__declspec(naked) void VisibilityEnd(){
+    __asm mov regA,eax
+    __asm mov regB,ebx
+    __asm mov regC,ecx
+    __asm mov regD,edx
+    __asm mov regS,esi
+    __asm mov regI,edi
+    __asm pushfd
+    __asm pop flagsAfter
+    __asm movzx eax,byte ptr [esp+0ah]
+    __asm ret
+}
+__declspec(naked) unsigned RunVisibility(){
+    __asm push ebx
+    __asm push esi
+    __asm push edi
+    __asm sub esp,16
+    __asm mov dword ptr [esp+4],0
+    __asm mov eax,11
+    __asm mov ebx,22
+    __asm mov ecx,33
+    __asm mov edx,44
+    __asm mov esi,55
+    __asm mov edi,66
+    __asm stc
+    __asm call VisibilityHook
+    __asm add esp,16
+    __asm pop edi
+    __asm pop esi
+    __asm pop ebx
+    __asm ret
+}
 static void NativeChecks(){
+    originalVisibility=(void*)&VisibilityEnd;visibleContinuation=(void*)&VisibilityEnd;
+    cursorForeground=&TestForeground;
+    for(bool enabled:{false,true}){
+        cursorLease.enabled=enabled;cursorLease.keyboard=GetTickCount64();cursorLease.ray=GetTickCount64();
+        Check(RunVisibility()==unsigned(enabled),"visibility hook selects native or visible continuation with correct stack offset");
+        Check(regA==11&&regB==22&&regC==33&&regD==44&&regS==55&&regI==66&&(flagsAfter&1),"visibility hook preserves registers and incoming carry flag");
+    }
+    cursorLease.enabled=false;cursorForeground=&Foreground;
+
     image=0x400000;getValue=reinterpret_cast<GetFn>(FakeGet);invokeValue=reinterpret_cast<InvokeFn>(FakeInvoke);dropValue=reinterpret_cast<DropFn>(FakeDrop);
     originalSet=reinterpret_cast<Set>(FakeSet);originalEvent=reinterpret_cast<Event>(FakeEvent);originalAdvance=reinterpret_cast<Advance>(FakeAdvance);
     alignas(4) unsigned char wrapper[0x50]{},descriptor[0x98]{};void* movie=reinterpret_cast<void*>(0x12345000);
@@ -77,6 +123,10 @@ static void NativeChecks(){
     stick=false;Check(!Click(api)&&enters==1,"closing keyboard rejects key");stick=true;
     hitPath=std::string(login)+"buttonB.hitTest";
     Check(Click(api)&&argument.type==3&&argument.data==66&&action==std::string(login)+"doKeyDown","cancel invokes existing keyboard cancel");
+    hitPath=std::string(login)+"m_keyboard_mc.keyValidate_mc.hitTest";
+    Check(Click(api)&&action==std::string(login)+"OnKeyboardPressed","Enter visible face invokes native validation");
+    enterX=32;enterY=32;const auto entered=enters;
+    Check(!Click(api)&&enters==entered,"Enter transparent cutout never validates");
     MouseEvent e{1};clicks.press(reinterpret_cast<uintptr_t>(movie),GetTickCount64());
     Check(EventHook(wrapper,nullptr,&e)==0x1234abcd&&clicks.movie==0,"movement forwarded and stale queue cleared");
     e.type=5;Check(EventHook(wrapper,nullptr,&e)==0x1234abcd,"controller/key events forwarded unmodified");

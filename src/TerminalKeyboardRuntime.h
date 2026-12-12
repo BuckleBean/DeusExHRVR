@@ -1,5 +1,6 @@
 #pragma once
 #include "TerminalKeyboardPolicy.h"
+#include "TerminalKeyboardPointerState.h"
 #include <windows.h>
 #include <cstring>
 #include <cstdio>
@@ -63,6 +64,11 @@ struct MovieApi {
         Value args[]{Num(x),Num(y)},out{};const bool called=Invoke(movie,(p+".hitTest").c_str(),args,2,out);
         const bool yes=called&&out.type==2&&*reinterpret_cast<unsigned char*>(&out.data)!=0;Drop(out);return yes;
     }
+    bool enterHit(){
+        const auto p=path("m_keyboard_mc.keyValidate_mc");double x{},y{};
+        return Boolean(movie,(p+"._visible").c_str())&&Number(movie,(p+"._xmouse").c_str(),x)&&
+            Number(movie,(p+"._ymouse").c_str(),y)&&EnterFace(x,y);
+    }
     static std::string key(unsigned r,unsigned c){return "m_keyboard_mc.key_"+std::to_string(r)+"_"+std::to_string(c)+"_mc";}
     bool keyHit(unsigned r,unsigned c,double x,double y){return hit(key(r,c).c_str(),x,y);}
     bool keyCharacter(unsigned r,unsigned c){
@@ -82,9 +88,10 @@ inline bool __stdcall SetImpl(void* movie,void* wrapper,uintptr_t caller,const c
         if(InKeyboard(movie)){
             const Value controller{nullptr,2,0};
             const bool result=originalSet(movie,path,&controller,mode);
-            if(result)preservedMovie=reinterpret_cast<uintptr_t>(movie);
+            if(result){preservedMovie=reinterpret_cast<uintptr_t>(movie);cursorLease.keyboard=GetTickCount64();}
             return result;
         }
+        cursorLease.keyboard=0;
         const bool restore=preservedMovie==reinterpret_cast<uintptr_t>(movie);
         if(restore)preservedMovie=0;
         const bool result=originalSet(movie,path,value,mode);
@@ -138,18 +145,52 @@ inline float __fastcall AdvanceHook(void* movie,void*,float delta,unsigned flags
     if(click&&Foreground()){MovieApi api{movie};Click(api);}
     return result;
 }
+// Override only the refresh function's local visibility decision. Never write
+// engine mouse/controller mode or requested-cursor flag. The original function
+// still checks cursor resources and handles software/hardware visibility itself.
+inline void* originalVisibility{};inline void* visibleContinuation{};
+inline bool (*cursorForeground)()=&Foreground;
+inline bool __cdecl WantCursor(){return cursorLease.visible(GetTickCount64())&&cursorForeground();}
+__declspec(naked) inline void VisibilityHook(){
+    __asm pushfd
+    __asm pushad
+    __asm call WantCursor
+    __asm test al,al
+    __asm jz native
+    __asm popad
+    __asm popfd
+    __asm mov byte ptr [esp+0ah],1
+    __asm jmp dword ptr [visibleContinuation]
+    __asm native:
+    __asm popad
+    __asm popfd
+    __asm jmp dword ptr [originalVisibility]
+}
+inline bool lastVisible{};
+inline void TickCursor(){
+    if(!cursorLease.enabled.load())return;
+    const bool visible=WantCursor();
+    if(visible!=lastVisible){lastVisible=visible;At<void(__cdecl*)()>(0x81a130)();}
+}
 inline bool Install(uintptr_t base,const wchar_t* config){
     if(!GetPrivateProfileIntW(L"VR",L"TerminalKeyboardPointer",1,config)||
        !GetPrivateProfileIntW(L"VR",L"TerminalPointer",1,config))return false;
     image=base;
+    unsigned char decision[]{0x80,0x3d,0xb9,0xd9,0xca,0x01,0x00,0x74,0x0e,0x80,0x3d,0x54,0x3e,0xb2,0x00,0x00,0xc6,0x44,0x24,0x0a,0x01,0x75,0x05,0xc6,0x44,0x24,0x0a,0x00};
+    const auto requested=At<uintptr_t>(0x1cad9b9),mode=At<uintptr_t>(0xb23e54);
+    memcpy(decision+2,&requested,4);memcpy(decision+11,&mode,4);
+    if(memcmp(At<void*>(0x81a15c),decision,sizeof(decision)))return false;
+    visibleContinuation=At<void*>(0x81a178);
     struct Hook {uintptr_t address;void* hook;void** original;const char* bytes;size_t length;};
     const Hook hooks[]{
+        {0x81a15c,(void*)&VisibilityHook,&originalVisibility,"\x80\x3d",2},
         {0x8b5d70,(void*)&SetHook,(void**)&originalSet,"\x83\xec\x18\x56\x8b\xf1",6},
         {0x72f930,(void*)&EventHook,(void**)&originalEvent,"\x8b\x49\x4c\x8b\x01\x8b\x80\xb4\x00\x00\x00\xff\xe0",13},
         {0x8b6eb0,(void*)&AdvanceHook,(void**)&originalAdvance,"\x81\xec\x80\x00\x00\x00",6},
     };
     struct Sig {uintptr_t address;const char* bytes;size_t length;};
     const Sig apis[]{
+        {0x81a130,"\x83\xec\x14\x80\x3d",5},
         {0x8a77a0,"\x83\xec\x18\x53\x57\x8b\xf9",7},
         {0x8b4c20,"\x8b\x44\x24\x10\x8b\x54\x24\x0c",8},
         {0x858ab0,"\x8b\x44\x24\x04\x8b\x40\x04",7},
@@ -162,6 +203,7 @@ inline bool Install(uintptr_t base,const wchar_t* config){
     if(ok)for(auto& h:hooks)if(MH_QueueEnableHook(At<void*>(h.address))!=MH_OK)ok=false;
     if(ok)ok=MH_ApplyQueued()==MH_OK;
     if(!ok)for(unsigned i=0;i<created;++i){MH_DisableHook(At<void*>(hooks[i].address));MH_RemoveHook(At<void*>(hooks[i].address));}
+    cursorLease.enabled=ok;
     return ok;
 }
 #endif

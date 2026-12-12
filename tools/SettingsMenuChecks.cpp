@@ -365,6 +365,19 @@ int wmain(int argc,wchar_t** argv) {
         at(.64f,true);ok=false;c.Update(false,false,0,0,0,0,false,.02f,place,nudge,button);assert(c.down);   // retry failed release
         ok=true;c.Update(false,false,0,0,0,0,false,.02f,place,nudge,button);assert(!c.down&&last==MOUSEEVENTF_LEFTUP);
         at(.64f,true);assert(!c.down);                                                   // held at entry: no click
+        c={};places=nudges=0;last=0;
+        c.Update(true,false,.5f,.5f,500,500,false,.02f,place,nudge,button,true);
+        assert(c.engaged&&places==1&&nudges==0&&last==0); // visible immediately, no activation click/nudge
+        c.Update(true,false,.51f,.5f,510,500,true,.02f,place,nudge,button,true);
+        assert(c.engaged&&places==2&&nudges==0); // LT/navigation cannot disengage keyboard pointer
+        c.Update(true,true,.51f,.5f,510,500,true,.02f,place,nudge,button,true);
+        assert(c.down&&last==MOUSEEVENTF_LEFTDOWN&&nudges==0);
+        c.Update(false,true,0,0,0,0,false,.02f,place,nudge,button,true);
+        assert(!c.down&&!c.engaged&&last==MOUSEEVENTF_LEFTUP);
+        c.Update(true,true,.51f,.5f,510,500,false,.02f,place,nudge,button,true);
+        assert(!c.down); // refocus while held cannot click
+        c.Update(true,false,.51f,.5f,510,500,true,.02f,place,nudge,button,false);
+        assert(!c.engaged); // ordinary menu handoff restored
         std::puts("PASS menu pointer: cursor without raw moves, nudge only past the dead zone, controller takes over");
     }
     {
