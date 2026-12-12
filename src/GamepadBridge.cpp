@@ -209,6 +209,50 @@ bool swapSticks{};
 // terminals, hacking, videos, game over, loading screens).
 uint32_t screenTarget[buttonCount]{};uint32_t screenLeftTrigger=TargetLT,screenRightTrigger=TargetRT;
 bool screenRemapActive{};
+std::atomic<bool> inDialogue{};
+bool menuWaitForRelease=true;
+// Remember the physical VR source before either layout remaps it. Only that
+// source waits for release, so another button can act on the very next poll.
+struct MenuHandoff {
+    uint32_t previousSources{},skip{},back{};
+    bool interaction{},dialogue{};
+    int scroll{};
+    void buttons(XINPUT_GAMEPAD& pad,unsigned reasons,bool gameplay){
+        constexpr unsigned accept=XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X;
+        uint32_t down=pad.wButtons,selectSources=0,backSources=0;
+        auto source=[&](uint32_t bit,uint32_t target){
+            if(target&accept)selectSources|=bit;
+            if(target&XINPUT_GAMEPAD_B)backSources|=bit;
+        };
+        for(size_t i=0;i<buttonCount;++i)
+            source(buttonSources[i].bit,screenRemapActive?screenTarget[i]:buttonSources[i].bit);
+        if(pad.bLeftTrigger>127)down|=TargetLT;
+        if(pad.bRightTrigger>127)down|=TargetRT;
+        if(screenRemapActive){source(TargetLT,screenLeftTrigger);source(TargetRT,screenRightTrigger);}
+        const bool entering=(reasons&1u)!=0;
+        const bool talking=inDialogue.load();
+        if(entering&&!interaction&&(dialogue||talking))
+            skip=previousSources&selectSources;
+        skip&=down;
+        back&=down;
+        if(!gameplay&&(SettingsMenu::PointerEligible(reasons)||GameMenuPointer::Eligible(reasons)))
+            back|=down&backSources;
+        previousSources=down;interaction=entering;dialogue=talking;
+        const uint32_t suppress=skip|(gameplay?back:0u);
+        pad.wButtons&=~WORD(suppress);
+        if(suppress&TargetLT)pad.bLeftTrigger=0;
+        if(suppress&TargetRT)pad.bRightTrigger=0;
+    }
+    static int vertical(const XINPUT_GAMEPAD& pad){
+        const float x=pad.sThumbRX/32767.f,y=pad.sThumbRY/32767.f,m=std::hypot(x,y);
+        return m>=.5f&&std::abs(y)>=m*.7f?(y>0?1:-1):0;
+    }
+    void stick(XINPUT_GAMEPAD& pad,bool gameplay){
+        if(scroll&&vertical(pad)!=scroll)scroll=0;
+        if(gameplay&&scroll)pad.sThumbRX=pad.sThumbRY=0;
+    }
+};
+MenuHandoff handoff;
 uint32_t stickUpTarget{},stickDownTarget{}; // right stick up/down during gameplay (snap or smooth turn)
 // [VR] ReaderCloseWaitsForRelease=1 (default; 0 = as before): a button still held when an e-book or
 // newspaper closes is ignored in gameplay until it is released. Mark, December 8: "When interacting with
@@ -240,6 +284,7 @@ uint32_t ParseTarget(const wchar_t* key,uint32_t fallback,const wchar_t* section
 }
 void LoadButtons() {
     readerCloseWaitsForRelease=GetPrivateProfileIntW(L"VR",L"ReaderCloseWaitsForRelease",1,configPath)!=0;
+    menuWaitForRelease=GetPrivateProfileIntW(L"VR",L"MenuWaitForRelease",1,configPath)!=0;
     InputLog("reader close waits for release=%d",int(readerCloseWaitsForRelease));
     remapActive=screenRemapActive=false;
     for(size_t i=0;i<buttonCount;i++) {
@@ -312,6 +357,10 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr) {
     unsigned allReasons=EngineCamera::CurrentScreenReasons();
     bool gameplay=(EngineCamera::SnapTurnView(gameplayYaw) && !(allReasons&64)) || (allReasons&128)!=0;
     unsigned reasons=gameplay?0:allReasons;
+    if(menuWaitForRelease){
+        handoff.buttons(pad,allReasons,gameplay);
+        handoff.stick(pad,gameplay);
+    }else handoff={};
     if(trace){trace->wheel=(allReasons&128)!=0;trace->screen=!gameplay&&reasons!=16;}
     // ReaderCloseWaitsForRelease: note the buttons held while a reader is open; in gameplay each stays
     // ignored until released.
@@ -613,6 +662,9 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     std::lock_guard lock(guard);XINPUT_GAMEPAD pad{};
     XINPUT_GAMEPAD physical=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
     bool active=Read(pad,physical,result==ERROR_SUCCESS);
+    const SHORT vrScrollY=pad.sThumbRY;
+    if(!active||independentExclusive||menuBlocked||!latest.gamepad.valid||
+       GetTickCount64()-latest.tick>=250)handoff={};
     menuABTick=0;
     if(result==ERROR_SUCCESS)state->Gamepad=physical;
     SyncQuickSave(); // also releases F5 when input stops or the game loses focus
@@ -644,7 +696,9 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
         const unsigned reasons=menuReasons.load();
         const bool terminal=stickScrollTerminal&&reasons==1u;
         if(stickScroll&&now>=at&&now-at<250&&(GameMenuPointer::Eligible(reasons)||terminal)&&GameInForeground()) {
+            const int vertical=menuWaitForRelease&&vrScrollY==pad.sThumbRY?MenuHandoff::vertical(pad):0;
             if(int notch=scroller.Step(pad.sThumbRX,pad.sThumbRY,now)) {
+                if(vertical)handoff.scroll=vertical;
                 SendWheel(notch);if(menuPointerLog)InputLog("stickScroll wheel %s%s",notch>0?"up":"down",terminal?" (terminal)":"");
             }
             if(terminal)pad.sThumbRX=pad.sThumbRY=0;
@@ -686,6 +740,7 @@ void Install() {
     InputLog("Xbox input bridge installed: slot 0, motionControls=1");
 }
 }
+void NoteDialogue(bool active){inDialogue=active;}
 void EnableInteractionVisual(bool on){interactionVisualEnabled=on;interactionVisualPress=0;}
 uint64_t RequestIndependentPageInput(){return independentInputEnabled.load()?independentInput.begin():0;}
 bool ReleaseIndependentPageInput(uint64_t token){return independentInput.end(token);}
@@ -747,7 +802,7 @@ void SetChannel(Transport::Header* header) {
         enabled=DirectionConfig::MotionEnabled(configPath);configured=true;
         if(enabled){LoadButtons();LoadSnap();}
     }
-    channel=header;latest={};connected=false;menuBlocked=false;menuGate={};menuABTick=0;
+    channel=header;latest={};connected=false;menuBlocked=false;menuGate={};menuABTick=0;handoff={};
 }
 void MenuTick(unsigned screenReasons) {
     std::lock_guard lock(guard);

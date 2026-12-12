@@ -1,6 +1,7 @@
 #pragma once
 #include "SharedPair.h"
 namespace GamepadBridge {
+void NoteDialogue(bool active);
 void EnableInteractionVisual(bool enabled);
 bool InteractionVisualHeld(uint64_t now);
 // Interact is down, from either hand, whether or not the finger curl is enabled.

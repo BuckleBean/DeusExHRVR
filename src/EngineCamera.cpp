@@ -7589,6 +7589,7 @@ void __fastcall UpdateHook(void* self,void*) {
         const bool dialogue=conversationCamera.load()!=nullptr;
         if(dialogue!=dialogueCamera) {
             dialogueCamera=dialogue;
+            GamepadBridge::NoteDialogue(dialogue);
             FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")) {
                 fprintf(f,"dialogueCamera=%d frame=%llu\n",dialogue,frameId.load());fclose(f);
             }

@@ -161,6 +161,14 @@ struct InputGate {
 struct State {
     bool shortcutAvailable{true};
     bool nativePointer{},nativeDown{},nativeCapture{};
+    bool waitForPointerRelease{};
+    // Flat menus stop capturing as soon as they disappear. Keep just the
+    // captured trigger out of gameplay until a real release, even across focus loss.
+    void FilterTrigger(Transport::Gamepad& pad,const GamepadMapping::Input& in,bool enabled){
+        if(!enabled||(in.active&&in.rightTrigger<.05f))waitForPointerRelease=false;
+        else if(nativeCapture)waitForPointerRelease=true;
+        if(waitForPointerRelease)pad.rightTrigger=0;
+    }
     uint64_t recenterAt{};int recenterSeconds{};bool recenterPulse{};
     bool stickNavigation{};float stickAnchorX{},stickAnchorY{};
     bool open{},blocked{},releaseGate{},triggerDown{},armed{},visible{},pointer{},stickArmed{};

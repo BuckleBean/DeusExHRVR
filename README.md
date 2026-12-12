@@ -488,6 +488,12 @@ Release the button and move the pointer to resume. Trigger clicks still work.
 This applies to the default menu cursor, including shops, inventory and pause
 menus. Set `MenuPointerProtectAB=0` under `[VR]` and restart to disable it.
 
+**Leaving a menu.** When a conversation opens a shop, release the button you used
+to skip dialogue before using it to select Buy or Sell. Other buttons still work
+immediately. A held Back button, pointer trigger or vertical scroll stays with the
+menu until you release it or move the stick out of that scroll direction.
+Set `MenuWaitForRelease=0` under `[VR]` and restart to disable these protections.
+
 **Headset controls:** open **VR Settings > View & HUD > Pointers & menus**. This page groups the existing Hand pointers setting with **Menu pointer** and **Right stick scrolls**. Each new switch covers both the in-game menu and computers/keypads/hacking; Save & Back applies it immediately and saves both existing INI keys. Discard Changes restores the draft. Turning Menu pointer off leaves VR Settings, title, pause and game-over pointing available. If the paired INI keys differ, the row shows **Custom** and preserves that configuration until you choose On or Off. The panel controls and the pointer and scrolling features were accepted in the headset on December 7. DLL and companion must be updated together (transport 41).
 
 **Pointer on the in-game menu** (`GameMenuPointer=1`, default 1; `0` = off).

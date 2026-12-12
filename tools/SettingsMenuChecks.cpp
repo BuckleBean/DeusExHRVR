@@ -107,6 +107,18 @@ int wmain(int argc,wchar_t** argv) {
         over.Update(true,true,true,x,y,input,gm,103,true);assert(!over.nativeDown); // held trigger cannot click after focus returns
         input.rightTrigger=0;over.Update(true,true,true,x,y,input,gm,104,true);
         input.rightTrigger=1;over.Update(true,true,true,x,y,input,gm,105,true);assert(over.nativeDown);
+        Transport::Gamepad pad{};pad.buttons=XINPUT_GAMEPAD_A;pad.rightTrigger=255;
+        over.FilterTrigger(pad,input,true);
+        over.Update(false,true,false,x,y,input,gm,106,true);
+        pad.rightTrigger=255;over.FilterTrigger(pad,input,true);
+        assert(!pad.rightTrigger&&pad.buttons==XINPUT_GAMEPAD_A&&!over.blocked);
+        input.active=false;input.rightTrigger=0;over.FilterTrigger(pad,input,true);
+        assert(over.waitForPointerRelease);
+        input.active=true;over.FilterTrigger(pad,input,true);
+        input.rightTrigger=1;pad.rightTrigger=255;over.FilterTrigger(pad,input,true);
+        assert(pad.rightTrigger==255&&!over.waitForPointerRelease);
+        over.nativeCapture=true;over.FilterTrigger(pad,input,false);assert(pad.rightTrigger==255);
+        puts("PASS flat menu click stays captured through exit, other inputs unaffected, release and off switch");
         printf("PASS game-over native pointing: clicks across full screen, no settings shortcut, focus loss and held-trigger recovery\n");
     }
     // Countdown preserves drafts, fires once, and cancels on focus/screen loss.

@@ -69,7 +69,7 @@ struct Bridge {
     ControllerInput::Profiles profiles;bool bindingLog=true;unsigned profileLines{};
     // Off unless asked for (December 7): [VR] RuntimePacingLog=1 logs each runtime frame-rate change,
     // MenuPointerLog=1 the in-game menu pointer changes (here) and stick-scroll steps (game side).
-    bool pacingLog=false,menuPointerLog=false;
+    bool pacingLog=false,menuPointerLog=false,menuWaitForRelease=true;
     SettingsMenu::State menuUI;
     GameMenuPointer::State gamePointer;bool gamePointerWasActive{},gamePointerWasDown{};
     uint32_t menuRecenterRequest{};
@@ -252,6 +252,7 @@ struct Bridge {
         }
         gamePointer.Update(gameMenu,gameRay,controller.raw.rightTrigger);
         gamePointer.Filter(t.gamepad,gameMenu);
+        menuUI.FilterTrigger(t.gamepad,controller.raw,menuWaitForRelease);
         if(gameMenu!=gamePointerWasActive||gamePointer.down!=gamePointerWasDown) {
             if(menuPointerLog)Log("Game-menu pointer active=%d down=%d ray=%d mode=%u eligible=%u renderedPose=%llu xy=%.0f/%.0f",int(gameMenu),int(gamePointer.down),
                 int(gameRay),renderInfo.mode,menuGame.pointerEligible,static_cast<unsigned long long>(renderInfo.tracking.id),gx,gy);
@@ -415,6 +416,7 @@ struct Bridge {
             bindingLog=GetPrivateProfileIntW(L"VR",L"ControllerBindingLog",1,profileConfig)!=0; // stays on: startup lines and the player-facing missing-pose warning
             pacingLog=GetPrivateProfileIntW(L"VR",L"RuntimePacingLog",0,profileConfig)!=0;
             menuPointerLog=GetPrivateProfileIntW(L"VR",L"MenuPointerLog",0,profileConfig)!=0;
+            menuWaitForRelease=GetPrivateProfileIntW(L"VR",L"MenuWaitForRelease",1,profileConfig)!=0;
             const bool frameWanted=GetPrivateProfileIntW(L"VR",L"FrameControllerProfile",1,profileConfig)!=0;
             const bool frameListed=std::any_of(ext.begin(),ext.end(),[](const auto& e){return !strcmp(e.extensionName,"XR_VALVE_frame_controller_interaction");});
             profiles.frame=frameWanted&&frameListed;

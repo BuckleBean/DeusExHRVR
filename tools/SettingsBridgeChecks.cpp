@@ -270,6 +270,50 @@ int wmain(int argc,wchar_t** argv) {
         GamepadBridge::screenTarget[0]=savedA;GamepadBridge::screenRemapActive=screenRemap;
         puts("PASS mapped menu A/B protection, mixed input, expiry, rapid presses, off switch and exit");
     }
+    {
+        using namespace GamepadBridge;
+        const auto saved0=screenTarget[0],saved1=screenTarget[1],saved5=screenTarget[5];
+        const auto savedRT=screenRightTrigger;
+        const bool wasRemapped=screenRemapActive;
+        constexpr WORD A=XINPUT_GAMEPAD_A,B=XINPUT_GAMEPAD_B,X=XINPUT_GAMEPAD_X;
+        constexpr WORD gripBit=XINPUT_GAMEPAD_RIGHT_SHOULDER;
+        screenRemapActive=true;screenTarget[0]=A;screenTarget[1]=B;screenTarget[5]=X;
+        screenRightTrigger=X;
+        auto sample=[&](unsigned reason,WORD source,BYTE rt=0){
+            EngineCamera::reasons=reason;
+            XINPUT_GAMEPAD p{};p.wButtons=source;p.bRightTrigger=rt;ApplyButtons(p);
+            return p.wButtons;
+        };
+        NoteDialogue(true);
+        for(WORD button:{A,gripBit}){
+            const WORD other=button==A?gripBit:A;
+            sample(0,button);assert(!sample(1,button));
+            assert(sample(1,button|other)==(button==A?X:A));
+            assert(!sample(1,button));sample(1,0);
+            assert(sample(1,button)==(button==A?A:X));sample(1,0);
+        }
+        sample(0,0,255);assert(!sample(1,0,255));sample(1,0);
+        assert(sample(1,0,255)==X);sample(1,0);
+        sample(0,0);assert(sample(1,A)==A);sample(1,0);
+        NoteDialogue(false);
+        sample(0,gripBit);assert(sample(1,gripBit)==X);sample(1,0);
+        const auto savedB=buttonTarget[1];buttonTarget[1]=XINPUT_GAMEPAD_Y;
+        for(unsigned r:{1u,2u,8u,32u}){
+            assert(sample(r,XINPUT_GAMEPAD_Y)==B);
+            assert(!sample(0,XINPUT_GAMEPAD_Y));sample(0,0);
+            assert(sample(0,XINPUT_GAMEPAD_Y)==XINPUT_GAMEPAD_Y);sample(0,0);
+        }
+        XINPUT_GAMEPAD axis{};axis.sThumbRY=30000;handoff.scroll=1;
+        handoff.stick(axis,true);assert(!axis.sThumbRY);
+        axis.sThumbRY=-30000;handoff.stick(axis,true);assert(axis.sThumbRY==-30000&&!handoff.scroll);
+        menuWaitForRelease=false;NoteDialogue(true);
+        sample(0,gripBit);assert(sample(1,gripBit)==X);
+        sample(1,XINPUT_GAMEPAD_Y);assert(sample(0,XINPUT_GAMEPAD_Y)==XINPUT_GAMEPAD_Y);
+        sample(0,0);NoteDialogue(false);menuWaitForRelease=true;
+        screenTarget[0]=saved0;screenTarget[1]=saved1;screenTarget[5]=saved5;screenRightTrigger=savedRT;
+        screenRemapActive=wasRemapped;buttonTarget[1]=savedB;
+        puts("PASS dialogue skips, alternate and fresh presses, menu Back, scroll reversal and off switch");
+    }
     GamepadBridge::remapActive=true;GamepadBridge::snapEnabled=false;
     for(size_t i=0;i<GamepadBridge::buttonCount;i++){
         GamepadBridge::buttonTarget[i]=0;GamepadBridge::buttonTapTarget[i]=0;
