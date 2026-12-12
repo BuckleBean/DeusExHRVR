@@ -275,31 +275,19 @@ int wmain(int argc,wchar_t** argv) {
             gate.observe(108,42,true);gate.sense(109,43,true);assert(!gate.available(109));
             auto ready=[&](){auto tick=GetTickCount64();gate.sense(tick,42,true);gate.observe(tick,42,true);};
             ready();assert(grip(true)==Y);assert(!grip(false));
-            LadderTrace::Check ladder{42,7,LadderGrip::Gate::Request,true,true,true,true,false,
-                {0,0,800},{0,0,0},{0,-100,0}};
-            LadderGrip::Pose reach{{0,-100,170},{0,-60,120},{0,-60,120},{0,1,0},100};
-            auto approve=[&](){
-                const auto tick=GetTickCount64();
-                gate.sense(tick,42,true,reach);gate.observe(tick,42,true,ladder);
-            };
-            approve();assert(grip(true)==Y);assert(!grip(false));
             GamepadBridge::buttonTarget[4]=LB;
             for(bool remappedGrip:{false,true}){
                 GamepadBridge::remapActive=remappedGrip;
-                ready();assert(grip(true)==LB);approve();assert(grip(true)==LB);assert(!grip(false));
-                approve();assert(grip(true)==X&&GamepadBridge::leftGripLadder);
+                gate.reset();assert(grip(true)==LB);
+                ready();assert(grip(true)==LB);assert(!grip(false));
+                // Native approval alone suffices, even without any hand-to-ladder geometry.
+                ready();assert(grip(true)==X&&GamepadBridge::leftGripLadder);
                 gate.reset();assert(grip(true)==X);assert(!grip(false));
-                reach.dir={1,0,0};approve();assert(grip(true)==LB);assert(!grip(false));
-                reach.palm.y=-20;approve();assert(grip(true)==X);assert(!grip(false));
-                reach.dir={0,1,0};reach.palm.y=-95;approve();assert(grip(true)==LB);assert(!grip(false));
-                reach.palm.y=-60;ladder.fault=true;approve();assert(grip(true)==LB);assert(!grip(false));
-                ladder.fault=false;
+                ready();gate.observe(GetTickCount64(),42,false);
+                assert(grip(true)==LB);assert(!grip(false));
+                ready();assert(grip(true)==X);assert(!grip(false));
             }
-            ladder.entry={50,0,800};
-            reach={{65,0,970},{25,0,885},{25,0,885},{0,0,-1},100};
-            approve();assert(grip(true)==X);assert(!grip(false));
-            ladder.entry=ladder.a;approve();assert(grip(true)==LB);assert(!grip(false));
-            puts("PASS contextual ladder grip: stock and remapped sprint, reach, aim, landing, invalid geometry, held sprint");
+            puts("PASS contextual ladder grip: stock and remapped sprint, no extra reach test, refusal, held sprint");
             GamepadBridge::buttonTarget[4]=0;
             gate.reset();assert(!grip(true));ready();assert(!grip(true));assert(!grip(false));
             ready();assert(grip(true)==X&&GamepadBridge::leftGripLadder);

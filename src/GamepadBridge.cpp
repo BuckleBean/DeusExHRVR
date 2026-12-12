@@ -82,7 +82,7 @@ LeftGrip SupportGripStep(bool on,bool wheel) {
     }
     return supportGripWeapon?LeftGrip::Swallow:LeftGrip::Normal;
 }
-LeftGrip LeftGripStep(bool on,bool wheel,bool ladderAllowed=false,bool requireOwner=true) {
+LeftGrip LeftGripStep(bool on,bool wheel,bool ladderAllowed=false) {
     if(!on||!leftGripPrevious||!leftGripInteract)leftGripLadder=false;
     if(leftGripWeapon&&EngineCamera::TwoHandSprintBlocked()) {
         leftGripWeapon=false;leftGripWait=on;
@@ -94,9 +94,9 @@ LeftGrip LeftGripStep(bool on,bool wheel,bool ladderAllowed=false,bool requireOw
         leftGripInteract=EngineCamera::LeftHandOwnsPrompt();
         leftGripWeapon=!leftGripInteract&&!EngineCamera::LeftHanded()&&!EngineCamera::TwoHandSprintBlocked()&&EngineCamera::LeftHandNearWeapon();
         if(leftGripWeapon)EngineCamera::SetLeftHandOnWeapon(true);
-        // Sprint needs a left-hand reach. Unbound grip only needs approval.
+        // Use the same native ladder approval for Sprint and unbound grips.
         // Keep the normal Interact latch through release.
-        if(!leftGripInteract&&!leftGripWeapon&&ladderAllowed&&LadderGrip::gate.available(GetTickCount64(),requireOwner)&&
+        if(!leftGripInteract&&!leftGripWeapon&&ladderAllowed&&LadderGrip::gate.available(GetTickCount64())&&
            !EngineCamera::LeftHanded()&&!EngineCamera::TwoHandSprintBlocked()&&
            !EngineCamera::LeftHandCarrying()&&!EngineCamera::RightHandCarrying()){
             leftGripLadder=leftGripInteract=true;
@@ -355,7 +355,7 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr) {
             const bool unbound=buttonTarget[i]==0;
             const bool ladderAllowed=ladderFree&&!buttonHoldMs[i]&&!buttonTapTarget[i]&&
                 (unbound||buttonTarget[i]==XINPUT_GAMEPAD_LEFT_SHOULDER);
-            const auto grip=LeftGripStep(on,wheel,ladderAllowed,!unbound);
+            const auto grip=LeftGripStep(on,wheel,ladderAllowed);
             if(grip!=LeftGrip::Normal) {
                 if(grip==LeftGrip::Interact)Emit(pad,XINPUT_GAMEPAD_X,true,BYTE(255),1);
                 buttonWasDown[i]=on;buttonTapUntil[i]=0;plainPress[i]=false;
