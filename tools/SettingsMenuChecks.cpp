@@ -378,6 +378,15 @@ int wmain(int argc,wchar_t** argv) {
         assert(!c.down); // refocus while held cannot click
         c.Update(true,false,.51f,.5f,510,500,true,.02f,place,nudge,button,false);
         assert(!c.engaged); // ordinary menu handoff restored
+        c={};ok=false;last=0;
+        c.Update(true,false,.5f,.5f,500,500,false,.02f,place,nudge,button,true);
+        c.Update(true,true,.5f,.5f,500,500,false,.02f,place,nudge,button,true);
+        assert(!c.down&&last==0); // failed initial placement cannot click old position
+        ok=true;c.Update(true,true,.5f,.5f,500,500,false,.02f,place,nudge,button,true);
+        assert(c.down); // same held press delivered once placement succeeds
+        ok=false;c.Update(true,false,.6f,.5f,600,500,false,.02f,place,nudge,button,true);
+        assert(c.down&&last==MOUSEEVENTF_LEFTUP); // release attempted despite failed move, retried when send recovers
+        ok=true;c.Update(false,false,0,0,0,0,false,.02f,place,nudge,button,true);assert(!c.down);
         std::puts("PASS menu pointer: cursor without raw moves, nudge only past the dead zone, controller takes over");
     }
     {

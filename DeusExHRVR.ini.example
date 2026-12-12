@@ -129,6 +129,8 @@ StickScrollTerminal=1
 TerminalPointer=1
 ; Keep the terminal password keyboard open with pointer + Xbox input. 0 restores native switching. Restart required.
 TerminalKeyboardPointer=1
+; Keep the keypad cursor visible alongside Xbox input; restart required.
+KeypadPointerCoexist=1
 ; With ScopeLens=1: Lens (default) or FullView (the scope fills the headset). Also in
 ; VR Settings > View & HUD > Camera & scope > Scope.
 ScopeStyle=Lens

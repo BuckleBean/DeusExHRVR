@@ -58,6 +58,9 @@ struct CursorState {
         }
         if(!engaged)return;
         if(!positioned||px!=lastX||py!=lastY){if(place(px,py)){lastX=px;lastY=py;positioned=true;}}
+        // Never start a coexistence click at an old cursor location if placement
+        // failed. Releases must still pass through, including after focus loss.
+        if(coexist&&want&&!down&&(!positioned||px!=lastX||py!=lastY))return;
         if(want!=down&&button(want?MOUSEEVENTF_LEFTDOWN:MOUSEEVENTF_LEFTUP))down=want;
     }
 };

@@ -10,6 +10,11 @@ inline void CheckTerminalKeyboard(){
     Check(lease.visible(100)&&lease.visible(350)&&!lease.visible(351)&&!lease.visible(99),"cursor lease expires and rejects backwards time");
     lease.ray=0;Check(!lease.visible(100),"ray loss restores native visibility");lease.ray=100;lease.keyboard=0;
     Check(!lease.visible(100),"keyboard close restores native visibility");
+    lease.keypad=100;Check(lease.visible(100),"keypad alone keeps cursor visible");
+    lease.keyboard=0;Check(lease.visible(100),"closing keyboard cannot clear keypad visibility");
+    lease.keypad=0;lease.keyboard=100;Check(lease.visible(100),"closing keypad cannot clear keyboard visibility");
+    lease.keyboard=0;lease.keypad=100;Check(!lease.visible(351),"hidden/destroyed keypad with no updates expires");
+    lease.enabled=false;Check(!lease.visible(100),"failed hook installation disables both leases");
     ClickQueue q;q.press(11,100);
     Check(!q.take(12,101)&&q.take(11,101)&&!q.take(11,101),"click belongs to one movie and is consumed once");
     q.press(11,100);q.move();Check(!q.take(11,101),"next movie movement cancels abandoned click");

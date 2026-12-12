@@ -510,6 +510,14 @@ and buttons. The keyboard's footer actions also support clicks. Outside the open
 ordinary terminal mouse/controller behavior is preserved. This uses the game's existing key actions;
 the mod does not read, store or log the password. No new diagnostic log is enabled. VR validation pending.
 
+**Keypad pointer coexistence** (`KeypadPointerCoexist=1`, default 1; `0` disables it;
+restart required; requires `TerminalPointer=1`). While a keypad is shown, its VR pointer
+stays visible alongside Xbox controls. Native digit clicks, backspace, automatic code
+validation, lockout and hacking actions are preserved. Hidden keypads, focus/ray loss
+and stale updates release the cursor override (within 250 ms if no further movie update).
+Independent of the accepted terminal keyboard adaptation; no new diagnostic logging.
+VR validation pending.
+
 **Facing kept through game menus** (`MenuTurnGuard=1`, default 1; `0` = as before; not headset
 tested; `MenuTurnGuardMs`, 0-1000, default 300). Leaving the game's menu used to turn the player
 whenever the VR menu pointer had moved the mouse while the menu was up (shown by the menu facing log,

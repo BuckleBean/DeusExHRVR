@@ -13,6 +13,7 @@ namespace TerminalKeyboard::Runtime {
 struct Value {void* owner{};unsigned type{};double data{};};
 static_assert(sizeof(Value)==16);
 inline uintptr_t image{};
+inline bool keyboardEnabled=true,keypadEnabled=true;
 template<class T>T At(uintptr_t va){return reinterpret_cast<T>(image+va-0x400000);}
 using Set=bool(__thiscall*)(void*,const char*,const Value*,unsigned);
 using Event=unsigned(__thiscall*)(void*,const void*);
@@ -42,12 +43,20 @@ inline bool Invoke(void* m,const char* p,const Value* args,unsigned count,Value&
 inline bool Call(void* m,const char* p,const Value* args,unsigned count){Value out{};bool ok=Invoke(m,p,args,count,out);Drop(out);return ok;}
 inline Value String(const char* p){Value v{};v.type=4;memcpy(&v.data,&p,4);return v;}
 inline Value Num(double n){Value v{};v.type=3;v.data=n;return v;}
-inline bool Identify(void* wrapper,void* movie){
+inline bool Identify(void* wrapper,void* movie,unsigned id=9580){
     __try{auto w=static_cast<unsigned char*>(wrapper);
         auto descriptor=*reinterpret_cast<unsigned char**>(w+8);
-        return descriptor&&*reinterpret_cast<unsigned*>(descriptor+0x94)==9580&&
+        return descriptor&&*reinterpret_cast<unsigned*>(descriptor+0x94)==id&&
             *reinterpret_cast<void**>(w+0x4c)==movie;
     }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+inline bool Shown(void* wrapper){
+    // Native input registration is allocated/cleared by 0x728BF0 at +0x10;
+    // 0x7306F8 refuses movie input without it. A visible inactive backdrop
+    // must not keep the keypad cursor lease during a UI handoff.
+    __try{auto w=static_cast<unsigned char*>(wrapper);
+        return w[0x39]!=0&&*reinterpret_cast<void**>(w+0x10)!=nullptr;}
+    __except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 inline bool InKeyboard(void* movie){double state{};
     const bool got=Number(movie,"_root.MainAuthentication.loginWindow_mc.m_iCurrentState",state);
@@ -83,7 +92,15 @@ struct MovieApi {
 // can repurpose it. Other callers, paths, movies and values pass through.
 inline bool __stdcall SetImpl(void* movie,void* wrapper,uintptr_t caller,const char* path,const Value* value,unsigned mode){
     const auto va=caller-image+0x400000;
-    if((va==0x7305de||va==0x72f906||va==0x732066)&&path&&value&&value->type==2&&
+    // Keypads already handle native clicks and Xbox actions. Observe only their
+    // visibility, forwarding the original mode/value and every event unchanged.
+    if(keypadEnabled&&(va==0x7305de||va==0x72f906||va==0x732066)&&path&&value&&value->type==2&&
+        !strcmp(path,"_global.isPCMouseKeyboard")&&Identify(wrapper,movie,9622)){
+        const bool result=originalSet(movie,path,value,mode);
+        cursorLease.keypad=result&&Shown(wrapper)&&Boolean(movie,"_root.MainKeypad_mc._visible")?GetTickCount64():0;
+        return result;
+    }
+    if(keyboardEnabled&&(va==0x7305de||va==0x72f906||va==0x732066)&&path&&value&&value->type==2&&
         !strcmp(path,"_global.isPCMouseKeyboard")&&Identify(wrapper,movie)){
         if(InKeyboard(movie)){
             const Value controller{nullptr,2,0};
@@ -126,7 +143,7 @@ inline unsigned __fastcall EventHook(void* wrapper,void*,const MouseEvent* e){
         if(e->type==3&&e->button==0&&swallowedPress==reinterpret_cast<uintptr_t>(movie)){
             swallowedPress=0;return 1;
         }
-        if(e->type!=1&&e->button==0&&Identify(wrapper,movie)&&InKeyboard(movie)){
+        if(keyboardEnabled&&e->type!=1&&e->button==0&&Identify(wrapper,movie)&&InKeyboard(movie)){
             if(e->type==2&&Foreground()){
                 clicks.press(reinterpret_cast<uintptr_t>(movie),GetTickCount64());
                 swallowedPress=reinterpret_cast<uintptr_t>(movie);
@@ -173,8 +190,9 @@ inline void TickCursor(){
     if(visible!=lastVisible){lastVisible=visible;At<void(__cdecl*)()>(0x81a130)();}
 }
 inline bool Install(uintptr_t base,const wchar_t* config){
-    if(!GetPrivateProfileIntW(L"VR",L"TerminalKeyboardPointer",1,config)||
-       !GetPrivateProfileIntW(L"VR",L"TerminalPointer",1,config))return false;
+    keyboardEnabled=GetPrivateProfileIntW(L"VR",L"TerminalKeyboardPointer",1,config)!=0;
+    keypadEnabled=GetPrivateProfileIntW(L"VR",L"KeypadPointerCoexist",1,config)!=0;
+    if((!keyboardEnabled&&!keypadEnabled)||!GetPrivateProfileIntW(L"VR",L"TerminalPointer",1,config))return false;
     image=base;
     unsigned char decision[]{0x80,0x3d,0xb9,0xd9,0xca,0x01,0x00,0x74,0x0e,0x80,0x3d,0x54,0x3e,0xb2,0x00,0x00,0xc6,0x44,0x24,0x0a,0x01,0x75,0x05,0xc6,0x44,0x24,0x0a,0x00};
     const auto requested=At<uintptr_t>(0x1cad9b9),mode=At<uintptr_t>(0xb23e54);

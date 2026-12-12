@@ -8,6 +8,7 @@ void Check(bool b,const char* s){++checks;if(!b){fprintf(stderr,"FAIL %s\n",s);e
 using namespace TerminalKeyboard;
 using namespace TerminalKeyboard::Runtime;
 static bool validState=true,shown=true,stick=true,hit=true,setResult=true;
+static bool keypadShown=true,keypadQuery=true;
 static double state=0;static unsigned drops{},enters{},events{},sets{},passedMode{},refreshes{};
 static Value passed{};static void* passedMovie{};static const char* passedPath{};
 static double enterX=160,enterY=32;
@@ -16,6 +17,7 @@ static Value Bool(bool b){Value v{};v.type=2;*reinterpret_cast<unsigned char*>(&
 static bool __fastcall FakeGet(void*,void*,Value* v,const char* path){
     const std::string p=path;*v={};
     Check(p.find("password")==std::string::npos,"adapter never queries password");
+    if(p=="_root.MainKeypad_mc._visible"){*v=Bool(keypadShown);return keypadQuery;}
     if(p.ends_with("m_iCurrentState")){*v=Num(state);return validState;}
     if(p.ends_with("m_isKeyboardShown_bln")){*v=Bool(shown);return true;}
     if(p.ends_with("m_registerStickInput_bln")){*v=Bool(stick);return true;}
@@ -101,6 +103,35 @@ static void NativeChecks(){
     SetImpl(movie,wrapper,0x123,mode,&mouse,1);Check(passed.data==mouse.data,"unknown caller untouched");
     SetImpl(movie,nullptr,0x7305de,mode,&mouse,1);Check(passed.data==mouse.data,"invalid wrapper safely rejected");
     setResult=false;Check(!SetImpl(movie,wrapper,0x7305de,mode,&mouse,1),"native failure preserved");setResult=true;
+    *reinterpret_cast<unsigned*>(descriptor+0x94)=9622;wrapper[0x39]=1;
+    *reinterpret_cast<void**>(wrapper+0x10)=reinterpret_cast<void*>(1);
+    cursorLease.keyboard=123;
+    const auto actionsBeforeKeypad=enters;
+    for(uintptr_t caller:{0x7305deu,0x72f906u,0x732066u}){
+        cursorLease.keypad=0;
+        Check(SetImpl(movie,wrapper,caller,mode,&mouse,2)&&cursorLease.keypad.load()!=0,"shown identified keypad renews its cursor lease");
+        Check(passed.data==mouse.data&&cursorLease.keyboard==123&&enters==actionsBeforeKeypad,"keypad preserves native mode, keyboard lease and native validation ownership");
+    }
+    for(unsigned type:{1u,2u,3u,5u}){MouseEvent native{type};const auto count=events;
+        Check(EventHook(wrapper,nullptr,&native)==0x1234abcd&&events==count+1&&clicks.movie==0,"keypad mouse/controller events forwarded exactly once without queued synthetic key");}
+    wrapper[0x39]=0;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(cursorLease.keypad==0,"hidden native keypad wrapper releases lease");wrapper[0x39]=1;
+    *reinterpret_cast<void**>(wrapper+0x10)=nullptr;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);
+    Check(cursorLease.keypad==0,"visible keypad without native input registration releases lease during handoff");
+    *reinterpret_cast<void**>(wrapper+0x10)=reinterpret_cast<void*>(1);
+    keypadShown=false;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(cursorLease.keypad==0,"hidden keypad root releases lease");keypadShown=true;
+    keypadQuery=false;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(cursorLease.keypad==0,"failed root query cannot retain lease");keypadQuery=true;
+    setResult=false;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(cursorLease.keypad==0,"failed native update cannot renew lease");setResult=true;
+    keypadEnabled=false;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(cursorLease.keypad==0&&passed.data==mouse.data,"keypad off switch leaves native mode untouched");keypadEnabled=true;
+    *reinterpret_cast<unsigned*>(descriptor+0x94)=9581;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(cursorLease.keypad==0,"shared hacking movie cannot acquire keypad lease");
+    *reinterpret_cast<unsigned*>(descriptor+0x94)=9622;
+    Check(!Identify(wrapper,reinterpret_cast<void*>(0x12345001),9622)&&!Shown(nullptr),"mismatched movie and invalid wrapper fail closed");
+    SetImpl(movie,wrapper,0x123,mode,&mouse,1);Check(cursorLease.keypad==0,"unknown keypad caller cannot acquire lease");
+    keyboardEnabled=false;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(cursorLease.keypad!=0,"keypad works with terminal keyboard adaptation off");
+    const auto keypadTick=cursorLease.keypad.load();
+    *reinterpret_cast<unsigned*>(descriptor+0x94)=9580;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(passed.data==mouse.data,"keyboard off switch preserves native authentication mode");
+    keyboardEnabled=true;state=1;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);
+    Check(cursorLease.keypad==keypadTick&&cursorLease.keyboard==0,"inactive authentication update cannot clear keypad lease");
+    state=0;cursorLease.keypad=0;
     unsigned before{},after{},savedEsi{};bool result{};
     auto hook=&SetHook;const Value* arg=&mouse;
     __asm mov before,esp
