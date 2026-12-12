@@ -482,6 +482,12 @@ moves past the dead zone (one tiny back-and-forth move that adds up to nothing) 
 controller button or pushing a stick hands the menu back to the buttons until the pointer moves past
 the dead zone again.
 
+**One press per menu action.** While you hold Xbox A or B, moving your pointing
+hand won't switch the game to mouse mode and repeat the selection or Back action.
+Release the button and move the pointer to resume. Trigger clicks still work.
+This applies to the default menu cursor, including shops, inventory and pause
+menus. Set `MenuPointerProtectAB=0` under `[VR]` and restart to disable it.
+
 **Headset controls:** open **VR Settings > View & HUD > Pointers & menus**. This page groups the existing Hand pointers setting with **Menu pointer** and **Right stick scrolls**. Each new switch covers both the in-game menu and computers/keypads/hacking; Save & Back applies it immediately and saves both existing INI keys. Discard Changes restores the draft. Turning Menu pointer off leaves VR Settings, title, pause and game-over pointing available. If the paired INI keys differ, the row shows **Custom** and preserves that configuration until you choose On or Off. The panel controls and the pointer and scrolling features were accepted in the headset on December 7. DLL and companion must be updated together (transport 41).
 
 **Pointer on the in-game menu** (`GameMenuPointer=1`, default 1; `0` = off).

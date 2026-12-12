@@ -600,12 +600,20 @@ GameMenuPointer::StickScroll scroller;
 void SendWheel(int notches){INPUT i{};i.type=INPUT_MOUSE;i.mi.dwFlags=MOUSEEVENTF_WHEEL;i.mi.mouseData=DWORD(notches*WHEEL_DELTA);SendInput(1,&i,sizeof(i));}
 }
 void ResetPageScroll(){scroller={};}
+// GetHook and MenuTick share guard. Use the tracking sample's age just as
+// Read does, so polling a stalled controller cannot prolong a hold.
+bool menuPointerProtectAB=true;
+uint64_t menuABTick{};
+bool MenuABHeld(uint64_t now){
+    return menuPointerProtectAB&&menuABTick&&now>=menuABTick&&now-menuABTick<250;
+}
 DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     DWORD result=originalGet(index,state);
     if(index || !state){RecordPickupDelivery(index,state,result,0,false);return result;}
     std::lock_guard lock(guard);XINPUT_GAMEPAD pad{};
     XINPUT_GAMEPAD physical=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
     bool active=Read(pad,physical,result==ERROR_SUCCESS);
+    menuABTick=0;
     if(result==ERROR_SUCCESS)state->Gamepad=physical;
     SyncQuickSave(); // also releases F5 when input stops or the game loses focus
     if(!active){EngineCamera::SetGameSprintHeld(false);RecordPickupDelivery(index,state,result,0,(physical.wButtons&XINPUT_GAMEPAD_X)!=0);return result;}
@@ -626,6 +634,7 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     }
     const XINPUT_GAMEPAD real=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
     if(menuGate.Physical(menuBlocked,real))pad={}; // includes physical pad release after closing
+    if(latest.gamepad.valid&&(pad.wButtons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_B)))menuABTick=latest.tick;
     EngineCamera::SetGameSprintHeld((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0);
     {
         const auto now=GetTickCount64(),at=menuReasonsAt.load();
@@ -727,6 +736,7 @@ void SetChannel(Transport::Header* header) {
         developerEnabled=GetPrivateProfileIntW(L"VR",L"DeveloperMenu",0,configPath)!=0;
         developerConfigured=developerStartup=DeveloperSettings::Read(configPath);
         NativeMenuPointer::cursorMode=GetPrivateProfileIntW(L"VR",L"MenuPointerCursor",1,configPath)!=0;
+        menuPointerProtectAB=GetPrivateProfileIntW(L"VR",L"MenuPointerProtectAB",1,configPath)!=0;
         gameMenuPointer=GetPrivateProfileIntW(L"VR",L"GameMenuPointer",1,configPath)!=0;
         terminalPointer=GetPrivateProfileIntW(L"VR",L"TerminalPointer",1,configPath)!=0;
         stickScroll=GetPrivateProfileIntW(L"VR",L"StickScroll",1,configPath)!=0;
@@ -737,7 +747,7 @@ void SetChannel(Transport::Header* header) {
         enabled=DirectionConfig::MotionEnabled(configPath);configured=true;
         if(enabled){LoadButtons();LoadSnap();}
     }
-    channel=header;latest={};connected=false;menuBlocked=false;menuGate={};
+    channel=header;latest={};connected=false;menuBlocked=false;menuGate={};menuABTick=0;
 }
 void MenuTick(unsigned screenReasons) {
     std::lock_guard lock(guard);
@@ -874,7 +884,8 @@ void MenuTick(unsigned screenReasons) {
     }
     auto pointer=m;
     Transport::UnlockMenu(channel);
-    NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now);
+    if(!pointer.pointerEligible)menuABTick=0;
+    NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now,MenuABHeld(now));
 }
 void OnPresent(bool capture) {
     std::lock_guard lock(guard);Install();

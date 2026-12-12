@@ -366,6 +366,20 @@ int wmain(int argc,wchar_t** argv) {
         ok=true;c.Update(false,false,0,0,0,0,false,.02f,place,nudge,button);assert(!c.down&&last==MOUSEEVENTF_LEFTUP);
         at(.64f,true);assert(!c.down);                                                   // held at entry: no click
         c={};places=nudges=0;last=0;
+        auto heldMove=[&](float x,bool click=false,bool coexist=false){
+            c.Update(true,click,x,.5f,LONG(x*1000),500,false,.02f,place,nudge,button,coexist,true);
+        };
+        at(.3f);heldMove(.4f);heldMove(.7f);at(.7f);
+        assert(!c.engaged&&!places&&!nudges); // discard drift, even on release
+        at(.75f);assert(c.engaged&&nudges==1);
+        heldMove(.4f);heldMove(.4f,true);assert(c.down&&last==MOUSEEVENTF_LEFTDOWN);
+        heldMove(.4f);assert(!c.down&&last==MOUSEEVENTF_LEFTUP&&nudges==1);
+        heldMove(.7f,false,true);assert(c.engaged&&nudges==1);
+        heldMove(.4f,true);assert(c.down);
+        c.Update(false,true,0,0,0,0,false,.02f,place,nudge,button,false,true);
+        assert(!c.down&&last==MOUSEEVENTF_LEFTUP&&!c.anchored);
+        puts("PASS menu A/B hold ignores movement until release and preserves clicks, coexistence and focus loss");
+        c={};places=nudges=0;last=0;
         c.Update(true,false,.5f,.5f,500,500,false,.02f,place,nudge,button,true);
         assert(c.engaged&&places==1&&nudges==0&&last==0); // visible immediately, no activation click/nudge
         c.Update(true,false,.51f,.5f,510,500,true,.02f,place,nudge,button,true);

@@ -242,6 +242,34 @@ int wmain(int argc,wchar_t** argv) {
     // Visual interaction observes remapped output, not raw X.
     EngineCamera::reasons=0;h.menu.blocked=0;GamepadBridge::menuGate={};
     GamepadBridge::EnableInteractionVisual(true);GamepadBridge::enabled=true;
+    {
+        EngineCamera::reasons=1;
+        const auto savedA=GamepadBridge::screenTarget[0];
+        const bool screenRemap=GamepadBridge::screenRemapActive;
+        GamepadBridge::screenRemapActive=true;
+        auto pollMenu=[&](WORD vr,WORD realButtons=0){
+            t={};t.tick=GetTickCount64();t.gamepad.valid=1;t.gamepad.buttons=vr;
+            Transport::WriteTracking(&h,t);physical.wButtons=realButtons;
+            assert(GamepadBridge::GetHook(0,&state)==ERROR_SUCCESS);
+            return state.Gamepad.wButtons;
+        };
+        GamepadBridge::screenTarget[0]=XINPUT_GAMEPAD_X;
+        assert(pollMenu(XINPUT_GAMEPAD_A)==XINPUT_GAMEPAD_X&&!GamepadBridge::MenuABHeld(t.tick));
+        assert(pollMenu(XINPUT_GAMEPAD_A,XINPUT_GAMEPAD_B)==(XINPUT_GAMEPAD_X|XINPUT_GAMEPAD_B));
+        assert(GamepadBridge::MenuABHeld(t.tick)&&!GamepadBridge::MenuABHeld(t.tick+250));
+        GamepadBridge::screenTarget[0]=XINPUT_GAMEPAD_B;
+        for(int press=0;press<2;++press){
+            assert(!pollMenu(0)&&!GamepadBridge::MenuABHeld(t.tick));
+            assert(pollMenu(XINPUT_GAMEPAD_A)==XINPUT_GAMEPAD_B&&GamepadBridge::MenuABHeld(t.tick));
+        }
+        GamepadBridge::menuPointerProtectAB=false;
+        assert(pollMenu(XINPUT_GAMEPAD_A)==XINPUT_GAMEPAD_B&&!GamepadBridge::MenuABHeld(t.tick));
+        GamepadBridge::menuPointerProtectAB=true;
+        GamepadBridge::MenuTick(0);assert(!GamepadBridge::MenuABHeld(t.tick));
+        pollMenu(0);EngineCamera::reasons=0;
+        GamepadBridge::screenTarget[0]=savedA;GamepadBridge::screenRemapActive=screenRemap;
+        puts("PASS mapped menu A/B protection, mixed input, expiry, rapid presses, off switch and exit");
+    }
     GamepadBridge::remapActive=true;GamepadBridge::snapEnabled=false;
     for(size_t i=0;i<GamepadBridge::buttonCount;i++){
         GamepadBridge::buttonTarget[i]=0;GamepadBridge::buttonTapTarget[i]=0;
