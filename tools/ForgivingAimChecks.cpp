@@ -233,7 +233,53 @@ static void TouchAndSearchChecks() {
     {unsigned calls=0;bool ok=SearchShells([&](float,bool& more){++calls;more=calls==1;return calls<2;});
      Check(!ok&&calls==2,"a failed search stops and reports the failure");}
 }
+static void ContactOptionChecks() {
+    for(int flags=0;flags<4;flags++) {
+        const bool stable=(flags&1)!=0,retry=(flags&2)!=0;
+        bool ownership=true,budget=true,hold=true;
+        for(int side=0;side<2;side++) {
+            Rig r;r.s.ConfigureContact(stable,retry);
+            Candidate a=T(1,10,0),b=T(1,20,0);
+            r.hands[side]={true,Aim(0),&a,1};
+            r.hands[1-side]={true,Aim(0),&b,1};
+            r.Accept(1000);b.handDistance=9;r.Accept(1010);
+            ownership&=r.s.HeldHand()==(stable?side:1-side);
+            b.handDistance=4;r.Accept(1020);
+            ownership&=r.s.HeldHand()==1-side;
+            r.hands[1-side].valid=false;r.Accept(1030);
+            ownership&=r.s.HeldHand()==side;
+
+            r.s.Reset();a=C(1,0);r.Accept(2000);
+            // A keeps its prompt while the game declines B from both origins.
+            a=C(2,0,50);r.hands[side].frame=Aim(50);
+            unsigned attempts=0;
+            for(uint64_t t=2010;t<2210;t+=10){
+                attempts+=r.Go(t).owner==2;r.s.Note(1,P,t);
+            }
+            budget&=attempts==2;
+            a=T(2,10,50);
+            hold&=r.Go(2210,true).owner==1;r.s.Note(1,P,2210);
+            attempts=0;
+            for(uint64_t t=2220;t<3220;t+=10){
+                a.handDistance=t%20==0?10.f:NoContact;a.score=0;
+                auto p=r.Go(t);
+                if(p.owner==2){
+                    budget&=p.touch&&p.fromEye==(attempts==0);
+                    ++attempts;
+                }
+                r.s.Note(1,P,t);
+            }
+            budget&=attempts==(retry?2u:0u);
+            r.hands[side].frame.origin[0]=12;a.handDistance=10;
+            budget&=r.Go(3220).owner==2;
+        }
+        Check(ownership,stable?"close contact keeps current hand until clear handoff":"stable hand off restores nearest hand");
+        Check(budget,retry?"touch retries once per origin even across flicker":"retry off leaves rejection until movement");
+        Check(hold,"holding Interact prevents contact takeover");
+    }
+}
 int main() {
+    ContactOptionChecks();
     RegressionChecks();
     TouchAndSearchChecks();
     Check(std::abs(ContactDistance(9,120)-27)<1e-3f,"hand on the far end of a long item counts as touching it");

@@ -139,7 +139,8 @@ struct Plan {int hand{};uintptr_t owner{};float point[3]{};bool aimed{},touch{},
 
 class Selector {
     struct Entry {uintptr_t owner{};int hand{};float point[3]{};float rank{};bool touch{};};
-    struct Settle {uintptr_t owner{};float where[3]{};float eye[3]{};};
+    struct Settle {uintptr_t owner{};float where[3]{};float eye[3]{};unsigned contactTriesLeft{};};
+    bool stableHand{true},retryOnContact{true};
     uintptr_t held{};int heldHand{};float heldPoint[3]{};uint64_t lastSelected{},outsideSince{};
     bool heldTouch{},heldFromEye{true},heldMissed{};
     uintptr_t switchOwner{};uint64_t switchSince{};
@@ -198,25 +199,42 @@ class Selector {
             if(!hands[h].valid||!(hands[h].frame.contactReach>0))continue;
             for(unsigned i=0;i<hands[h].count;i++) {
                 const auto& c=hands[h].list[i];
-                if(c.owner==held&&c.handDistance<=hands[h].frame.contactReach*ContactKeep&&c.handDistance<best){best=c.handDistance;hand=h;found=true;}
+                const float reach=hands[h].frame.contactReach;
+                if(c.owner!=held||!(c.handDistance<=reach*ContactKeep))continue;
+                // Only bias ownership of the same item, never the first selection.
+                const bool incumbent=stableHand&&h==heldHand;
+                const float rank=c.handDistance-(incumbent?reach*ContactSwitchMargin:0.f);
+                if(rank<best||(incumbent&&rank==best)){best=rank;hand=h;found=true;}
             }
         }
         return found;
     }
-    // Declined while something else holds the prompt: leave it until the hand or head moves.
-    bool Settled(uintptr_t owner,int hand,const HandInput* hands,const ViewInput& view) {
+    // Movement clears a rejection. A new touch can also retry a rejected pointing
+    // attempt. Keep the budget on the item across intermittent contact.
+    bool Settled(const Entry& entry,const HandInput* hands,const ViewInput& view) {
         for(auto& s:settled) {
-            if(s.owner!=owner)continue;
+            if(s.owner!=entry.owner)continue;
+            const int hand=entry.hand;
             const float radius=hands[hand].frame.minRadius*SettleShare;
             if(Apart(hands[hand].frame.origin,s.where)>radius||(view.valid&&Apart(view.eye,s.eye)>radius)){s.owner=0;return false;}
+            if(entry.touch&&s.contactTriesLeft) {
+                // Attempt uses focusTries to alternate eye and hand origins.
+                focusOwner=entry.owner;focusTries=MaxTries-s.contactTriesLeft;
+                --s.contactTriesLeft;
+                return false;
+            }
             return true;
         }
         return false;
     }
     void AddSettle(uintptr_t owner) {
-        for(auto& s:settled)if(s.owner==owner)s.owner=0;
+        for(auto& s:settled)if(s.owner==owner) {
+            if(retryOnContact)return; // A failed retry cannot refill its own budget.
+            s.owner=0;
+        }
         auto& s=settled[nextSettle];nextSettle=(nextSettle+1)%4;
         s.owner=owner;
+        s.contactTriesLeft=retryOnContact&&!plan.touch?MaxTries:0;
         for(int i=0;i<3;i++){s.where[i]=planWhere[i];s.eye[i]=planEye[i];}
     }
     void Remember(int hand,const HandInput* hands,const ViewInput& view) {
@@ -291,6 +309,10 @@ class Selector {
     }
     void DropHeld(){held=0;heldHand=0;outsideSince=0;switchOwner=0;switchSince=0;heldTouch=false;heldMissed=false;heldFromEye=true;}
 public:
+    void ConfigureContact(bool stable,bool retry) {
+        stableHand=stable;retryOnContact=retry;
+        Reset();
+    }
     void Reset() {
         DropHeld();plan={};lastSelected=0;
         focusOwner=0;focusTries=cycleCount=cursor=plainTurns=0;
@@ -312,7 +334,7 @@ public:
         // Another item the hand is on, and closer than the held one.
         for(unsigned i=0;i<n;i++) {
             if(q[i].owner==held)break;
-            if(Settled(q[i].owner,q[i].hand,hands,view))continue;
+            if(Settled(q[i],hands,view))continue;
             if(q[i].touch)return Attempt(q[i],hands,view);
             break;
         }
@@ -331,7 +353,7 @@ public:
         } else if(outsideSince){outsideSince=0;++stats.wobblesHeld;}
         const Entry* other=nullptr;
         for(unsigned i=0;i<n&&!other;i++)
-            if(q[i].owner!=held&&!q[i].touch&&!Settled(q[i].owner,q[i].hand,hands,view))other=&q[i];
+            if(q[i].owner!=held&&!q[i].touch&&!Settled(q[i],hands,view))other=&q[i];
         if(other&&other->rank<off*SwitchRatio) {
             if(switchOwner!=other->owner){switchOwner=other->owner;switchSince=now;}
             else if(now-switchSince>=SwitchMs){++stats.switches;return Attempt(*other,hands,view);}
@@ -346,6 +368,7 @@ public:
             if(declined&&held)AddSettle(plan.owner);
             return;
         }
+        if(retryOnContact)for(auto& s:settled)if(s.owner==owner)s.owner=0;
         const bool planned=plan.aimed&&plan.owner==owner;
         if(owner!=held) {
             DropHeld();held=owner;heldHand=plan.hand;

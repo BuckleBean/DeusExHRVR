@@ -417,6 +417,10 @@ HandContactInteract=1
 HandContactExact=1
 HandContactThroughItems=1
 HandContactCm=15
+; Keep the current hand on a near tie when both hands touch the same item.
+HandContactStableHand=1
+; Allow up to two fresh checks on touch after pointing was declined.
+HandContactRetry=1
 ; 1 writes DeusExHRVR-interaction-timing.log: one summary a second of interaction work,
 ; plus carry start and end and when the carried-throw code runs, replaced each launch. 0 (default) writes nothing. Restart to apply.
 InteractionTimingLog=0

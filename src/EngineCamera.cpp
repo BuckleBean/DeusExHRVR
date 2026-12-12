@@ -3076,6 +3076,9 @@ void InstallInteractionProbes(){
     wchar_t diagConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,diagConfig,nullptr);
     interactionDiagLog=GetPrivateProfileIntW(L"VR",L"InteractionDiagnosticLog",0,diagConfig)!=0;
     forgivingAimEnabled=GetPrivateProfileIntW(L"VR",L"ForgivingAim",1,diagConfig)!=0;
+    forgivingSelector.ConfigureContact(
+        GetPrivateProfileIntW(L"VR",L"HandContactStableHand",1,diagConfig)!=0,
+        GetPrivateProfileIntW(L"VR",L"HandContactRetry",1,diagConfig)!=0);
     forgivingAimLog=GetPrivateProfileIntW(L"VR",L"ForgivingAimLog",0,diagConfig)!=0;
     interactionTimingLog=GetPrivateProfileIntW(L"VR",L"InteractionTimingLog",0,diagConfig)!=0;
     if(interactionTimingLog) {
