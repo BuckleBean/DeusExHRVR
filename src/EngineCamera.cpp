@@ -20,6 +20,7 @@
 #include "TakedownRide.h"
 #include "QuickBarRule.h"
 #include "ForgivingAim.h"
+#include "InteractionSurfaceTrace.h"
 #include "CoverFollow.h"
 #include "WorldScaleConfig.h"
 #include "HudIsolationCheck.h"
@@ -2710,6 +2711,9 @@ void __fastcall BodyForceHook(void* body,void*,const float* force,const float* p
 std::atomic<uintptr_t> grabManager{},forgivingPlayer{};
 std::atomic<uint64_t> grabStart{};
 bool forgivingAimLog{}; // [VR] ForgivingAimLog=1 writes its diagnostic lines
+InteractionSurfaceTrace::Recorder surfaceTrace;
+std::atomic<uint64_t> surfaceLadderTick{};
+bool surfaceLogRequested{};
 // [VR] InteractionTimingLog=1: DeusExHRVR-interaction-timing.log, replaced each launch,
 // one summary a second plus carry start/end, at most 3600 lines. Off by default.
 bool interactionTimingLog{},timingStarted{};
@@ -3080,6 +3084,8 @@ void InstallInteractionProbes(){
         GetPrivateProfileIntW(L"VR",L"HandContactStableHand",1,diagConfig)!=0,
         GetPrivateProfileIntW(L"VR",L"HandContactRetry",1,diagConfig)!=0);
     forgivingAimLog=GetPrivateProfileIntW(L"VR",L"ForgivingAimLog",0,diagConfig)!=0;
+    surfaceLogRequested=GetPrivateProfileIntW(L"VR",L"InteractionSurfaceLog",0,diagConfig)!=0;
+    surfaceTrace.start(surfaceLogRequested&&forgivingAimEnabled);
     interactionTimingLog=GetPrivateProfileIntW(L"VR",L"InteractionTimingLog",0,diagConfig)!=0;
     if(interactionTimingLog) {
         LARGE_INTEGER rate{};QueryPerformanceFrequency(&rate);
@@ -3342,9 +3348,17 @@ bool ForgivingQueryRaw(void* self,const float* origin,const float* dir,float min
         *ownerSlot=0;ownerSet=false;
         if(interactionTimingLog)InteractionTiming::AddQuery(timingSecond,found);
         if(mayHoldMore&&found>=32)*mayHoldMore=true;
+        auto* trace=surfaceTrace.enabled?&surfaceTrace.live.sides[surfaceTrace.hand]:nullptr;
+        if(trace&&found>=32)++trace->full;
         for(int i=0;i<found&&i<32;i++) {
             auto* hit=hits+0x80*i;
             void* object=*reinterpret_cast<void**>(hit+0x58);
+            int slot=0;
+            if(trace){
+                ++trace->total;
+                if(object==shape){slot=1;++trace->slot58;}
+                else if(*reinterpret_cast<void**>(hit+0x5c)==shape){slot=2;++trace->slot5c;}
+            }
             if(!object)continue;
             void* descriptor{};
             auto* owner=static_cast<unsigned char*>(reinterpret_cast<Resolve>(VA(0x688ed0))(object,&descriptor));
@@ -3363,6 +3377,8 @@ bool ForgivingQueryRaw(void* self,const float* origin,const float* dir,float min
                 point=position2;score=score2;usable=true;
             }
             // Hand contact is measured to the object's own position.
+            if(trace)trace->add(reinterpret_cast<uintptr_t>(owner),reinterpret_cast<const float*>(hit),
+                position2,contactShell,reach,usable?score:-1.f,slot,point==position2);
             float handDistance=ForgivingAim::NoContact;
             if(hand&&contactReach>0) {
                 const float hx=position2[0]-hand[0],hy=position2[1]-hand[1],hz=position2[2]-hand[2];
@@ -3444,6 +3460,11 @@ void ForgivingBegin(void* self) {
     const auto setting=interactionAim.load();
     const bool twoHands=leftHandInteract&&setting==DirectionConfig::Source::Controller;
     const auto now=GetTickCount64();
+    if(surfaceTrace.enabled){
+        auto& t=surfaceTrace.live;t={};t.tick=now;t.frame=frameId.load();t.mode=cameraModeIndex.load();
+        t.controller=setting==DirectionConfig::Source::Controller;
+        t.held=forgivingSelector.Held();
+    }
     float scale{};
     {
         std::lock_guard lock(stateMutex);
@@ -3465,6 +3486,13 @@ void ForgivingBegin(void* self) {
         frame.tanCone=forgivingTan;frame.minRadius=ForgivingAim::MinRadiusMetres*scale;
         havePalm[i]=contactOn&&HandPosition(i!=0,palms[i]);
         frame.contactReach=havePalm[i]?handContactMetres*scale:0.f;
+        if(surfaceTrace.enabled){
+            surfaceTrace.hand=i;
+            auto& s=surfaceTrace.live.sides[i];
+            s.origin.set(frame.origin);s.dir.set(frame.dir);s.reach=frame.contactReach;
+            if(havePalm[i])s.palm.set(palms[i]);
+            surfaceTrace.live.scale=scale;
+        }
         unsigned count{};
         if(!ForgivingSearch(self,frame,havePalm[i]?palms[i]:nullptr,lists[i],count)) {
             forgivingSelector.Reset();
@@ -3486,7 +3514,12 @@ void ForgivingBegin(void* self) {
             view.eyeAllowed=interactionFromEye;
         }
     }
-    const auto& plan=forgivingSelector.Update(hands,view,now,GamepadBridge::InteractionHeld(now));
+    const bool down=GamepadBridge::InteractionHeld(now);
+    const auto& plan=forgivingSelector.Update(hands,view,now,down);
+    if(surfaceTrace.enabled){
+        auto& t=surfaceTrace.live;t.ready=true;t.down=down;t.view=view;t.plan=plan;
+        for(int i=0;i<2;i++)t.sides[i].merged(hands[i],view,t.held);
+    }
     pathScale=scale;for(int j=0;j<3;j++)pathEye[j]=view.eye[j];
     const auto& line=lines[plan.hand];
     forgivingRay=line;forgivingRayActive=true;
@@ -3512,6 +3545,12 @@ void ForgivingEnd() {
     forgivingSelector.Note(selected,forgivingSelectedPoint,now);
     leftPromptTick.store(selected&&forgivingSelector.HeldHand()==1?now:0,std::memory_order_relaxed);
     forgivingRayActive=false;
+    if(surfaceTrace.enabled){
+        auto& t=surfaceTrace.live;
+        if(!t.ready)t.down=GamepadBridge::InteractionHeld(now);
+        t.seen=pathHitSeen;t.line=pathHitOwner;t.through=contactThrough;t.selected=selected;
+        surfaceTrace.finish(surfaceLadderTick.load());
+    }
     contactTouchingCount=0;
 }
 void TimingFinish(uint64_t begin,uint64_t afterBegin,uint64_t afterGame) {
@@ -7398,6 +7437,7 @@ void __fastcall UpdateHook(void* self,void*) {
             }
             cameraModeIndex.store(found);
             if(found!=cameraModeLast) {
+                if(found==2&&surfaceLogRequested)surfaceLadderTick.store(GetTickCount64());
                 cameraModeLast=found;
                 FILE* f{};
                 if(!fopen_s(&f,"DeusExHRVR-camera.log","a")) {
