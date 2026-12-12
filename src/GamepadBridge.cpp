@@ -1,4 +1,5 @@
 #include "GamepadBridge.h"
+#include "LadderTrace.h"
 #include "OwnedKeyState.h"
 #include "PocketSecretary/InputControl.h"
 #include "LeftCarry.h"
@@ -284,7 +285,7 @@ void ApplyScreenButtons(XINPUT_GAMEPAD& pad) {
     Emit(pad,screenLeftTrigger,in.bLeftTrigger>127,in.bLeftTrigger);
     Emit(pad,screenRightTrigger,in.bRightTrigger>127,in.bRightTrigger);
 }
-void ApplyButtons(XINPUT_GAMEPAD& pad) {
+void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr) {
     // Gameplay (and scoped aiming) use [Buttons]; everything else uses
     // [ScreenButtons]: menus (including the in-game menu), the e-reader and news
     // reader, terminals, hacking, videos, game over, and any state not recognized
@@ -301,6 +302,7 @@ void ApplyButtons(XINPUT_GAMEPAD& pad) {
     unsigned allReasons=EngineCamera::CurrentScreenReasons();
     bool gameplay=(EngineCamera::SnapTurnView(gameplayYaw) && !(allReasons&64)) || (allReasons&128)!=0;
     unsigned reasons=gameplay?0:allReasons;
+    if(trace){trace->wheel=(allReasons&128)!=0;trace->screen=!gameplay&&reasons!=16;}
     // ReaderCloseWaitsForRelease: note the buttons held while a reader is open; in gameplay each stays
     // ignored until released.
     for(size_t i=0;i<buttonCount;i++) {
@@ -546,7 +548,15 @@ bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
             if(!latest.controllerButtons)calibrationInputBlocked=false;
             return true;
         }
-        ApplyButtons(pad);
+        if(LadderTrace::log.active.load()){
+            LadderTrace::Input in{};
+            in.left=(raw.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0;
+            in.right=(raw.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
+            ApplyButtons(pad,&in);
+            in.context=leftGripInteract;in.wait=leftGripWait;in.other=leftGripWeapon;
+            in.mapped=(pad.wButtons&XINPUT_GAMEPAD_X)!=0;
+            LadderTrace::log.buttons(now,in);
+        }else ApplyButtons(pad,nullptr);
         const bool scopePulse=EngineCamera::ImmersiveScopeButton();
         if(independentScopeWait){if(!scopePulse)independentScopeWait=false;}
         else if(scopePulse)pad.wButtons|=XINPUT_GAMEPAD_RIGHT_THUMB;
