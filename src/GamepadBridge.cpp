@@ -1,5 +1,6 @@
 #include "GamepadBridge.h"
 #include "LadderTrace.h"
+#include "LadderGrip.h"
 #include "OwnedKeyState.h"
 #include "PocketSecretary/InputControl.h"
 #include "LeftCarry.h"
@@ -37,6 +38,7 @@ void PublishInteraction(bool down,uint64_t now,bool visual=true){
 // down, the rest of that press is swallowed so it cannot act as a new one.
 enum class LeftGrip {Normal,Interact,Swallow};
 bool leftGripInteract{},leftGripWeapon{},leftGripWait{},leftGripPrevious{};
+bool leftGripLadder{};
 LeftCarry::TriggerSwap carryTriggers;
 std::atomic<bool> lastInteractLeft{};bool interactPrevious{};
 std::atomic<bool> pickupInputObservation{};
@@ -80,7 +82,8 @@ LeftGrip SupportGripStep(bool on,bool wheel) {
     }
     return supportGripWeapon?LeftGrip::Swallow:LeftGrip::Normal;
 }
-LeftGrip LeftGripStep(bool on,bool wheel) {
+LeftGrip LeftGripStep(bool on,bool wheel,bool ladderAllowed=false) {
+    if(!on||!leftGripPrevious||!leftGripInteract)leftGripLadder=false;
     if(leftGripWeapon&&EngineCamera::TwoHandSprintBlocked()) {
         leftGripWeapon=false;leftGripWait=on;
         EngineCamera::SetLeftHandOnWeapon(false);
@@ -91,6 +94,13 @@ LeftGrip LeftGripStep(bool on,bool wheel) {
         leftGripInteract=EngineCamera::LeftHandOwnsPrompt();
         leftGripWeapon=!leftGripInteract&&!EngineCamera::LeftHanded()&&!EngineCamera::TwoHandSprintBlocked()&&EngineCamera::LeftHandNearWeapon();
         if(leftGripWeapon)EngineCamera::SetLeftHandOnWeapon(true);
+        // Last resort on a fresh unbound squeeze. Keep the normal Interact
+        // latch through release so polling cannot produce another press.
+        if(!leftGripInteract&&!leftGripWeapon&&ladderAllowed&&LadderGrip::gate.available(GetTickCount64())&&
+           !EngineCamera::LeftHanded()&&!EngineCamera::TwoHandSprintBlocked()&&
+           !EngineCamera::LeftHandCarrying()&&!EngineCamera::RightHandCarrying()){
+            leftGripLadder=leftGripInteract=true;
+        }
     }
     leftGripPrevious=on;
     if(!on) {
@@ -340,7 +350,10 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr) {
     for(size_t i=0;i<buttonCount;i++) {
         bool on=(in.wButtons&buttonSources[i].bit)!=0;
         if(buttonSources[i].bit==XINPUT_GAMEPAD_LEFT_SHOULDER) {
-            const auto grip=LeftGripStep(on,wheel);
+            const bool unbound=buttonTarget[i]==0&&!buttonHoldMs[i]&&!buttonTapTarget[i];
+            const bool ladderAllowed=unbound&&gameplay&&!allReasons&&
+                !(in.wButtons&(XINPUT_GAMEPAD_RIGHT_SHOULDER|XINPUT_GAMEPAD_X));
+            const auto grip=LeftGripStep(on,wheel,ladderAllowed);
             if(grip!=LeftGrip::Normal) {
                 if(grip==LeftGrip::Interact)Emit(pad,XINPUT_GAMEPAD_X,true,BYTE(255),1);
                 buttonWasDown[i]=on;buttonTapUntil[i]=0;plainPress[i]=false;
@@ -554,6 +567,7 @@ bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
             in.right=(raw.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
             ApplyButtons(pad,&in);
             in.context=leftGripInteract;in.wait=leftGripWait;in.other=leftGripWeapon;
+            in.ladder=leftGripInteract&&leftGripLadder;
             in.mapped=(pad.wButtons&XINPUT_GAMEPAD_X)!=0;
             LadderTrace::log.buttons(now,in);
         }else ApplyButtons(pad,nullptr);

@@ -22,6 +22,7 @@
 #include "ForgivingAim.h"
 #include "InteractionSurfaceTrace.h"
 #include "LadderTrace.h"
+#include "LadderGrip.h"
 #include "CoverFollow.h"
 #include "WorldScaleConfig.h"
 #include "HudIsolationCheck.h"
@@ -2716,6 +2717,7 @@ InteractionSurfaceTrace::Recorder surfaceTrace;
 std::atomic<uint64_t> surfaceLadderTick{};
 bool surfaceLogRequested{};
 thread_local LadderTrace::Palms ladderPalms{};
+thread_local bool ladderLeftTracked{};
 // [VR] InteractionTimingLog=1: DeusExHRVR-interaction-timing.log, replaced each launch,
 // one summary a second plus carry start/end, at most 3600 lines. Off by default.
 bool interactionTimingLog{},timingStarted{};
@@ -3110,9 +3112,20 @@ void CopyLadderCheck(void* self,void* slot,void* entry,LadderTrace::Check& c){
         c.points=LadderTrace::finitePoint(c.a)&&LadderTrace::finitePoint(c.b);
     } __except(EXCEPTION_EXECUTE_HANDLER){c.fault=true;c.points=false;}
 }
+uintptr_t LadderActor(void* self){
+    __try {
+        auto* owner=*static_cast<unsigned char**>(self);
+        return owner?*reinterpret_cast<uintptr_t*>(owner+0x20):0;
+    } __except(EXCEPTION_EXECUTE_HANDLER){return 0;}
+}
 unsigned char __fastcall LadderValidatorHook(void* self,void*,void* slot,void* entry,void* direction){
     const auto caller=reinterpret_cast<uintptr_t>(_ReturnAddress())-base+0x400000;
     const auto accepted=originalLadderValidator(self,slot,entry,direction);
+    if(caller-5==LadderGrip::Gate::Request&&LadderGrip::gate.enabled.load()){
+        const auto actor=LadderActor(self);
+        if(!actor)LadderGrip::gate.reset();
+        else if(actor==forgivingPlayer.load())LadderGrip::gate.observe(GetTickCount64(),actor,accepted!=0);
+    }
     if(LadderTrace::log.active.load()){
         LadderTrace::Check c{};c.site=caller-5;c.accepted=accepted!=0;
         const auto now=GetTickCount64();
@@ -3121,7 +3134,7 @@ unsigned char __fastcall LadderValidatorHook(void* self,void*,void* slot,void* e
     }
     return accepted;
 }
-bool InstallLadderTrace(){
+bool InstallLadderValidator(){
     auto ladderTarget=reinterpret_cast<void*>(VA(0x69a2d0));
     if(memcmp(reinterpret_cast<void*>(VA(0x69a2d0)),"\x55\x8b\xec\x83\xe4\xf0\x83\xec\x54\x8b\x45\x10",12)||
        memcmp(reinterpret_cast<void*>(VA(0x69aa04)),"\xe8\xc7\xf8\xff\xff\x84\xc0",7)||
@@ -3279,8 +3292,13 @@ void InstallInteractionProbes(){
         if(madeEvent){MH_DisableHook(event);MH_RemoveHook(event);}
     }
     if(forgivingAimEnabled&&!interactionProbesReady)forgivingAimEnabled=false;
-    if(GetPrivateProfileIntW(L"VR",L"LadderInteractionLog",0,diagConfig)!=0)
-        LadderTrace::log.start(forgivingAimEnabled&&interactionProbesReady&&InstallLadderTrace());
+    const bool ladderLog=GetPrivateProfileIntW(L"VR",L"LadderInteractionLog",0,diagConfig)!=0;
+    const bool ladderGrip=leftHandInteract&&GetPrivateProfileIntW(L"VR",L"LeftGripLadder",0,diagConfig)!=0;
+    if(ladderLog||ladderGrip){
+        const bool installed=forgivingAimEnabled&&interactionProbesReady&&InstallLadderValidator();
+        LadderGrip::gate.enabled.store(installed&&ladderGrip);
+        if(ladderLog)LadderTrace::log.start(installed);
+    }
     if(leftCarryThrow||carriedThrowAim||carriedItemAtHand) {
         // Hooked on their own: a mismatch only turns this option off.
         auto dispatch=reinterpret_cast<void*>(VA(0x8206d0)),target=reinterpret_cast<void*>(VA(0x661680));
@@ -3520,6 +3538,7 @@ void ForgivingBegin(void* self) {
     const bool twoHands=leftHandInteract&&setting==DirectionConfig::Source::Controller;
     const auto now=GetTickCount64();
     if(LadderTrace::log.active.load())ladderPalms={};
+    ladderLeftTracked=false;
     if(surfaceTrace.enabled){
         auto& t=surfaceTrace.live;t={};t.tick=now;t.frame=frameId.load();t.mode=cameraModeIndex.load();
         t.controller=setting==DirectionConfig::Source::Controller;
@@ -3580,6 +3599,7 @@ void ForgivingBegin(void* self) {
     }
     const bool down=GamepadBridge::InteractionHeld(now);
     const auto& plan=forgivingSelector.Update(hands,view,now,down);
+    ladderLeftTracked=hands[1].valid&&view.valid;
     if(surfaceTrace.enabled){
         auto& t=surfaceTrace.live;t.ready=true;t.down=down;t.view=view;t.plan=plan;
         for(int i=0;i<2;i++)t.sides[i].merged(hands[i],view,t.held);
@@ -3608,6 +3628,11 @@ void ForgivingEnd() {
     if(forgivingAimLog)PathResult(forgivingSelector.LastPlan(),selected,now);
     forgivingSelector.Note(selected,forgivingSelectedPoint,now);
     leftPromptTick.store(selected&&forgivingSelector.HeldHand()==1?now:0,std::memory_order_relaxed);
+    if(LadderGrip::gate.enabled.load()){
+        const bool free=ladderLeftTracked&&forgivingRayActive&&cameraModeIndex.load()==0&&
+            !selected&&!forgivingSelector.Held()&&!forgivingSelector.LastPlan().aimed&&!grabActive.load();
+        LadderGrip::gate.sense(now,forgivingPlayer.load(),free);
+    }
     forgivingRayActive=false;
     if(LadderTrace::log.active.load()){
         ladderPalms.player=forgivingPlayer.load();ladderPalms.selected=selected;
@@ -7506,6 +7531,7 @@ void __fastcall UpdateHook(void* self,void*) {
             }
             cameraModeIndex.store(found);
             if(found!=cameraModeLast) {
+                if(LadderGrip::gate.enabled.load())LadderGrip::gate.reset();
                 if((found==2||cameraModeLast==2)&&LadderTrace::log.active.load())
                     LadderTrace::log.camera(GetTickCount64(),frameId.load(),found==2);
                 if(found==2&&surfaceLogRequested)surfaceLadderTick.store(GetTickCount64());

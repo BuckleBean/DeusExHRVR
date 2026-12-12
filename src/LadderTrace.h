@@ -40,7 +40,7 @@ struct Palms {
     int mode{};
 };
 struct Input {
-    bool left{},right{},mapped{},context{},wait{},other{},wheel{},screen{};
+    bool left{},right{},mapped{},context{},wait{},other{},wheel{},screen{},ladder{};
     bool operator==(const Input&)const=default;
 };
 enum Kind {Sense,Native,Buttons,Enter,Leave};
@@ -53,8 +53,8 @@ struct Row {
     void write(FILE* f)const{
         fprintf(f,"%llu ",tick);
         if(kind==Buttons){
-            fprintf(f,"grips L=%d R=%d mappedX=%d leftInteract=%d wait=%d otherUse=%d wheel=%d screen=%d\n",
-                input.left,input.right,input.mapped,input.context,input.wait,input.other,input.wheel,input.screen);
+            fprintf(f,"grips L=%d R=%d mappedX=%d leftInteract=%d wait=%d otherUse=%d wheel=%d screen=%d ladder=%d\n",
+                input.left,input.right,input.mapped,input.context,input.wait,input.other,input.wheel,input.screen,input.ladder);
         }else if(kind==Native){
             const auto& c=check;
             fprintf(f,"check site=%X actor=%p local=%d id=%p ok=%d fault=%d palmTick=%llu points=%d output=%d",

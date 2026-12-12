@@ -256,12 +256,35 @@ int wmain(int argc,wchar_t** argv) {
     GamepadBridge::rightTriggerTarget=XINPUT_GAMEPAD_X;t.gamepad.buttons=0;t.gamepad.rightTrigger=255;
     Transport::WriteTracking(&h,t);visualPad={};ReadVR(visualPad);assert(GamepadBridge::InteractionVisualHeld(GetTickCount64()));
     t.tick=1;Transport::WriteTracking(&h,t);visualPad={};ReadVR(visualPad);assert(!GamepadBridge::InteractionVisualHeld(GetTickCount64()));
-    // Left grip: Interact only for a press that starts while the left hand owns the prompt.
+    // Left grip uses ordinary prompt ownership first, then optional ladder readiness.
     {
         const WORD LB=XINPUT_GAMEPAD_LEFT_SHOULDER,X=XINPUT_GAMEPAD_X,Y=XINPUT_GAMEPAD_Y;
         const auto savedTrigger=GamepadBridge::rightTriggerTarget;GamepadBridge::rightTriggerTarget=0;
         GamepadBridge::buttonTarget[0]=0;GamepadBridge::buttonTarget[4]=Y;EngineCamera::reasons=0;
         auto grip=[&](bool down){XINPUT_GAMEPAD p{};if(down)p.wButtons=LB;GamepadBridge::ApplyButtons(p);return p.wButtons;};
+        {
+            auto& gate=LadderGrip::gate;
+            EngineCamera::leftOwns=false;
+            gate.sense(100,42,true);gate.observe(101,42,true);
+            assert(!gate.available(102));gate.enabled=true;
+            assert(gate.available(150)&&!gate.available(151)&&!gate.available(99));
+            gate.observe(103,42,false);assert(!gate.available(104));
+            gate.observe(104,43,true);assert(!gate.available(105));
+            gate.observe(105,42,true);gate.sense(106,42,false);assert(!gate.available(106));
+            gate.sense(107,42,true);assert(!gate.available(107));
+            gate.observe(108,42,true);gate.sense(109,43,true);assert(!gate.available(109));
+            auto ready=[&](){auto tick=GetTickCount64();gate.sense(tick,42,true);gate.observe(tick,42,true);};
+            ready();assert(grip(true)==Y);assert(!grip(false));
+            GamepadBridge::buttonTarget[4]=0;
+            gate.reset();assert(!grip(true));ready();assert(!grip(true));assert(!grip(false));
+            ready();assert(grip(true)==X&&GamepadBridge::leftGripLadder);
+            gate.reset();assert(grip(true)==X);assert(!grip(false));
+            EngineCamera::leftCarry=true;ready();assert(!grip(true));assert(!grip(false));EngineCamera::leftCarry=false;
+            EngineCamera::leftOwns=true;ready();assert(grip(true)==X&&!GamepadBridge::leftGripLadder);
+            assert(!grip(false));EngineCamera::leftOwns=false;
+            gate.enabled=false;gate.reset();GamepadBridge::buttonTarget[4]=Y;
+            puts("PASS opt-in left grip ladder: fresh local approval, no competing target, preserve bindings and latch until release");
+        }
         EngineCamera::leftOwns=false;assert(grip(true)==Y);assert(grip(false)==0);          // no left prompt: the wheel
         EngineCamera::leftOwns=true;assert(grip(true)==X);                                  // left prompt: Interact
         EngineCamera::leftOwns=false;assert(grip(true)==X);assert(grip(false)==0);          // kept until release, no stray wheel tap
