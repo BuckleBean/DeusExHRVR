@@ -82,7 +82,7 @@ LeftGrip SupportGripStep(bool on,bool wheel) {
     }
     return supportGripWeapon?LeftGrip::Swallow:LeftGrip::Normal;
 }
-LeftGrip LeftGripStep(bool on,bool wheel,bool ladderAllowed=false) {
+LeftGrip LeftGripStep(bool on,bool wheel,bool ladderAllowed=false,bool requireOwner=true) {
     if(!on||!leftGripPrevious||!leftGripInteract)leftGripLadder=false;
     if(leftGripWeapon&&EngineCamera::TwoHandSprintBlocked()) {
         leftGripWeapon=false;leftGripWait=on;
@@ -94,9 +94,9 @@ LeftGrip LeftGripStep(bool on,bool wheel,bool ladderAllowed=false) {
         leftGripInteract=EngineCamera::LeftHandOwnsPrompt();
         leftGripWeapon=!leftGripInteract&&!EngineCamera::LeftHanded()&&!EngineCamera::TwoHandSprintBlocked()&&EngineCamera::LeftHandNearWeapon();
         if(leftGripWeapon)EngineCamera::SetLeftHandOnWeapon(true);
-        // Last resort on a fresh unbound squeeze. Keep the normal Interact
-        // latch through release so polling cannot produce another press.
-        if(!leftGripInteract&&!leftGripWeapon&&ladderAllowed&&LadderGrip::gate.available(GetTickCount64())&&
+        // Sprint needs a left-hand reach. Unbound grip only needs approval.
+        // Keep the normal Interact latch through release.
+        if(!leftGripInteract&&!leftGripWeapon&&ladderAllowed&&LadderGrip::gate.available(GetTickCount64(),requireOwner)&&
            !EngineCamera::LeftHanded()&&!EngineCamera::TwoHandSprintBlocked()&&
            !EngineCamera::LeftHandCarrying()&&!EngineCamera::RightHandCarrying()){
             leftGripLadder=leftGripInteract=true;
@@ -329,10 +329,12 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr) {
         ApplyScreenButtons(pad);
         return;
     }
+    const bool ladderFree=gameplay&&!allReasons&&
+        !(pad.wButtons&(XINPUT_GAMEPAD_RIGHT_SHOULDER|XINPUT_GAMEPAD_X));
     if(!remapActive){
         if(pad.wButtons&XINPUT_GAMEPAD_X)pickupMappedSources|=1;
         ResetThrowHold();
-        const auto grip=LeftGripStep((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,(allReasons&128)!=0);
+        const auto grip=LeftGripStep((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,(allReasons&128)!=0,ladderFree);
         if(grip!=LeftGrip::Normal)pad.wButtons&=~XINPUT_GAMEPAD_LEFT_SHOULDER;
         if(grip==LeftGrip::Interact){pad.wButtons|=XINPUT_GAMEPAD_X;pickupMappedSources|=1;}
         if(EngineCamera::LeftHanded()&&SupportGripStep((pad.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0,(allReasons&128)!=0)!=LeftGrip::Normal)
@@ -350,10 +352,10 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr) {
     for(size_t i=0;i<buttonCount;i++) {
         bool on=(in.wButtons&buttonSources[i].bit)!=0;
         if(buttonSources[i].bit==XINPUT_GAMEPAD_LEFT_SHOULDER) {
-            const bool unbound=buttonTarget[i]==0&&!buttonHoldMs[i]&&!buttonTapTarget[i];
-            const bool ladderAllowed=unbound&&gameplay&&!allReasons&&
-                !(in.wButtons&(XINPUT_GAMEPAD_RIGHT_SHOULDER|XINPUT_GAMEPAD_X));
-            const auto grip=LeftGripStep(on,wheel,ladderAllowed);
+            const bool unbound=buttonTarget[i]==0;
+            const bool ladderAllowed=ladderFree&&!buttonHoldMs[i]&&!buttonTapTarget[i]&&
+                (unbound||buttonTarget[i]==XINPUT_GAMEPAD_LEFT_SHOULDER);
+            const auto grip=LeftGripStep(on,wheel,ladderAllowed,!unbound);
             if(grip!=LeftGrip::Normal) {
                 if(grip==LeftGrip::Interact)Emit(pad,XINPUT_GAMEPAD_X,true,BYTE(255),1);
                 buttonWasDown[i]=on;buttonTapUntil[i]=0;plainPress[i]=false;
