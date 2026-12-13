@@ -23,6 +23,7 @@
 #include "InteractionSurfaceTrace.h"
 #include "LadderTrace.h"
 #include "RoomscaleTrace.h"
+#include "HeadCenteredTurning.h"
 #include "LadderGrip.h"
 #include "CoverFollow.h"
 #include "WorldScaleConfig.h"
@@ -1484,7 +1485,9 @@ void RefreshScreenMode() {
         }
     }
 }
-Transport::Pose reference{};
+Transport::Pose reference{},recenterPose{};
+bool headCenteredTurning{};
+HeadCenteredTurning::Pivot turnPivot;
 bool levelRecenter=true;
 bool yawOnlyCamera=false; // Local patch: drop game camera pitch/roll (head-bob tilt) from the VR base
 CameraMath::Matrix RenderBase(const CameraMath::Matrix& game);
@@ -3929,11 +3932,11 @@ void UpdateHandPush(float dt) {
             const auto frame=(current.nativeHeading||coverCamera.held)?current.controllerBase:RenderBase(current.originalWorld);
             // Camera cuts, snap turns and recentering must not become hand blows.
             float baseDelta[3]{};for(int j=0;j<3;j++)baseDelta[j]=frame.m[12+j]-oldBase.m[12+j];
-            bool discontinuity=!haveBase||memcmp(&reference,&oldReference,sizeof(reference))!=0||
+            bool discontinuity=!haveBase||memcmp(&recenterPose,&oldReference,sizeof(recenterPose))!=0||
                 HandPush::Dot(baseDelta,baseDelta)>.05f*.05f*scale*scale;
             if(haveBase)for(int j=0;j<12;j++)if(std::abs(frame.m[j]-oldBase.m[j])>.03f)discontinuity=true;
             if(discontinuity){for(auto& m:motion)m.Reset();for(auto& m:gunMotion)m.Reset();for(auto& p:punchPath)p.Reset();}
-            oldBase=frame;oldReference=reference;haveBase=true;
+            oldBase=frame;oldReference=recenterPose;haveBase=true;
             for(int hand=0;hand<2;hand++) {
                 const auto& grip=hand?current.tracking.leftGrip:current.tracking.rightGrip;
                 const auto empty=rightHandEmptyTick.load();
@@ -7624,7 +7627,12 @@ void __fastcall UpdateHook(void* self,void*) {
             if(active!=manager+0x6f0){dialogueState.Reset(dialogue);holdingPlayerBase=false;}
             const int roomReset=recenterRequested?2:!referenceValid?1:0;
             int roomRide=-1;
-            if(!referenceValid || recenterRequested){reference=LevelReference(t.head);referenceValid=true;recenterRequested=false;}
+            if(!referenceValid || recenterRequested){
+                reference=recenterPose=LevelReference(t.head);turnPivot.reset(reference);
+                referenceValid=true;recenterRequested=false;
+            }
+            uintptr_t turnActor{};
+            const auto priorView=current.world;
             // Interaction cameras implement the same virtual getters as the
             // player camera; use that interface instead of its private layout.
             current.originalWorld=CameraMath::Load(originalWorld(self));
@@ -7672,6 +7680,13 @@ void __fastcall UpdateHook(void* self,void*) {
                     } else {
                         if(DiagnosticOptions::runtime)nativeHeadingPeakDelta=std::max(nativeHeadingPeakDelta,delta);
                         renderBase=clean;current.nativeHeading=true;if(DiagnosticOptions::runtime)++nativeHeadingUsed;
+                        if(headCenteredTurning&&levelRecenter&&instance&&cameraModeIndex.load()==0&&
+                           !nativeScope&&!coverCamera.held&&!coverCamera.restore){
+                            // Some scripted cameras keep Combat mode while moving off the player.
+                            auto* playerPos=reinterpret_cast<const float*>(uintptr_t(instance)+0x20);
+                            auto check=clean;
+                            if(CameraPosition::UseBodyXY(check,playerPos[0],playerPos[1]))turnActor=uintptr_t(instance);
+                        }
                     }
                 } else if(DiagnosticOptions::runtime)++nativeHeadingFallback;
                 if(DiagnosticOptions::runtime && now-nativeHeadingLogTick>=2000) {
@@ -7959,6 +7974,13 @@ void __fastcall UpdateHook(void* self,void*) {
                 }
                 }else{dialogueState.Reset(dialogue);holdingPlayerBase=false;}
             }
+            // Change the shared origin before deriving the hand, eye or interaction poses.
+            // Leave the real recenter pose intact for diagnostics and hand-motion reset detection.
+            HeadCenteredTurning::Change pivotChange{};
+            if(turnActor&&!holdingPlayerBase&&roomRide<=0&&!calibrating){
+                pivotChange=turnPivot.update({turnActor,uintptr_t(manager),now,nativeHeadingSample.yaw,worldScale,
+                    {renderBase.m[12],renderBase.m[13],renderBase.m[14]}},t.head,reference);
+            }else turnPivot.pause();
             // Re-arm calibration by holding the RIGHT controller above the head.
             // Positions only, so no axis convention can invert it, and raising a
             // hand overhead and keeping it there does not happen in normal play -
@@ -8266,13 +8288,18 @@ void __fastcall UpdateHook(void* self,void*) {
             current.active=true;current.managerAddress=reinterpret_cast<uintptr_t>(self);
             current.playerInstance=active==manager+0x6f0?*reinterpret_cast<void**>(active+0xaa0):nullptr;
             auto& room=RoomscaleTrace::log;
-            if(room.active.load()&&room.due(now,cameraModeIndex.load(),roomRide,roomReset)){
+            if(room.active.load()&&(std::abs(pivotChange.radians)>.00001f||room.due(now,cameraModeIndex.load(),roomRide,roomReset))){
                 RoomscaleTrace::Row r{};
                 r.tick=now;r.frame=frameId.load();r.tracking=t.id;r.scale=worldScale;
                 r.mode=cameraModeIndex.load();r.reset=roomReset;r.ride=roomRide;
                 r.dialogue=dialogue;r.scope=immersiveScopeActive;r.heading=current.nativeHeading;
                 r.native=RoomscaleTrace::pose(current.originalWorld);r.render=RoomscaleTrace::pose(renderBase);
-                r.view=RoomscaleTrace::pose(current.world);r.relative=RoomscaleTrace::offset(reference,t.head);
+                r.view=RoomscaleTrace::pose(current.world);r.relative=RoomscaleTrace::offset(recenterPose,t.head);
+                r.pivotOn=headCenteredTurning;r.pivotReady=pivotChange.eligible;
+                r.pivotDeg=pivotChange.radians*RoomscaleTrace::Degrees;r.savedCm=pivotChange.savedCm;
+                r.adjusted=RoomscaleTrace::offset(reference,t.head);
+                if(pivotChange.eligible)r.viewStepCm=100.f*std::hypot(current.world.m[12]-priorView.m[12],
+                    current.world.m[13]-priorView.m[13])/worldScale;
                 const auto actor=reinterpret_cast<uintptr_t>(current.playerInstance);
                 if(actor){
                     LadderTrace::Point p{};
@@ -8290,7 +8317,7 @@ void __fastcall UpdateHook(void* self,void*) {
             }
 
         }
-        if(!current.active){dialogueState.Reset(dialogue);holdingPlayerBase=false;}
+        if(!current.active){turnPivot.pause();dialogueState.Reset(dialogue);holdingPlayerBase=false;}
         PublishDialogueDof(fixedDialogueCamera.load() && holdingPlayerBase && current.active &&
             requested && !screenReasons && !gameMenuOpen && !wheelOpen);
         if(!calibrationUpdated)calibration.Cancel();
@@ -9137,6 +9164,7 @@ void Install() {
     liveWorldScale.Request(WorldScaleConfig::Read(config));
     const float worldScale=liveWorldScale.BeginCamera();
     lockVerticalCamera=GetPrivateProfileIntW(L"VR",L"LockVerticalCamera",0,config)!=0;
+    headCenteredTurning=GetPrivateProfileIntW(L"VR",L"HeadCenteredTurning",0,config)!=0;
     levelRecenter=GetPrivateProfileIntW(L"VR",L"LevelRecenter",1,config)!=0;
     levelMenu=GetPrivateProfileIntW(L"VR",L"LevelMenu",1,config)!=0;
     yawOnlyCamera=GetPrivateProfileIntW(L"VR",L"YawOnlyCamera",0,config)!=0;

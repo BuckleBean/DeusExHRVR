@@ -2,6 +2,9 @@
 ; Temporary alignment diagnostic. Also records ladder checks and controller input.
 ; Set to 0 and restart to stop both unless LadderInteractionLog is separately enabled.
 RoomscaleLog=0
+; Experimental snap and smooth turning around the current headset in normal gameplay.
+; Requires NativeLookHeading, YawOnlyCamera and LevelRecenter. Restart to change.
+HeadCenteredTurning=0
 ; Developer tools: 1 reveals DEV in VR Settings; 0 (default) hides it.
 ; Restart after changing. Diagnostics are saved for the next launch; sound tuning
 ; applies after Save. Hiding this panel does not reset its saved settings.

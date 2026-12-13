@@ -4,6 +4,7 @@
 #include "RenderScale.h"
 #include "FrameCapture.h"
 #include "RoomscaleTrace.h"
+#include "HeadCenteredTurning.h"
 static int failures=0;
 static void Check(bool ok,const char* name){printf("%s %s\n",ok?"PASS":"FAIL",name);if(!ok)++failures;}
 static bool Near(float a,float b){return std::abs(a-b)<.0005f;}
@@ -27,6 +28,32 @@ int main() {
         recorder.record(r);recorder.record(r);
         Check(Near(recorder.rows[1].lastForwardYaw,90)&&recorder.rows[2].lastForwardYaw==999.f,"roomscale: no stale candidate yaw");
         Check(recorder.rows[1].presses==1&&recorder.rows[1].queries[2]==1&&recorder.rows[1].queries[0]==1&&!recorder.rows[2].presses&&!recorder.rows[2].queries[2],"roomscale: count once per interval");
+    }
+    {
+        using namespace HeadCenteredTurning;
+        Transport::Pose h{},ref{};ref.orientation.w=h.orientation.w=1;
+        h.position={-.208f,.036f,-.353f};
+        Pivot pivot;pivot.reset(ref);
+        Sample a{1,2,100,0,300,{}};
+        Check(!pivot.update(a,h,ref).eligible,"pivot: first pose establishes baseline");
+        const auto v=CameraMath::HeadWorld(NativeHeading::Base(0,{}),ref,h,300);
+        a.yaw=-.523598776f;
+        auto change=pivot.update(a,h,ref);
+        const auto w=CameraMath::HeadWorld(NativeHeading::Base(a.yaw,{}),ref,h,300);
+        Check(change.eligible&&Near(change.savedCm,std::hypot(.208f,.353f)*200*std::sin(.261799388f))&&
+              Near(v.m[12],w.m[12])&&Near(v.m[13],w.m[13])&&Near(v.m[14],w.m[14]),"pivot: stationary head at measured offset");
+        Check(pivot.update(a,h,ref).radians==0,"pivot: repeated heading cannot apply twice");
+        auto before=ref;
+        a.actor=3;a.yaw=2;
+        bool skip=!pivot.update(a,h,ref).eligible;
+        a.tick+=250;a.yaw=1;skip&=!pivot.update(a,h,ref).eligible;
+        pivot.pause();a.yaw=0;skip&=!pivot.update(a,h,ref).eligible;
+        a.manager=4;a.yaw=-1;skip&=!pivot.update(a,h,ref).eligible;
+        a.base.x=600;a.yaw=1;skip&=!pivot.update(a,h,ref).eligible;
+        a.scale=250;a.yaw=2;skip&=!pivot.update(a,h,ref).eligible;
+        Check(skip&&ref.position.x==before.position.x&&ref.position.z==before.position.z,"pivot: no catch-up across player, clock, pause, manager, cut or scale changes");
+        ref=h;pivot.reset(ref);pivot.update(a,h,ref);a.yaw=3;
+        Check(pivot.update(a,h,ref).savedCm==0,"pivot: F9 clears previous offset");
     }
     using namespace ImageAdjust;
     Check(Settings{}.Neutral(),"image: 0 and 0 is the plain copy");

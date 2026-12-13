@@ -29,11 +29,17 @@ struct Row {
     Pose player{},native{},render{},view{},relative{};
     unsigned queries[3]{},presses{};
     float lastForwardYaw=999.f;
+    Pose adjusted{};
+    bool pivotOn{},pivotReady{};
+    float pivotDeg{},savedCm{},viewStepCm=-1.f;
     void write(FILE* f)const{
         fprintf(f,"%llu frame=%llu tracking=%llu mode=%d reset=%d ride=%d dialogue=%d scope=%d scale=%.2f headingOverride=%d actor=%d aim=%d",
             tick,frame,tracking,mode,reset,ride,dialogue,scope,scale,heading,actor,aim);
         if(actor)player.write(f,"playerAim");
         native.write(f,"native");render.write(f,"base");view.write(f,"view");relative.write(f,"headM");
+        adjusted.write(f,"adjustedM");
+        fprintf(f," pivotOn=%d pivotReady=%d pivotDeg=%.4f avoidedCm=%.3f viewStepCm=%.3f",
+            pivotOn,pivotReady,pivotDeg,savedCm,viewStepCm);
         fprintf(f," ladderNative=%u ladderSense=%u ladderView=%u mappedXDown=%u lastForwardYaw=%.2f\n",queries[0],queries[1],queries[2],presses,lastForwardYaw);
     }
 };
@@ -56,7 +62,7 @@ struct Recorder {
     void start(bool ladder){
         FILE* f{};
         if(fopen_s(&f,Path,"w"))return;
-        fprintf(f,"RoomscaleLog v1 ladderStream=%d cap=%u tick=ms xyz=gameUnits yaw=degLeftFromY playerYaw=nativeAimOnlyIfAim1 headM=right,forward,up,yaw reset=1initial/2mod ladderGetter=countsSincePriorSample lastForwardYaw=matrixBeforeNegation/999_unavailable\n",ladder,Limit);
+        fprintf(f,"RoomscaleLog v2 ladderStream=%d cap=%u tick=ms xyz=gameUnits yaw=degLeftFromY playerYaw=nativeAimOnlyIfAim1 headM=right,forward,up,yaw reset=1initial/2mod ladderGetter=countsSincePriorSample lastForwardYaw=matrixBeforeNegation/999_unavailable\n",ladder,Limit);
         fclose(f);active.store(true);
     }
     void button(bool x){
