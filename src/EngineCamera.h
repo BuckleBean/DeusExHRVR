@@ -72,6 +72,7 @@ void Recenter();
 unsigned CurrentScreenReasons();
 unsigned MovementDirection();
 unsigned MovementResponse();
+// Menu method (DirectionConfig::Interaction), including 4 for Both Hands.
 unsigned InteractionAim();
 float ConfiguredWorldScale();
 float ActiveWorldScale();

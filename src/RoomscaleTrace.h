@@ -1,0 +1,96 @@
+#pragma once
+#include "NativeHeading.h"
+#include <atomic>
+#include <cstdio>
+#include <cstdint>
+#include <mutex>
+
+// No game calls, pointers retained for dereferencing or file writes in input / world getters.
+// Tick is the same monotonic millisecond clock as LadderTrace.
+namespace RoomscaleTrace {
+constexpr float Degrees=57.29577951f;
+struct Pose {
+    float x{},y{},z{},yaw{};
+    void write(FILE* f,const char* name)const{
+        fprintf(f," %s=%.3f,%.3f,%.3f,%.2f",name,x,y,z,yaw);
+    }
+};
+inline Pose pose(const CameraMath::Matrix& m){
+    return {m.m[12],m.m[13],m.m[14],std::atan2(-m.m[8],m.m[9])*Degrees};
+}
+inline Pose offset(const Transport::Pose& ref,const Transport::Pose& head){
+    return pose(CameraMath::HeadWorld(NativeHeading::Base(0,{}),ref,head,1));
+}
+struct Row {
+    uint64_t tick{},frame{},tracking{};
+    int mode{},reset{},ride{};
+    bool actor{},aim{},heading{},dialogue{},scope{};
+    float scale{};
+    Pose player{},native{},render{},view{},relative{};
+    unsigned queries[3]{},presses{};
+    float lastForwardYaw=999.f;
+    void write(FILE* f)const{
+        fprintf(f,"%llu frame=%llu tracking=%llu mode=%d reset=%d ride=%d dialogue=%d scope=%d scale=%.2f headingOverride=%d actor=%d aim=%d",
+            tick,frame,tracking,mode,reset,ride,dialogue,scope,scale,heading,actor,aim);
+        if(actor)player.write(f,"playerAim");
+        native.write(f,"native");render.write(f,"base");view.write(f,"view");relative.write(f,"headM");
+        fprintf(f," ladderNative=%u ladderSense=%u ladderView=%u mappedXDown=%u lastForwardYaw=%.2f\n",queries[0],queries[1],queries[2],presses,lastForwardYaw);
+    }
+};
+struct Recorder {
+    static constexpr unsigned Limit=80000,Capacity=32;
+    static constexpr const char* Path="DeusExHRVR-roomscale.log";
+    std::atomic<bool> active{},down{};
+    std::atomic<unsigned> queries[3]{},presses{};
+    std::atomic<float> forward{999.f};
+    void direction(float x,float y){
+        if(std::isfinite(x)&&std::isfinite(y)&&x*x+y*y>1.e-8f)
+            forward.store(std::atan2(-x,y)*Degrees);
+    }
+    std::mutex guard,writer;
+    Row rows[Capacity]{},batch[Capacity]{};
+    unsigned count{},written{};
+    uint64_t next{},flushAt{};
+    int lastMode=-999,lastRide=-1;
+    bool urgent{};
+    void start(bool ladder){
+        FILE* f{};
+        if(fopen_s(&f,Path,"w"))return;
+        fprintf(f,"RoomscaleLog v1 ladderStream=%d cap=%u tick=ms xyz=gameUnits yaw=degLeftFromY playerYaw=nativeAimOnlyIfAim1 headM=right,forward,up,yaw reset=1initial/2mod ladderGetter=countsSincePriorSample lastForwardYaw=matrixBeforeNegation/999_unavailable\n",ladder,Limit);
+        fclose(f);active.store(true);
+    }
+    void button(bool x){
+        if(x!=down.exchange(x)&&x)++presses;
+    }
+    bool due(uint64_t tick,int mode,int ride,int reset)const{
+        return reset||mode!=lastMode||ride!=lastRide||tick>=next||presses.load()!=0;
+    }
+    // due and record run on the serialized camera update path.
+    void record(Row r){
+        std::lock_guard lock(guard);
+        if(count==Capacity||!active.load())return;
+        for(int i=0;i<3;++i)r.queries[i]=queries[i].exchange(0);
+        r.presses=presses.exchange(0);r.lastForwardYaw=forward.exchange(999.f);
+        urgent|=r.reset||r.mode!=lastMode||r.ride!=lastRide||r.presses!=0;
+        lastMode=r.mode;lastRide=r.ride;next=r.tick+150;
+        rows[count++]=r;
+    }
+    void drain(uint64_t now){
+        std::unique_lock serial(writer,std::try_to_lock);
+        if(!serial)return;
+        unsigned n{};
+        {
+            std::lock_guard lock(guard);
+            if(!count||(!urgent&&now<flushAt&&count<Capacity))return;
+            n=count;for(unsigned i=0;i<n;++i)batch[i]=rows[i];
+            count=0;urgent=false;flushAt=now+1000;
+        }
+        FILE* f{};
+        if(fopen_s(&f,Path,"a")){active.store(false);return;}
+        for(unsigned i=0;i<n&&written<Limit;++i,++written)batch[i].write(f);
+        if(written>=Limit){fprintf(f,"limit reached\n");active.store(false);}
+        if(fclose(f))active.store(false);
+    }
+};
+inline Recorder log;
+}

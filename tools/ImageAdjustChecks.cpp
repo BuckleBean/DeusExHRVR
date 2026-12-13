@@ -2,10 +2,32 @@
 #include <cstdio>
 #include "ImageAdjust.h"
 #include "RenderScale.h"
+#include "FrameCapture.h"
+#include "RoomscaleTrace.h"
 static int failures=0;
 static void Check(bool ok,const char* name){printf("%s %s\n",ok?"PASS":"FAIL",name);if(!ok)++failures;}
 static bool Near(float a,float b){return std::abs(a-b)<.0005f;}
 int main() {
+    {
+        Transport::Pose ref{};ref.orientation.w=1;
+        auto head=ref;head.position={.5f,.25f,-.3f};head.orientation={0,.5f,0,.8660254f};
+        auto p=RoomscaleTrace::offset(ref,head);
+        Check(Near(p.x,.5f)&&Near(p.y,.3f)&&Near(p.z,.25f)&&Near(p.yaw,60),"roomscale: relative pose axes and yaw");
+        p=RoomscaleTrace::offset(head,head);
+        Check(Near(p.x,0)&&Near(p.y,0)&&Near(p.z,0)&&Near(p.yaw,0),"roomscale: recenter removes offset");
+        RoomscaleTrace::Recorder recorder;
+        RoomscaleTrace::Row r{};r.tick=100;
+        recorder.record(r);
+        Check(!recorder.active&&recorder.count==0,"roomscale: dormant by default");
+        recorder.active=true;recorder.record(r);
+        Check(!recorder.due(101,0,0,0)&&recorder.due(101,2,0,0)&&recorder.due(101,0,0,2)&&recorder.due(250,0,0,0),"roomscale: cadence, ladder entry and reset");
+        recorder.button(true);recorder.button(true);recorder.button(false);
+        recorder.direction(-1,0);++recorder.queries[2];++recorder.queries[0];
+        Check(recorder.due(102,0,0,0),"roomscale: short interact press survives polling");
+        recorder.record(r);recorder.record(r);
+        Check(Near(recorder.rows[1].lastForwardYaw,90)&&recorder.rows[2].lastForwardYaw==999.f,"roomscale: no stale candidate yaw");
+        Check(recorder.rows[1].presses==1&&recorder.rows[1].queries[2]==1&&recorder.rows[1].queries[0]==1&&!recorder.rows[2].presses&&!recorder.rows[2].queries[2],"roomscale: count once per interval");
+    }
     using namespace ImageAdjust;
     Check(Settings{}.Neutral(),"image: 0 and 0 is the plain copy");
     bool same=true;for(int i=0;i<=255;++i)same=same&&Near(Apply(i/255.f,{}),i/255.f);
@@ -27,5 +49,20 @@ int main() {
     {auto s=RenderScale::Apply(3048,3264,16384,8192,1.33f);Check(s.width%2==0&&s.height%2==0,"scale: sizes stay even");}
     {auto s=RenderScale::Apply(3048,3264,4096,4096,2.f);Check(s.width<=4096&&s.height<=4096&&s.height>=4094,"scale: stays inside the runtime's limit");}
     {auto s=RenderScale::Apply(5000,5000,4096,4096,2.f);Check(s.width==5000&&s.height==5000,"scale: never shrinks the recommended size");}
+    {
+        using namespace FrameCapture;
+        Request game;Receiver host;
+        Check(!game.Poll(false,true)&&game.Next(true)==Linked,"linked F8 idle");
+        Check(game.Poll(true,true)&&!game.Poll(true,true)&&!game.Poll(false,true)&&game.Next(true)==Requested,
+              "linked F8 survives a dropped frame and release");
+        host.mode=game.Next(true);game.pending=false;
+        Check(host.Take(false,true)&&!host.Take(true,false)&&!host.Take(true,true),
+              "linked F8 fires once without host key, never on repeated frame");
+        Check(game.Poll(true,true)&&game.Next(true)==Requested,"linked F8 rearms");
+        game.Poll(false,true,1000);
+        Check(!game.pending,"linked F8 expires if delivery stalls for a second");
+        game.Poll(false,false);host.mode=game.Next(false);
+        Check(!game.pending&&host.Take(true,false)&&!host.Take(false,true),"off keeps independent F8");
+    }
     return failures?1:0;
 }

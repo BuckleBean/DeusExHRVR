@@ -25,6 +25,35 @@ inline const Transport::Controller* Aim(Source source,const Transport::Tracking&
 inline const wchar_t* Value(unsigned source) {
     return source==1?L"Headset":source==2?L"Controller":source==3?L"LeftController":L"Mouse";
 }
+// Menu values 0-3 preserve existing direction IDs. Both uses the right
+// controller as primary and adds the independent left selection path.
+namespace Interaction {
+inline constexpr unsigned Head=1,Right=2,Both=4;
+inline constexpr Source Primary(unsigned method) {
+    return method==Both?Source::Controller:static_cast<Source>(method);
+}
+inline constexpr bool Allowed(unsigned current,unsigned next) {
+    return next==Head||next==Right||next==Both||(next==current&&(next==0||next==3));
+}
+inline constexpr unsigned Next(unsigned method) {
+    return method==Head?Right:method==Right?Both:Head;
+}
+inline const wchar_t* Label(unsigned method) {
+    return method==Head?L"HEAD":method==Right?L"RIGHT HAND":method==Both?L"BOTH HANDS":L"FROM CONFIG";
+}
+inline unsigned ReadMethod(const wchar_t* path) {
+    const auto source=Read(path,L"InteractionAim");
+    return source==Source::Controller&&GetPrivateProfileIntW(L"VR",L"LeftHandInteract",1,path)!=0?Both:unsigned(source);
+}
+inline bool WriteMethod(const wchar_t* path,unsigned method) {
+    const auto current=ReadMethod(path);
+    if(!Allowed(current,method))return false;
+    if(current==method)return true;
+    if((method==Both||method==Right)&&
+       !WritePrivateProfileStringW(L"VR",L"LeftHandInteract",method==Both?L"1":L"0",path))return false;
+    return WritePrivateProfileStringW(L"VR",L"InteractionAim",Value(unsigned(Primary(method))),path)!=0;
+}
+}
 // Sprint direction, as the menu sends it: Source + 1 (1 the game's own, 2 head, 3 right hand,
 // 4 left hand), or 5, as walking.
 inline constexpr unsigned SprintWalking=5;

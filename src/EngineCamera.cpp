@@ -22,6 +22,7 @@
 #include "ForgivingAim.h"
 #include "InteractionSurfaceTrace.h"
 #include "LadderTrace.h"
+#include "RoomscaleTrace.h"
 #include "LadderGrip.h"
 #include "CoverFollow.h"
 #include "WorldScaleConfig.h"
@@ -1418,7 +1419,9 @@ void WriteHandsStatus() {
         controllerHandsHideFrom,controllerHandsHideTo,handHiddenSlots.load());
     fclose(f);
 }
-std::atomic<DirectionConfig::Source> interactionAim{};
+std::atomic<unsigned> interactionMethod{};
+inline DirectionConfig::Source InteractionSource(){return DirectionConfig::Interaction::Primary(interactionMethod.load());}
+inline bool BothHandsInteract(){return interactionMethod.load()==DirectionConfig::Interaction::Both;}
 std::atomic<DirectionConfig::Source> movementDirection{DirectionConfig::Source::Mouse};
 // SprintDirection: which way sprinting goes. Not set in the INI, or Walking, = as MovementDirection.
 // Also set from VR Settings > Movement (transport 32).
@@ -2452,7 +2455,8 @@ unsigned handPushLogLines{};
 // Forgiving aim (November 21): see ForgivingAim.h. [VR] ForgivingAim=0 turns it
 // off; ForgivingAimDegrees sets the cone around the aim line (default 15).
 bool forgivingAimEnabled{};
-bool leftHandInteract{}; // [VR] LeftHandInteract=0 keeps interaction on the right hand only
+// Head and custom aim leave the previous carry preference in place.
+std::atomic<bool> carryHandPreference{},carryUsesHandControls{};
 // [VR] HandContactInteract=0 turns off choosing the item at your hand; HandContactCm is the distance.
 bool handContact{};float handContactMetres=.15f;
 // [VR] HandContactExact=0: no separate search at the hand.
@@ -2775,7 +2779,7 @@ bool InteractionLine(DirectionConfig::Source source,CameraMath::Matrix& result) 
 // The interaction ray: steered onto the chosen object, otherwise the setting's.
 bool InteractionWorld(CameraMath::Matrix& target,uintptr_t manager=0) {
     const auto source=forgivingRayActive&&forgivingSelector.LastPlan().hand==1?
-        DirectionConfig::Source::LeftController:interactionAim.load();
+        DirectionConfig::Source::LeftController:InteractionSource();
     // Validate the selected hand, preserving DirectionWorld's shared game,
     // freshness and manager guards even when using a prepared interaction ray.
     if(!DirectionWorld(source,target,nullptr,manager))return false;
@@ -2897,6 +2901,8 @@ int __cdecl GrabDispatchHook(int id,void* value,void* key) {
     if((id==0x53||id==0x54)&&reinterpret_cast<uintptr_t>(value)==VA(0xaa6124)&&
        key&&reinterpret_cast<uintptr_t>(key)==forgivingPlayer.load()) {
         if(id==0x53){
+            // Changing method while already carrying must not swap triggers mid-grab.
+            carryUsesHandControls=leftCarryThrow&&carryHandPreference.load();
             grabLeft=GamepadBridge::LastInteractWasLeft();grabStart=GetTickCount64();
             // Freeze the accepted hit at grab start. Selection continues updating
             // while carrying and must not replace this object's contact point.
@@ -3163,14 +3169,13 @@ void InstallInteractionProbes(){
         else interactionTimingLog=false;
     }
     interactionFromEye=GetPrivateProfileIntW(L"VR",L"InteractionFromEye",1,diagConfig)!=0;
-    leftHandInteract=GetPrivateProfileIntW(L"VR",L"LeftHandInteract",1,diagConfig)!=0;
     objectHitSoundReady=ObjectHitSound::Matches(base);
     objectHitSound=objectHitSoundReady&&GetPrivateProfileIntW(L"VR",L"ObjectHitSound",1,diagConfig)!=0;
     objectHitSoundStrength=std::clamp(int(GetPrivateProfileIntW(L"VR",L"ObjectHitSoundStrength",ObjectHitSound::DefaultStrengthPercent,diagConfig)),ObjectHitSound::MinStrengthPercent,ObjectHitSound::MaxStrengthPercent);
     hitHaptics=GetPrivateProfileIntW(L"VR",L"HitHaptics",1,diagConfig)!=0;
     objectHitHaptics=GetPrivateProfileIntW(L"VR",L"ObjectHitHaptics",1,diagConfig)!=0;
     hitHapticsPercent=HitHaptics::ClampPercent(int(GetPrivateProfileIntW(L"VR",L"HitHapticsStrength",HitHaptics::DefaultPercent,diagConfig)));
-    leftCarryThrow=leftHandInteract&&GetPrivateProfileIntW(L"VR",L"LeftHandCarryThrow",1,diagConfig)!=0;
+    leftCarryThrow=GetPrivateProfileIntW(L"VR",L"LeftHandCarryThrow",1,diagConfig)!=0;
     carriedThrowAim=GetPrivateProfileIntW(L"VR",L"CarriedThrowAim",1,diagConfig)!=0;
     carriedItemAtHand=GetPrivateProfileIntW(L"VR",L"CarriedItemAtHand",1,diagConfig)!=0;
     {
@@ -3268,7 +3273,11 @@ void InstallInteractionProbes(){
         if(std::isfinite(value)&&value>=3.f&&value<=40.f)forgivingDegrees=value;
     }
     forgivingTan=std::tan(forgivingDegrees*.0174532925f);
-    if(!interactionDiagLog&&!forgivingAimEnabled)return;
+    const bool roomLog=GetPrivateProfileIntW(L"VR",L"RoomscaleLog",0,diagConfig)!=0;
+    if(!interactionDiagLog&&!forgivingAimEnabled){
+        if(roomLog)RoomscaleTrace::log.start(false);
+        return;
+    }
     auto resolve=reinterpret_cast<void*>(base+0x688ed0-0x400000);
     auto event=reinterpret_cast<void*>(base+0x688e80-0x400000);
     bool match=!memcmp(resolve,"\x8b\x4c\x24\x04\x57",5)&&!memcmp(event,"\x8b\x54\x24\x08\x8b\xc1",6);
@@ -3293,11 +3302,13 @@ void InstallInteractionProbes(){
     }
     if(forgivingAimEnabled&&!interactionProbesReady)forgivingAimEnabled=false;
     const bool ladderLog=GetPrivateProfileIntW(L"VR",L"LadderInteractionLog",0,diagConfig)!=0;
-    const bool ladderGrip=leftHandInteract&&GetPrivateProfileIntW(L"VR",L"LeftGripLadder",1,diagConfig)!=0;
-    if(ladderLog||ladderGrip){
+    // Install capabilities once. A valid left-hand plan still requires Both Hands.
+    const bool ladderGrip=GetPrivateProfileIntW(L"VR",L"LeftGripLadder",1,diagConfig)!=0;
+    if(ladderLog||ladderGrip||roomLog){
         const bool installed=forgivingAimEnabled&&interactionProbesReady&&InstallLadderValidator();
         LadderGrip::gate.enabled.store(installed&&ladderGrip);
-        if(ladderLog)LadderTrace::log.start(installed);
+        if(ladderLog||roomLog)LadderTrace::log.start(installed);
+        if(roomLog)RoomscaleTrace::log.start(LadderTrace::log.active.load());
     }
     if(leftCarryThrow||carriedThrowAim||carriedItemAtHand) {
         // Hooked on their own: a mismatch only turns this option off.
@@ -3534,8 +3545,11 @@ void ForgivingBegin(void* self) {
     forgivingRayActive=false;forgivingSelected=0;
     contactTouchingCount=0;contactThrough=0;pathHitSeen=false;pathHitOwner=0;
     forgivingSelector.ClearPlan();
-    const auto setting=interactionAim.load();
-    const bool twoHands=leftHandInteract&&setting==DirectionConfig::Source::Controller;
+    const auto method=interactionMethod.load();
+    static unsigned lastMethod=~0u;
+    if(lastMethod!=method){forgivingSelector.Reset();lastMethod=method;}
+    const auto setting=DirectionConfig::Interaction::Primary(method);
+    const bool twoHands=method==DirectionConfig::Interaction::Both;
     const auto now=GetTickCount64();
     if(LadderTrace::log.active.load())ladderPalms={};
     ladderLeftTracked=false;
@@ -4097,7 +4111,7 @@ void __fastcall SenseUpdateHook(void* self,void*,float dt) {
     if(sample){
         interactionSample={};interactionSample.active=true;interactionSample.tick=now;
         std::lock_guard lock(stateMutex);interactionSample.native=current.originalWorld;
-        interactionSample.scale=current.scale;interactionSample.source=unsigned(interactionAim.load());
+        interactionSample.scale=current.scale;interactionSample.source=unsigned(InteractionSource());
     }
     const bool pushUpdate=!previous&&senseQueries;
     // Hand nudges search before the game's update, like the pickup search.
@@ -5031,9 +5045,9 @@ void UpdateHandPointers() {
     }
     {std::lock_guard lock(stateMutex);barrelLineTick=haveBarrel?now:0;if(haveBarrel)barrelLine=barrel;}
     bool valid[2]{};float point[2][3]{};
-    if(eligible&&owner&&scale>0&&interactionAim.load()==DirectionConfig::Source::Controller) {
+    if(eligible&&owner&&scale>0&&InteractionSource()==DirectionConfig::Source::Controller) {
         for(int hand=0;hand<2;hand++) {
-            if(!HandPointer::Shows(mode,hand==1)||(hand==1&&(!leftHandInteract||!forgivingAimEnabled||!interactionProbesReady)))continue;
+            if(!HandPointer::Shows(mode,hand==1)||(hand==1&&(!BothHandsInteract()||!forgivingAimEnabled||!interactionProbesReady)))continue;
             CameraMath::Matrix line;
             valid[hand]=InteractionLine(hand?DirectionConfig::Source::LeftController:DirectionConfig::Source::Controller,line)&&
                 HandPointerRaw(owner,line,HandPointer::RangeMetres*scale,point[hand]);
@@ -7608,6 +7622,8 @@ void __fastcall UpdateHook(void* self,void*) {
             }
             if(previousScale!=worldScale || !referenceValid || recenterRequested){dialogueState.Reset(dialogue);holdingPlayerBase=false;}
             if(active!=manager+0x6f0){dialogueState.Reset(dialogue);holdingPlayerBase=false;}
+            const int roomReset=recenterRequested?2:!referenceValid?1:0;
+            int roomRide=-1;
             if(!referenceValid || recenterRequested){reference=LevelReference(t.head);referenceValid=true;recenterRequested=false;}
             // Interaction cameras implement the same virtual getters as the
             // player camera; use that interface instead of its private layout.
@@ -7890,6 +7906,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     if(started)TakedownNote("sequence start",frameId.load());
                     if(ended)TakedownNote("sequence end",frameId.load());
                     const auto view=takedown.Update(double(now),firstPersonTakedowns.load(),started,ended,bone||offBody,dialogue,canHold,viewGood);
+                    roomRide=int(takedown.phase);
                     if(takedown.phase!=before) {
                         static const char* const names[]{"normal view","waiting for takedown camera","holding first person","fading out","dark, view moved","fading in"};
                         TakedownNote(names[int(takedown.phase)],frameId.load());
@@ -8248,6 +8265,24 @@ void __fastcall UpdateHook(void* self,void*) {
             current.tracking=immersiveScopeActive?ImmersiveScope::Zoom(t,scopeMagnification.load()):t;
             current.active=true;current.managerAddress=reinterpret_cast<uintptr_t>(self);
             current.playerInstance=active==manager+0x6f0?*reinterpret_cast<void**>(active+0xaa0):nullptr;
+            auto& room=RoomscaleTrace::log;
+            if(room.active.load()&&room.due(now,cameraModeIndex.load(),roomRide,roomReset)){
+                RoomscaleTrace::Row r{};
+                r.tick=now;r.frame=frameId.load();r.tracking=t.id;r.scale=worldScale;
+                r.mode=cameraModeIndex.load();r.reset=roomReset;r.ride=roomRide;
+                r.dialogue=dialogue;r.scope=immersiveScopeActive;r.heading=current.nativeHeading;
+                r.native=RoomscaleTrace::pose(current.originalWorld);r.render=RoomscaleTrace::pose(renderBase);
+                r.view=RoomscaleTrace::pose(current.world);r.relative=RoomscaleTrace::offset(reference,t.head);
+                const auto actor=reinterpret_cast<uintptr_t>(current.playerInstance);
+                if(actor){
+                    LadderTrace::Point p{};
+                    r.actor=HandMeshDiagnostic::Read(actor+0x20,&p,sizeof(p))&&LadderTrace::finitePoint(p);
+                    const auto stamp=*reinterpret_cast<const uint32_t*>(base+0x1c7bfc8-0x400000);
+                    r.aim=nativeHeadingSample.Matches(uintptr_t(manager),actor,stamp);
+                    r.player={p.x,p.y,p.z,r.aim?nativeHeadingSample.yaw*RoomscaleTrace::Degrees:0.f};
+                }
+                room.record(r);
+            }
             if(current.playerInstance && movementDirection!=DirectionConfig::Source::Mouse) {
                 using FindPlayer=unsigned char*(__cdecl*)(void*);
                 auto player=reinterpret_cast<FindPlayer>(base+0x6032c0-0x400000)(current.playerInstance);
@@ -8260,6 +8295,7 @@ void __fastcall UpdateHook(void* self,void*) {
             requested && !screenReasons && !gameMenuOpen && !wheelOpen);
         if(!calibrationUpdated)calibration.Cancel();
     }
+    if(RoomscaleTrace::log.active.load())RoomscaleTrace::log.drain(GetTickCount64());
     UpdateCoverTarget();
     UpdateHandPointers();
     UpdateCeilingRoom();
@@ -8276,31 +8312,46 @@ void __fastcall UpdateHook(void* self,void*) {
     fclose(f);
 }
 void* Get(void* self,Getter original,int kind,uintptr_t caller) {
+    // Count only the ladder candidate query, without fetching another transform.
+    const bool roomQuery=kind==0&&caller==base+0x67920d-0x400000&&RoomscaleTrace::log.active.load();
     if(senseQueries && kind<2) {
         CameraMath::Matrix target;
         thread_local CameraMath::Matrix targetMatrices[2];
         if(InteractionWorld(target,reinterpret_cast<uintptr_t>(self))) {
             RecordInteractionTransform(target);
             targetMatrices[kind]=kind?CameraMath::InverseRigid(target):target;
+            if(roomQuery)++RoomscaleTrace::log.queries[1];
             ++interactionQueries;return targetMatrices[kind].m;
         }
+        if(roomQuery)++RoomscaleTrace::log.queries[0];
         return original(self);
     }
     // Locomotion already receives reoriented axes; its secondary camera
     // consumers must keep the native basis to avoid applying head yaw twice.
     if(kind<2 && caller>=base+0x77a930-0x400000 && caller<base+0x77bd80-0x400000)return original(self);
-    if(insideUpdate)return original(self);
+    if(insideUpdate){if(roomQuery)++RoomscaleTrace::log.queries[0];return original(self);}
     thread_local CameraMath::Matrix values[3];
     {
         std::lock_guard lock(stateMutex);
         if(current.active && current.managerAddress==reinterpret_cast<uintptr_t>(self)) {
             values[kind]=kind==0?current.world:kind==1?current.view:current.manager;
+            if(roomQuery)++RoomscaleTrace::log.queries[2];
             return values[kind].m;
         }
     }
+    if(roomQuery)++RoomscaleTrace::log.queries[0];
     return original(self);
 }
-void* __fastcall WorldHook(void* self,void*){return Get(self,originalWorld,0,reinterpret_cast<uintptr_t>(_ReturnAddress()));}
+void* __fastcall WorldHook(void* self,void*){
+    const auto caller=reinterpret_cast<uintptr_t>(_ReturnAddress());
+    auto* answer=Get(self,originalWorld,0,caller);
+    if(caller==base+0x67920d-0x400000&&RoomscaleTrace::log.active.load()&&answer){
+        float xy[2]{};
+        if(HandMeshDiagnostic::Read(uintptr_t(answer)+0x20,xy,sizeof(xy)))
+            RoomscaleTrace::log.direction(xy[0],xy[1]);
+    }
+    return answer;
+}
 void* __fastcall ViewHook(void* self,void*){return Get(self,originalView,1,reinterpret_cast<uintptr_t>(_ReturnAddress()));}
 void* __fastcall ManagerHook(void* self,void*){return Get(self,originalManager,2,reinterpret_cast<uintptr_t>(_ReturnAddress()));}
 bool Match(const CameraMath::Matrix& viewport,const CameraMath::Matrix& player) {
@@ -9075,6 +9126,8 @@ void Install() {
         wchar_t hudConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,hudConfig,nullptr);
         TerminalKeyboard::Install(base,hudConfig);
         handHudSetting=GetPrivateProfileIntW(L"VR",L"HandHud",1,hudConfig)!=0;
+        const auto inset=GetPrivateProfileIntW(L"VR",L"HudInset",0,hudConfig);
+        HudIsolationCheck::hudInset=inset<=240?int(inset):0;
         HudIsolationCheck::Install(base,true,handHudSetting.load());
         HudIsolationCheck::afterUpdate=&ReaderAfterUpdate;
     }
@@ -9364,7 +9417,8 @@ void Install() {
         handsConfigPath=config;StartHandsConfigWatcher();
     }
     if(!(controllerHandsRadius>0)||controllerHandsRadius>500)controllerHandsRadius=15.f;
-    interactionAim=DirectionConfig::Read(config,L"InteractionAim");
+    interactionMethod=DirectionConfig::Interaction::ReadMethod(config);
+    carryHandPreference=GetPrivateProfileIntW(L"VR",L"LeftHandInteract",1,config)!=0;
     movementDirection=DirectionConfig::Read(config,L"MovementDirection");
     {
         sprintMode=DirectionConfig::ReadSprint(config);
@@ -9624,7 +9678,7 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
             fprintf(motion,"nativeLookPitchLock enabled=%d calls=%llu applied=%llu pitchBefore=%g pitchAfter=%g yaw=%g\n",
                 nativeLookPitchLock,nativeLookCalls.load(),nativeLookApplied.load(),nativeLookBefore.load(),nativeLookAfter.load(),nativeLookYaw.load());
             fprintf(motion,"directions interaction=%s movement=%s interactionQueries=%llu movementAxes=%llu motionControls=%d inputIndex=%u actions=%p/%p lastInput=%g,%g lastOutput=%g,%g heading=%g\n",
-                DirectionConfig::Name(interactionAim),DirectionConfig::Name(movementDirection),
+                DirectionConfig::Name(InteractionSource()),DirectionConfig::Name(movementDirection),
                 interactionQueries.load(),movementAxes.load(),motionControls,current.inputIndex,walkAction.load(),strafeAction.load(),
                 lastMoveInput[0],lastMoveInput[1],lastMoveOutput[0],lastMoveOutput[1],lastMoveHeading);
             fprintf(motion,"controllerHands enabled=%d mode=%d bone=%d bone2=%d draws=%llu skeletons=%llu miss=%llu bones=%u unarmed=%d unarmedFrames=%llu\n",
@@ -9722,14 +9776,22 @@ void SetHitSound(unsigned wire) {
 bool SetHudSize(unsigned percent){if(percent<50||percent>100)return false;hudSizePercent.store(percent);return true;}
 float ActiveWorldScale(){return liveWorldScale.Active();}
 void SetConfiguredWorldScale(float value){liveWorldScale.Request(value);}
-unsigned InteractionAim(){return unsigned(interactionAim.load());}
+unsigned InteractionAim(){return interactionMethod.load();}
 bool DialogueEnabled(){return fixedDialogueCamera.load();}
 bool DialogueAvailable(){return dialogueHooksReady.load();}
 void SetDialogueEnabled(bool value){fixedDialogueCamera.store(value&&dialogueHooksReady.load());}
 bool HandHudConfigured(){return handHudSetting.load();}
 bool HandHudActive(){return HudIsolationCheck::handHudActive.load();}
 void SetHandHudConfigured(bool value){handHudSetting.store(value);HudIsolationCheck::SetHandHudShown(value);}
-void SetInteractionAim(unsigned value){if(value<=3)interactionAim.store(static_cast<DirectionConfig::Source>(value));}
+void SetInteractionAim(unsigned value){
+    const auto old=interactionMethod.load();
+    if(value==old||!DirectionConfig::Interaction::Allowed(old,value))return;
+    if(value==DirectionConfig::Interaction::Right||value==DirectionConfig::Interaction::Both)
+        carryHandPreference.store(value==DirectionConfig::Interaction::Both);
+    interactionMethod.store(value);
+    leftPromptTick.store(0);
+    LadderGrip::gate.reset();
+}
 unsigned MovementResponse(){return movementResponse.load();}
 void SetMovementResponse(unsigned value){if(value<=2)movementResponse.store(value);}
 
@@ -9772,8 +9834,8 @@ void SetScopeShadow(unsigned percent){if(scopeLensOn&&percent<=100)scopeLensShad
 void SetThrowAiming(bool aiming){throwAiming=aiming;}
 void NoteThrowRelease(uint64_t heldMs){throwHeldMs=heldMs;}
 bool DetonateReady(){return detonateReady.load();}
-bool LeftHandCarrying(){return leftCarryThrow&&grabActive.load()&&grabLeft.load();}
-bool RightHandCarrying(){return leftCarryThrow&&grabActive.load()&&!grabLeft.load();}
+bool LeftHandCarrying(){return carryUsesHandControls.load()&&grabActive.load()&&grabLeft.load();}
+bool RightHandCarrying(){return carryUsesHandControls.load()&&grabActive.load()&&!grabLeft.load();}
 bool LeftHandNearWeapon(){const auto tick=leftNearWeaponTick.load(std::memory_order_relaxed);const auto now=GetTickCount64();return twoHandedWeapons&&!SprintBlocksTwoHand()&&tick&&now>=tick&&now-tick<250;}
 void SetLeftHandOnWeapon(bool on){leftOnWeapon=on;}
 bool LeftHanded(){return leftHanded;}
@@ -9786,7 +9848,7 @@ void SetLeftHanded(bool on){
 }
 void SetGameSprintHeld(bool on){const bool was=gameSprintHeld.exchange(on);if(on&&!was)CancelTwoHandForSprint();}
 bool TwoHandSprintBlocked(){return twoHandedWeapons&&SprintBlocksTwoHand();}
-bool LeftHandOwnsPrompt(){const auto tick=leftPromptTick.load(std::memory_order_relaxed);const auto now=GetTickCount64();return forgivingAimEnabled&&leftHandInteract&&tick&&now>=tick&&now-tick<250;}
+bool LeftHandOwnsPrompt(){const auto tick=leftPromptTick.load(std::memory_order_relaxed);const auto now=GetTickCount64();return forgivingAimEnabled&&BothHandsInteract()&&tick&&now>=tick&&now-tick<250;}
 void NoteDetonatePress(uint64_t heldMs){NoteDetonate("press passed through as RB",heldMs);}
 void SetMovementDirection(unsigned value){if(value<=3)movementDirection.store(static_cast<DirectionConfig::Source>(value));}
 unsigned CurrentScreenReasons(){std::lock_guard lock(stateMutex);return screenReasons|(gameMenuOpen?32u:0u)|(readerOpen?64u:0u)|(wheelOpen?128u:0u);}

@@ -5,7 +5,7 @@
 #include <cstddef>
 #include "ButtonBindings.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=41;
+inline constexpr uint32_t Magic=0x52485844, Version=42;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;
@@ -19,6 +19,7 @@ struct alignas(8) MenuState {
     uint32_t holdMs[8],tapTargets[8];
     uint32_t recenterRequest,recenterAck;
     uint32_t response,requestedResponse;
+    // Interaction method: 1 head, 2 right, 4 both. Preserve 0 mouse and 3 left-only from INI.
     uint32_t interaction,requestedInteraction,resetBindings,crosshair; // crosshair: CoverCrosshair mode (transport 26)
     // scopeZoom: the game's live ScopeMagnification (0 from a DLL that predates it).
     // requestedScopeZoom: 1-12 (the menu offers 3-12), or 0 = keep (what a companion that predates it sends).
@@ -73,8 +74,10 @@ struct alignas(8) MenuState {
     // Transport 41: combined menu/terminal options. Live: 0 unavailable, 1 off,
     // 2 on, 3 custom (INI keys differ). Requests: 0 keep, 1 both off, 2 both on.
     uint8_t menuPointer,requestedMenuPointer,menuScroll,requestedMenuScroll;
+    // Transport 42. INI-backed drafts for next launch, see ImagePresets.h.
+    uint8_t renderPercent,requestedRenderPercent,insetChoice,requestedInsetChoice;
 };
-static_assert(sizeof(MenuState)==600 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
+static_assert(sizeof(MenuState)==600 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};
 struct Vector {float x,y,z;};
 struct Pose {Quaternion orientation;Vector position;};
@@ -121,7 +124,7 @@ struct alignas(8) Header {
     uint64_t sharedHandle;
     LUID adapter;
     uint64_t frameId;
-    uint32_t swapEyes,reserved2;
+    uint32_t swapEyes,captureMode; // FrameCapture::Mode, formerly reserved2
     volatile LONG trackingLock;
     uint32_t reserved3;
     Tracking tracking;

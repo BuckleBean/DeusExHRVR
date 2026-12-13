@@ -1,6 +1,7 @@
 #include "NativeBridge.h"
 #include "SharedPair.h"
 #include "PairCapture.h"
+#include "FrameCapture.h"
 #include "EngineCamera.h"
 #include "GamepadBridge.h"
 #include "DisplayFollow.h"
@@ -24,10 +25,11 @@ struct Producer {
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> context;
     ComPtr<ID3D11Texture2D> shared;ComPtr<IDXGIKeyedMutex> keyed;
     UINT width{},height{};DXGI_FORMAT format{};uint64_t frame{},sent{},retry{};
-    IDXGISwapChain* owner{};bool f8=false;
+    IDXGISwapChain* owner{};FrameCapture::Request f8;
     uint64_t rateTick{},rateFrame{},rateSent{};
     void ClearTexture(){keyed.Reset();shared.Reset();device.Reset();context.Reset();width=height=0;}
     void Reset(){
+        f8.pending=false;
         NativeCursorVisibility::Release();
         NativeCursorVisibility::requests={};
         ClearTexture();GamepadBridge::SetChannel(nullptr);EngineCamera::SetChannel(nullptr);if(header)UnmapViewOfFile(header);if(mapping)CloseHandle(mapping);if(process)CloseHandle(process);
@@ -106,7 +108,12 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     if(p.owner&&p.owner!=chain)return;
     ++p.frame;
     bool captureKey=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
-    bool capture=captureKey&&!p.f8;
+    static const bool linked=[] {
+        wchar_t config[MAX_PATH]{};
+        GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
+        return GetPrivateProfileIntW(L"VR",L"LinkedPairCapture",0,config)==1;
+    }();
+    bool capture=p.f8.Poll(captureKey,linked,linked?GetTickCount64():0);
     GamepadBridge::OnPresent(capture);
     auto rendered=EngineCamera::OnPresent(p.frame,capture);
     GamepadBridge::MenuTick(EngineCamera::CurrentScreenReasons());
@@ -119,12 +126,10 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
         if(!p.Init(dev.Get(),d,h)){p.Reset();p.retry=GetTickCount64()+5000;return;}
         p.owner=chain;
     }
-    bool key=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
     // CPU readback is opt-in; automatic captures stall at headset resolution.
-    if(key&&!p.f8) {
+    if(capture&&!linked) {
         Log("Capture native frame=%llu success=%d",p.frame,int(CaptureNativePair(p.device.Get(),p.context.Get(),pair,h,p.frame)));
     }
-    p.f8=key;
     if(!p.Launch()){p.Reset();p.retry=GetTickCount64()+5000;return;}
     HRESULT hr=p.keyed->AcquireSync(0,100);
     if(hr==WAIT_TIMEOUT)return; // Drop the WHOLE pair if companion has not consumed it.
@@ -134,8 +139,17 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     p.context->Flush();
     p.header->frameId=p.frame;p.header->swapEyes=swap;
     p.header->rendered=rendered;
+    p.header->captureMode=p.f8.Next(linked);
     MemoryBarrier();hr=p.keyed->ReleaseSync(1);
     if(FAILED(hr)){Log("Producer ReleaseSync failed=%08lx",hr);p.Reset();return;}
+    // Read the still-owned game image only after releasing the shared texture.
+    if(p.f8.pending) {
+        p.f8.pending=false;
+        PairEvidence e;
+        const bool ok=CaptureNativePair(p.device.Get(),p.context.Get(),pair,h,p.frame,false,&e);
+        Log("Linked native frame=%llu eye=%ux%u read=%d files=%d nonBlack=%u,%u grid=%08x,%08x",
+            p.frame,d.Width,h,int(e.read),int(ok),e.nonBlack[0],e.nonBlack[1],e.grid[0],e.grid[1]);
+    }
     ++p.sent;if(p.sent==1||capture)Log("sentPairs=%llu nativePresent=%llu",p.sent,p.frame);
     // One game pair per OpenXR frame request. A bounded wait leaves the game
     // responsive if the headset is removed, the session stops, or the host exits.

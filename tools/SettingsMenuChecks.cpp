@@ -221,8 +221,46 @@ int wmain(int argc,wchar_t** argv) {
     update(EX,EY);assert(!s.open&&!s.blocked);
     in.rightTrigger=.1f;update(EX,EY);assert(s.blocked&&!s.open);
     in.rightTrigger=.8f;update(EX,EY);assert(s.open&&s.blocked);
+    {
+        auto trial=s;
+        Transport::MenuState controls=game;
+        controls.interaction=4;
+        trial={};
+        auto press=[&](SettingsMenu::Rect area){
+            GamepadMapping::Input button{};button.active=true;
+            for(float level:{0.f,.8f}){
+                button.rightTrigger=level;
+                trial.Update(true,true,true,float(area.x+20),float(area.y+20),button,controls);
+            }
+        };
+        using namespace SettingsMenu;
+        press(Entry);press(Tab(TabControls));assert(trial.draftInteraction==4);
+        press(Interaction);assert(trial.draftInteraction==1);
+        press(Interaction);assert(trial.draftInteraction==2);
+        press(Interaction);assert(!trial.Dirty()&&trial.draftInteraction==4);
+        press(Interaction);trial.ResetDraft();assert(!trial.Dirty()&&trial.draftInteraction==4);
+        assert(!wcscmp(DirectionConfig::Interaction::Label(4),L"BOTH HANDS"));
+        assert(!wcscmp(DirectionConfig::Interaction::Label(3),L"FROM CONFIG"));
+        puts("PASS Interaction method: Both, Head, Right, Both, discard and custom labels");
+    }
     // Edits stay local, including rapid clicks, until explicit save.
     auto click=[&](float px,float py){in.rightTrigger=0;update(px,py);in.rightTrigger=.8f;update(px,py);};
+    {
+        auto before=s;const auto oldInput=in;
+        s.tab=SettingsMenu::TabImage;assert(s.HelpRows()==3);
+        click(990,430);assert(!s.draftImage.scale);
+        game.renderPercent=100;game.insetChoice=1;s.LoadTabDrafts(game);
+        assert(s.HelpRows()==5&&!s.ImageChanged());
+        click(990,430);click(990,490);
+        assert(s.ImageChanged()&&s.draftImage.scale==105&&s.draftImage.inset==41);
+        click(720,370);assert(s.draftImage.scale==105);
+        s.ResetTabDrafts();assert(!s.ImageChanged());
+        for(int i=0;i<8;++i){click(990,430);click(990,490);}
+        assert(s.draftImage.scale==125&&s.draftImage.inset==241);
+        click(1100,820);assert(s.saving&&s.requestedImage.scale==125&&s.requestedImage.inset==241);
+        s=before;in=oldInput;game.renderPercent=game.insetChoice=0;
+        printf("PASS hidden and opt-in Image rows, bounds, reset, discard, save\n");
+    }
     update(PX,PY);assert(!s.request);
     for(int n=0;n<4;++n)click(PX,PY);
     assert(s.draft==90&&s.request==0&&game.degrees==30);
@@ -580,6 +618,10 @@ int wmain(int argc,wchar_t** argv) {
     s.scalePage=true;assert(draw.Save((out/L"menu-world-scale.bmp").c_str(),s,game));s.scalePage=false;
     s.tab=SettingsMenu::TabImage;s.imageAvailable=true;s.draftBrightness=s.originalBrightness=15;s.draftContrast=s.originalContrast=-10;s.draftHudSize=s.originalHudSize=85;
     assert(draw.Save((out/L"menu-tab-image.bmp").c_str(),s,game));
+    {
+        auto preview=s;preview.originalImage={100,1};preview.draftImage={110,121};preview.helpRow=3;
+        assert(draw.Save((out/L"menu-tab-image-experimental.bmp").c_str(),preview,game));
+    }
     s.imageAvailable=false;s.draftBrightness=s.originalBrightness=0;s.draftContrast=s.originalContrast=0;s.draftHudSize=s.originalHudSize=0;
     s.tab=SettingsMenu::TabHands;s.leftHandedAvailable=s.swapSticksAvailable=true;s.draftLeftHanded=true;s.draftBindings=ButtonBindings::Defaults;SettingsMenu::MoveFire(s.draftBindings,true);s.draftHandHit=s.originalHandHit=2;s.draftWeaponHit=s.originalWeaponHit=3;s.draftHitSpeed=s.originalHitSpeed=50;s.draftHitSound=s.originalHitSound=30;s.draftObjectSound=s.originalObjectSound=10;
     assert(draw.Save((out/L"menu-tab-hands.bmp").c_str(),s,game));
@@ -617,6 +659,14 @@ int wmain(int argc,wchar_t** argv) {
     s.tab=SettingsMenu::TabMovement;assert(draw.Save((out/L"menu-tab-movement.bmp").c_str(),s,game));
     s.tab=SettingsMenu::TabControls;s.draftQuickBar=s.originalQuickBar=2;assert(draw.Save((out/L"menu-tab-controls.bmp").c_str(),s,game));pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
     for(auto r:{SettingsMenu::Interaction,SettingsMenu::Remap,SettingsMenu::HoldDelaysRow,SettingsMenu::Grenades})assert(bright(r)>100);
+    {
+        auto preview=s;preview.draftInteraction=preview.originalInteraction=4;preview.helpRow=4;
+        preview.leftHandedAvailable=preview.swapSticksAvailable=true;
+        preview.originalLeftHanded=preview.draftLeftHanded=false;
+        preview.originalSwapSticks=preview.draftSwapSticks=false;
+        preview.x=735;preview.y=SettingsMenu::MainRowY(4)+25;
+        assert(draw.Save((out/L"menu-interaction-method.bmp").c_str(),preview,game));
+    }
     for(int i=0;i<4;++i)assert(bright({240,SettingsMenu::MainRowY(i),470,52})>100);
     s.tab=SettingsMenu::TabView;s.draftCrosshair=s.originalCrosshair=CoverCrosshair::Third;assert(draw.Save((out/L"menu-tab-view.bmp").c_str(),s,game));pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
     for(auto r:{SettingsMenu::HandHud,SettingsMenu::QuickBarRow,SettingsMenu::CrosshairRow,SettingsMenu::Camera})assert(bright(r)>100);

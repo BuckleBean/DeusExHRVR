@@ -1,4 +1,7 @@
 [VR]
+; Temporary alignment diagnostic. Also records ladder checks and controller input.
+; Set to 0 and restart to stop both unless LadderInteractionLog is separately enabled.
+RoomscaleLog=0
 ; Developer tools: 1 reveals DEV in VR Settings; 0 (default) hides it.
 ; Restart after changing. Diagnostics are saved for the next launch; sound tuning
 ; applies after Save. Hiding this panel does not reset its saved settings.
@@ -429,6 +432,8 @@ HandContactRetry=1
 ; 1 writes DeusExHRVR-interaction-timing.log: one summary a second of interaction work,
 ; plus carry start and end and when the carried-throw code runs, replaced each launch. 0 (default) writes nothing. Restart to apply.
 InteractionTimingLog=0
+; VR Settings > Controls > Interaction method: with InteractionAim=Controller,
+; 1 selects Both Hands (needs ForgivingAim), 0 selects Right Hand. Head uses InteractionAim=Headset.
 ; Either hand can interact: while your left hand has the prompt, left grip acts as
 ; Interact. 0 keeps interaction on the right hand. LeftHandCarryThrow=1 moves the throw
 ; to the left trigger when the left hand is carrying a body or object. Restart after
@@ -622,8 +627,15 @@ PocketSecretaryYellow=0
 ; EXPERIMENTAL, USE AT YOUR OWN RISK. Multiplies the resolution your VR runtime asks for
 ; (1.0 to 2.0). Costs far more GPU power: 1.25 is 56% more pixels, 1.5 is 125% more.
 ; This 32-bit game can stutter, run out of memory or crash at higher values. If it
-; does, set this back to 1.0. Restart the game after editing. Not in the VR menu.
+; does, set this back to 1.0. Restart the game after editing.
 ExperimentalRenderScale=1.0
+; Show experimental restart-only Render scale and HUD inset rows under VR Settings > Image.
+; 0 hides the controls without resetting the settings.
+ExperimentalImageControls=0
+; DEFAULT HUD placement only. Move seven side indicators inward (0 off, up to 240).
+HudInset=0
+; Diagnostics only. F8 tags the next delivered pair for game and companion screenshots.
+LinkedPairCapture=0
 ; Keep the view at Jensen's eyes during conversations instead of following the
 ; game's shot cuts between the NPC and Jensen; turn your head to look around.
 ; Jensen's own model is hidden while the view is held. Restart to apply.

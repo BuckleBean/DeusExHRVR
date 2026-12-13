@@ -38,7 +38,12 @@
         open();click(TurnMode);click(Plus);assert(ui.draft==30);click(TurnMode);click(Plus);assert(ui.draft==45);
         click(Tab(TabControls));click(LeftHandedRow);assert(ui.draftLeftHanded&&ui.draftBindings[8]==TriggerRT&&ui.draftBindings[9]==TriggerLT);
         click(SwapSticksRow);click(HoldDelaysRow);click(HoldPlus(0));assert(ui.holdPage&&ui.draftHold[0]==50);
-        click(Back);assert(!ui.holdPage&&ui.draftHold[0]==50);click(Interaction);assert(ui.draftInteraction==1);
+        click(Back);assert(!ui.holdPage&&ui.draftHold[0]==50);const auto assigned=ui.draftBindings;
+        click(Interaction);assert(ui.draftInteraction==4);
+        click(Interaction);assert(ui.draftInteraction==1);
+        click(Interaction);assert(ui.draftInteraction==2);
+        click(Interaction);click(Interaction);assert(ui.draftInteraction==1);
+        assert(ui.draftBindings==assigned&&ui.draftLeftHanded);
         click(Grenades);assert(ui.tab==TabGrenades);
         for(uint32_t v:{4u,2u,1u}){click(ThrowAimRow);assert(ui.draftThrowAim==v);}
         click(ThrowMarkerRow);assert(ui.draftThrowMarker); // inactive for native aim

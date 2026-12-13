@@ -1,6 +1,8 @@
 #include "NativeBridge.h"
 #include "DiagnosticOptions.h"
 #include "PairHistory.h"
+#include "PairCapture.h"
+#include "FrameCapture.h"
 #include "ControllerInput.h"
 #include "DirectionConfig.h"
 #include "SettingsMenuDraw.h"
@@ -281,7 +283,9 @@ struct Bridge {
             m.requestedThrowAim=menuUI.requestedThrowAim;m.requestedThrowMarker=menuUI.requestedThrowMarker;
             m.requestedMenuPointer=uint8_t(menuUI.requestedMenuPointer);m.requestedMenuScroll=uint8_t(menuUI.requestedMenuScroll);
             m.requestedScopeStyle=uint8_t(menuUI.requestedScopeStyle);m.requestedScopeSteady=uint8_t(menuUI.requestedSteady);m.requestedScopeShadow=uint8_t(menuUI.requestedShadow);m.requestedCrosshair=menuUI.requestedCrosshair;m.requestedHandPointers=menuUI.requestedHandPointers;m.requestedQuickBar=menuUI.requestedQuickBar;m.requestedBrightness=menuUI.requestedBrightness;m.requestedContrast=menuUI.requestedContrast;m.requestedCoverFollow=menuUI.requestedCoverFollow;m.requestedImmersiveScope=menuUI.requestedImmersiveScope;
-            m.requestedScopeZoom=menuUI.requestedZoom;m.requestedHudSize=uint8_t(menuUI.requestedHudSize);m.requestedSprint=uint8_t(menuUI.requestedSprint);
+            m.requestedScopeZoom=menuUI.requestedZoom;m.requestedHudSize=uint8_t(menuUI.requestedHudSize);
+            m.requestedRenderPercent=menuUI.requestedImage.scale;m.requestedInsetChoice=menuUI.requestedImage.inset;
+            m.requestedSprint=uint8_t(menuUI.requestedSprint);
             m.requestedHandHit=uint8_t(menuUI.requestedHandHit);m.requestedWeaponHit=uint8_t(menuUI.requestedWeaponHit);m.requestedHitSpeed=uint8_t(menuUI.requestedHitSpeed);m.requestedHitSound=uint8_t(menuUI.requestedHitSound);m.requestedObjectSound=uint8_t(menuUI.requestedObjectSound);
             m.requestedInteraction=menuUI.requestedInteraction;m.resetBindings=menuUI.requestedReset;
             m.devRequest=menuUI.devRequest;m.devMask=menuUI.devMask;m.devValues=menuUI.devValues;
@@ -605,34 +609,6 @@ struct Bridge {
             return {ImageAdjust::Decode(menuGame.brightness),ImageAdjust::Decode(menuGame.contrast)};
         return imageSaved;
     }
-    void Capture(ID3D11Texture2D* pair,UINT h,uint64_t id) {
-        D3D11_TEXTURE2D_DESC d{}; pair->GetDesc(&d);
-        if(d.Format!=DXGI_FORMAT_R8G8B8A8_UNORM && d.Format!=DXGI_FORMAT_R8G8B8A8_UNORM_SRGB &&
-           d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM && d.Format!=DXGI_FORMAT_B8G8R8A8_UNORM_SRGB)return;
-        d.Usage=D3D11_USAGE_STAGING; d.BindFlags=0; d.CPUAccessFlags=D3D11_CPU_ACCESS_READ; d.MiscFlags=0;
-        ComPtr<ID3D11Texture2D> staging;
-        if(FAILED(device->CreateTexture2D(&d,nullptr,&staging)))return;
-        context->CopyResource(staging.Get(),pair);
-        D3D11_MAPPED_SUBRESOURCE map{};
-        if(FAILED(context->Map(staging.Get(),0,D3D11_MAP_READ,0,&map)))return;
-        std::error_code ec; std::filesystem::create_directory("DeusExHRVR-captures",ec);
-        for(UINT eye=0;eye<2;eye++) {
-            char name[180]; sprintf_s(name,"DeusExHRVR-captures/pair-%llu-%s.bmp",id,eye?"right":"left");
-            std::ofstream out(name,std::ios::binary);
-            BITMAPFILEHEADER fh{}; BITMAPINFOHEADER ih{};
-            fh.bfType=0x4d42; fh.bfOffBits=sizeof(fh)+sizeof(ih); fh.bfSize=fh.bfOffBits+d.Width*h*4;
-            ih.biSize=sizeof(ih); ih.biWidth=d.Width; ih.biHeight=-LONG(h); ih.biPlanes=1; ih.biBitCount=32; ih.biCompression=BI_RGB;
-            out.write(reinterpret_cast<const char*>(&fh),sizeof(fh)); out.write(reinterpret_cast<const char*>(&ih),sizeof(ih));
-            std::vector<uint8_t> row(d.Width*4);
-            bool rgba=d.Format==DXGI_FORMAT_R8G8B8A8_UNORM || d.Format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-            for(UINT y=0;y<h;y++) {
-                memcpy(row.data(),static_cast<const uint8_t*>(map.pData)+(eye*h+y)*map.RowPitch,row.size());
-                if(rgba)for(UINT x=0;x<d.Width;x++)std::swap(row[x*4],row[x*4+2]);
-                out.write(reinterpret_cast<const char*>(row.data()),row.size());
-            }
-        }
-        context->Unmap(staging.Get(),0); Log("Captured both native eye regions from sourceFrame=%llu",id);
-    }
     void Frame(ID3D11Texture2D* pair,UINT h,bool swap,bool capture,bool recenter) {
         static uint32_t startupFrames{};
         bool trace=++startupFrames<=8;
@@ -645,7 +621,6 @@ struct Bridge {
             char folder[180];sprintf_s(folder,"DeusExHRVR-captures/history-%lu-%llu",GetCurrentProcessId(),sourceFrame);
             Log("History save: frames=%u success=%d folder=%s",history.Count(),int(history.Save(context.Get(),folder)),folder);
         }
-        if(capture)Capture(pair,h,sourceFrame);
         if(!running){Sleep(10);return;}
         XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO}; XrFrameState fs{XR_TYPE_FRAME_STATE};
         if(trace)Log("XR startup: before xrWaitFrame");
@@ -871,6 +846,7 @@ struct Bridge {
 Bridge bridge;
 bool f8Down=false,f9Down=false;
 uint64_t externalFrame=0;
+FrameCapture::Receiver receiver;
 }
 bool ValidatePair(const D3D11_TEXTURE2D_DESC& d,UINT h) {
     return h>0 && h<=D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION/2 && d.Width>0 &&
@@ -887,9 +863,20 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     if(bridge.device && bridge.device.Get()!=dev.Get())bridge.Reset();
     if(bridge.owner && chain!=bridge.owner)return;
     bridge.sourceFrame=externalFrame?externalFrame:bridge.sourceFrame+1;
+    const bool fresh=externalFrame!=0;
     externalFrame=0;
     bool f8=(GetAsyncKeyState(VK_F8)&0x8000)!=0, f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;
-    bool capture=f8&&!f8Down,recenter=f9&&!f9Down; f8Down=f8; f9Down=f9;
+    bool capture=receiver.Take(f8&&!f8Down,fresh),recenter=f9&&!f9Down; f8Down=f8; f9Down=f9;
+    // The private input is valid even if XR cannot initialize or poll.
+    if(capture) {
+        ComPtr<ID3D11DeviceContext> context;dev->GetImmediateContext(&context);
+        PairEvidence e;
+        const bool linked=receiver.mode==FrameCapture::Linked;
+        const bool ok=CaptureNativePair(dev.Get(),context.Get(),pair,h,bridge.sourceFrame,true,linked?&e:nullptr);
+        if(linked)Log("Linked companion frame=%llu eye=%ux%u read=%d files=%d nonBlack=%u,%u grid=%08x,%08x",
+            bridge.sourceFrame,d.Width,h,int(e.read),int(ok),e.nonBlack[0],e.nonBlack[1],e.grid[0],e.grid[1]);
+        else Log("Capture companion sourceFrame=%llu success=%d",bridge.sourceFrame,int(ok));
+    }
     if(!bridge.instance) {
         if(GetTickCount64()<bridge.nextRetry)return;
         if(!bridge.Init(dev.Get())) {bridge.Reset();bridge.nextRetry=GetTickCount64()+5000;return;}
@@ -901,7 +888,10 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
 }
 void Shutdown() {std::lock_guard lock(mutex);bridge.Reset();}
 uint64_t SubmittedPairs() {std::lock_guard lock(mutex);return bridge.pairs;}
-void SetSourceFrame(uint64_t frame) {std::lock_guard lock(mutex);externalFrame=frame;}
+void SetSourceFrame(uint64_t frame,uint32_t captureMode) {
+    std::lock_guard lock(mutex);externalFrame=frame;
+    receiver.mode=static_cast<FrameCapture::Mode>(captureMode);
+}
 void SetTrackingChannel(Transport::Header* shared) {
     std::lock_guard lock(mutex);trackingChannel=shared;
     if(frameReadyEvent)CloseHandle(frameReadyEvent);frameReadyEvent=nullptr;

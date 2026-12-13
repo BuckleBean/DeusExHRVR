@@ -223,8 +223,34 @@ int wmain(int argc,wchar_t** argv) {
     assert(!GamepadBridge::remapActive&&!GamepadBridge::buttonHoldMs[0]&&!GamepadBridge::buttonTapTarget[0]&&!GamepadBridge::stickUpTarget);
     assert(GamepadBridge::screenTarget[0]==XINPUT_GAMEPAD_X);
     assert(DirectionConfig::Read(path.c_str(),L"InteractionAim")==DirectionConfig::Source::Headset);
-    h.menu.request=28;h.menu.hostTick=GetTickCount64();h.menu.requestedInteraction=4;
+    h.menu.request=28;h.menu.hostTick=GetTickCount64();h.menu.requestedInteraction=5;
     GamepadBridge::MenuTick(2);assert(h.menu.result==2&&EngineCamera::interaction==1);
+    {
+        namespace Method=DirectionConfig::Interaction;
+        const auto keys=h.menu.bindings;
+        h.menu.resetBindings=0;h.menu.bindingMask=0;
+        unsigned seq=9200;
+        for(unsigned method:{4u,2u,1u,4u,1u}){
+            h.menu.requestedInteraction=method;
+            request(++seq,45);
+            for(int n=0;n<200&&h.menu.saved!=seq;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+            assert(h.menu.saved==seq&&h.menu.interaction==method&&EngineCamera::interaction==method);
+            assert(Method::ReadMethod(path.c_str())==method&&keys==h.menu.bindings);
+            assert(DirectionConfig::Read(path.c_str(),L"InteractionAim")==Method::Primary(method));
+            if(method!=1)assert(GetPrivateProfileIntW(L"VR",L"LeftHandInteract",9,path.c_str())==unsigned(method==4));
+        }
+        assert(WritePrivateProfileStringW(L"VR",L"LeftHandInteract",nullptr,path.c_str()));
+        assert(WritePrivateProfileStringW(L"VR",L"InteractionAim",L"RightController",path.c_str()));
+        assert(Method::ReadMethod(path.c_str())==4&&Method::WriteMethod(path.c_str(),4));
+        assert(GetPrivateProfileIntW(L"VR",L"LeftHandInteract",9,path.c_str())==9);
+        for(unsigned custom:{0u,3u}){
+            assert(WritePrivateProfileStringW(L"VR",L"InteractionAim",DirectionConfig::Value(custom),path.c_str()));
+            assert(Method::ReadMethod(path.c_str())==custom&&Method::WriteMethod(path.c_str(),custom));
+            assert(!Method::Allowed(4,custom)&&Method::Allowed(custom,4));
+        }
+        assert(Method::WriteMethod(path.c_str(),1));
+        puts("PASS Interaction method live selection, persistence, aliases, custom INI and unchanged bindings");
+    }
     h.menu.request=29;h.menu.hostTick=GetTickCount64();h.menu.requestedInteraction=1;h.menu.resetBindings=0;h.menu.bindingMask=0;h.menu.requestedWorldScale=272.727f;
     GamepadBridge::MenuTick(2);assert(h.menu.worldScale==272.727f&&h.menu.activeWorldScale==300);
     // Calibration writes must not drop the pending scale.
@@ -335,6 +361,7 @@ int wmain(int argc,wchar_t** argv) {
         GamepadBridge::buttonTarget[0]=0;GamepadBridge::buttonTarget[4]=Y;EngineCamera::reasons=0;
         auto grip=[&](bool down){XINPUT_GAMEPAD p{};if(down)p.wButtons=LB;GamepadBridge::ApplyButtons(p);return p.wButtons;};
         {
+            const auto priorMethod=EngineCamera::interaction;
             auto& gate=LadderGrip::gate;
             EngineCamera::leftOwns=false;
             gate.sense(100,42,true);gate.observe(101,42,true);
@@ -348,6 +375,11 @@ int wmain(int argc,wchar_t** argv) {
             auto ready=[&](){auto tick=GetTickCount64();gate.sense(tick,42,true);gate.observe(tick,42,true);};
             ready();assert(grip(true)==Y);assert(!grip(false));
             GamepadBridge::buttonTarget[4]=LB;
+            for(unsigned method:{1u,2u,3u,0u}){
+                EngineCamera::interaction=method;
+                ready();assert(grip(true)==LB&&!GamepadBridge::leftGripLadder);assert(!grip(false));
+            }
+            EngineCamera::interaction=4;
             for(bool remappedGrip:{false,true}){
                 GamepadBridge::remapActive=remappedGrip;
                 gate.reset();assert(grip(true)==LB);
@@ -367,7 +399,7 @@ int wmain(int argc,wchar_t** argv) {
             EngineCamera::leftCarry=true;ready();assert(!grip(true));assert(!grip(false));EngineCamera::leftCarry=false;
             EngineCamera::leftOwns=true;ready();assert(grip(true)==X&&!GamepadBridge::leftGripLadder);
             assert(!grip(false));EngineCamera::leftOwns=false;
-            gate.enabled=false;gate.reset();GamepadBridge::buttonTarget[4]=Y;
+            gate.enabled=false;gate.reset();GamepadBridge::buttonTarget[4]=Y;EngineCamera::interaction=priorMethod;
             puts("PASS left grip ladder: fresh local approval, no competing target, preserve bindings and latch until release");
         }
         EngineCamera::leftOwns=false;assert(grip(true)==Y);assert(grip(false)==0);          // no left prompt: the wheel
@@ -602,6 +634,28 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedHudSize=45;request(139,30);assert(h.menu.result==2&&EngineCamera::hudSize==85);
             h.menu.requestedHudSize=105;request(140,30);assert(h.menu.result==2&&EngineCamera::hudSize==85);
             h.menu.requestedHudSize=0;
+            h.menu.requestedRenderPercent=110;request(9001,30);assert(h.menu.result==2);
+            assert(WritePrivateProfileStringW(L"VR",L"ExperimentalImageControls",L"1",path.c_str()));
+            GamepadBridge::imageNext=ImagePresets::Read(path.c_str());
+            assert(GamepadBridge::imageNext.scale==100&&GamepadBridge::imageNext.inset==1);
+            h.menu.requestedInsetChoice=122;request(9002,30);assert(h.menu.result==2);
+            h.menu.requestedInsetChoice=121;h.menu.requestedRenderPercent=150;request(9003,30);assert(h.menu.result==2);
+            h.menu.requestedRenderPercent=110;request(9004,30);assert(h.menu.result!=2);
+            for(int n=0;n<200&&h.menu.saved!=9004;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+            assert(h.menu.saved==9004&&h.menu.renderPercent==110&&h.menu.insetChoice==121);
+            assert(GetPrivateProfileIntW(L"VR",L"HudInset",0,path.c_str())==120);
+            wchar_t multiplier[32]{};
+            GetPrivateProfileStringW(L"VR",L"ExperimentalRenderScale",L"",multiplier,32,path.c_str());
+            assert(RenderScale::Parse(multiplier)==1.1f);
+            assert(WritePrivateProfileStringW(L"VR",L"ExperimentalRenderScale",L"1.33",path.c_str()));
+            assert(!ImagePresets::Save(path.c_str(),{100,0}));
+            assert(ImagePresets::Save(path.c_str(),{0,1}));
+            assert(ImagePresets::Read(path.c_str()).scale==ImagePresets::Custom);
+            for(auto key:{L"ExperimentalImageControls",L"ExperimentalRenderScale",L"HudInset"})
+                assert(WritePrivateProfileStringW(L"VR",key,nullptr,path.c_str()));
+            h.menu.requestedRenderPercent=h.menu.requestedInsetChoice=0;
+            GamepadBridge::imageNext={};
+            printf("PASS experimental image choices gated, validated, saved, custom multiplier preserved\n");
             // Sprint direction (transport 32).
             wchar_t sprint[32]{};
             GetPrivateProfileStringW(L"VR",L"SprintDirection",L"none",sprint,32,path.c_str());assert(h.menu.sprint==5&&!wcscmp(sprint,L"none"));

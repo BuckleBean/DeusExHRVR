@@ -42,7 +42,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
         s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
         s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
-        s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
+        s.ImageChanged()||s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
     };
     for(int i=0;i<Tabs;++i)if(changedTabs[i]){auto r=Tab(i);Fill(r.x+r.w-9,r.y+5,5,5,active==i?RGB(20,24,16):RGB(233,185,79));}
     auto row=[&](int i,const wchar_t* label,const wchar_t* detail,bool changed=false,const wchar_t* when=L"APPLIES AFTER SAVE"){
@@ -65,7 +65,8 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(1,L"Swap move / turn sticks",L"Swaps the stick axes. Stick-click assignments stay unchanged.",s.draftSwapSticks!=s.originalSwapSticks);choice(SwapSticksRow,s.swapSticksAvailable?(s.draftSwapSticks?L"ON":L"OFF"):L"UNAVAILABLE",s.swapSticksAvailable);
         row(2,L"Button mapping",L"Assign gameplay actions to controller buttons, including tap and hold actions.",s.draftBindings!=s.originalBindings);control(Remap,L"CONFIGURE  >");
         row(3,L"Tap / hold delays",L"Choose how long a button must be held. Configure its tap action in Button mapping.",s.draftHold!=s.originalHold);control(HoldDelaysRow,L"ADJUST  >");
-        row(4,L"Interaction aim",L"Choose the direction used to select doors and usable objects. Weapon aiming is unchanged.",s.draftInteraction!=s.originalInteraction);choice(Interaction,s.draftInteraction==1?L"HEAD":s.draftInteraction==2?L"RIGHT HAND":L"FROM CONFIG");
+        row(4,L"Interaction method",L"Choose how to select objects. With Both Hands, either hand can select a target when Forgiving Aim is on. Button bindings stay the same.",s.draftInteraction!=s.originalInteraction);
+        choice(Interaction,DirectionConfig::Interaction::Label(s.draftInteraction));
         row(5,L"Grenades",L"Choose throw direction and whether to show the landing ring.",s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker);control(Grenades,L"CONFIGURE  >");
     }else if(s.tab==TabGrenades){
         row(0,L"Grenade aim",L"Choose which direction steers grenade throws. Default uses the game's own aim.",s.draftThrowAim!=s.originalThrowAim);choice(ThrowAimRow,s.originalThrowAim?(s.draftThrowAim==2?L"HEAD":s.draftThrowAim==3?L"RIGHT HAND":s.draftThrowAim==4?L"LEFT HAND":L"DEFAULT"):L"UNAVAILABLE",s.originalThrowAim!=0);
@@ -99,11 +100,20 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(0,L"Brightness",L"Adjust the headset image brightness.",s.draftBrightness!=s.originalBrightness);swprintf_s(value,L"%+d",s.draftBrightness);number(BrightnessMinus,BrightnessPlus,s.imageAvailable?value:L"UNAVAILABLE",s.imageAvailable);
         row(1,L"Contrast",L"Adjust the headset image contrast.",s.draftContrast!=s.originalContrast);swprintf_s(value,L"%+d",s.draftContrast);number(ContrastMinus,ContrastPlus,s.imageAvailable?value:L"UNAVAILABLE",s.imageAvailable);
         row(2,L"Original image",L"Reset only Brightness and Contrast to zero. Save to apply.");control(ImageReset,L"RESET TO 0",s.imageAvailable);
+        if(s.originalImage.Changed()){
+            const bool scale=s.originalImage.scale&&s.originalImage.scale!=ImagePresets::Custom;
+            const bool inset=s.originalImage.inset&&s.originalImage.inset!=ImagePresets::Custom;
+            row(3,L"Render scale",L"Experimental. Higher values can sharpen text but may cause stutter or crashes. 100% uses the headset recommendation.",s.draftImage.scale!=s.originalImage.scale,L"RESTART GAME");
+            swprintf_s(value,L"%u%%",unsigned(s.draftImage.scale));number(RenderMinus,RenderPlus,scale?value:L"INI ONLY",scale);
+            row(4,L"HUD inset",L"Moves side indicators inward without shrinking text. Requires DEFAULT HUD placement. Zero restores original positions.",s.draftImage.inset!=s.originalImage.inset,L"RESTART GAME");
+            swprintf_s(value,L"%d",int(s.draftImage.inset)-1);number(InsetMinus,InsetPlus,inset?value:L"INI ONLY",inset);
+        }
     }
     Fill(1080,216,300,480,RGB(25,29,22));Paragraph(heading,1100,236,260,85,RGB(233,185,79));Paragraph(help,1100,330,260,275);Paragraph(timing,1100,625,260,65,RGB(233,185,79));
     if(s.tab==TabControls&&s.helpRow==0){auto fire=Assigned(TriggerRT,s.draftBindings,game),aim=Assigned(TriggerLT,s.draftBindings,game);Paragraph((L"Fire: "+fire+L"    Aim: "+aim).c_str(),240,650,800,80);}
     const wchar_t* status=L"Select a value to change it.";
     if(s.saving)status=L"Saving...";
+    else if(s.committed&&s.ImageChanged()&&game.result==3)status=L"Save failed. Check settings and retry.";
     else if(s.committed)status=game.result==3?L"Applied; save failed. Retry Save, or Close to leave.":L"Change refused. Retry Save, or Close to leave.";
     else if(s.Dirty()){swprintf_s(value,L"%d unsaved changes across all player tabs",s.Changes());status=value;}
     else if(game.worldScale!=game.activeWorldScale)status=L"World scale saved. Resume to apply it.";
