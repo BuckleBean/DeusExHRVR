@@ -25,6 +25,7 @@
 #include "RoomscaleTrace.h"
 #include "HeadCenteredTurning.h"
 #include "PhysicalFollow.h"
+#include "RoomOrientation.h"
 #include "LadderGrip.h"
 #include "CoverFollow.h"
 #include "WorldScaleConfig.h"
@@ -1488,6 +1489,9 @@ void RefreshScreenMode() {
 }
 Transport::Pose reference{},recenterPose{};
 bool headCenteredTurning{},physicalRotation{},physicalWalking{};
+bool snapRealign{},alignThirdPerson{},dialogueContinuity{},bodyDirectionArrow{};
+RoomOrientation::Entry roomEntry;
+RoomOrientation::Conversation shopView;
 PhysicalFollow::State followBody; // stateMutex
 HeadCenteredTurning::Pivot turnPivot;
 bool levelRecenter=true;
@@ -1745,6 +1749,7 @@ struct Snapshot {
     uint32_t inputIndex=~0u;
     bool active{};
     bool nativeHeading{};
+    uint32_t facingArrow{};
     bool coverTargetValid{};float coverTarget[3]{};
     bool handPointerValid[2]{};float handPointer[2][3]{}; // [0] right, [1] left
     CameraMath::Matrix tiltedWorld; // world before LevelFrozenView, still accepted by CreateHook
@@ -2287,7 +2292,9 @@ float* __fastcall NativeLookInputHook(void* self,void*,float* out,void* context)
     std::unique_lock<std::mutex> followLock(stateMutex,std::defer_lock);
     float step=0;
     const float beforeFollow=angles[2];
-    if(physicalRotation&&!menuTurnUndone&&snapDegrees==0){
+    // Snap degrees are already included in angles. Transfer the measured
+    // headset residual separately so the view turns by exactly the snap.
+    if(!menuTurnUndone&&(snapDegrees!=0?snapRealign:physicalRotation)){
         followLock.lock();
         if(FollowAllowed(uintptr_t(instance),manager,GetTickCount64())){
             step=followBody.takeTurn();
@@ -7670,6 +7677,11 @@ void __fastcall UpdateHook(void* self,void*) {
             if(active!=manager+0x6f0){dialogueState.Reset(dialogue);holdingPlayerBase=false;}
             const int roomReset=recenterRequested?2:!referenceValid?1:0;
             int roomRide=-1;
+            bool resumedShop=false,alignedEntry=false;
+            const auto conversation=uintptr_t(conversationCamera.load());
+            if(roomReset||previousScale!=worldScale||active!=manager+0x6f0){
+                shopView={};roomEntry={};
+            }
             if(!referenceValid || recenterRequested){
                 reference=recenterPose=LevelReference(t.head);turnPivot.reset(reference);followBody.pause();
                 referenceValid=true;recenterRequested=false;
@@ -7727,7 +7739,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     } else {
                         if(DiagnosticOptions::runtime)nativeHeadingPeakDelta=std::max(nativeHeadingPeakDelta,delta);
                         renderBase=clean;current.nativeHeading=true;if(DiagnosticOptions::runtime)++nativeHeadingUsed;
-                        if((headCenteredTurning||physicalRotation||physicalWalking)&&levelRecenter&&instance&&cameraModeIndex.load()==0&&
+                        if((headCenteredTurning||physicalRotation||physicalWalking||snapRealign||bodyDirectionArrow)&&levelRecenter&&instance&&cameraModeIndex.load()==0&&
                            !nativeScope&&!coverCamera.held&&!coverCamera.restore){
                             // Some scripted cameras keep Combat mode while moving off the player.
                             auto* playerPos=reinterpret_cast<const float*>(uintptr_t(instance)+0x20);
@@ -7950,6 +7962,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     static TakedownView::State takedown;
                     static CameraMath::Matrix takedownView;static uint64_t takedownViewAt{};
                     const bool started=takedownStarted.exchange(false),ended=takedownEnded.exchange(false);
+                    roomEntry.sequence(started,ended,now);
                     const bool bone=cameraModeIndex.load()==4;
                     auto viewEntity=*reinterpret_cast<const unsigned char* const*>(active+0xaa0);
                     bool viewGood=false,offBody=false;
@@ -8012,8 +8025,11 @@ void __fastcall UpdateHook(void* self,void*) {
                 const bool wasHeld=holdingPlayerBase;
                 const bool gameplay=!gameMenuOpen&&!wheelOpen&&!immersiveScopeActive&&
                     NativeCombatCamera(const_cast<unsigned char*>(entity),reinterpret_cast<uintptr_t>(manager));
+                if(dialogueContinuity)resumedShop=shopView.resume(dialogueState,conversation,player,uintptr_t(manager),worldScale,body,now);
                 holdingPlayerBase=dialogueState.Update(fixedDialogueCamera.load(),dialogue,
                     gameplay,player,body,worldScale,now,renderBase);
+                if(dialogueContinuity&&conversation&&holdingPlayerBase)
+                    shopView.remember(conversation,player,uintptr_t(manager),worldScale,body,renderBase);
                 if((entering&&!holdingPlayerBase)||wasHeld!=holdingPlayerBase){
                     FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){
                         fprintf(f,"dialogueHold=%d frame=%llu fallback=%d\n",int(holdingPlayerBase),frameId.load(),int(entering&&!holdingPlayerBase));fclose(f);
@@ -8024,16 +8040,21 @@ void __fastcall UpdateHook(void* self,void*) {
             // Change the shared origin before deriving the hand, eye or interaction poses.
             // Leave the real recenter pose intact for diagnostics and hand-motion reset detection.
             HeadCenteredTurning::Change pivotChange{};
-            if(turnActor&&!holdingPlayerBase&&roomRide<=0&&!calibrating){
+            const auto entryActor=active==manager+0x6f0?*reinterpret_cast<uintptr_t*>(active+0xaa0):0;
+            const bool thirdSequence=roomEntry.sequenceUntil&&!firstPersonTakedowns.load();
+            const int entryKind=alignThirdPerson&&levelRecenter&&motionControls&&!dialogue&&!holdingPlayerBase&&
+                !gameMenuOpen&&!wheelOpen&&!calibrating?(cameraModeIndex.load()==2?1:thirdSequence?2:0):0;
+            alignedEntry=roomEntry.update(entryKind,entryActor,LevelReference(t.head),reference,turnPivot);
+            if(turnActor&&!entryKind&&!holdingPlayerBase&&roomRide<=0&&!calibrating){
                 HeadCenteredTurning::Sample sample{turnActor,uintptr_t(manager),now,nativeHeadingSample.yaw,worldScale,
                     {renderBase.m[12],renderBase.m[13],renderBase.m[14]}};
-                if((physicalRotation||physicalWalking)&&!screenReasons&&!readerOpen.load()&&SnapForeground()){
+                if((physicalRotation||physicalWalking||snapRealign)&&!screenReasons&&!readerOpen.load()&&SnapForeground()){
                     const auto pos=reinterpret_cast<const float*>(turnActor+0x20);
                     auto body=sample;body.base={pos[0],pos[1],pos[2]};
                     const bool neutral=t.gamepad.valid&&std::abs(int(t.gamepad.leftX))<6000&&
                         std::abs(int(t.gamepad.leftY))<6000&&!NativeSprinting();
                     followBody.update(body,t.id,t.tick,t.head,reference,turnPivot,
-                        physicalRotation,physicalWalking&&neutral,feedback);
+                        physicalRotation,physicalWalking&&neutral,feedback,snapRealign);
                 }else followBody.pause();
                 if(headCenteredTurning)pivotChange=turnPivot.update(sample,t.head,reference);
                 else turnPivot.pause();
@@ -8344,14 +8365,23 @@ void __fastcall UpdateHook(void* self,void*) {
             current.tracking=immersiveScopeActive?ImmersiveScope::Zoom(t,scopeMagnification.load()):t;
             current.active=true;current.managerAddress=reinterpret_cast<uintptr_t>(self);
             current.playerInstance=active==manager+0x6f0?*reinterpret_cast<void**>(active+0xaa0):nullptr;
+            current.facingArrow=0;
+            if(bodyDirectionArrow&&turnActor&&!entryKind&&!holdingPlayerBase&&roomRide<=0&&!calibrating&&
+               !readerOpen.load()&&!current.immersiveScoped&&now>=t.tick&&now-t.tick<100){
+                float measured{};
+                if(ReadSprintMemory(turnActor+0x38,&measured,4))
+                    current.facingArrow=RoomOrientation::arrow(measured,current.world);
+            }
             auto& room=RoomscaleTrace::log;
-            if(room.active.load()&&(feedback.turned||feedback.speed||feedback.issued||feedback.blocked||std::abs(pivotChange.radians)>.00001f||room.due(now,cameraModeIndex.load(),roomRide,roomReset))){
+            if(room.active.load()&&(alignedEntry||resumedShop||feedback.turned||feedback.speed||feedback.issued||feedback.blocked||std::abs(pivotChange.radians)>.00001f||room.due(now,cameraModeIndex.load(),roomRide,roomReset))){
                 RoomscaleTrace::Row r{};
                 r.tick=now;r.frame=frameId.load();r.tracking=t.id;r.scale=worldScale;
                 r.mode=cameraModeIndex.load();r.reset=roomReset;r.ride=roomRide;
                 r.dialogue=dialogue;r.scope=immersiveScopeActive;r.heading=current.nativeHeading;
                 r.native=RoomscaleTrace::pose(current.originalWorld);r.render=RoomscaleTrace::pose(renderBase);
                 r.view=RoomscaleTrace::pose(current.world);r.relative=RoomscaleTrace::offset(recenterPose,t.head);
+                r.entry=alignedEntry;r.shop=resumedShop;r.snapAlign=snapRealign;
+                if(current.facingArrow)r.arrowDeg=RoomOrientation::angle(current.facingArrow)*.01f;
                 r.rotate=physicalRotation;r.walk=physicalWalking;r.follow=followBody.actor!=0;
                 r.turnDeg=feedback.turned*RoomscaleTrace::Degrees;r.speed=feedback.speed;
                 r.calls=feedback.calls;r.issued=feedback.issued;r.travelCm=feedback.travel*100;
@@ -8381,7 +8411,10 @@ void __fastcall UpdateHook(void* self,void*) {
             }
 
         }
-        if(!current.active){turnPivot.pause();followBody.pause();dialogueState.Reset(dialogue);holdingPlayerBase=false;}
+        if(!current.active){
+            if(!requested||recenterRequested)shopView={};
+            else shopView.screen(screenReasons,uintptr_t(conversationCamera.load()));
+            turnPivot.pause();followBody.pause();dialogueState.Reset(dialogue);holdingPlayerBase=false;}
         PublishDialogueDof(fixedDialogueCamera.load() && holdingPlayerBase && current.active &&
             requested && !screenReasons && !gameMenuOpen && !wheelOpen);
         if(!calibrationUpdated)calibration.Cancel();
@@ -8604,7 +8637,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
         // (PrimitiveHook) but is not an eye of the pair.
         if(scopeLensPass){drawing=previous;drawnEyes=previousEyes;return;}
         std::lock_guard lock(stateMutex);
-        if(pairInfo.mode==0){pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;ExportThrowMarker(pairInfo,drawing);ExportCoverTarget(pairInfo,drawing);ExportHandPointers(pairInfo,drawing);}
+        if(pairInfo.mode==0){pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;ExportThrowMarker(pairInfo,drawing);ExportCoverTarget(pairInfo,drawing);ExportHandPointers(pairInfo,drawing);pairInfo.handPointerState|=drawing.facingArrow;}
         if(pairInfo.tracking.id!=drawing.tracking.id)pairInfo.mode=2;
         pairInfo.eyeMask|=drawnEyes;
     }
@@ -9228,6 +9261,9 @@ void Install() {
     liveWorldScale.Request(WorldScaleConfig::Read(config));
     const float worldScale=liveWorldScale.BeginCamera();
     lockVerticalCamera=GetPrivateProfileIntW(L"VR",L"LockVerticalCamera",0,config)!=0;
+    snapRealign=GetPrivateProfileIntW(L"VR",L"SnapRealign",0,config)!=0;
+    dialogueContinuity=GetPrivateProfileIntW(L"VR",L"DialogueContinuity",0,config)!=0;
+    bodyDirectionArrow=GetPrivateProfileIntW(L"VR",L"BodyDirectionArrow",0,config)!=0;
     physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",0,config)!=0;
     physicalWalking=GetPrivateProfileIntW(L"VR",L"PhysicalWalking",0,config)!=0;
     headCenteredTurning=GetPrivateProfileIntW(L"VR",L"HeadCenteredTurning",0,config)!=0;
@@ -9737,6 +9773,8 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     // Menus/videos can keep presenting while simulation (and camera updates)
     // is paused. Refresh here as well, before the following frame is built.
     RefreshScreenMode();if(screenReasons)current.active=false;
+    if(!requested||recenterRequested)shopView={};
+    else shopView.screen(screenReasons,uintptr_t(conversationCamera.load()));
     if(screenReasons || !requested || recenterRequested){dialogueState.Reset(conversationCamera.load()!=nullptr);holdingPlayerBase=false;}
     if(screenReasons || gameMenuOpen || wheelOpen || !requested || recenterRequested || !fixedDialogueCamera.load())PublishDialogueDof(false);
     if(screenReasons || gameMenuOpen || !requested || recenterRequested)calibration.Cancel();
@@ -10049,9 +10087,11 @@ void __fastcall TakedownStartHook(void* self,void*){takedownStarted=true;origina
 void __fastcall TakedownEndHook(void* self,void*){takedownEnded=true;originalTakedownEnd(self);}
 void InstallTakedownHooks() {
     wchar_t config[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
-    if(!GetPrivateProfileIntW(L"VR",L"FirstPersonTakedowns",0,config))return;
+    alignThirdPerson=GetPrivateProfileIntW(L"VR",L"AlignThirdPerson",0,config)!=0;
+    const bool first=GetPrivateProfileIntW(L"VR",L"FirstPersonTakedowns",0,config)!=0;
+    if(!first&&!alignThirdPerson)return;
     takedownLog=GetPrivateProfileIntW(L"VR",L"FirstPersonTakedownsLog",0,config)!=0;
-    HandOnlyGeometry::rideArmsEnabled=true;
+    HandOnlyGeometry::rideArmsEnabled=first;
     auto start=reinterpret_cast<void*>(VA(0x7c83c0)),end=reinterpret_cast<void*>(VA(0x7c8890));
     const auto slot=reinterpret_cast<const uintptr_t*>(VA(0xab7cbc))[13];
     if(slot!=uintptr_t(start)||memcmp(start,"\x56\x8b\xf1\xe8",4)||memcmp(end,"\x55\x8b\xec\x83\xe4\xf0\x81\xec",8)) {
@@ -10059,7 +10099,7 @@ void InstallTakedownHooks() {
     }
     const bool madeStart=MH_CreateHook(start,(void*)&TakedownStartHook,(void**)&originalTakedownStart)==MH_OK;
     const bool madeEnd=madeStart&&MH_CreateHook(end,(void*)&TakedownEndHook,(void**)&originalTakedownEnd)==MH_OK;
-    if(madeEnd&&MH_EnableHook(start)==MH_OK&&MH_EnableHook(end)==MH_OK){firstPersonTakedowns=true;TakedownNote("installed",0);return;}
+    if(madeEnd&&MH_EnableHook(start)==MH_OK&&MH_EnableHook(end)==MH_OK){firstPersonTakedowns=first;TakedownNote(first?"installed":"entry only",0);return;}
     if(madeStart){MH_DisableHook(start);MH_RemoveHook(start);}
     if(madeEnd){MH_DisableHook(end);MH_RemoveHook(end);}
     TakedownNote("not installed: hook failed",0);

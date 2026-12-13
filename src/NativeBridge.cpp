@@ -11,6 +11,7 @@
 #include "MenuCursorExtract.h"
 #include "ThrowMarker.h"
 #include "CoverCrosshair.h"
+#include "RoomOrientation.h"
 #include "HandPointer.h"
 #include "ImagePass.h"
 #include "RenderScale.h"
@@ -171,12 +172,22 @@ struct Bridge {
         Log("Hand pointers ready format=%d images=%u",int(format),n);
         return true;
     }
-    bool EnsureCrosshair() {
-        if(crosshairReady)return true;
-        if(crosshairFailed)return false;
-        crosshairFailed=true;
+    XrSwapchain compassChain{};
+    bool compassReady{},compassFailed{};
+    unsigned compassMaxLayers{};
+    bool EnsureCrosshair() {return EnsureIcon(false);}
+    bool EnsureIcon(bool compass) {
+        static_assert(RoomOrientation::Size==CoverCrosshair::Size);
+        auto& chain=compass?compassChain:crosshairChain;
+        auto& ready=compass?compassReady:crosshairReady;
+        auto& failedIcon=compass?compassFailed:crosshairFailed;
+        const char* label=compass?"Body arrow":"Cover crosshair";
+        if(ready)return true;
+        if(failedIcon)return false;
+        failedIcon=true;
         XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
-        if(XR_FAILED(xrGetSystemProperties(instance,system,&props))||props.graphicsProperties.maxLayerCount<4){Log("Cover crosshair unavailable: fewer than 4 layers");return false;}
+        if(XR_FAILED(xrGetSystemProperties(instance,system,&props))||props.graphicsProperties.maxLayerCount<4){Log("%s unavailable: fewer than 4 layers",label);return false;}
+        if(compass)compassMaxLayers=props.graphicsProperties.maxLayerCount;
         uint32_t n{};if(XR_FAILED(xrEnumerateSwapchainFormats(session,0,&n,nullptr)))return false;
         std::vector<int64_t> formats(n);if(XR_FAILED(xrEnumerateSwapchainFormats(session,n,&n,formats.data())))return false;
         DXGI_FORMAT format=DXGI_FORMAT_UNKNOWN;
@@ -184,28 +195,28 @@ struct Bridge {
                             DXGI_FORMAT_R8G8B8A8_UNORM,DXGI_FORMAT_B8G8R8A8_UNORM}) {
             if(std::find(formats.begin(),formats.end(),int64_t(candidate))!=formats.end()){format=candidate;break;}
         }
-        if(format==DXGI_FORMAT_UNKNOWN){Log("Cover crosshair unavailable: no RGBA/BGRA swapchain format");return false;}
+        if(format==DXGI_FORMAT_UNKNOWN){Log("%s unavailable: no RGBA/BGRA swapchain format",label);return false;}
         XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};ci.usageFlags=XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT|XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
         ci.format=format;ci.sampleCount=1;ci.width=ci.height=CoverCrosshair::Size;ci.faceCount=ci.arraySize=ci.mipCount=1;
-        if(XR_FAILED(xrCreateSwapchain(session,&ci,&crosshairChain))){Log("Cover crosshair swapchain creation failed");return false;}
-        if(XR_FAILED(xrEnumerateSwapchainImages(crosshairChain,0,&n,nullptr)))return false;
+        if(XR_FAILED(xrCreateSwapchain(session,&ci,&chain))){Log("%s swapchain creation failed",label);return false;}
+        if(XR_FAILED(xrEnumerateSwapchainImages(chain,0,&n,nullptr)))return false;
         std::vector<XrSwapchainImageD3D11KHR> images(n,{XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR});
-        if(XR_FAILED(xrEnumerateSwapchainImages(crosshairChain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data()))))return false;
-        auto pixels=CoverCrosshair::Pixels();
+        if(XR_FAILED(xrEnumerateSwapchainImages(chain,n,&n,reinterpret_cast<XrSwapchainImageBaseHeader*>(images.data()))))return false;
+        auto pixels=compass?RoomOrientation::pixels():CoverCrosshair::Pixels();
         if(format==DXGI_FORMAT_B8G8R8A8_UNORM_SRGB||format==DXGI_FORMAT_B8G8R8A8_UNORM)ThrowMarker::SwapRedBlue(pixels);
         // Every image gets the ring once, so whichever the runtime keeps shows it.
         for(uint32_t k=0;k<n;k++) {
             uint32_t index{};XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-            if(XR_FAILED(xrAcquireSwapchainImage(crosshairChain,&ai,&index)))return false;
+            if(XR_FAILED(xrAcquireSwapchainImage(chain,&ai,&index)))return false;
             XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wi.timeout=XR_INFINITE_DURATION;
             XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
-            if(XR_FAILED(xrWaitSwapchainImage(crosshairChain,&wi))){xrReleaseSwapchainImage(crosshairChain,&ri);return false;}
+            if(XR_FAILED(xrWaitSwapchainImage(chain,&wi))){xrReleaseSwapchainImage(chain,&ri);return false;}
             if(index<images.size())context->UpdateSubresource(images[index].texture,0,nullptr,pixels.data(),CoverCrosshair::Size*4,0);
             context->Flush();
-            if(XR_FAILED(xrReleaseSwapchainImage(crosshairChain,&ri)))return false;
+            if(XR_FAILED(xrReleaseSwapchainImage(chain,&ri)))return false;
         }
-        crosshairReady=true;crosshairFailed=false;
-        Log("Cover crosshair ready format=%d images=%u transport=%u",int(format),n,Transport::Version);
+        ready=true;failedIcon=false;
+        Log("%s ready format=%d images=%u transport=%u",label,int(format),n,Transport::Version);
         return true;
     }
     uint32_t menuLastRequest{},menuLastAck{},menuLastResult{},menuLastSaved{};
@@ -388,6 +399,8 @@ struct Bridge {
         menuImages.clear();if(menuChain)xrDestroySwapchain(menuChain);menuChain=XR_NULL_HANDLE;
         if(markerChain)xrDestroySwapchain(markerChain);markerChain=XR_NULL_HANDLE;markerReady=markerFailed=markerWasShown=false;
         if(pointerChain)xrDestroySwapchain(pointerChain);pointerChain=XR_NULL_HANDLE;pointerReady=pointerFailed=false;
+        if(compassChain)xrDestroySwapchain(compassChain);
+        compassChain=XR_NULL_HANDLE;compassReady=compassFailed=false;compassMaxLayers=0;
         if(crosshairChain)xrDestroySwapchain(crosshairChain);crosshairChain=XR_NULL_HANDLE;crosshairReady=crosshairFailed=crosshairWasShown=false;
         menuDraw.Reset();menuUI={};menuGame={};gamePointer={};gamePointerWasActive=gamePointerWasDown=false;menuRecenterRequest=0;menuReady=menuFailed=false;
         menuFormat=DXGI_FORMAT_UNKNOWN;menuPixels.clear();menuWasVisible=menuWasOpen=false;
@@ -675,7 +688,8 @@ struct Bridge {
         XrCompositionLayerQuad quads[2]{{XR_TYPE_COMPOSITION_LAYER_QUAD},{XR_TYPE_COMPOSITION_LAYER_QUAD}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         XrCompositionLayerProjectionView projectionViews[2]{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
-        const XrCompositionLayerBaseHeader* layers[6]{}; uint32_t layerCount=0;
+        XrCompositionLayerQuad compassPanel{XR_TYPE_COMPOSITION_LAYER_QUAD};
+        const XrCompositionLayerBaseHeader* layers[7]{}; uint32_t layerCount=0;
         if(fs.shouldRender && EnsureSwapchain(d,h)) {
             uint32_t index=0; XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
             if(Good(xrAcquireSwapchainImage(swapchain,&ai,&index),"xrAcquireSwapchainImage")) {
@@ -772,6 +786,19 @@ struct Bridge {
                                 markerLayer.subImage.swapchain=markerChain;
                                 markerLayer.subImage.imageRect={{0,0},{int32_t(ThrowMarker::Size),int32_t(ThrowMarker::Size)}};
                                 layers[layerCount++]=reinterpret_cast<XrCompositionLayerBaseHeader*>(&markerLayer);
+                            }
+                            // Reserve the menu's layer. Use the pose from this exact rendered pair.
+                            if((renderInfo.handPointerState&RoomOrientation::Visible)&&!menuUI.blocked&&
+                               !frozenShift&&EnsureIcon(true)&&layerCount+1<compassMaxLayers&&layerCount<6){
+                                const auto p=RoomOrientation::panel(renderInfo.tracking.head,renderInfo.handPointerState);
+                                compassPanel.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+                                compassPanel.space=space;compassPanel.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
+                                compassPanel.pose={{p.orientation.x,p.orientation.y,p.orientation.z,p.orientation.w},
+                                    {p.position.x,p.position.y,p.position.z}};
+                                compassPanel.size={.082f,.082f};
+                                compassPanel.subImage.swapchain=compassChain;
+                                compassPanel.subImage.imageRect={{0,0},{int32_t(RoomOrientation::Size),int32_t(RoomOrientation::Size)}};
+                                layers[layerCount++]=reinterpret_cast<XrCompositionLayerBaseHeader*>(&compassPanel);
                             }
                             if(marker!=markerWasShown){markerWasShown=marker;Log("Throw marker %s at %.2f,%.2f,%.2f facing %s %.2f,%.2f,%.2f",marker?"shown":"hidden",
                                 renderInfo.markerPosition[0],renderInfo.markerPosition[1],renderInfo.markerPosition[2],

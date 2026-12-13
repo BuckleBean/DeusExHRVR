@@ -7,7 +7,17 @@ RoomscaleLog=0
 HeadCenteredTurning=0
 ; Experimental first-person headset follow, same prerequisites as above.
 ; Independent switches. Restart to change. F9 resets the tracking reference.
+; Follow the headset one-to-one in yaw during ordinary gameplay.
 PhysicalRotation=0
+; Independent roomscale switches. Set any to 0 and restart to disable.
+; Align Jensen on snap turns. Enable HeadCenteredTurning for headset pivot.
+SnapRealign=0
+; Center on entry to ladders and third-person takedowns.
+AlignThirdPerson=0
+; Preserve a held fixed conversation camera through shop screens.
+DialogueContinuity=0
+; Debug arrow below center. Up means Jensen faces where you look.
+BodyDirectionArrow=0
 ; Neutral stick only. Test on level ground. No headset wall collision.
 PhysicalWalking=0
 ; Developer tools: 1 reveals DEV in VR Settings; 0 (default) hides it.

@@ -26,7 +26,7 @@ struct State {
     uintptr_t actor{},manager{};
     uint64_t tick{},id{},sample{},waiting{};
     XY lastHead{},anchor{},player{},velocity{};
-    float heading{},freeYaw{},turn{},mapping{},scale{},applied{};
+    float heading{},turn{},mapping{},scale{},applied{};
     bool level{};
     unsigned calls{},issued{};
     void pause(){*this={};}
@@ -55,7 +55,7 @@ struct State {
     }
     void update(const HeadCenteredTurning::Sample& s,uint64_t poseId,uint64_t stamp,
                 const Transport::Pose& head,Transport::Pose& ref,HeadCenteredTurning::Pivot& pivot,
-                bool rotate,bool walk,Feedback& log){
+                bool rotate,bool walk,Feedback& log,bool snapAlign=false){
         const XY h{head.position.x,-head.position.z},p{s.base.x,s.base.y};
         const auto f=CameraMath::Rotate(head.orientation,{0,0,-1});
         const float yaw=std::atan2(-f.x,-f.z);
@@ -63,21 +63,16 @@ struct State {
         if(!s.actor||!s.manager||!poseId||s.tick<stamp||s.tick-stamp>=100||
            !std::isfinite(h.length())||!std::isfinite(p.length())||!std::isfinite(yaw)||
            !std::isfinite(s.yaw)||!std::isfinite(s.scale)||s.scale<=0){pause();return;}
+        // A pause invalidates input, not the actual headset-to-body relationship.
+        // Compute the signed residual afresh, including the first pose after a pause.
+        const float residual=std::remainder(yaw-2*std::atan2(ref.orientation.y,ref.orientation.w),Tau);
+        const bool fresh=poseId!=id;
         const float delta=std::remainder(yaw-heading,Tau);
         if(!ready(s.actor,s.manager,s.tick)||scale!=s.scale||poseId<id||stamp<sample||
            (h-lastHead).length()>.25f||(p-player).length()>.25f*s.scale||
            (horizontal&&level&&std::abs(delta)>60*Deg)){
             pause();actor=s.actor;manager=s.manager;scale=s.scale;anchor=h;
         }else{
-            if(poseId!=id){
-                turn=0;
-                if(rotate&&horizontal&&level){
-                    freeYaw=std::remainder(freeYaw+delta,Tau);
-                    const float limit=std::fmin(3.f,.15f*float(stamp-sample))*Deg;
-                    const float excess=std::fmax(0.f,std::abs(freeYaw)-25*Deg);
-                    turn=std::copysign(std::fmin(limit,excess),freeYaw);
-                }else freeYaw=0;
-            }
             // Multiple native reads are one request. Credit measured motion
             // only once, in the coordinate frame used to request it.
             log.calls=calls;log.issued=issued;
@@ -95,6 +90,9 @@ struct State {
                 }
             }
         }
+        if(fresh){
+            turn=(rotate||snapAlign)&&horizontal&&std::isfinite(residual)&&std::abs(residual)>.00001f?residual:0;
+        }
         if(!walk){anchor=h;waiting=0;}
         const XY error=h-anchor;
         const float distance=error.length();
@@ -111,6 +109,6 @@ struct State {
         }else waiting=0;
         tick=s.tick;id=poseId;sample=stamp;heading=yaw;level=horizontal;lastHead=h;player=p;
     }
-    void confirmed(float step){freeYaw-=step;applied+=step;}
+    void confirmed(float step){applied+=step;}
 };
 }

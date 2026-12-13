@@ -6,6 +6,7 @@
 #include "RoomscaleTrace.h"
 #include "HeadCenteredTurning.h"
 #include "PhysicalFollow.h"
+#include "RoomOrientation.h"
 static int failures=0;
 static void Check(bool ok,const char* name){printf("%s %s\n",ok?"PASS":"FAIL",name);if(!ok)++failures;}
 static bool Near(float a,float b){return std::abs(a-b)<.0005f;}
@@ -73,7 +74,7 @@ int main() {
         head.position.x=.2f;head.orientation={0,.38268343f,0,.92387953f};
         s.tick+=20;frame();
         const float step=state.takeTurn();
-        Check(std::abs(step-3*Deg)<.0001f&&state.takeTurn()==0,"room: one bounded turn");
+        Check(std::abs(step-45*Deg)<.0001f&&state.takeTurn()==0,"room: one full turn");
         state.confirmed(step);s.yaw+=step;
         const auto expected=CameraMath::HeadWorld(NativeHeading::Base(0,{}),ref,head,300);
         state.settle(ref,pivot);
@@ -91,6 +92,55 @@ int main() {
         Check(log.speed==0&&state.takeTurn()==0,"room: both disabled");
         state.pause();
         Check(!state.ready(1,2,s.tick),"room: reset");
+    }
+    {
+        using namespace RoomOrientation;
+        using PhysicalFollow::Deg;
+        auto yaw=[](float d){return Transport::Quaternion{0,std::sin(d*Deg/2),0,std::cos(d*Deg/2)};};
+        HeadCenteredTurning::Pivot pivot;
+        Transport::Pose h{},ref{};ref.orientation=yaw(-170);h.orientation=yaw(170);
+        PhysicalFollow::State st;PhysicalFollow::Feedback feedback{};
+        HeadCenteredTurning::Sample a{1,2,100,0,300,{}};
+        auto read=[&](bool rotate,bool snap){
+            st.update(a,a.tick,a.tick,h,ref,pivot,rotate,false,feedback,snap);return st.takeTurn();
+        };
+        Check(std::abs(read(true,false)+20*Deg)<.0001f,"room: short way through yaw wrap");
+        a.tick+=328;h.orientation=yaw(-40);
+        Check(std::abs(read(true,false)-130*Deg)<.0001f,"room: recover absolute facing across 328ms pause");
+        a.tick+=16;
+        Check(std::abs(read(false,true)-130*Deg)<.0001f,"room: independent snap residual");
+        a.tick+=16;h.orientation={.7071068f,0,0,.7071068f};
+        Check(!read(true,true),"room: no undefined vertical heading");
+        h.orientation=yaw(90);h.position={.3f,1.8f,-.2f};ref.position.y=1.6f;
+        Entry entry;
+        Check(entry.update(1,1,h,ref,pivot)&&ref.position.y==1.6f&&ref.position.x==.3f&&
+            ref.position.z==-.2f&&ref.orientation.y==h.orientation.y,"room: centered ladder without height reset");
+        h.orientation=yaw(110);h.position.x=.5f;
+        Check(!entry.update(1,1,h,ref,pivot)&&ref.position.x==.3f&&ref.orientation.y!=h.orientation.y,
+            "room: can turn and lean during climb");
+        entry.sequence(true,false,600);
+        Check(entry.sequenceUntil&&entry.update(2,1,h,ref,pivot),"room: independent third person entry");
+        entry.sequence(false,true,650);Check(!entry.sequenceUntil,"room: sequence exit");
+        Conversation c;DialogueCamera::State state;
+        auto held=NativeHeading::Base(155*Deg,{});held.m[14]=500;
+        c.remember(1,2,3,300,{},held);c.screen(1,1);
+        auto actual=NativeHeading::Base(-86*Deg,{});
+        Check(c.resume(state,1,2,3,300,{},10000)&&state.Update(true,true,false,2,{},300,10000,actual)&&
+            std::abs(CameraMath::HeadingDelta(actual,held))<.0001f,"room: preserve same shop dialogue past timeout");
+        c.screen(1,1);
+        Check(!c.resume(state,1,2,3,300,{100,0,0},10100),"room: reject moved player");
+        c.remember(1,2,3,300,{},held);c.screen(1,1);
+        Check(!c.resume(state,4,2,3,300,{},10100),"room: reject different conversation");
+        const auto view=NativeHeading::Base(0,{});
+        const auto left=arrow(-90*Deg,view)|3u,right=arrow(90*Deg,view);
+        Check(angle(left)==9000&&angle(right)==-9000&&(left&3)==3&&(left&Visible)&&
+            angle(arrow(180*Deg,view))==0&&arrow(0,{})==0,"room: actual actor arrow and hand bits");
+        h.orientation=yaw(0);const auto icon=panel(h,left);
+        Check(CameraMath::Rotate(icon.orientation,{0,1,0}).x<-.99f&&icon.position.y<h.position.y&&
+            icon.position.z<h.position.z,"room: left arrow points left below eyes");
+        auto image=pixels();
+        Check(!image[0]&&image[24*Size+64]==0xff47c3ffu&&image[110*Size+64]!=0xff47c3ffu,
+            "room: upright amber arrow and transparent corners");
     }
     using namespace ImageAdjust;
     Check(Settings{}.Neutral(),"image: 0 and 0 is the plain copy");

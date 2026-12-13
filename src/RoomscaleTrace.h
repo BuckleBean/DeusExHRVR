@@ -30,6 +30,7 @@ struct Row {
     unsigned queries[3]{},presses{};
     float lastForwardYaw=999.f;
     Pose adjusted{};
+    bool entry{},shop{},snapAlign{};float arrowDeg=999;
     bool rotate{},walk{},follow{},blocked{},pad{};
     int stickX{},stickY{};
     unsigned calls{},issued{},age{};
@@ -42,6 +43,7 @@ struct Row {
         if(actor)player.write(f,"playerAim");
         native.write(f,"native");render.write(f,"base");view.write(f,"view");relative.write(f,"headM");
         adjusted.write(f,"adjustedM");
+        fprintf(f," entryAlign=%d shopResume=%d snapAlign=%d arrowDeg=%.2f",entry,shop,snapAlign,arrowDeg);
         fprintf(f," rotate=%d walk=%d ready=%d followDeg=%.4f bodyRawDeg=%.2f requestMps=%.3f velocityReads=%u issued=%u creditCm=%.3f stalled=%d pad=%d stick=%d,%d ageMs=%u",
             rotate,walk,follow,turnDeg,bodyYaw,speed,calls,issued,travelCm,blocked,pad,stickX,stickY,age);
         fprintf(f," pivotOn=%d pivotReady=%d pivotDeg=%.4f avoidedCm=%.3f viewStepCm=%.3f",

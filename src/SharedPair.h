@@ -111,6 +111,7 @@ struct alignas(8) Tracking {
 struct RenderInfo {Tracking tracking;uint32_t mode,eyeMask;float markerPosition[3];uint32_t markerState;float markerNormal[3];uint32_t markerReserved/*fade darkness, 0 none to 255 black*/;float coverPosition[3];uint32_t coverState;
     // Transport 29: where each hand's interaction line lands, [0] right, [1] left, in tracking space. State bit 0 right, bit 1 left.
     // hitHaptics: controller pulses from hits (HitHaptics.h); was an unused reserved word, so layout and Version are unchanged.
+    // handPointerState bits 0-1 are hand flags. Optional body arrow uses bits 8-24 (RoomOrientation.h).
     float handPointer[2][3];uint32_t handPointerState,hitHaptics;};
 static_assert(sizeof(Tracking)==296 && sizeof(RenderInfo)==384);
 static_assert(offsetof(Tracking,rightController)==136 && offsetof(Tracking,gamepad)==168);
