@@ -24,6 +24,7 @@
 #include "LadderTrace.h"
 #include "RoomscaleTrace.h"
 #include "HeadCenteredTurning.h"
+#include "PhysicalFollow.h"
 #include "LadderGrip.h"
 #include "CoverFollow.h"
 #include "WorldScaleConfig.h"
@@ -1486,7 +1487,8 @@ void RefreshScreenMode() {
     }
 }
 Transport::Pose reference{},recenterPose{};
-bool headCenteredTurning{};
+bool headCenteredTurning{},physicalRotation{},physicalWalking{};
+PhysicalFollow::State followBody; // stateMutex
 HeadCenteredTurning::Pivot turnPivot;
 bool levelRecenter=true;
 bool yawOnlyCamera=false; // Local patch: drop game camera pitch/roll (head-bob tilt) from the VR base
@@ -2113,6 +2115,12 @@ std::atomic<bool> directSnapReady{};
 bool directSnapEnabled{}; // stateMutex
 DirectSnap::Request directSnapRequest; // stateMutex
 bool SnapForeground(){DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);return pid==GetCurrentProcessId();}
+bool FollowAllowed(uintptr_t actor,uintptr_t manager,uint64_t now){ // stateMutex held
+    return followBody.ready(actor,manager,now)&&current.active&&requested&&!recenterRequested&&
+        uintptr_t(current.playerInstance)==actor&&current.managerAddress==manager&&
+        !screenReasons&&!gameMenuOpen&&!wheelOpen&&!conversationCamera.load()&&!readerOpen.load()&&
+        cameraModeIndex.load()==0&&SnapForeground();
+}
 bool DirectSnapEligible(uint64_t now){ // stateMutex held
     return directSnapReady && directSnapEnabled && motionControls && requested && current.active &&
         !screenReasons && !gameMenuOpen && !wheelOpen && !conversationCamera.load() &&
@@ -2275,10 +2283,28 @@ float* __fastcall NativeLookInputHook(void* self,void*,float* out,void* context)
         angles[2]=DirectSnap::Turn(angles[2],snapDegrees);
         std::lock_guard lock(stateMutex);menuTurnGuard.Release(self,instance,angles[2]);
     }
-    if(nativeLookPitchLock || snapDegrees!=0 || menuTurnUndone){
+    // Apply through the same setter as snap. Only acknowledge a verified write.
+    std::unique_lock<std::mutex> followLock(stateMutex,std::defer_lock);
+    float step=0;
+    const float beforeFollow=angles[2];
+    if(physicalRotation&&!menuTurnUndone&&snapDegrees==0){
+        followLock.lock();
+        if(FollowAllowed(uintptr_t(instance),manager,GetTickCount64())){
+            step=followBody.takeTurn();
+            if(step)angles[2]=std::remainder(beforeFollow+step,PhysicalFollow::Tau);
+        }
+    }
+    if(nativeLookPitchLock || snapDegrees!=0 || menuTurnUndone || step){
         reinterpret_cast<NativeLookSet>(base+0x7a90a0-0x400000)(self,angles);
+        if(step){
+            const float stored=*reinterpret_cast<float*>(static_cast<unsigned char*>(self)+0x38);
+            if(std::abs(std::remainder(stored-angles[2],PhysicalFollow::Tau))<.00001f)
+                followBody.confirmed(step);
+            else angles[2]=beforeFollow;
+        }
         memcpy(result,angles,sizeof(angles));
     }
+    if(followLock.owns_lock())followLock.unlock();
     if(nativeLookPitchLock) {
         nativeLookAfter=*reinterpret_cast<float*>(static_cast<unsigned char*>(self)+0x30);
         if(nativeLookApplied.fetch_add(1)==0) {
@@ -4406,6 +4432,17 @@ using PlayerVelocity=float*(__thiscall*)(void*,float*);
 using PlayerLocalVelocity=float*(__cdecl*)(float*,void*,int);
 PlayerVelocity originalPlayerVelocity{};
 PlayerLocalVelocity originalPlayerLocalVelocity{};
+// Same owner lookup as 7B89D5 -> 7A9080, then 7B89E0.
+uintptr_t VelocityActor(uintptr_t self){
+    uintptr_t index{},table{},owner{},player{};
+    unsigned char flags{};
+    if(!self||!ReadSprintMemory(self+0x20,&index,4)||index>0xffffff||
+       !ReadSprintMemory(base+0x19e1870-0x400000,&table,4)||!table)return 0;
+    const auto slot=table+8*index;
+    if(!ReadSprintMemory(slot,&flags,1)||(flags&2)||!ReadSprintMemory(slot+4,&owner,4)||
+       !owner||!ReadSprintMemory(owner+0x20,&player,4))return 0;
+    return player;
+}
 // 0x7B89C0: the player's velocity in the world. Only his controller has this function.
 float* __fastcall PlayerVelocityHook(void* self,void*,float* out) {
     auto* result=originalPlayerVelocity(self,out);
@@ -4416,6 +4453,12 @@ float* __fastcall PlayerVelocityHook(void* self,void*,float* out) {
         const float before[2]{result[0],result[1]};
         SprintDirection::Turn(result,angle);
         SprintDirectionLine(instance,angle,before,result);
+    }
+    if(physicalWalking&&result&&result==out&&!NativeSprinting()){
+        std::unique_lock lock(stateMutex,std::try_to_lock);
+        if(lock.owns_lock()&&followBody.actor&&
+           FollowAllowed(VelocityActor(uintptr_t(self)),current.managerAddress,GetTickCount64()))
+            followBody.offer(result);
     }
     return result;
 }
@@ -7628,9 +7671,13 @@ void __fastcall UpdateHook(void* self,void*) {
             const int roomReset=recenterRequested?2:!referenceValid?1:0;
             int roomRide=-1;
             if(!referenceValid || recenterRequested){
-                reference=recenterPose=LevelReference(t.head);turnPivot.reset(reference);
+                reference=recenterPose=LevelReference(t.head);turnPivot.reset(reference);followBody.pause();
                 referenceValid=true;recenterRequested=false;
             }
+            PhysicalFollow::Feedback feedback{};
+            if(followBody.applied&&active==manager+0x6f0&&followBody.manager==uintptr_t(manager)&&
+               followBody.actor==*reinterpret_cast<uintptr_t*>(active+0xaa0))
+                feedback.turned=followBody.settle(reference,turnPivot);
             uintptr_t turnActor{};
             const auto priorView=current.world;
             // Interaction cameras implement the same virtual getters as the
@@ -7680,7 +7727,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     } else {
                         if(DiagnosticOptions::runtime)nativeHeadingPeakDelta=std::max(nativeHeadingPeakDelta,delta);
                         renderBase=clean;current.nativeHeading=true;if(DiagnosticOptions::runtime)++nativeHeadingUsed;
-                        if(headCenteredTurning&&levelRecenter&&instance&&cameraModeIndex.load()==0&&
+                        if((headCenteredTurning||physicalRotation||physicalWalking)&&levelRecenter&&instance&&cameraModeIndex.load()==0&&
                            !nativeScope&&!coverCamera.held&&!coverCamera.restore){
                             // Some scripted cameras keep Combat mode while moving off the player.
                             auto* playerPos=reinterpret_cast<const float*>(uintptr_t(instance)+0x20);
@@ -7978,9 +8025,19 @@ void __fastcall UpdateHook(void* self,void*) {
             // Leave the real recenter pose intact for diagnostics and hand-motion reset detection.
             HeadCenteredTurning::Change pivotChange{};
             if(turnActor&&!holdingPlayerBase&&roomRide<=0&&!calibrating){
-                pivotChange=turnPivot.update({turnActor,uintptr_t(manager),now,nativeHeadingSample.yaw,worldScale,
-                    {renderBase.m[12],renderBase.m[13],renderBase.m[14]}},t.head,reference);
-            }else turnPivot.pause();
+                HeadCenteredTurning::Sample sample{turnActor,uintptr_t(manager),now,nativeHeadingSample.yaw,worldScale,
+                    {renderBase.m[12],renderBase.m[13],renderBase.m[14]}};
+                if((physicalRotation||physicalWalking)&&!screenReasons&&!readerOpen.load()&&SnapForeground()){
+                    const auto pos=reinterpret_cast<const float*>(turnActor+0x20);
+                    auto body=sample;body.base={pos[0],pos[1],pos[2]};
+                    const bool neutral=t.gamepad.valid&&std::abs(int(t.gamepad.leftX))<6000&&
+                        std::abs(int(t.gamepad.leftY))<6000&&!NativeSprinting();
+                    followBody.update(body,t.id,t.tick,t.head,reference,turnPivot,
+                        physicalRotation,physicalWalking&&neutral,feedback);
+                }else followBody.pause();
+                if(headCenteredTurning)pivotChange=turnPivot.update(sample,t.head,reference);
+                else turnPivot.pause();
+            }else {turnPivot.pause();followBody.pause();}
             // Re-arm calibration by holding the RIGHT controller above the head.
             // Positions only, so no axis convention can invert it, and raising a
             // hand overhead and keeping it there does not happen in normal play -
@@ -8288,13 +8345,20 @@ void __fastcall UpdateHook(void* self,void*) {
             current.active=true;current.managerAddress=reinterpret_cast<uintptr_t>(self);
             current.playerInstance=active==manager+0x6f0?*reinterpret_cast<void**>(active+0xaa0):nullptr;
             auto& room=RoomscaleTrace::log;
-            if(room.active.load()&&(std::abs(pivotChange.radians)>.00001f||room.due(now,cameraModeIndex.load(),roomRide,roomReset))){
+            if(room.active.load()&&(feedback.turned||feedback.speed||feedback.issued||feedback.blocked||std::abs(pivotChange.radians)>.00001f||room.due(now,cameraModeIndex.load(),roomRide,roomReset))){
                 RoomscaleTrace::Row r{};
                 r.tick=now;r.frame=frameId.load();r.tracking=t.id;r.scale=worldScale;
                 r.mode=cameraModeIndex.load();r.reset=roomReset;r.ride=roomRide;
                 r.dialogue=dialogue;r.scope=immersiveScopeActive;r.heading=current.nativeHeading;
                 r.native=RoomscaleTrace::pose(current.originalWorld);r.render=RoomscaleTrace::pose(renderBase);
                 r.view=RoomscaleTrace::pose(current.world);r.relative=RoomscaleTrace::offset(recenterPose,t.head);
+                r.rotate=physicalRotation;r.walk=physicalWalking;r.follow=followBody.actor!=0;
+                r.turnDeg=feedback.turned*RoomscaleTrace::Degrees;r.speed=feedback.speed;
+                r.calls=feedback.calls;r.issued=feedback.issued;r.travelCm=feedback.travel*100;
+                r.blocked=feedback.blocked;r.stickX=t.gamepad.leftX;r.stickY=t.gamepad.leftY;
+                r.pad=t.gamepad.valid!=0;r.age=now>=t.tick?unsigned(now-t.tick):999;
+                float actorYaw{};
+                if(turnActor&&ReadSprintMemory(turnActor+0x38,&actorYaw,4))r.bodyYaw=actorYaw*RoomscaleTrace::Degrees;
                 r.pivotOn=headCenteredTurning;r.pivotReady=pivotChange.eligible;
                 r.pivotDeg=pivotChange.radians*RoomscaleTrace::Degrees;r.savedCm=pivotChange.savedCm;
                 r.adjusted=RoomscaleTrace::offset(reference,t.head);
@@ -8317,7 +8381,7 @@ void __fastcall UpdateHook(void* self,void*) {
             }
 
         }
-        if(!current.active){turnPivot.pause();dialogueState.Reset(dialogue);holdingPlayerBase=false;}
+        if(!current.active){turnPivot.pause();followBody.pause();dialogueState.Reset(dialogue);holdingPlayerBase=false;}
         PublishDialogueDof(fixedDialogueCamera.load() && holdingPlayerBase && current.active &&
             requested && !screenReasons && !gameMenuOpen && !wheelOpen);
         if(!calibrationUpdated)calibration.Cancel();
@@ -9164,6 +9228,8 @@ void Install() {
     liveWorldScale.Request(WorldScaleConfig::Read(config));
     const float worldScale=liveWorldScale.BeginCamera();
     lockVerticalCamera=GetPrivateProfileIntW(L"VR",L"LockVerticalCamera",0,config)!=0;
+    physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",0,config)!=0;
+    physicalWalking=GetPrivateProfileIntW(L"VR",L"PhysicalWalking",0,config)!=0;
     headCenteredTurning=GetPrivateProfileIntW(L"VR",L"HeadCenteredTurning",0,config)!=0;
     levelRecenter=GetPrivateProfileIntW(L"VR",L"LevelRecenter",1,config)!=0;
     levelMenu=GetPrivateProfileIntW(L"VR",L"LevelMenu",1,config)!=0;

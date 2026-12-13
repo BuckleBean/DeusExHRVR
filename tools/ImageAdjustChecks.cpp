@@ -5,6 +5,7 @@
 #include "FrameCapture.h"
 #include "RoomscaleTrace.h"
 #include "HeadCenteredTurning.h"
+#include "PhysicalFollow.h"
 static int failures=0;
 static void Check(bool ok,const char* name){printf("%s %s\n",ok?"PASS":"FAIL",name);if(!ok)++failures;}
 static bool Near(float a,float b){return std::abs(a-b)<.0005f;}
@@ -54,6 +55,42 @@ int main() {
         Check(skip&&ref.position.x==before.position.x&&ref.position.z==before.position.z,"pivot: no catch-up across player, clock, pause, manager, cut or scale changes");
         ref=h;pivot.reset(ref);pivot.update(a,h,ref);a.yaw=3;
         Check(pivot.update(a,h,ref).savedCm==0,"pivot: F9 clears previous offset");
+    }
+    {
+        using namespace PhysicalFollow;
+        State state{};
+        Transport::Pose head{},ref{};
+        head.orientation.w=ref.orientation.w=1;
+        HeadCenteredTurning::Pivot pivot;pivot.reset(ref);
+        HeadCenteredTurning::Sample s{1,2,100,0,300,{}};
+        Feedback log{};
+        auto frame=[&](bool rotate=true,bool walk=true){
+            log={};state.update(s,s.tick,s.tick,head,ref,pivot,rotate,walk,log);
+        };
+        frame();
+        head.position.x=.1f;s.tick+=20;frame();
+        Check(log.speed==0&&state.takeTurn()==0,"room: lean");
+        head.position.x=.2f;head.orientation={0,.38268343f,0,.92387953f};
+        s.tick+=20;frame();
+        const float step=state.takeTurn();
+        Check(std::abs(step-3*Deg)<.0001f&&state.takeTurn()==0,"room: one bounded turn");
+        state.confirmed(step);s.yaw+=step;
+        const auto expected=CameraMath::HeadWorld(NativeHeading::Base(0,{}),ref,head,300);
+        state.settle(ref,pivot);
+        float v[4]{0,0,23,1};
+        Check(state.offer(v)&&std::abs(v[0]-180)<.001f&&v[2]==23&&v[3]==1,"room: horizontal velocity");
+        Check(!state.offer(v)&&!state.ready(2,2,s.tick)&&!state.ready(1,2,s.tick+100),"room: native, owner, stale");
+        s.base.x=3;s.tick+=20;frame();
+        auto base=NativeHeading::Base(s.yaw,{});base.m[12]=3;
+        const auto actual=CameraMath::HeadWorld(base,ref,head,300);
+        Check(std::abs(log.travel-.01f)<.0001f&&std::abs(actual.m[12]-expected.m[12])<.001f&&
+            std::abs(actual.m[8]-expected.m[8])<.0001f,"room: partial walk and turn counted once");
+        for(int i=0;i<11;++i){v[0]=v[1]=0;state.offer(v);s.tick+=20;frame();}
+        Check(log.blocked&&log.speed==0&&std::abs(ref.position.x-.01f)<.0001f,"room: no wall debt");
+        head.position.x=.4f;s.tick+=20;frame(false,false);
+        Check(log.speed==0&&state.takeTurn()==0,"room: both disabled");
+        state.pause();
+        Check(!state.ready(1,2,s.tick),"room: reset");
     }
     using namespace ImageAdjust;
     Check(Settings{}.Neutral(),"image: 0 and 0 is the plain copy");
