@@ -30,7 +30,8 @@ inline constexpr Diagnostic Diagnostics[]={
  {L"BobTrace",L"Camera motion trace",L"Per-frame camera measurements.\nCan affect frame time; leave off for play."},
  {L"RuntimeDiagnosticLog",L"Runtime / controllers",L"Runtime and controller observations.\nRestart both game and companion."},
  {L"DisplayFollowLog",L"Display recovery",L"Records display replacement after focus loss.\nThe setting is cached until restart."},
- {L"SoundTraceLog",L"Native sound trace",L"Installs sound observation hooks at launch.\nAt most 20,000 lines; leave off for play."}
+ {L"SoundTraceLog",L"Native sound trace",L"Installs sound observation hooks at launch.\nAt most 20,000 lines; leave off for play."},
+ {L"BodyDirectionArrow",L"Body direction arrow",L"Shows Jensen's facing.\nUp means aligned.\nNo logging required."}
 };
 inline constexpr unsigned Count=sizeof(Diagnostics)/sizeof(Diagnostics[0]);
 inline constexpr uint32_t Mask=(1u<<Count)-1;

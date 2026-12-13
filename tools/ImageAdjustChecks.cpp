@@ -142,6 +142,59 @@ int main() {
         Check(!image[0]&&image[24*Size+64]==0xff47c3ffu&&image[110*Size+64]!=0xff47c3ffu,
             "room: upright amber arrow and transparent corners");
     }
+    {
+        using namespace PhysicalFollow;
+        auto trial=[](bool slides,float x,float y,bool issue=true){
+            State st;Feedback log{};
+            Transport::Pose h{},ref{};h.orientation.w=ref.orientation.w=1;
+            HeadCenteredTurning::Pivot pivot;
+            HeadCenteredTurning::Sample a{1,2,100,0,300,{}};
+            st.update(a,1,100,h,ref,pivot,false,true,log,false,slides);
+            h.position.x=.2f;a.tick+=10;
+            st.update(a,2,110,h,ref,pivot,false,true,log,false,slides);
+            float v[4]{};
+            if(issue)st.offer(v);
+            a.base={x,y,0};a.tick+=10;log={};
+            st.update(a,3,120,h,ref,pivot,false,true,log,false,slides);
+            if(log.slide)Check(std::abs(ref.position.x*300-x)<.0001f&&std::abs(ref.position.z*300+y)<.0001f,
+                "walk: slide credited in both axes");
+            return log;
+        };
+        Check(!trial(false,.3f,1).travel&&trial(true,.3f,1).slide,"walk: angled slide independent switch");
+        Check(!trial(true,0,1).travel&&!trial(true,-.1f,1).travel&&!trial(true,.3f,1,false).travel&&
+            !trial(true,1,9).travel,"walk: lateral, reverse, unsolicited and oversized slide refused");
+        for(bool slides:{false,true}){
+            State st;Transport::Pose h{},ref{};h.orientation.w=ref.orientation.w=1;
+            h.position.x=.48f;HeadCenteredTurning::Pivot pivot;
+            HeadCenteredTurning::Sample s{1,2,100,0,300,{}};
+            auto frame=[&](bool snap,bool walk){
+                Feedback log{};st.snapPending=snap;
+                st.update(s,s.tick,s.tick,h,ref,pivot,false,walk,log,false,slides);
+                pivot.update(s,h,ref);st.finishSnap(s,ref,log);return log;
+            };
+            frame(false,true);s.tick+=10;s.yaw=30*Deg;
+            auto l=frame(false,true);
+            Check(!l.catching&&!l.speed,"walk: ordinary turn leaves anchor alone");
+            s.tick+=10;s.yaw=60*Deg;l=frame(true,true);
+            Check(l.snapStart&&l.catching&&std::abs(st.velocity.y)<.001f&&st.velocity.x>0,
+                "walk: post-pivot target uses actual world offset");
+            for(int i=0;i<22;++i){
+                float v[4]{};st.offer(v);s.tick+=10;l=frame(false,true);
+            }
+            Check(l.blocked&&!l.speed&&!st.catchUntil,"walk: blocked snap times out");
+            s.tick+=10;l=frame(true,false);
+            Check(!l.snapStart&&!l.speed,"walk: stick cancels snap");
+            s.tick+=10;l=frame(false,true);
+            Check(!l.speed,"walk: no deferred step after stick");
+            s.tick+=10;l=frame(true,true);float v[4]{};st.offer(v);
+            s.base.x=3;s.tick+=10;l=frame(false,true);
+            const auto camera=CameraMath::HeadWorld(NativeHeading::Base(s.yaw,{}),ref,h,300);
+            Check(l.catching&&std::abs(l.travel-.01f)<.0001f&&std::abs(camera.m[12]+s.base.x-144)<.001f,
+                "walk: actual catch-up leaves eyes stationary");
+            s.tick+=10;l=frame(false,false);
+            Check(!st.velocity.length()&&!st.catchUntil,"walk: interrupted catch-up stops immediately");
+        }
+    }
     using namespace ImageAdjust;
     Check(Settings{}.Neutral(),"image: 0 and 0 is the plain copy");
     bool same=true;for(int i=0;i<=255;++i)same=same&&Near(Apply(i/255.f,{}),i/255.f);

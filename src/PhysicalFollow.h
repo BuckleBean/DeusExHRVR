@@ -20,14 +20,18 @@ struct XY {
 struct Feedback {
     float turned{},travel{},speed{};
     unsigned calls{},issued{};
-    bool blocked{};
+    bool blocked{},slide{},snapStart{},catching{};
+    XY request{},measured{};
+    float progress{};
 };
 struct State {
     uintptr_t actor{},manager{};
     uint64_t tick{},id{},sample{},waiting{};
     XY lastHead{},anchor{},player{},velocity{};
     float heading{},turn{},mapping{},scale{},applied{};
-    bool level{};
+    bool level{},snapPending{};
+    uint64_t catchUntil{};
+    float accumulated{};
     unsigned calls{},issued{};
     void pause(){*this={};}
     bool ready(uintptr_t a,uintptr_t m,uint64_t now)const{
@@ -53,9 +57,40 @@ struct State {
            !(velocity.length()>0))return false;
         v[0]=velocity.x;v[1]=velocity.y;++issued;return true;
     }
+    void cancelWalk(XY h){
+        anchor=h;waiting=catchUntil=0;accumulated=0;velocity={};snapPending=false;
+    }
+    void requestWalk(float yaw,const Transport::Pose& ref,Feedback& log){
+        const XY error=lastHead-anchor;
+        const float distance=error.length();
+        velocity={};log.speed=0;log.catching=false;
+        if(!(distance>.145f)){waiting=catchUntil=0;accumulated=0;return;}
+        if(!waiting)waiting=tick;
+        if(tick-waiting>=220||(catchUntil&&tick>=catchUntil)){
+            cancelWalk(lastHead);log.blocked=true;return;
+        }
+        mapping=yaw-2*std::atan2(ref.orientation.y,ref.orientation.w);
+        log.catching=catchUntil!=0;
+        log.speed=std::fmin(1.6f,10.f*(distance-.14f));
+        velocity=error.rotated(mapping)*(log.speed*scale/distance);
+    }
+    // Called after crediting the last movement and applying the headset pivot.
+    // Realign via normal velocity only. Never relocate either the player or the eyes.
+    void finishSnap(const HeadCenteredTurning::Sample& camera,const Transport::Pose& ref,Feedback& log){
+        if(!snapPending)return;
+        snapPending=false;
+        if(!ready(camera.actor,camera.manager,camera.tick)||camera.scale!=scale||log.blocked)return;
+        const XY base{camera.base.x,camera.base.y};
+        const XY offset=(base-player)*(1.f/scale);
+        if(!std::isfinite(offset.length())||offset.length()>.15f)return;
+        const float angle=camera.yaw-2*std::atan2(ref.orientation.y,ref.orientation.w);
+        anchor=XY{ref.position.x,-ref.position.z}-offset.rotated(-angle);
+        waiting=tick;accumulated=0;catchUntil=tick+750;log.snapStart=true;
+        requestWalk(camera.yaw,ref,log);
+    }
     void update(const HeadCenteredTurning::Sample& s,uint64_t poseId,uint64_t stamp,
                 const Transport::Pose& head,Transport::Pose& ref,HeadCenteredTurning::Pivot& pivot,
-                bool rotate,bool walk,Feedback& log,bool snapAlign=false){
+                bool rotate,bool walk,Feedback& log,bool snapAlign=false,bool slides=false){
         const XY h{head.position.x,-head.position.z},p{s.base.x,s.base.y};
         const auto f=CameraMath::Rotate(head.orientation,{0,0,-1});
         const float yaw=std::atan2(-f.x,-f.z);
@@ -80,34 +115,37 @@ struct State {
                 const XY d=(p-player)*(1.f/scale);
                 const float distance=d.length();
                 const float bound=.012f+2.2f*float(s.tick-tick)*.001f;
-                if(distance<=bound&&d.dot(velocity)>.4f*distance*velocity.length()){
+                const float speed=velocity.length();
+                const float along=d.dot(velocity);
+                log.request=velocity*(1.f/scale);log.measured=d;
+                log.progress=speed>0?along/speed:0;
+                const bool straight=along>.4f*distance*speed;
+                // Sliding along an obstruction can be nearly perpendicular. Credit
+                // the actual XY travel only on a plausible, forward-moving response.
+                // The clock can repeat between updates, allow one extra tick.
+                const float limit=.001f+(speed/scale)*(.016f+.001f*float(s.tick-tick));
+                const bool slide=slides&&!straight&&along>0&&distance<=limit;
+                if(distance<=bound&&(straight||slide)){
+                    log.slide=slide;
                     const XY moved=d.rotated(-mapping);
                     anchor=anchor+moved;
                     pivot.originX+=moved.x;pivot.originZ-=moved.y;
                     ref.position.x=float(pivot.originX);ref.position.z=float(pivot.originZ);
                     log.travel=distance;
-                    if(distance>.0001f)waiting=0;
+                    if(slides||catchUntil){
+                        accumulated+=log.progress;
+                        if(accumulated>=.001f){waiting=0;accumulated=0;}
+                    }else if(distance>.0001f)waiting=0;
                 }
             }
         }
         if(fresh){
             turn=(rotate||snapAlign)&&horizontal&&std::isfinite(residual)&&std::abs(residual)>.00001f?residual:0;
         }
-        if(!walk){anchor=h;waiting=0;}
-        const XY error=h-anchor;
-        const float distance=error.length();
-        velocity={};calls=issued=0;
-        if(distance>.145f){
-            if(!waiting)waiting=s.tick;
-            if(s.tick-waiting>=220){
-                anchor=h;waiting=0;log.blocked=true;
-            }else{
-                mapping=s.yaw-2*std::atan2(ref.orientation.y,ref.orientation.w);
-                log.speed=std::fmin(1.6f,10.f*(distance-.14f));
-                velocity=error.rotated(mapping)*(log.speed*scale/distance);
-            }
-        }else waiting=0;
+        calls=issued=0;
         tick=s.tick;id=poseId;sample=stamp;heading=yaw;level=horizontal;lastHead=h;player=p;
+        if(!walk)cancelWalk(h);
+        else requestWalk(s.yaw,ref,log);
     }
     void confirmed(float step){applied+=step;}
 };

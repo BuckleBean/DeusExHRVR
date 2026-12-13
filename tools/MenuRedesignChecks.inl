@@ -96,6 +96,14 @@
         {std::ofstream f(file,std::ios::binary);f<<"; preserve comment\n[VR]\nDeveloperMenu=1\nWorldUnitsPerMetre=325\nScopeGestureLog=0\nUnknownSetting=preserve\n[Buttons]\nRightA=X\n";}
         assert(DeveloperSettings::Save(file.wstring(),1u<<10,1u<<10,25,15));
         assert(DeveloperSettings::Read(file.c_str())==(1u<<10));
+        constexpr uint32_t arrow=1u<<19;
+        assert(DeveloperSettings::Save(file.wstring(),arrow,arrow));
+        assert(GetPrivateProfileIntW(L"VR",L"BodyDirectionArrow",0,file.c_str())==1);
+        assert(DeveloperSettings::Read(file.c_str())==((1u<<10)|arrow));
+        assert(GetPrivateProfileIntW(L"VR",L"RoomscaleLog",99,file.c_str())==99);
+        assert(DeveloperSettings::Save(file.wstring(),arrow,0));
+        assert(DeveloperSettings::Read(file.c_str())==(1u<<10));
+        printf("PASS body direction arrow: independent developer switch survives reload without enabling logs\n");
         assert(GetPrivateProfileIntW(L"VR",L"WorldUnitsPerMetre",0,file.c_str())==325);
         assert(GetPrivateProfileIntW(L"VR",L"HandHitSoundVolume",0,file.c_str())==250);
         std::ifstream f(file,std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(f)),{});

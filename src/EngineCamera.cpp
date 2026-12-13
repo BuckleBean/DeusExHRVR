@@ -1489,6 +1489,7 @@ void RefreshScreenMode() {
 }
 Transport::Pose reference{},recenterPose{};
 bool headCenteredTurning{},physicalRotation{},physicalWalking{};
+bool walkSlideCredit{},snapPositionFollow{};
 bool snapRealign{},alignThirdPerson{},dialogueContinuity{},bodyDirectionArrow{};
 RoomOrientation::Entry roomEntry;
 RoomOrientation::Conversation shopView;
@@ -2294,20 +2295,24 @@ float* __fastcall NativeLookInputHook(void* self,void*,float* out,void* context)
     const float beforeFollow=angles[2];
     // Snap degrees are already included in angles. Transfer the measured
     // headset residual separately so the view turns by exactly the snap.
-    if(!menuTurnUndone&&(snapDegrees!=0?snapRealign:physicalRotation)){
+    const bool positionSnap=snapDegrees!=0&&physicalWalking&&snapPositionFollow;
+    bool positionAllowed=false;
+    if(!menuTurnUndone&&(snapDegrees!=0?(snapRealign||positionSnap):physicalRotation)){
         followLock.lock();
         if(FollowAllowed(uintptr_t(instance),manager,GetTickCount64())){
-            step=followBody.takeTurn();
+            positionAllowed=positionSnap;
+            if(!snapDegrees||snapRealign)step=followBody.takeTurn();
             if(step)angles[2]=std::remainder(beforeFollow+step,PhysicalFollow::Tau);
         }
     }
     if(nativeLookPitchLock || snapDegrees!=0 || menuTurnUndone || step){
         reinterpret_cast<NativeLookSet>(base+0x7a90a0-0x400000)(self,angles);
-        if(step){
+        if(step||positionAllowed){
             const float stored=*reinterpret_cast<float*>(static_cast<unsigned char*>(self)+0x38);
-            if(std::abs(std::remainder(stored-angles[2],PhysicalFollow::Tau))<.00001f)
+            if(std::abs(std::remainder(stored-angles[2],PhysicalFollow::Tau))<.00001f){
                 followBody.confirmed(step);
-            else angles[2]=beforeFollow;
+                if(positionAllowed)followBody.snapPending=true;
+            }else angles[2]=beforeFollow;
         }
         memcpy(result,angles,sizeof(angles));
     }
@@ -8054,10 +8059,11 @@ void __fastcall UpdateHook(void* self,void*) {
                     const bool neutral=t.gamepad.valid&&std::abs(int(t.gamepad.leftX))<6000&&
                         std::abs(int(t.gamepad.leftY))<6000&&!NativeSprinting();
                     followBody.update(body,t.id,t.tick,t.head,reference,turnPivot,
-                        physicalRotation,physicalWalking&&neutral,feedback,snapRealign);
+                        physicalRotation,physicalWalking&&neutral,feedback,snapRealign,walkSlideCredit);
                 }else followBody.pause();
                 if(headCenteredTurning)pivotChange=turnPivot.update(sample,t.head,reference);
                 else turnPivot.pause();
+                followBody.finishSnap(sample,reference,feedback);
             }else {turnPivot.pause();followBody.pause();}
             // Re-arm calibration by holding the RIGHT controller above the head.
             // Positions only, so no axis convention can invert it, and raising a
@@ -8373,13 +8379,18 @@ void __fastcall UpdateHook(void* self,void*) {
                     current.facingArrow=RoomOrientation::arrow(measured,current.world);
             }
             auto& room=RoomscaleTrace::log;
-            if(room.active.load()&&(alignedEntry||resumedShop||feedback.turned||feedback.speed||feedback.issued||feedback.blocked||std::abs(pivotChange.radians)>.00001f||room.due(now,cameraModeIndex.load(),roomRide,roomReset))){
+            if(room.active.load()&&(feedback.snapStart||alignedEntry||resumedShop||feedback.turned||feedback.speed||feedback.issued||feedback.blocked||std::abs(pivotChange.radians)>.00001f||room.due(now,cameraModeIndex.load(),roomRide,roomReset))){
                 RoomscaleTrace::Row r{};
                 r.tick=now;r.frame=frameId.load();r.tracking=t.id;r.scale=worldScale;
                 r.mode=cameraModeIndex.load();r.reset=roomReset;r.ride=roomRide;
                 r.dialogue=dialogue;r.scope=immersiveScopeActive;r.heading=current.nativeHeading;
                 r.native=RoomscaleTrace::pose(current.originalWorld);r.render=RoomscaleTrace::pose(renderBase);
                 r.view=RoomscaleTrace::pose(current.world);r.relative=RoomscaleTrace::offset(recenterPose,t.head);
+                r.slides=walkSlideCredit;r.snapPosition=snapPositionFollow;r.slide=feedback.slide;
+                r.snapStart=feedback.snapStart;r.catching=feedback.catching;
+                r.requestX=feedback.request.x;r.requestY=feedback.request.y;
+                r.movedX=100*feedback.measured.x;r.movedY=100*feedback.measured.y;
+                r.progressCm=100*feedback.progress;
                 r.entry=alignedEntry;r.shop=resumedShop;r.snapAlign=snapRealign;
                 if(current.facingArrow)r.arrowDeg=RoomOrientation::angle(current.facingArrow)*.01f;
                 r.rotate=physicalRotation;r.walk=physicalWalking;r.follow=followBody.actor!=0;
@@ -9265,6 +9276,8 @@ void Install() {
     dialogueContinuity=GetPrivateProfileIntW(L"VR",L"DialogueContinuity",0,config)!=0;
     bodyDirectionArrow=GetPrivateProfileIntW(L"VR",L"BodyDirectionArrow",0,config)!=0;
     physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",0,config)!=0;
+    walkSlideCredit=GetPrivateProfileIntW(L"VR",L"WalkSlideCredit",0,config)!=0;
+    snapPositionFollow=GetPrivateProfileIntW(L"VR",L"SnapPositionFollow",0,config)!=0;
     physicalWalking=GetPrivateProfileIntW(L"VR",L"PhysicalWalking",0,config)!=0;
     headCenteredTurning=GetPrivateProfileIntW(L"VR",L"HeadCenteredTurning",0,config)!=0;
     levelRecenter=GetPrivateProfileIntW(L"VR",L"LevelRecenter",1,config)!=0;

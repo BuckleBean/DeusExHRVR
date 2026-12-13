@@ -20,6 +20,12 @@ DialogueContinuity=0
 BodyDirectionArrow=0
 ; Neutral stick only. Test on level ground. No headset wall collision.
 PhysicalWalking=0
+; Both require PhysicalWalking. Set either to 0 and restart to disable.
+; Credit actual travel when Jensen slides diagonally along an obstruction.
+WalkSlideCredit=0
+; A snap turn can initiate a short walk to close the horizontal gap to your head.
+; Neutral stick only. Avoid ledges. Keep HeadCenteredTurning on for the headset pivot.
+SnapPositionFollow=0
 ; Developer tools: 1 reveals DEV in VR Settings; 0 (default) hides it.
 ; Restart after changing. Diagnostics are saved for the next launch; sound tuning
 ; applies after Save. Hiding this panel does not reset its saved settings.
