@@ -29,7 +29,40 @@ inline ReaderArtwork::Api artworkApi;
 inline SecretaryReadEffects::Api readApi;
 inline unsigned events{},seen[unsigned(PickupNativeHooks::Kind::Count)]{};
 inline uintptr_t diagnosticQueue{};
-inline bool failedReported{};
+inline bool failedReported{},lootEnabledAtStartup{};
+inline unsigned lootLines{},lastWait{};
+inline uint64_t lastTransaction{};
+inline std::atomic<unsigned> foreignLoot{};
+inline void LootNote(const char* stage,uint64_t session=0,unsigned detail=0) noexcept {
+    auto* report=BoundaryRuntime::report;
+    if(!report||lootLines>=1024)return;
+    ++lootLines;
+    std::fprintf(report,"loot tick=%llu epoch=%llu session=%llu stage=%s detail=%u\n",
+        GetTickCount64(),epoch,session,stage,detail);
+    if(lootLines==1024)std::fputs("loot diagnostic limit reached\n",report);
+    std::fflush(report);
+}
+inline void WaitNote(unsigned reason,const char* stage,unsigned detail=0){
+    if(!BoundaryRuntime::report||!waiting||!waiting->lootSession)return;
+    if(lastTransaction==waiting->transaction&&lastWait==reason)return;
+    lastTransaction=waiting->transaction;lastWait=reason;
+    LootNote(stage,waiting->lootSession,detail);
+}
+inline void Progress(const PickupNativeHooks::Notice& n) noexcept {
+    using K=PickupNativeHooks::Kind;
+    if(!BoundaryRuntime::report||lootLines>=1024)return;
+    const bool inventoryCall=n.kind==K::InventoryAdd&&n.caller==uintptr_t(data.reader.image)+0x6d562c-0x400000;
+    if(!(inventoryCall||n.kind==K::LootTransfer||n.kind==K::Enqueue||n.kind==K::Journal||
+         (n.kind==K::Flush&&diagnosticQueue&&diagnosticQueue==uintptr_t(n.self))))return;
+    const auto& c=pipeline->captureCounts();
+    char stage[272]{};
+    sprintf_s(stage,"%s complete=%d shape=%d quantity=%d acquired=%u enqueue=%u attributed=%u decoded=%u journal=%u added=%u failed=%d",
+        inventoryCall?"inventory":n.kind==K::LootTransfer?"transfer-end":n.kind==K::Enqueue?"enqueue":n.kind==K::Journal?"journal":"flush",
+        int(n.completed),int(inventoryCall&&n.count==7&&!n.args[3]&&!n.args[4]&&n.args[5]==1&&n.args[6]==1),
+        inventoryCall?int(int16_t(n.result&0xffff)):0,c.acquisitions,seen[unsigned(K::Enqueue)],c.attributedEnqueues,
+        c.decoded,seen[unsigned(K::Journal)],c.journalAdded,int(pipeline->failed()));
+    LootNote(stage);
+}
 inline void Log(const char* event){
     if(BoundaryRuntime::report&&events++<256){
         std::fprintf(BoundaryRuntime::report,"secretary tick=%llu epoch=%llu event=%s\n",GetTickCount64(),
@@ -38,6 +71,8 @@ inline void Log(const char* event){
 }
 inline void ChangeWorld(const NativeContext::Identity& next){
     if(epoch==UINT64_MAX){pipeline->disable();return;}
+    if(waiting)WaitNote(8,"world-reset");
+    lastTransaction=0;lastWait=0;
     ++epoch;world=next;inventory=0;diagnosticQueue=0;waiting.reset();pipeline->changeWorld(epoch);
     failedReported=false;
     if(pages&&pages->active())pages->active()->coordinator.invalidate("blocked: secretary world lifetime changed");
@@ -77,6 +112,8 @@ inline void Observe(const PickupNativeHooks::Notice& n,bool entering) noexcept {
     if(!pipeline)return;
     using K=PickupNativeHooks::Kind;
     if(GetCurrentThreadId()!=BoundaryRuntime::expectedThread.load()){
+        if(entering&&BoundaryRuntime::report&&(n.kind==K::LootOpen||n.kind==K::LootTransfer||n.kind==K::Enqueue))
+            foreignLoot.fetch_or(n.kind==K::LootOpen?1u:n.kind==K::LootTransfer?2u:4u);
         if(entering&&(n.kind==K::InventoryDestroy||n.kind==K::InventoryCancel)&&
            inventory.load()&&uintptr_t(n.self)==inventory.load())foreignMutation=true;
         return;
@@ -91,7 +128,11 @@ inline void Observe(const PickupNativeHooks::Notice& n,bool entering) noexcept {
             if(data.reader.field(n.result,8,4,actor)&&actor==world.actor&&
                data.reader.field(n.result,0x10,4,container)&&container)inventory=container;
         }
+        if(entering&&BoundaryRuntime::report&&(n.kind==K::LootOpen||n.kind==K::LootBind||n.kind==K::LootTransfer))
+            LootNote(n.kind==K::LootOpen?"open-call":n.kind==K::LootBind?"bind-call":"transfer-call",
+                     0,unsigned(n.caller-uintptr_t(data.reader.image)+0x400000));
         pipeline->notice(n,entering);
+        if(!entering&&BoundaryRuntime::report)Progress(n);
         // Flush is asynchronous: its outcome can occur after the pickup callback
         // has returned. Record these boundaries as well, never message contents.
         if(!entering&&n.kind==K::Enqueue)diagnosticQueue=uintptr_t(n.self);
@@ -129,6 +170,10 @@ inline bool CompleteCached(void* self) noexcept {
     }catch(...){pipeline->disable();Log("cached completion refused: observer exception");return false;}
 }
 inline void Installed(bool success){
+    if(pipeline&&BoundaryRuntime::report){
+        pipeline->lootTrace(LootNote);
+        LootNote(success?"observer-ready":"observer-failed",0,unsigned(lootEnabledAtStartup));
+    }
     PickupNativeHooks::observe=Observe;
     PickupNativeHooks::completeCached=CompleteCached;
     PickupNativeHooks::active.store(success,std::memory_order_release);
@@ -137,6 +182,7 @@ inline void Installed(bool success){
 }
 inline void Frame(unsigned thread,uint64_t now) {
     if(!pipeline||!pages)return;
+    if(BoundaryRuntime::report&&foreignLoot.load())LootNote("other-thread",0,foreignLoot.exchange(0));
     if(foreignMutation.exchange(false)){ChangeWorld({});pipeline->disable();Log("capture disabled: foreign-thread inventory destruction");}
     NativeContext::Identity live;
     if(!context.identity(live)){
@@ -162,9 +208,17 @@ inline void Frame(unsigned thread,uint64_t now) {
     if(waiting->lootSession){
         const auto state=pipeline->lootState(waiting->lootSession);
         if(state==LootSessionAdapter::State::Cancelled){Log("loot page discarded: session cancelled");waiting.reset();return;}
-        if(state!=LootSessionAdapter::State::Closed||!pipeline->lootUiReleased())return;
+        if(state!=LootSessionAdapter::State::Closed){WaitNote(1,"waiting-cleanup");return;}
+        unsigned pending{},owners=UINT32_MAX;
+        if(!pipeline->lootUiReleased(&pending,&owners)){
+            if(pending)WaitNote(2,"waiting-session",pending);
+            else WaitNote(3,"waiting-ui-stack",owners);
+            return;
+        }
     }
-    if(!services.eligible(false)||!BoundaryRuntime::MutationWindow())return;
+    if(!services.eligible(false)){WaitNote(4,"waiting-eligibility");return;}
+    if(!BoundaryRuntime::MutationWindow()){WaitNote(5,"waiting-frame");return;}
+    WaitNote(6,"released-loading");
     if(!artwork){
         artwork.emplace(context,artworkApi,thread);
         artwork->begin(true,true);
@@ -206,6 +260,7 @@ inline bool Prepare(uintptr_t base,SyntheticCoordinator::Services supplied,bool 
     artworkApi=PickupNativeCalls::Artwork();
     readApi={Current,BoundaryRuntime::MutationWindow,ReadState,Discover,MarkRead,PickupNativeCalls::Script()};
     services=supplied;services.onPresented=Presented;
+    lootEnabledAtStartup=lootEnabled;
     pipeline.emplace(data.reader,GamepadBridge::LastPickupInputDelivery,GamepadBridge::LastInteractWasLeft,lootEnabled);
     pages.emplace(context,NativeCalls::Lease(),NativeCalls::Page(),services);
     enabled=true;return true;

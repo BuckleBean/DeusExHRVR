@@ -37,7 +37,8 @@ public:
         else{capture_.notice(n,false);actions_.notice(n,false);input_.notice(n,false);loot_.notice(n,false);}
     }
     auto lootState(uint64_t id)const{return loot_.state(id);}
-    bool lootUiReleased()const{return loot_.uiReleased();}
+    void lootTrace(LootSessionAdapter::Trace sink){loot_.trace(sink);}
+    bool lootUiReleased(unsigned* pending=nullptr,unsigned* owners=nullptr)const{return loot_.uiReleased(pending,owners);}
     auto take(){return failed()?std::optional<typename PickupCaptureLedger<Capacity>::Ready>{}:capture_.take();}
 };
 #endif

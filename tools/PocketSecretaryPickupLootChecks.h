@@ -3,11 +3,19 @@
 namespace PickupLootChecks {
 using namespace SecretaryExperiment;namespace H=PickupNativeHooks;
 inline bool left=true;
+inline unsigned routes{},closed{},rejected{},bound{},admitted{};
+inline void Trace(const char* stage,uint64_t,unsigned detail) noexcept {
+    if(!strcmp(stage,"transfer")&&detail<=2)routes|=1u<<detail;
+    if(!strcmp(stage,"closed"))++closed;
+    if(!strcmp(stage,"bound"))++bound;
+    if(!strcmp(stage,"transfer-admitted"))++admitted;
+    if(!strcmp(stage,"cleanup-rejected")&&detail==8)++rejected;
+}
 inline bool Hand(){return left;}
 inline void Run(){
     constexpr uint32_t owner=0x80000,source=0x81000,actor=0x82000,player=0x83000,controller=0x84000,wrapper=0x85000,component=0x30000;
     auto reader=Fixture();
-    PickupPipeline<> p(reader,nullptr,Hand,true);p.changeWorld(1);
+    PickupPipeline<> p(reader,nullptr,Hand,true);p.changeWorld(1);p.lootTrace(Trace);
     auto begin=[&](H::Notice& n){p.notice(n,true);};
     auto end=[&](H::Notice& n,uint32_t result=1){n.completed=true;n.result=result;p.notice(n,false);};
     auto notice=[](H::Kind k,uint32_t self,uint32_t caller=0){H::Notice n{k,reinterpret_cast<void*>(self)};n.caller=caller;return n;};
@@ -59,13 +67,18 @@ inline void Run(){
     setup();open();left=false;transfer(1,true,true,0x7f3312,true,true);auto first=p.take();
     Check(first&&first->lootSession==1&&first->left&&first->message.text.title=="Subject"&&!p.failed(),"successful NPC-style transfer captures owned text and opening hand");
     Check(p.lootState(1)==LootSessionAdapter::State::Waiting,"successful transfer does not permit display while loot UI is open");
+    unsigned pending{},owners{};
+    Check(!p.lootUiReleased(&pending,&owners)&&pending==1,"trace identifies outstanding loot session");
     close(true,false);Check(p.lootState(1)==LootSessionAdapter::State::Waiting,"close request alone does not release loot session");
     close();Check(p.lootState(1)==LootSessionAdapter::State::Closed&&!p.lootUiReleased(),"wrapper/input release still waits for UI owner stack");
+    pending=0;
+    Check(!p.lootUiReleased(&pending,&owners)&&!pending&&owners>0,"trace distinguishes UI stack from outstanding sessions");
     Word(0x1cac220,0);Check(p.lootUiReleased(),"empty UI owner stack allows existing safe-frame gate");
     Check(!p.take(),"captured transfer delivered once only");
     setup();open();close();Check(!p.take(),"opening and closing an empty container publishes nothing");
     setup();open();transfer(1,false,true,0x7f33c3);close();flush();auto delayed=p.take();
     Check(delayed&&delayed->lootSession==3&&!delayed->left&&p.lootState(3)==LootSessionAdapter::State::Closed,"single-item path and late journal completion retain exact closed session");
+    Check((routes&6)==6&&admitted==2&&closed==3&&bound==3,"trace distinguishes both transfer routes and confirmed cleanup");
     setup();open();transfer(0);Check(!p.take(),"zero acquired quantity never publishes looted message");
     transfer(-1);Check(!p.take(),"negative acquired quantity never publishes looted message");
     transfer(1,true,false);Check(!p.take(),"failed journal insertion never publishes looted message");
@@ -82,6 +95,11 @@ inline void Run(){
     Check(a&&p.lootState(a->lootSession)==LootSessionAdapter::State::Cancelled,"native owner destruction cancels outstanding pages");
     setup();open();transfer();a=p.take();Word(owner+8,0);open();
     Check(a&&p.lootState(a->lootSession)==LootSessionAdapter::State::Cancelled,"same-address session reuse never revives older captured page");
+    Check(rejected>0,"trace reports forced cleanup without stop request");
+    p.lootTrace(nullptr);
+    const auto before=admitted;
+    setup();open();transfer();close();
+    Check(p.take().has_value()&&admitted==before,"turning trace off preserves pickup and silences events");
     // Off switch rejects loot independently; direct-pickup suites run separately.
     LootSessionAdapter off(reader,Hand,false);off.changeWorld(1);
     Check(!off.admit(component).proven&&off.state(1)==LootSessionAdapter::State::Cancelled,"loot off switch cannot admit transfers");
