@@ -90,6 +90,7 @@
 #include "MuzzleQueryDiagnostic.h"
 #include "HandWeaponMotionDiagnostic.h"
 #include "LogState.h"
+#include "SaveNotices.h"
 #include "ScopeLensDraw.h"
 
 // Supported executable only. All preferred addresses are rebased for ASLR.
@@ -3204,6 +3205,7 @@ void InstallInteractionProbes(){
     wchar_t diagConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,diagConfig,nullptr);
     LogState::displayOverride=GetPrivateProfileIntW(L"VR",L"DisplayFollowLog",0,diagConfig)!=0;
     devObservers=GetPrivateProfileIntW(L"VR",L"DeveloperMenu",0,diagConfig)!=0;
+    SaveNotices::start(diagConfig,devObservers,base);
     interactionDiagLog=GetPrivateProfileIntW(L"VR",L"InteractionDiagnosticLog",0,diagConfig)!=0;
     forgivingAimEnabled=GetPrivateProfileIntW(L"VR",L"ForgivingAim",1,diagConfig)!=0;
     forgivingSelector.ConfigureContact(
@@ -7615,6 +7617,7 @@ void __fastcall UpdateHook(void* self,void*) {
             }
             cameraModeIndex.store(found);
             if(found!=cameraModeLast) {
+                SaveNotices::mode(found,frameId.load());
                 if(LadderGrip::gate.enabled.load())LadderGrip::gate.reset();
                 if((found==2||cameraModeLast==2)&&LadderTrace::log.active.load())
                     LadderTrace::log.camera(GetTickCount64(),frameId.load(),found==2);
@@ -10158,6 +10161,7 @@ unsigned QuickBarSetting() {
 // No hook installation/removal while the player is in the menu.
 void ApplyDiagnostics(unsigned changed,unsigned saved){
     LogState::clear(changed);
+    SaveNotices::configureLogs(changed,saved);
     auto set=[&](unsigned i,std::atomic<bool>& flag,bool ready=true){
         if(changed&(1u<<i))flag.store(ready&&(saved&(1u<<i)));
     };
@@ -10213,7 +10217,7 @@ unsigned ActiveDiagnostics(){
     };
     unsigned mask=0;
     for(unsigned i=0;i<sizeof(enabled)/sizeof(enabled[0]);++i)if(enabled[i])mask|=1u<<i;
-    return mask;
+    return mask|SaveNotices::active();
 }
 void SetBodyDirectionArrow(bool enabled) { bodyDirectionArrow=enabled; }
 void SetQuickBar(bool autoHide) {

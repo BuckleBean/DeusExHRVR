@@ -346,6 +346,10 @@ observedLayout=... observedIndices=...
 
 ## Hands and interaction
 
+- **Temporary diagnostics** are off by default. Under DEV > Diagnostics, save Quicksave events (`QuickSaveLog`) or Crash and freeze trace (`CrashTraceLog`) independently. Both are also available under `[VR]` with 1 for on and 0 for off. The switches apply live from the menu.
+- `DeusExHRVR-quicksave.log` records button timing, F5 and HUD save notifications. Notifications alone cannot verify disk writes. The mod never opens save files for this trace.
+- `DeusExHRVR-crash.log` records frame progress, camera changes and available memory. Each trace allows 24,000 lines per process. The companion logs extended gaps and game dialog categories in `DeusExHRVR.log` when XR continues. `DeusExHRVR-faults-*.bin` retains up to 256 first-chance exception records in 8 KiB per session. These contain numeric addresses and codes, including handled exceptions. No memory dumps or dialog text are saved. A hang, forced exit or missed popup can leave no exception record.
+
 These are new in 0.8.0 and on by default unless noted. Each has an off switch in `DeusExHRVR.ini` under `[VR]`; restart after editing the file.
 
 - **Forgiving aim** (`ForgivingAim=1`, needs `InteractionAim=Controller`). The game also considers the usable object closest to where you are pointing, within `ForgivingAimDegrees` (15), and a prompt stays through small hand movements. The game's own reach still applies.

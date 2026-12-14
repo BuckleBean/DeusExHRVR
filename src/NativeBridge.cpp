@@ -44,6 +44,50 @@ void Log(const char* fmt, ...) {
         fprintf(f,"[%llu] %s\n",GetTickCount64(),line); fclose(f);
     }
 }
+// The companion can still receive XR ticks when the game stops presenting.
+// Never send a synchronous message to a potentially hung game window.
+struct StallDialog {
+    DWORD pid;
+    bool seen{},memory{},graphics{},save{};
+    static BOOL CALLBACK label(HWND w,LPARAM data){
+        auto& d=*reinterpret_cast<StallDialog*>(data);
+        wchar_t cls[32]{},text[512]{};
+        GetClassNameW(w,cls,32);
+        if(_wcsicmp(cls,L"Static")||!GetWindowTextW(w,text,512))return TRUE;
+        CharLowerBuffW(text,DWORD(wcslen(text)));
+        d.memory|=wcsstr(text,L"memory")!=nullptr;
+        d.graphics|=wcsstr(text,L"direct3d")||wcsstr(text,L"dxgi")||wcsstr(text,L"display driver");
+        d.save|=wcsstr(text,L"save")!=nullptr;
+        return TRUE;
+    }
+    static BOOL CALLBACK window(HWND w,LPARAM data){
+        auto& d=*reinterpret_cast<StallDialog*>(data);
+        DWORD owner{};GetWindowThreadProcessId(w,&owner);
+        wchar_t cls[32]{};
+        if(owner==d.pid&&IsWindowVisible(w)&&GetClassNameW(w,cls,32)&&!wcscmp(cls,L"#32770")){
+            d.seen=true;
+            EnumChildWindows(w,label,data);
+        }
+        return TRUE;
+    }
+};
+void ObserveStall(const Transport::MenuState& menu,uint64_t now,uint64_t frame){
+    static uint64_t next{},since{};
+    if(!trackingChannel||!(menu.devActive&(1u<<23))||!menu.gameTick||now<menu.gameTick){
+        since=next=0;return;
+    }
+    if(now-menu.gameTick<500){
+        if(since)Log("CrashTrace game ticks resumed after %llu ms frame=%llu",now-since,frame);
+        since=next=0;return;
+    }
+    if(now<next)return;
+    since=menu.gameTick;
+    next=now+(now-since<10000?500:5000);
+    StallDialog dialog{trackingChannel->pid};
+    EnumWindows(StallDialog::window,reinterpret_cast<LPARAM>(&dialog));
+    Log("CrashTrace gameTickAge=%llu frame=%llu dialog=%d memory=%d graphics=%d save=%d",
+        now-since,frame,dialog.seen,dialog.memory,dialog.graphics,dialog.save);
+}
 bool Good(XrResult r,const char* op) {
     if (XR_FAILED(r)) { Log("%s failed: %d",op,r); return false; }
     return true;
@@ -246,6 +290,7 @@ struct Bridge {
     }
     void MenuInput(Transport::Tracking& t) {
         Transport::ReadMenu(trackingChannel,menuGame);
+        ObserveStall(menuGame,t.tick,sourceFrame);
         bool eligible=Transport::Fresh(menuGame.gameTick,t.tick)&&(menuGame.pointerEligible&GameMenuPointer::FlatScreen)&&renderInfo.mode==0&&anchorValid;
         if(!menuUI.request)menuUI.request=menuGame.acknowledged;
         if(!menuUI.devRequest)menuUI.devRequest=menuGame.devAcknowledged;

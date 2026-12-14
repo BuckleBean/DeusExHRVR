@@ -1,6 +1,7 @@
 #include "GamepadBridge.h"
 #include "LadderTrace.h"
 #include "LogState.h"
+#include "SessionTrace.h"
 #include "RoomscaleTrace.h"
 #include "LadderGrip.h"
 #include "OwnedKeyState.h"
@@ -362,6 +363,20 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr) {
     unsigned allReasons=EngineCamera::CurrentScreenReasons();
     bool gameplay=(EngineCamera::SnapTurnView(gameplayYaw) && !(allReasons&64)) || (allReasons&128)!=0;
     unsigned reasons=gameplay?0:allReasons;
+    if(SessionTrace::quick){
+        static bool held[buttonCount]{};
+        static uint64_t start[buttonCount]{};
+        for(size_t i=0;i<buttonCount;++i){
+            if(!((buttonTarget[i]|buttonTapTarget[i])&TargetQuickSave))continue;
+            const bool on=(pad.wButtons&buttonSources[i].bit)!=0;
+            if(on==held[i])continue;
+            const auto tick=GetTickCount64();
+            if(on)start[i]=tick;
+            held[i]=on;
+            SessionTrace::write(SessionTrace::Quick,"source=%u down=%d ms=%llu gameplay=%d screens=%x",
+                unsigned(i),on,tick-start[i],gameplay,allReasons);
+        }
+    }
     if(menuWaitForRelease){
         handoff.buttons(pad,allReasons,gameplay);
         handoff.stick(pad,gameplay);
@@ -492,11 +507,19 @@ bool GameInForeground() {
 bool SyncQuickSave() {
     quickSaveSyncAt=GetTickCount64();
     const bool want=quickSaveWanted && GameInForeground();
+    if(SessionTrace::quick&&quickSaveWanted&&!want){
+        static uint64_t last{};
+        if(quickSaveSyncAt-last>200){
+            SessionTrace::write(SessionTrace::Quick,"F5 suppressed foreground=0");
+            last=quickSaveSyncAt;
+        }
+    }
     quickSaveWanted=false;
     return quickSaveKey.sync(want,[](bool down){
         INPUT input{};input.type=INPUT_KEYBOARD;input.ki.wScan=0x3f;
         input.ki.dwFlags=KEYEVENTF_SCANCODE|(down?0:KEYEVENTF_KEYUP);
         const bool sent=SendInput(1,&input,sizeof(input))==1;
+        SessionTrace::write(SessionTrace::Quick,"F5 down=%d sent=%d menuBlocked=%d",down,sent,menuBlocked);
         InputLog("quickSave F5 %s%s",down?"down":"up",sent?"":" (SendInput failed)");
         return sent;
     });
@@ -853,7 +876,7 @@ void MenuTick(unsigned screenReasons) {
         m.devActive=EngineCamera::ActiveDiagnostics();
         m.devFull=LogState::full.load();m.devErrors=LogState::errors.load();
         m.devRecorded=LogState::recorded.load();m.devReady=1;
-    }
+    }else m.devActive=unsigned(SessionTrace::crash.load())<<SessionTrace::Crash;
     if(m.devRequest!=m.devAcknowledged&&Transport::Fresh(m.hostTick,now)&&!devWriter.Busy()){
         m.devAcknowledged=m.devRequest;
         if(developerEnabled&&m.eligible&&m.blocked&&m.result!=1&&m.request==m.acknowledged&&

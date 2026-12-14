@@ -33,7 +33,9 @@ inline constexpr Diagnostic Diagnostics[]={
  {L"SoundTraceLog",L"Native sound trace",L"Records native sound events.\nAt most 20,000 lines; leave off for play."},
  {L"BodyDirectionArrow",L"Body direction arrow",L"Shows Jensen's facing.\nUp means aligned.\nNo logging required."},
  {L"RoomscaleLog",L"Roomscale",L"Recent movement and turns.\nAlso requests ladder recording."},
- {L"LadderInteractionLog",L"Ladder interactions",L"Recent climb attempts.\nRoomscale also keeps this active."}
+ {L"LadderInteractionLog",L"Ladder interactions",L"Recent climb attempts.\nRoomscale also keeps this active."},
+ {L"QuickSaveLog",L"Quicksave events",L"Controller taps, F5 and save notices.\nDoes not read save files."},
+ {L"CrashTraceLog",L"Crash and freeze trace",L"Frames, memory, stalls and exceptions.\nHandled exceptions may also appear."}
 };
 inline constexpr unsigned Count=sizeof(Diagnostics)/sizeof(Diagnostics[0]);
 inline constexpr uint32_t ArrowBit=1u<<19; // BodyDirectionArrow in Diagnostics

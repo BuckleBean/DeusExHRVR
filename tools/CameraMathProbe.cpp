@@ -15,7 +15,27 @@ bool Near(float a,float b){return std::abs(a-b)<0.0001f;}
 #include "TerminalKeyboardChecks.h"
 #include "ImmersiveScope.h"
 #include "WeaponCalibrationChecks.h"
+#include "SessionTrace.h"
 int main(int argc,char** argv) {
+    {
+        using namespace SessionTrace;
+        Fault scratch[256]{};
+        EXCEPTION_RECORD event{};
+        EXCEPTION_POINTERS info{&event,nullptr};
+        event.ExceptionCode=EXCEPTION_ACCESS_VIOLATION;
+        event.NumberParameters=2;event.ExceptionInformation[1]=123;
+        ring=scratch;
+        Check(!quick&&!crash&&observe(&info)==EXCEPTION_CONTINUE_SEARCH&&!serial,"trace defaults off");
+        crash=true;
+        for(int i=0;i<257;i++)Check(observe(&info)==EXCEPTION_CONTINUE_SEARCH,"fault remains owned by game");
+        Check(scratch[0].serial==257&&scratch[0].address==123&&scratch[255].serial==256,"bounded fault trace");
+        event.ExceptionCode=EXCEPTION_BREAKPOINT;
+        Check(observe(&info)==EXCEPTION_CONTINUE_SEARCH&&serial==257,"ignore debugger events");
+        configure(1u<<Crash,0);
+        Check(!crash&&!quick,"independent trace shutdown");
+        ring=nullptr;serial=0;
+        puts("PASS session trace filters, wrap and off switches");
+    }
     {
         auto body=NativeHeading::Base(.3f,{});body.m[14]=565;
         for(float x:{0.f,1000.f,-20000.f})for(float y:{0.f,2000.f,-30000.f}) {
