@@ -69,7 +69,7 @@ void configure(unsigned changed,unsigned saved){
     restart=true;
 }
 void install(const wchar_t* path,bool developer,uintptr_t base){
-    const unsigned desired=(GetPrivateProfileIntW(L"VR",L"WaterEffectReserve",0,path)?GuardBit:0)|
+    const unsigned desired=(GetPrivateProfileIntW(L"VR",L"WaterEffectReserve",GuardDefault,path)?GuardBit:0)|
                            (GetPrivateProfileIntW(L"VR",L"WaterCleanupLog",0,path)?TraceBit:0);
     if(!developer&&!desired)return;
     auto VA=[base](uintptr_t preferred){return base+preferred-0x400000;};

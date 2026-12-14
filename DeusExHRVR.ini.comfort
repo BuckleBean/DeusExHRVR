@@ -3,6 +3,10 @@
 ; you install, and it is the configuration the mod is tested with. If you
 ; already had a DeusExHRVR.ini, the installer leaves it exactly as it is and
 ; never touches it again.
+WaterEffectReserve=1
+WaterCleanupLog=0
+QuickSaveLog=0
+CrashTraceLog=0
 ;
 ; To change anything: edit DeusExHRVR.ini beside DXHRDC.exe and restart the
 ; game. Every option the mod has, with its default, is listed in

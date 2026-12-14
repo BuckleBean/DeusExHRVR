@@ -7,6 +7,7 @@
 #include <chrono>
 #include "HandHitSound.h"
 #include "ObjectHitSound.h"
+#include "WaterEffects.h"
 
 // Explicit allow-list. Indices also identify status bits in both processes.
 namespace DeveloperSettings {
@@ -57,7 +58,14 @@ template<class Menu> const wchar_t* Status(const Menu& m,uint32_t bit){
     return m.devRecorded&bit?L"Recording":L"Armed";
 }
 inline std::mutex& FileMutex(){static std::mutex value;return value;}
-inline uint32_t Read(const wchar_t* path){uint32_t bits=0;for(unsigned i=0;i<Count;++i)if(GetPrivateProfileIntW(L"VR",Diagnostics[i].key,0,path))bits|=1u<<i;return bits;}
+inline uint32_t Read(const wchar_t* path){
+    uint32_t bits=0;
+    for(unsigned i=0;i<Count;++i){
+        const bool fallback=i==WaterEffects::Guard&&WaterEffects::GuardDefault;
+        if(GetPrivateProfileIntW(L"VR",Diagnostics[i].key,fallback,path))bits|=1u<<i;
+    }
+    return bits;
+}
 inline bool Valid(uint32_t mask,uint32_t bits,uint32_t hit,uint32_t object){return !(mask&~Mask)&&!(bits&~Mask)&&(!hit||HandHitSound::ValidWire(hit))&&(!object||ObjectHitSound::ValidWire(object));}
 inline bool Save(const std::wstring& path,uint32_t mask,uint32_t bits,uint32_t hit=0,uint32_t object=0){
  if(!Valid(mask,bits,hit,object))return false;

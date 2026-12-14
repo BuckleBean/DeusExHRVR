@@ -94,6 +94,17 @@
     {
         const auto file=std::filesystem::absolute(out/L"developer-settings.ini");
         {std::ofstream f(file,std::ios::binary);f<<"; preserve comment\n[VR]\nDeveloperMenu=1\nWorldUnitsPerMetre=325\nScopeGestureLog=0\nUnknownSetting=preserve\n[Buttons]\nRightA=X\n";}
+        constexpr auto reserve=WaterEffects::GuardBit;
+        constexpr auto traces=(1u<<22)|(1u<<23)|WaterEffects::TraceBit;
+        assert(DeveloperSettings::Read(file.c_str())==reserve);
+        assert(DeveloperSettings::Save(file.wstring(),traces,traces));
+        assert(DeveloperSettings::Read(file.c_str())==(reserve|traces));
+        assert(DeveloperSettings::Save(file.wstring(),traces,0));
+        assert(DeveloperSettings::Read(file.c_str())==reserve);
+        assert(DeveloperSettings::Save(file.wstring(),reserve,0));
+        assert(GetPrivateProfileIntW(L"VR",L"WaterEffectReserve",99,file.c_str())==0);
+        assert(DeveloperSettings::Read(file.c_str())==0);
+        printf("PASS absent keys enable only water reserve, traces toggle independently, explicit opt-out persists\n");
         assert(DeveloperSettings::Save(file.wstring(),1u<<10,1u<<10,25,15));
         assert(DeveloperSettings::Read(file.c_str())==(1u<<10));
         constexpr uint32_t arrow=DeveloperSettings::ArrowBit;

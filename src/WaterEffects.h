@@ -4,6 +4,7 @@
 #include <atomic>
 
 namespace WaterEffects {
+constexpr bool GuardDefault=true;
 constexpr unsigned Guard=24, Trace=25, GuardBit=1u<<Guard, TraceBit=1u<<Trace;
 constexpr uint32_t Capacity=3000, Stride=0x310, Reserve=512;
 void install(const wchar_t* path,bool developer,uintptr_t base);
