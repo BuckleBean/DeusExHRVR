@@ -4,7 +4,7 @@
 #include <cstdint>
 #include "RenderScale.h"
 
-// Experimental choices. Only scale requires restart. 0 means hidden/unchanged, 255 means
+// HUD inset and opt-in render scale. Only scale requires restart. 0 means hidden/unchanged, 255 means
 // an existing custom INI value which this menu must not silently round.
 namespace ImagePresets {
 inline constexpr uint8_t Custom=255;
@@ -21,13 +21,14 @@ struct Options {
     }
 };
 inline Options Read(const wchar_t* path) {
-    if(GetPrivateProfileIntW(L"VR",L"ExperimentalImageControls",0,path)!=1)return {};
+    const bool showScale=GetPrivateProfileIntW(L"VR",L"ExperimentalImageControls",0,path)==1;
     wchar_t text[64]{};
     GetPrivateProfileStringW(L"VR",L"ExperimentalRenderScale",L"1",text,64,path);
     Options result{Custom,Custom};
     wchar_t* end{};
     const auto scale=wcstof(text,&end);
     if(end!=text&&!*end)for(int p=100;p<=125;p+=5)if(scale==p/100.f)result.scale=uint8_t(p);
+    if(!showScale)result.scale=0;
     const auto inset=GetPrivateProfileIntW(L"VR",L"HudInset",0,path);
     if(inset<=240&&inset%40==0)result.inset=uint8_t(inset+1);
     return result;

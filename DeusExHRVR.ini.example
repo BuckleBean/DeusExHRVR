@@ -657,10 +657,10 @@ PocketSecretaryYellow=1
 ; This 32-bit game can stutter, run out of memory or crash at higher values. If it
 ; does, set this back to 1.0. Restart the game after editing.
 ExperimentalRenderScale=1.0
-; Show experimental Render scale (restart) and HUD inset (live) rows under VR Settings > Image.
-; 0 hides the controls without resetting the settings.
+; Show experimental Render scale under VR Settings > Image (restart required).
+; 0 hides Render scale without resetting it.
 ExperimentalImageControls=0
-; DEFAULT HUD placement only. Move seven side indicators inward (0 off, up to 240).
+; VR Settings > View & HUD > HUD inset. DEFAULT placement only. Applies on Save, 0 to 240 in steps of 40.
 HudInset=0
 ; Diagnostics only. F8 tags the next delivered pair for game and companion screenshots.
 LinkedPairCapture=0

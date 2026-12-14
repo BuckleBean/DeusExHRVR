@@ -639,6 +639,16 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedHudSize=45;request(139,30);assert(h.menu.result==2&&EngineCamera::hudSize==85);
             h.menu.requestedHudSize=105;request(140,30);assert(h.menu.result==2&&EngineCamera::hudSize==85);
             h.menu.requestedHudSize=0;
+            assert(!h.menu.renderPercent&&h.menu.insetChoice==1);
+            h.menu.requestedInsetChoice=121;request(8999,30);
+            for(int n=0;n<200&&h.menu.saved!=8999;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+            assert(h.menu.saved==8999&&EngineCamera::liveInset==120&&h.menu.insetChoice==121);
+            assert(GetPrivateProfileIntW(L"VR",L"HudInset",0,path.c_str())==120);
+            assert(GetPrivateProfileIntW(L"VR",L"ExperimentalRenderScale",77,path.c_str())==77);
+            h.menu.requestedInsetChoice=1;request(9000,30);
+            for(int n=0;n<200&&h.menu.saved!=9000;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+            assert(h.menu.saved==9000&&!EngineCamera::liveInset);
+            h.menu.requestedInsetChoice=0;
             h.menu.requestedRenderPercent=110;request(9001,30);assert(h.menu.result==2);
             assert(WritePrivateProfileStringW(L"VR",L"ExperimentalImageControls",L"1",path.c_str()));
             GamepadBridge::imageNext=ImagePresets::Read(path.c_str());

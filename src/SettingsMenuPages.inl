@@ -41,8 +41,8 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         s.draftSnap!=s.originalSnap||s.draft!=s.original||s.draftMovement!=s.originalMovement||s.draftSprint!=s.originalSprint||s.draftResponse!=s.originalResponse||s.draftScale!=s.originalScale,
         s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
         s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
-        s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
-        s.ImageChanged()||s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
+        s.draftImage.inset!=s.originalImage.inset||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
+        s.draftImage.scale!=s.originalImage.scale||s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
     };
     for(int i=0;i<Tabs;++i)if(changedTabs[i]){auto r=Tab(i);Fill(r.x+r.w-9,r.y+5,5,5,active==i?RGB(20,24,16):RGB(233,185,79));}
     auto row=[&](int i,const wchar_t* label,const wchar_t* detail,bool changed=false,const wchar_t* when=L"APPLIES AFTER SAVE"){
@@ -78,10 +78,13 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     }else if(s.tab==TabView){
         row(0,L"HUD placement",L"Place supported HUD pieces on the hands, or keep the game's default HUD.",s.draftHandHud!=s.originalHandHud);choice(HandHud,s.handHudAvailable?(s.draftHandHud?L"HANDS":L"DEFAULT"):L"UNAVAILABLE",s.handHudAvailable);
         row(1,L"HUD size",L"Size of the HUD in front of you. Wrist pieces, scope and in-game menus are unchanged.",s.draftHudSize!=s.originalHudSize);swprintf_s(value,L"%u%%",s.draftHudSize);number(HudSizeMinus,HudSizePlus,s.originalHudSize?value:L"UNAVAILABLE",s.originalHudSize!=0);
-        row(2,L"Quickbar",L"Keep the game's quickbar visible or let it hide automatically.",s.draftQuickBar!=s.originalQuickBar);choice(QuickBarRow,s.originalQuickBar?(s.draftQuickBar==2?L"AUTO-HIDE":L"ALWAYS SHOWN"):L"UNAVAILABLE",s.originalQuickBar!=0);
-        row(3,L"Crosshair",L"Choose when the cover / third-person aiming crosshair is shown.",s.draftCrosshair!=s.originalCrosshair);choice(CrosshairRow,s.originalCrosshair?CoverCrosshair::Label(s.draftCrosshair):L"UNAVAILABLE",s.originalCrosshair!=0);
-        row(4,L"Pointers & menus",L"Hand interaction markers, menu pointing and right-stick scrolling.",s.draftHandPointers!=s.originalHandPointers||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll);control(Pointers,L"CONFIGURE  >");
-        row(5,L"Camera & scope",L"Scope style, zoom, steadying and shadow, cover camera and conversation camera.",s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue);control(Camera,L"CONFIGURE  >");
+        const bool inset=s.originalImage.inset&&s.originalImage.inset!=ImagePresets::Custom;
+        row(2,L"HUD inset",L"Moves side indicators inward on DEFAULT without shrinking text. Zero restores their positions. HANDS is unchanged.",s.draftImage.inset!=s.originalImage.inset,L"ON SAVE");
+        swprintf_s(value,L"%d",int(s.draftImage.inset)-1);number(InsetMinus,InsetPlus,inset?value:L"INI ONLY",inset);
+        row(3,L"Quickbar",L"Keep the game's quickbar visible or let it hide automatically.",s.draftQuickBar!=s.originalQuickBar);choice(QuickBarRow,s.originalQuickBar?(s.draftQuickBar==2?L"AUTO-HIDE":L"ALWAYS SHOWN"):L"UNAVAILABLE",s.originalQuickBar!=0);
+        row(4,L"Crosshair",L"Choose when the cover / third-person aiming crosshair is shown.",s.draftCrosshair!=s.originalCrosshair);choice(CrosshairRow,s.originalCrosshair?CoverCrosshair::Label(s.draftCrosshair):L"UNAVAILABLE",s.originalCrosshair!=0);
+        row(5,L"Pointers & menus",L"Hand interaction markers, menu pointing and right-stick scrolling.",s.draftHandPointers!=s.originalHandPointers||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll);control(Pointers,L"CONFIGURE  >");
+        row(6,L"Camera & scope",L"Scope style, zoom, steadying and shadow, cover camera and conversation camera.",s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue);control(Camera,L"CONFIGURE  >");
     }else if(s.tab==TabPointers){
         row(0,L"Hand pointers",L"Show where the selected hands' interaction lines land in the world.",s.draftHandPointers!=s.originalHandPointers);choice(HandPointerRow,s.originalHandPointers?HandPointer::Label(s.draftHandPointers):L"UNAVAILABLE",s.originalHandPointers!=0);
         row(1,L"Menu pointer",s.draftMenuPointer==3?L"The INI has different settings for menus and terminals. Choose On or Off to set both together.":L"Point and click in inventory, map, objectives, computers, keypads and hacking. Off keeps pointing in VR Settings, title, pause and game-over menus.",s.draftMenuPointer!=s.originalMenuPointer);choice(MenuPointerRow,State::MenuOptionLabel(s.draftMenuPointer),s.originalMenuPointer!=0);
@@ -100,13 +103,10 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(0,L"Brightness",L"Adjust the headset image brightness.",s.draftBrightness!=s.originalBrightness);swprintf_s(value,L"%+d",s.draftBrightness);number(BrightnessMinus,BrightnessPlus,s.imageAvailable?value:L"UNAVAILABLE",s.imageAvailable);
         row(1,L"Contrast",L"Adjust the headset image contrast.",s.draftContrast!=s.originalContrast);swprintf_s(value,L"%+d",s.draftContrast);number(ContrastMinus,ContrastPlus,s.imageAvailable?value:L"UNAVAILABLE",s.imageAvailable);
         row(2,L"Original image",L"Reset only Brightness and Contrast to zero. Save to apply.");control(ImageReset,L"RESET TO 0",s.imageAvailable);
-        if(s.originalImage.Changed()){
+        if(s.originalImage.scale){
             const bool scale=s.originalImage.scale&&s.originalImage.scale!=ImagePresets::Custom;
-            const bool inset=s.originalImage.inset&&s.originalImage.inset!=ImagePresets::Custom;
             row(3,L"Render scale",L"Game sets eye size at launch. 100% uses headset size. Higher values may stutter or crash.",s.draftImage.scale!=s.originalImage.scale,L"RESTART GAME");
             swprintf_s(value,L"%u%%",unsigned(s.draftImage.scale));number(RenderMinus,RenderPlus,scale?value:L"INI ONLY",scale);
-            row(4,L"HUD inset",L"Moves side indicators inward without shrinking text. Requires DEFAULT HUD placement. Zero restores original positions.",s.draftImage.inset!=s.originalImage.inset,L"ON SAVE");
-            swprintf_s(value,L"%d",int(s.draftImage.inset)-1);number(InsetMinus,InsetPlus,inset?value:L"INI ONLY",inset);
         }
     }
     Fill(1080,216,300,480,RGB(25,29,22));Paragraph(heading,1100,236,260,85,RGB(233,185,79));Paragraph(help,1100,330,260,275);Paragraph(timing,1100,625,260,65,RGB(233,185,79));
