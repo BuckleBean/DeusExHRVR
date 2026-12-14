@@ -91,6 +91,7 @@
 #include "HandWeaponMotionDiagnostic.h"
 #include "LogState.h"
 #include "SaveNotices.h"
+#include "WaterEffects.h"
 #include "ScopeLensDraw.h"
 
 // Supported executable only. All preferred addresses are rebased for ASLR.
@@ -3206,6 +3207,7 @@ void InstallInteractionProbes(){
     LogState::displayOverride=GetPrivateProfileIntW(L"VR",L"DisplayFollowLog",0,diagConfig)!=0;
     devObservers=GetPrivateProfileIntW(L"VR",L"DeveloperMenu",0,diagConfig)!=0;
     SaveNotices::start(diagConfig,devObservers,base);
+    WaterEffects::install(diagConfig,devObservers,base);
     interactionDiagLog=GetPrivateProfileIntW(L"VR",L"InteractionDiagnosticLog",0,diagConfig)!=0;
     forgivingAimEnabled=GetPrivateProfileIntW(L"VR",L"ForgivingAim",1,diagConfig)!=0;
     forgivingSelector.ConfigureContact(
@@ -7484,6 +7486,7 @@ void __fastcall UpdateHook(void* self,void*) {
     insideUpdate=true;
     originalUpdate(self);
     insideUpdate=false;
+    WaterEffects::sample();
     if((movementDirection!=DirectionConfig::Source::Mouse || movementResponse.load()) && (!walkAction.load() || !strafeAction.load())) {
         using FindAction=void*(__cdecl*)(const char*);
         auto find=reinterpret_cast<FindAction>(base+0x4ae340-0x400000);
@@ -10162,6 +10165,7 @@ unsigned QuickBarSetting() {
 void ApplyDiagnostics(unsigned changed,unsigned saved){
     LogState::clear(changed);
     SaveNotices::configureLogs(changed,saved);
+    WaterEffects::configure(changed,saved);
     auto set=[&](unsigned i,std::atomic<bool>& flag,bool ready=true){
         if(changed&(1u<<i))flag.store(ready&&(saved&(1u<<i)));
     };
@@ -10217,7 +10221,7 @@ unsigned ActiveDiagnostics(){
     };
     unsigned mask=0;
     for(unsigned i=0;i<sizeof(enabled)/sizeof(enabled[0]);++i)if(enabled[i])mask|=1u<<i;
-    return mask|SaveNotices::active();
+    return mask|SaveNotices::active()|WaterEffects::active();
 }
 void SetBodyDirectionArrow(bool enabled) { bodyDirectionArrow=enabled; }
 void SetQuickBar(bool autoHide) {

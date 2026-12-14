@@ -35,7 +35,9 @@ inline constexpr Diagnostic Diagnostics[]={
  {L"RoomscaleLog",L"Roomscale",L"Recent movement and turns.\nAlso requests ladder recording."},
  {L"LadderInteractionLog",L"Ladder interactions",L"Recent climb attempts.\nRoomscale also keeps this active."},
  {L"QuickSaveLog",L"Quicksave events",L"Controller taps, F5 and save notices.\nDoes not read save files."},
- {L"CrashTraceLog",L"Crash and freeze trace",L"Frames, memory, stalls and exceptions.\nHandled exceptions may also appear."}
+ {L"CrashTraceLog",L"Crash and freeze trace",L"Frames, memory, stalls and exceptions.\nHandled exceptions may also appear."},
+ {L"WaterEffectReserve",L"Water effect reserve",L"Skip secondary water splashes below\n512 free slots. Experimental."},
+ {L"WaterCleanupLog",L"Water cleanup trace",L"Samples effect ages and free slots.\nUp to 12,000 samples per session."}
 };
 inline constexpr unsigned Count=sizeof(Diagnostics)/sizeof(Diagnostics[0]);
 inline constexpr uint32_t ArrowBit=1u<<19; // BodyDirectionArrow in Diagnostics
@@ -51,7 +53,7 @@ template<class Menu> const wchar_t* Status(const Menu& m,uint32_t bit){
     }
     if(m.devFull&bit)return L"Full";
     if(bit==1u<<21&&!(m.devConfigured&bit))return L"Via roomscale";
-    if(bit==1u<<16)return L"Enabled";
+    if(bit==1u<<16||bit==1u<<24)return L"Enabled";
     return m.devRecorded&bit?L"Recording":L"Armed";
 }
 inline std::mutex& FileMutex(){static std::mutex value;return value;}

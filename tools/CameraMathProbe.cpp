@@ -16,7 +16,9 @@ bool Near(float a,float b){return std::abs(a-b)<0.0001f;}
 #include "ImmersiveScope.h"
 #include "WeaponCalibrationChecks.h"
 #include "SessionTrace.h"
+#include "WaterChecks.h"
 int main(int argc,char** argv) {
+    WaterTest::CheckWaterEffects();
     {
         using namespace SessionTrace;
         Fault scratch[256]{};
