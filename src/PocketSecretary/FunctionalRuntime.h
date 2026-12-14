@@ -8,7 +8,7 @@
 
 namespace SecretaryExperiment::FunctionalRuntime {
 inline std::optional<SyntheticCoordinator> coordinator;
-inline bool yellow{};
+inline std::atomic<bool> yellow{};
 inline ReaderTextTheme theme;
 inline ReaderTextTheme& Theme(){
     if(PickupRuntime::enabled&&PickupRuntime::pages&&PickupRuntime::pages->active())return PickupRuntime::pages->active()->theme;

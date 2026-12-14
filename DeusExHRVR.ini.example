@@ -20,6 +20,7 @@ DialogueContinuity=1
 ; Debug arrow below center. Up means Jensen faces where you look.
 BodyDirectionArrow=0
 ; Neutral stick only. Test on level ground. No headset wall collision.
+; VR Settings > Movement > Roomscale includes walking and rotation.
 PhysicalWalking=1
 ; Both require PhysicalWalking. Set either to 0 and restart to disable.
 ; Credit actual travel when Jensen slides diagonally along an obstruction.
@@ -596,6 +597,7 @@ HudSize=100
 ; (pointing forward, thumb up) the page stands upright facing you; it is fixed to your hand, so
 ; you can tilt and turn it. If the hand is not tracked or is at your face, the reader shows in
 ; front of you as before. 0 = always in front of you.
+; VR Settings > View & HUD > Reading includes page widths and pocket secretary options.
 ReaderInHand=1
 ; Only the reader goes to your hand; anything else the game shows at that moment (prompts,
 ; messages) stays in front of you. If the mod cannot single the reader out, everything goes to
@@ -662,9 +664,7 @@ PocketSecretaryYellow=1
 ; This 32-bit game can stutter, run out of memory or crash at higher values. If it
 ; does, set this back to 1.0. Restart the game after editing.
 ExperimentalRenderScale=1.0
-; Show experimental Render scale under VR Settings > Image (restart required).
-; 0 hides Render scale without resetting it.
-ExperimentalImageControls=0
+; Render resolution is visible in VR Settings > Image. Restart after changing it.
 ; Diagnostics only. F8 tags the next delivered pair for game and companion screenshots.
 LinkedPairCapture=0
 ; Keep the view at Jensen's eyes during conversations instead of following the

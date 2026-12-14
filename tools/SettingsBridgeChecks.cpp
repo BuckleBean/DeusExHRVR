@@ -638,9 +638,22 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedHudSize=45;request(139,30);assert(h.menu.result==2&&EngineCamera::hudSize==85);
             h.menu.requestedHudSize=105;request(140,30);assert(h.menu.result==2&&EngineCamera::hudSize==85);
             h.menu.requestedHudSize=0;
-            assert(!h.menu.renderPercent);
-            h.menu.requestedRenderPercent=110;request(9001,30);assert(h.menu.result==2);
-            assert(WritePrivateProfileStringW(L"VR",L"ExperimentalImageControls",L"1",path.c_str()));
+            assert(h.menu.renderPercent==100);
+            const auto defaults=h.menu.pages;
+            assert(defaults.valid()&&defaults.flags==0xfff&&defaults.device==30&&defaults.news==42);
+            h.menu.requestedPages=defaults;h.menu.requestedPages.news=151;
+            request(8997,30);assert(h.menu.result==2&&!PlayerPages::pending.load().present());
+            h.menu.requestedPages=defaults;h.menu.requestedPages.flags=0x8000;
+            request(8998,30);assert(h.menu.result==2&&!PlayerPages::pending.load().present());
+            h.menu.requestedPages=defaults;h.menu.requestedPages.flags=0;h.menu.requestedPages.device=32;
+            request(8999,30);
+            for(int n=0;n<200&&h.menu.saved!=8999;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+            assert(h.menu.saved==8999&&h.menu.pages==h.menu.requestedPages&&PlayerPages::Read(path.c_str())==h.menu.pages);
+            assert(PlayerPages::pending.exchange({})==h.menu.pages);
+            assert(GetPrivateProfileIntW(L"VR",L"ReaderNewsWidthCm",999,path.c_str())==999);
+            h.menu.requestedPages={};
+            printf("PASS player pages reject bad requests and publish only verified settings\n");
+            assert(WritePrivateProfileStringW(L"VR",L"ExperimentalImageControls",L"0",path.c_str()));
             GamepadBridge::imageNext=ImagePresets::Read(path.c_str());
             assert(GamepadBridge::imageNext.scale==100);
             h.menu.requestedRenderPercent=150;request(9003,30);assert(h.menu.result==2);
@@ -657,7 +670,7 @@ int wmain(int argc,wchar_t** argv) {
                 assert(WritePrivateProfileStringW(L"VR",key,nullptr,path.c_str()));
             h.menu.requestedRenderPercent=0;
             GamepadBridge::imageNext={};
-            printf("PASS experimental image choices gated, validated, saved, custom multiplier preserved\n");
+            printf("PASS experimental resolution visible by default, validated, saved, custom multiplier preserved\n");
             // Sprint direction (transport 32).
             wchar_t sprint[32]{};
             GetPrivateProfileStringW(L"VR",L"SprintDirection",L"none",sprint,32,path.c_str());assert(h.menu.sprint==5&&!wcscmp(sprint,L"none"));

@@ -261,7 +261,7 @@ int wmain(int argc,wchar_t** argv) {
         game.renderPercent=0;s.LoadTabDrafts(game);
         s.tab=SettingsMenu::TabImage;assert(s.HelpRows()==3);
         click(990,430);click(990,490);assert(!s.ImageChanged());
-        s.tab=SettingsMenu::TabView;assert(s.HelpRows()==6);
+        s.tab=SettingsMenu::TabView;assert(s.HelpRows()==7);
         game.renderPercent=100;s.LoadTabDrafts(game);
         s.tab=SettingsMenu::TabImage;assert(s.HelpRows()==4&&!s.ImageChanged());
         click(990,430);click(990,490);
@@ -700,6 +700,17 @@ int wmain(int argc,wchar_t** argv) {
         preview.developer=false;preview.tab=SettingsMenu::TabControls;preview.leftHandedAvailable=preview.swapSticksAvailable=true;preview.helpRow=0;
         assert(draw.Save((out/L"menu-player-controls.bmp").c_str(),preview,live));
         preview.exitConfirm=true;assert(draw.Save((out/L"menu-unsaved-exit.bmp").c_str(),preview,live));
+    }
+    {
+        auto preview=s;auto live=game;
+        live.pages={0xfff,30,42};live.renderPercent=100;
+        preview.LoadTabDrafts(live);preview.pointer=false;preview.helpRow=7;
+        preview.tab=SettingsMenu::TabReading;
+        assert(draw.Save((out/L"menu-reading.bmp").c_str(),preview,live));
+        preview.tab=SettingsMenu::TabRoom;preview.helpRow=5;
+        assert(draw.Save((out/L"menu-roomscale.bmp").c_str(),preview,live));
+        preview.tab=SettingsMenu::TabImage;preview.helpRow=3;
+        assert(draw.Save((out/L"menu-resolution.bmp").c_str(),preview,live));
     }
     s.tab=SettingsMenu::TabView;s.captureF8.Toggle(123);
     assert(draw.Save((out/L"menu-f8.bmp").c_str(),s,game));s.captureF8={};

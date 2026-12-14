@@ -353,6 +353,7 @@ struct Bridge {
             m.requestedScopeStyle=uint8_t(menuUI.requestedScopeStyle);m.requestedScopeSteady=uint8_t(menuUI.requestedSteady);m.requestedScopeShadow=uint8_t(menuUI.requestedShadow);m.requestedCrosshair=menuUI.requestedCrosshair;m.requestedHandPointers=menuUI.requestedHandPointers;m.requestedQuickBar=menuUI.requestedQuickBar;m.requestedBrightness=menuUI.requestedBrightness;m.requestedContrast=menuUI.requestedContrast;m.requestedCoverFollow=menuUI.requestedCoverFollow;m.requestedImmersiveScope=menuUI.requestedImmersiveScope;
             m.requestedScopeZoom=menuUI.requestedZoom;m.requestedHudSize=uint8_t(menuUI.requestedHudSize);
             m.requestedRenderPercent=menuUI.requestedImage.scale;
+            m.requestedPages=menuUI.requestedPages;
             m.requestedSprint=uint8_t(menuUI.requestedSprint);
             m.requestedHandHit=uint8_t(menuUI.requestedHandHit);m.requestedWeaponHit=uint8_t(menuUI.requestedWeaponHit);m.requestedHitSpeed=uint8_t(menuUI.requestedHitSpeed);m.requestedHitSound=uint8_t(menuUI.requestedHitSound);m.requestedObjectSound=uint8_t(menuUI.requestedObjectSound);
             m.requestedInteraction=menuUI.requestedInteraction;m.resetBindings=menuUI.requestedReset;

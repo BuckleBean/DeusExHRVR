@@ -1,3 +1,30 @@
+    {
+        using namespace SettingsMenu;
+        State ui; Transport::MenuState gm{}; GamepadMapping::Input input{};input.active=true;
+        gm.pages={0xfff,30,42};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;
+        auto click=[&](Rect r){
+            input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
+            input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
+        };
+        click(Entry);click(Tab(TabView));click(PageLink);
+        assert(ui.tab==TabReading&&ui.HelpRows()==8&&!ui.Dirty());
+        click(MainRow(0));click(MainRow(1));click(MainPlus(4));assert(ui.Changes()==1&&ui.draftPages.device==30);
+        click(MainRow(0));click(MainRow(1));click(MainRow(2));click(MainRow(3));assert(ui.Changes()==1);
+        click(MainRow(1));click(MainRow(6));click(MainRow(7));assert(ui.Changes()==1);
+        click(MainRow(6));click(MainRow(7));click(MainRow(2));click(MainRow(3));
+        click(MainPlus(4));click(MainMinus(5));assert(ui.Changes()==5&&ui.draftPages.device==31&&ui.draftPages.news==41);
+        click(Back);assert(ui.tab==TabView);click(Tab(TabMovement));click(PageLink);
+        assert(ui.tab==TabRoom&&ui.HelpRows()==6);
+        for(int i=0;i<6;++i)click(MainRow(i));
+        assert(ui.Changes()==11&&ui.RoomChanged()&&ui.ReadingChanged());
+        click(Back);assert(ui.tab==TabMovement);click(Discard);assert(!ui.Dirty()&&ui.draftPages==gm.pages);
+        click(PageLink);click(MainRow(0));click(Tab(TabView));click(PageLink);
+        ui.draftPages.news=150;ui.draftPages.device=20;click(MainPlus(5));click(MainMinus(4));
+        click(Save);assert(ui.saving&&ui.requestedPages.news==150&&ui.requestedPages.device==20&&!ui.requestedPages.on(PlayerPages::Walking));
+        gm.acknowledged=ui.request;gm.result=3;input.rightTrigger=0;ui.Update(true,true,true,0,0,input,gm);
+        assert(!ui.saving&&ui.Dirty()&&ui.open);
+        printf("PASS Reading and Roomscale navigation, dependencies, size limits, discard, cross-tab save and retry\n");
+    }
     // Combined options retain custom INI pairs until explicitly changed.
     {
         using namespace SettingsMenu;

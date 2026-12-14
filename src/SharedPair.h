@@ -4,8 +4,9 @@
 #include <cwchar>
 #include <cstddef>
 #include "ButtonBindings.h"
+#include "PlayerPages.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=43;
+inline constexpr uint32_t Magic=0x52485844, Version=44;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;
@@ -78,8 +79,10 @@ struct alignas(8) MenuState {
     uint8_t renderPercent,requestedRenderPercent,imagePadding[2];
     // Transport 43. Actual recorder state, independent of drafts and saved defaults.
     uint32_t devActive,devFull,devErrors,devRecorded,devHostAck,devReady;
+    PlayerPages::Values pages,requestedPages;
+    uint32_t pageCold,pagePadding;
 };
-static_assert(sizeof(MenuState)==624 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
+static_assert(sizeof(MenuState)==640 && offsetof(MenuState,pages)==624 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};
 struct Vector {float x,y,z;};
 struct Pose {Quaternion orientation;Vector position;};
@@ -136,7 +139,7 @@ struct alignas(8) Header {
     uint32_t menuPadding;
     MenuState menu;
 };
-static_assert(sizeof(Header)==1384);
+static_assert(sizeof(Header)==1400);
 static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==368);
 inline bool Compatible(const Header* h,DWORD pid) {
     return h && h->magic==Magic && h->version==Version && h->pid==pid;

@@ -92,6 +92,7 @@
 #include "LogState.h"
 #include "SaveNotices.h"
 #include "WaterEffects.h"
+#include "PlayerPages.h"
 #include "ScopeLensDraw.h"
 
 // Supported executable only. All preferred addresses are rebased for ASLR.
@@ -1491,9 +1492,10 @@ void RefreshScreenMode() {
     }
 }
 Transport::Pose reference{},recenterPose{};
-bool headCenteredTurning{},physicalRotation{},physicalWalking{};
+std::atomic<bool> headCenteredTurning{},physicalRotation{},physicalWalking{};
 bool walkSlideCredit{},snapPositionFollow{};
-bool snapRealign{},alignThirdPerson{},dialogueContinuity{};
+std::atomic<bool> snapRealign{},alignThirdPerson{};
+bool dialogueContinuity{};
 std::atomic<bool> bodyDirectionArrow{};
 RoomOrientation::Entry roomEntry;
 RoomOrientation::Conversation shopView;
@@ -2305,7 +2307,7 @@ float* __fastcall NativeLookInputHook(void* self,void*,float* out,void* context)
     // headset residual separately so the view turns by exactly the snap.
     const bool positionSnap=snapDegrees!=0&&physicalWalking&&snapPositionFollow;
     bool positionAllowed=false;
-    if(!menuTurnUndone&&(snapDegrees!=0?(snapRealign||positionSnap):physicalRotation)){
+    if(!menuTurnUndone&&(snapDegrees!=0?(snapRealign||positionSnap):physicalRotation.load())){
         followLock.lock();
         if(FollowAllowed(uintptr_t(instance),manager,GetTickCount64())){
             positionAllowed=positionSnap;
@@ -3359,6 +3361,7 @@ void InstallInteractionProbes(){
     const bool ladderLog=GetPrivateProfileIntW(L"VR",L"LadderInteractionLog",0,diagConfig)!=0;
     // Install capabilities once. A valid left-hand plan still requires Both Hands.
     const bool ladderGrip=GetPrivateProfileIntW(L"VR",L"LeftGripLadder",1,diagConfig)!=0;
+    if(!devObservers&&!ladderLog&&!ladderGrip&&!roomLog)PlayerPages::cold.fetch_or(PlayerPages::bit(PlayerPages::Ladder));
     if(devObservers||ladderLog||ladderGrip||roomLog){
         const bool installed=forgivingAimEnabled&&interactionProbesReady&&InstallLadderValidator();
         ladderObserver=installed;
@@ -7482,7 +7485,43 @@ void LogMenuFacing(uint64_t now,const CameraMath::Matrix& base,const Transport::
     if(file)fclose(file);
     last=r;haveLast=true;
 }
+// Apply the verified snapshot between updates. Never change placement mid-read.
+void ApplyPlayerPages(){
+    if(readerOpen.load()||!PlayerPages::pending.load().present())return;
+    const auto v=PlayerPages::pending.exchange(PlayerPages::Values{});
+    if(!v.valid())return;
+    using namespace PlayerPages;
+    readerInHand=v.on(InHand);
+    readerHidesGun=v.on(HideGun);
+    readerHidesCrosshair=v.on(HideCrosshair);
+    readerDeviceCm=v.device;
+    readerNewsCm=v.news;
+#if defined(_M_IX86)
+    SecretaryExperiment::FunctionalRuntime::yellow=v.on(Gold);
+    SecretaryExperiment::PickupRuntime::showPickups=v.on(InHand)&&v.on(Secretary);
+    SecretaryExperiment::PickupRuntime::showLoot=v.on(Loot);
+#endif
+    const bool climb=ladderObserver&&v.on(Ladder);
+    if(climb!=LadderGrip::gate.enabled.load()){
+        LadderGrip::gate.reset();
+        LadderGrip::gate.enabled.store(climb);
+    }
+    std::lock_guard lock(stateMutex);
+    if(physicalWalking!=v.on(Walking)||physicalRotation!=v.on(Rotation)||
+       headCenteredTurning!=v.on(Pivot)||snapRealign!=v.on(Realign)){
+        followBody.pause();
+        turnPivot.pause();
+    }
+    physicalWalking=v.on(Walking);
+    physicalRotation=v.on(Rotation);
+    headCenteredTurning=v.on(Pivot);
+    snapRealign=v.on(Realign);
+    const bool align=v.on(ThirdPerson)&&!(cold.load()&bit(ThirdPerson));
+    if(alignThirdPerson!=align)roomEntry={};
+    alignThirdPerson=align;
+}
 void __fastcall UpdateHook(void* self,void*) {
+    ApplyPlayerPages();
     insideUpdate=true;
     originalUpdate(self);
     insideUpdate=false;
@@ -9669,6 +9708,8 @@ void Install() {
         IndependentPlace,IndependentPlacementUpdate,IndependentRemove,IndependentVisible,IndependentStyle,nullptr,
         nullptr,nullptr,IndependentPresented,nullptr});
     SecretaryExperiment::BoundaryRuntime::Install(base,config,secretaryFunctions);
+    if(!secretaryFunctions.pickups)PlayerPages::cold.fetch_or(PlayerPages::bit(PlayerPages::Secretary));
+    else if(!SecretaryExperiment::PickupRuntime::lootEnabledAtStartup)PlayerPages::cold.fetch_or(PlayerPages::bit(PlayerPages::Loot));
     if(SecretaryExperiment::BoundaryRuntime::report){
         fprintf(SecretaryExperiment::BoundaryRuntime::report,"preparation=%s\n",SecretaryExperiment::FunctionalRuntime::preparation);
         fflush(SecretaryExperiment::BoundaryRuntime::report);
@@ -10119,7 +10160,10 @@ void InstallTakedownHooks() {
     wchar_t config[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
     alignThirdPerson=GetPrivateProfileIntW(L"VR",L"AlignThirdPerson",1,config)!=0;
     const bool first=GetPrivateProfileIntW(L"VR",L"FirstPersonTakedowns",0,config)!=0;
-    if(!first&&!alignThirdPerson)return;
+    if(!first&&!alignThirdPerson){
+        PlayerPages::cold.fetch_or(PlayerPages::bit(PlayerPages::ThirdPerson));
+        return;
+    }
     takedownLog=GetPrivateProfileIntW(L"VR",L"FirstPersonTakedownsLog",0,config)!=0;
     HandOnlyGeometry::rideArmsEnabled=first;
     auto start=reinterpret_cast<void*>(VA(0x7c83c0)),end=reinterpret_cast<void*>(VA(0x7c8890));

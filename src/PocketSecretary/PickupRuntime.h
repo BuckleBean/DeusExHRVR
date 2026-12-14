@@ -10,6 +10,7 @@
 namespace SecretaryExperiment::PickupRuntime {
 #if defined(_M_IX86)
 inline bool enabled{};
+inline std::atomic<bool> showPickups{true},showLoot{true};
 inline NativeContext context;
 inline NativeReadData data;
 inline NativeContext::Identity world;
@@ -205,6 +206,8 @@ inline void Frame(unsigned thread,uint64_t now) {
     if(!world.player||!pages->available()||(effects&&(effects->ownsTemporary()||effects->state()==SecretaryReadEffects::State::Uncertain)))return;
     if(!waiting){waiting=pipeline->take();if(waiting)Log("confirmed secretary copied; waiting for safe page opening");}
     if(!waiting)return;
+    // A preference change must not interrupt an existing page or native loot cleanup.
+    if(!showPickups.load()||(waiting->lootSession&&!showLoot.load())){waiting.reset();return;}
     if(waiting->epoch!=epoch){waiting.reset();return;}
     if(waiting->lootSession){
         const auto state=pipeline->lootState(waiting->lootSession);
