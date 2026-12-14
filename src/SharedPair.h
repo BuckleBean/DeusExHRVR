@@ -129,7 +129,7 @@ struct alignas(8) Header {
     uint64_t frameId;
     uint32_t swapEyes,captureMode; // FrameCapture::Mode, formerly reserved2
     volatile LONG trackingLock;
-    uint32_t reserved3;
+    volatile LONG menuCaptureTick; // F8 after resume, low tick bits or zero. Interlocked across processes.
     Tracking tracking;
     RenderInfo rendered;
     volatile LONG menuLock;

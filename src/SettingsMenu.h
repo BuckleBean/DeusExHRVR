@@ -6,6 +6,7 @@
 #include "HandPointer.h"
 #include "ImageAdjust.h"
 #include "ImagePresets.h"
+#include "FrameCapture.h"
 #include "DirectionConfig.h"
 #include "HandHitSound.h"
 #include "ObjectHitSound.h"
@@ -34,6 +35,7 @@ inline constexpr Rect MainRow(int i){return {650,MainRowY(i),390,52};}
 inline constexpr Rect MainMinus(int i){return {650,MainRowY(i),70,52};}
 inline constexpr Rect MainPlus(int i){return {970,MainRowY(i),70,52};}
 inline constexpr int StatusY=740;
+inline constexpr Rect CaptureF8{744,68,246,42};
 inline constexpr Rect DeveloperEntry{1240,68,130,42},Recenter{1010,68,210,42};
 inline constexpr Rect DevTab(int i){return {240+i*570,128,550,56};}
 inline constexpr Rect DevPrevious{650,680,160,45},DevNext{880,680,160,45};
@@ -171,6 +173,7 @@ struct State {
         else if(nativeCapture)waitForPointerRelease=true;
         if(waitForPointerRelease)pad.rightTrigger=0;
     }
+    FrameCapture::AfterResume captureF8{};
     uint64_t recenterAt{};int recenterSeconds{};bool recenterPulse{};
     bool stickNavigation{};float stickAnchorX{},stickAnchorY{};
     bool open{},blocked{},releaseGate{},triggerDown{},armed{},visible{},pointer{},stickArmed{};
@@ -437,6 +440,7 @@ struct State {
             else if(!saving&&Dirty()&&Save.Has(x,y))Submit();
             else if(!saving&&TabAt(x,y)>=0){tab=TabAt(x,y);helpRow=0;}
             // Movement tab.
+            else if(!saving&&tab<Tabs&&CaptureF8.Has(x,y))captureF8.Toggle(now);
             else if(!saving&&Recenter.Has(x,y)){recenterAt=now+3000;recenterSeconds=3;}
             else if(!saving&&tab==TabMovement&&WorldScale.Has(x,y))scalePage=true;
             else if(!saving&&tab==TabMovement&&Response.Has(x,y)){draftResponse=(draftResponse+1)%3;}

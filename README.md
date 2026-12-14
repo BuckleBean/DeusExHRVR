@@ -63,6 +63,8 @@ Keep the companion in the game's `DeusExHRVR/DeusExHRVRHost.exe` subfolder so it
 
 ### Optional matched frame diagnostic
 
+**Capture from VR Settings.** Select **F8 CAPTURE** beside Recenter, then Save & Back or Close and resume. After one second of gameplay the mod saves both eyes locally in `DeusExHRVR-captures` with the usual F8 diagnostics. Select **CANCEL F8** before resuming to cancel. An unused request expires after 90 seconds. This one capture links both processes without changing the keyboard setting. Saving may briefly pause the game.
+
 Set `LinkedPairCapture=1` in `[VR]` and restart. Press F8 once while the game is drawing. The game tags the next delivered stereo frame for both processes. Pending requests expire after one second of stalled delivery. In `DeusExHRVR-captures` compare `native-N-left/right.bmp` (game image before any shared-only scope overlay) with `pair-N-left/right.bmp` (companion input) for the same N and run. Compare the `Linked native` and `Linked companion` lines in `DeusExHRVR-transport.log` and `DeusExHRVR.log`. With `read=1` the nonBlack counts exclude the top two marker pixels and ignore alpha. The grid is a sampled color checksum. `files=1` confirms both files on that side were written. Use a menu or unscoped view. A missing file is inconclusive. A capture can pause rendering and save large images of what is visible. Review before sharing. Set `LinkedPairCapture=0` (default) and restart for independent F8 behavior.
 
 ## Headset resolution and refresh rate

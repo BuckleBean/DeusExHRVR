@@ -252,6 +252,24 @@ int main() {
     {auto s=RenderScale::Apply(5000,5000,4096,4096,2.f);Check(s.width==5000&&s.height==5000,"scale: never shrinks the recommended size");}
     {
         using namespace FrameCapture;
+        AfterResume arm;arm.Toggle(1);
+        Check(!arm.Poll(5000,false)&&arm.expires,"menu F8 waits while paused");
+        for(unsigned tick=5100;tick<5900;tick+=100)Check(!arm.Poll(tick,true),"F8 settling");
+        Check(!arm.Poll(5900,false)&&!arm.Poll(6200,true)&&!arm.Poll(8200,true),"F8 resets on menu or stall");
+        for(unsigned tick=8300;tick<9200;tick+=100)Check(!arm.Poll(tick,true),"F8 waits after interruption");
+        Check(arm.Poll(9200,true)&&!arm.Poll(9300,true)&&!arm.expires,"F8 one second then one shot");
+        arm.Toggle(1);arm.Toggle(2);Check(!arm.expires,"F8 can cancel");
+        arm.Toggle(1);Check(!arm.Poll(90001,true)&&!arm.expires,"F8 arm expires");
+        Check(!Recent(0,5)&&!Recent(1,1001)&&Recent(0xfffffff0u,7),"F8 mailbox age and tick wrap");
+        for(bool linked:{false,true}){
+            Request q;Receiver r;
+            Check(q.Poll(false,linked,50,true)&&!q.Poll(false,linked,60)&&q.Next(linked)==Requested,"menu F8 survives dropped pair");
+            r.mode=q.Next(linked);q.pending=false;
+            Check(r.Take(false,true)&&!r.Take(false,true),"one companion capture per click");
+            Check(!q.Poll(false,linked,70)&&q.Next(linked)==(linked?Linked:Independent),"physical F8 mode restored");
+            q.Poll(false,linked,80,true);q.Poll(false,linked,1080);
+            Check(!q.pending&&!q.menu,"dropped menu capture expires");
+        }
         Request game;Receiver host;
         Check(!game.Poll(false,true)&&game.Next(true)==Linked,"linked F8 idle");
         Check(game.Poll(true,true)&&!game.Poll(true,true)&&!game.Poll(false,true)&&game.Next(true)==Requested,

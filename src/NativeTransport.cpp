@@ -114,7 +114,12 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
         GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
         return GetPrivateProfileIntW(L"VR",L"LinkedPairCapture",0,config)==1;
     }();
-    bool capture=p.f8.Poll(captureKey,linked,linked?GetTickCount64():0);
+    const auto stamp=p.header?InterlockedExchange(&p.header->menuCaptureTick,0):0;
+    const auto captureTick=GetTickCount64();
+    const bool menuShot=FrameCapture::Recent(uint32_t(stamp),uint32_t(captureTick))&&!EngineCamera::CurrentScreenReasons();
+    // A menu click has no keyboard edge in the companion. Tag exactly one
+    // delivered pair, including after a dropped frame, without changing the INI.
+    const bool capture=p.f8.Poll(captureKey,linked,captureTick,menuShot);
     GamepadBridge::OnPresent(capture);
     auto rendered=EngineCamera::OnPresent(p.frame,capture);
     GamepadBridge::MenuTick(EngineCamera::CurrentScreenReasons());
@@ -128,7 +133,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
         p.owner=chain;
     }
     // CPU readback is opt-in; automatic captures stall at headset resolution.
-    if(capture&&!linked) {
+    if(capture&&!linked&&!menuShot) {
         Log("Capture native frame=%llu success=%d",p.frame,int(CaptureNativePair(p.device.Get(),p.context.Get(),pair,h,p.frame)));
     }
     if(!p.Launch()){p.Reset();p.retry=GetTickCount64()+5000;return;}
@@ -140,6 +145,9 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     p.context->Flush();
     p.header->frameId=p.frame;p.header->swapEyes=swap;
     p.header->rendered=rendered;
+    if(p.f8.menu&&(rendered.mode!=1||rendered.eyeMask!=3||EngineCamera::CurrentScreenReasons())){
+        Log("VR settings F8 cancelled on screen change");p.f8.pending=false;
+    }
     p.header->captureMode=p.f8.Next(linked);
     MemoryBarrier();hr=p.keyed->ReleaseSync(1);
     if(FAILED(hr)){Log("Producer ReleaseSync failed=%08lx",hr);p.Reset();return;}

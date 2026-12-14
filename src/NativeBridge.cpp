@@ -253,6 +253,14 @@ struct Bridge {
         float x{},y{};Transport::Pose panel{};memcpy(&panel,&anchor,sizeof(panel));panel=SettingsMenu::PanelPose(panel);
         bool ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,panel,x,y);
         menuUI.Update(eligible&&EnsureMenu(),state==XR_SESSION_STATE_FOCUSED,ray,x,y,controller.raw,menuGame,GetTickCount64(),!menuGame.eligible);
+        if(menuUI.captureF8.Poll(t.tick,trackingChannel&&state==XR_SESSION_STATE_FOCUSED&&
+            !menuUI.visible&&!menuUI.blocked&&Transport::Fresh(menuGame.gameTick,GetTickCount64())&&
+            !menuGame.eligible&&!menuGame.pointerEligible&&renderInfo.mode==1&&renderInfo.eyeMask==3&&
+            renderInfo.tracking.valid&&t.valid)){
+            const auto stamp=uint32_t(t.tick);
+            InterlockedExchange(&trackingChannel->menuCaptureTick,LONG(stamp?stamp:0xffffffffu));
+            Log("VR settings F8 requested after resume");
+        }
         // The in-game menu (inventory, map, objectives) is drawn in 3D on the HUD plane of the rendered head.
         const bool gameMenu=Transport::Fresh(menuGame.gameTick,t.tick)&&(menuGame.pointerEligible&GameMenuPointer::InGameMenu)&&
             renderInfo.mode==1&&renderInfo.eyeMask==3&&renderInfo.tracking.valid&&t.valid&&

@@ -32,6 +32,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     const wchar_t* help=L"Select a setting to see what it changes.";
     const wchar_t* heading=L"SELECTED SETTING";const wchar_t* timing=L"APPLIES AFTER SAVE";
     Text(s.tab==TabPointers?L"VIEW & HUD / POINTERS & MENUS":s.tab==TabGrenades?L"CONTROLS / GRENADES":s.tab==TabCamera?L"VIEW & HUD / CAMERA & SCOPE":L"VR SETTINGS",240,60,760,55,true,true);
+    if(s.tab<Tabs)Flat(CaptureF8,s.captureF8.expires?L"CANCEL F8":L"F8 CAPTURE",hover(CaptureF8)&&!s.saving,!s.saving);
     Flat(Recenter,L"RECENTER",hover(Recenter)&&!s.saving,!s.saving);
     if(game.devEnabled)Flat(DeveloperEntry,L"DEV >",hover(DeveloperEntry)&&!s.saving,!s.saving);
     const wchar_t* names[]={L"MOVEMENT",L"CONTROLS",L"COMBAT",L"VIEW & HUD",L"IMAGE"};
@@ -115,6 +116,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     if(s.saving)status=L"Saving...";
     else if(s.committed&&s.ImageChanged()&&game.result==3)status=L"Save failed. Check settings and retry.";
     else if(s.committed)status=game.result==3?L"Applied; save failed. Retry Save, or Close to leave.":L"Change refused. Retry Save, or Close to leave.";
+    else if(s.captureF8.expires)status=L"F8 armed. Resume gameplay to capture both eyes after 1 second.";
     else if(s.Dirty()){swprintf_s(value,L"%d unsaved changes across all player tabs",s.Changes());status=value;}
     else if(game.worldScale!=game.activeWorldScale)status=L"World scale saved. Resume to apply it.";
     else if(game.handHud&&game.activeHandHud&&game.handHud!=game.activeHandHud)status=L"HUD saved; not active. Restart the game to retry.";

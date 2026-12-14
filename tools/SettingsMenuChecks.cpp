@@ -121,6 +121,17 @@ int wmain(int argc,wchar_t** argv) {
         puts("PASS flat menu click stays captured through exit, other inputs unaffected, release and off switch");
         printf("PASS game-over native pointing: clicks across full screen, no settings shortcut, focus loss and held-trigger recovery\n");
     }
+    {
+        SettingsMenu::State rc;Transport::MenuState gm{};GamepadMapping::Input input{};input.active=true;
+        rc.open=true;rc.draft=45;rc.original=30;
+        auto point=[&](int ms,int down){input.rightTrigger=float(down);rc.Update(true,true,true,820,RY,input,gm,ms);};
+        point(100,0);point(200,1);point(300,1);
+        assert(rc.captureF8.expires==90200&&rc.draft==45&&rc.open&&!rc.request&&!rc.recenterAt);
+        point(400,0);point(500,1);assert(!rc.captureF8.expires);
+        point(600,0);point(700,1);rc.Update(false,true,false,0,0,input,gm,800);
+        assert(rc.captureF8.expires&&!rc.open);
+        puts("PASS F8 arm, hold, cancel and resume preserve drafts and recenter");
+    }
     // Countdown preserves drafts, fires once, and cancels on focus/screen loss.
     for(int cancel=0;cancel<4;++cancel){
         SettingsMenu::State rc;Transport::MenuState gm{};GamepadMapping::Input input{};input.active=true;
@@ -702,6 +713,8 @@ int wmain(int argc,wchar_t** argv) {
         assert(draw.Save((out/L"menu-player-controls.bmp").c_str(),preview,live));
         preview.exitConfirm=true;assert(draw.Save((out/L"menu-unsaved-exit.bmp").c_str(),preview,live));
     }
+    s.tab=SettingsMenu::TabView;s.captureF8.Toggle(123);
+    assert(draw.Save((out/L"menu-f8.bmp").c_str(),s,game));s.captureF8={};
     s.recenterAt=3000;s.recenterSeconds=3;
     assert(draw.Save((out/L"menu-recenter.bmp").c_str(),s,game));s.recenterAt=0;
     s.remapping=true;s.selected=0;s.draftBindings=game.bindings;s.draftBindings[0]=XINPUT_GAMEPAD_RIGHT_SHOULDER;
