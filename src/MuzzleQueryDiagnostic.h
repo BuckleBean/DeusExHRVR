@@ -1,4 +1,5 @@
 #pragma once
+#include "LogState.h"
 #include "DiagnosticOptions.h"
 #include "NativeHandWeapon.h"
 #include <atomic>
@@ -69,7 +70,7 @@ inline void Flush(){
         for(unsigned i=0;i<bursts.size() && n<local.size();i++)if(bursts[i].active && bursts[i].calls){
             local[n++]={i/2,0,bursts[i]};bursts[i].calls=0;bursts[i].frames=0;
         }}
-    if(!n)return;FILE* f{};if(fopen_s(&f,"DeusExHRVR-muzzle-context.log","a")||!f)return;
+    if(!n)return;FILE* f{};if(LogState::open(0,&f,"DeusExHRVR-muzzle-context.log","a")||!f)return;
     for(unsigned i=0;i<n;i++){
         const auto& e=local[i];const auto& b=e.burst;const auto& a=b.first;const auto& z=b.last;
         fprintf(f,"muzzleContext site=%s relevant=%d reason=%u fault=%u key=%08x calls=%llu frames=%llu firstTick=%llu lastTick=%llu recoveredTick=%llu firstFrame=%llu lastFrame=%llu weaponAgeMs=%llu poseAgeMs=%llu mode=%d safe=%d return=%p sourceOnOwner=%d dualBarrel=%d firstPersonFlag=%d attachment=%d buttons=%08x weapon=%p instance=%p owner=%p dropped=%llu matrix=",
@@ -79,7 +80,7 @@ inline void Flush(){
         for(float v:a.matrix.m)fprintf(f," %.9g",double(v));
         fprintf(f," padValid=%u padButtons=%04x rightTrigger=%u leftTrigger=%u\n",a.pad.valid,unsigned(a.pad.buttons),unsigned(a.pad.rightTrigger),unsigned(a.pad.leftTrigger));
     }
-    fclose(f);
+    LogState::close(0,f,false);
 }
 #ifdef _MSC_VER
 #pragma warning(pop)

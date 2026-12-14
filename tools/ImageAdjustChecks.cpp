@@ -4,6 +4,8 @@
 #include "RenderScale.h"
 #include "FrameCapture.h"
 #include "RoomscaleTrace.h"
+#include "LadderTrace.h"
+#include <filesystem>
 #include "HeadCenteredTurning.h"
 #include "PhysicalFollow.h"
 #include "RoomOrientation.h"
@@ -11,6 +13,38 @@ static int failures=0;
 static void Check(bool ok,const char* name){printf("%s %s\n",ok?"PASS":"FAIL",name);if(!ok)++failures;}
 static bool Near(float a,float b){return std::abs(a-b)<.0005f;}
 int main() {
+    {
+        namespace fs=std::filesystem;
+        const auto before=fs::current_path();
+        const auto dir=fs::temp_directory_path()/("hrvr-traces-"+std::to_string(GetCurrentProcessId())+"-"+std::to_string(GetTickCount64()));
+        if(!fs::create_directory(dir))return 1;
+        fs::current_path(dir);
+        RoomscaleTrace::Recorder room;
+        LadderTrace::Recorder ladder;
+        ladder.start(false);
+        Check(!ladder.active&&!fs::exists(ladder.Path),"ladder unavailable does not create a log");
+        ladder.start(true);room.start(true);
+        RoomscaleTrace::Row row{};row.tick=101;
+        room.record(row);ladder.camera(101,1,true);
+        room.stop();ladder.stop();
+        auto bytes=fs::file_size(room.Path),lb=fs::file_size(ladder.Path);
+        Check(!room.active&&!ladder.active&&!room.count&&!ladder.count&&room.written==1&&ladder.written==1,"stop drains pending samples");
+        room.start(true);ladder.start(true);
+        Check(fs::file_size(room.Path)>bytes&&fs::file_size(ladder.Path)>lb,"resuming preserves previous samples");
+        for(int i=0;i<2;i++){
+            room.written=room.Limit;ladder.written=ladder.Limit;
+            row.tick+=2000;room.record(row);room.drain(row.tick);
+            ladder.camera(row.tick,2,false);ladder.sense(row.tick,2,{});
+            Check(room.active&&ladder.active&&room.written==1&&ladder.written==2&&
+                fs::exists(room.Previous)&&fs::exists(ladder.Previous),"both logs continue across rotation");
+        }
+        room.stop();ladder.stop();
+        fs::remove(room.Path);fs::create_directory(room.Path);
+        room.start(false);
+        Check(!room.active&&(LogState::errors.load()&(1u<<20)),"roomscale file failure reported");
+        fs::remove(room.Path);fs::remove(room.Previous);fs::remove(ladder.Path);fs::remove(ladder.Previous);
+        fs::current_path(before);fs::remove(dir);
+    }
     {
         Transport::Pose ref{};ref.orientation.w=1;
         auto head=ref;head.position={.5f,.25f,-.3f};head.orientation={0,.5f,0,.8660254f};

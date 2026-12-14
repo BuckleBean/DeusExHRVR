@@ -53,7 +53,7 @@ inline Slot slots[]={
 inline bool desktopMode{}, handHudMode{}, compareRequested{};
 // Opt-in inset in native clip units. Only DEFAULT placement uses this.
 // Use the original X stored on each clip, never the previous frame's result.
-inline int hudInset{};
+inline std::atomic<int> hudInset{};
 inline int InsetFor(int index,int amount) {
     if(index<0||index>=7||amount<1||amount>240)return 0;
     return (index==2||index==3||index==5)?-amount:amount;
@@ -763,12 +763,13 @@ inline void __fastcall UpdateHook(void* self,void*,float elapsed) {
     if(afterUpdate)afterUpdate(self);
     auto s=Match(self);if(!s)return;
     if(handHudMode && !handHudShown.load()) {
+        const int inset=hudInset.load();
         auto place=[&](Slot* piece) {
             // Restore all wrist-only changes once when leaving HANDS. Do not
             // hide backplates or feed these pieces through wrist projection.
-            if(!hudInset || !piece->insetMode)Unpark(self,piece);
-            piece->insetMode=hudInset!=0;
-            if(hudInset)UpdateSlot(self,piece,hudInset);
+            if(!inset || !piece->insetMode)Unpark(self,piece);
+            piece->insetMode=inset!=0;
+            if(inset)UpdateSlot(self,piece,inset);
         };
         place(s);
         if(s==&slots[2])place(&slots[3]);

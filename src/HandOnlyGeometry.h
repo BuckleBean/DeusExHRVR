@@ -1,4 +1,5 @@
 #pragma once
+#include "LogState.h"
 #include "HandMeshDiagnostic.h"
 #include <vector>
 #include <memory>
@@ -325,12 +326,12 @@ template<class Draw> inline bool DrawSelected(void* drawable,void* device,void* 
 inline void Flush() {
     if(!DiagnosticOptions::hands)return;
     static unsigned tick{};if(++tick!=1 && tick%5)return;
-    FILE* f{};if(fopen_s(&f,"DeusExHRVR-hand-only.log","a") || !f)return;
+    FILE* f{};if(LogState::open(0,&f,"DeusExHRVR-hand-only.log","a") || !f)return;
     auto p=cached.load();
     fprintf(f,"handOnly version=3 ready=%d buildAttempts=%u rejected=%u poses=%u handDraws=%u sleeveDrawsSkipped=%u unmatchedDraws=%u runs=%u/%u rejectionStage=%u stride=%u bones=%u parts=%u observedBones=%u observedLayout=%08x observedIndices=%u fallbackDraws=%u\n",
         int(bool(p)),builds.load(),rejected.load(),posesMoved.load(),filtered.load(),sleevesSkipped.load(),bypassed.load(),
         p?unsigned(p->runs[0].size()):0,p?unsigned(p->runs[1].size()):0,rejectionStage.load(),observedStride.load(),p?p->boneCount:0,p?p->partCount:0,observedBones.load(),observedLayout.load(),observedIndices.load(),hiddenDraws.load());
-    fclose(f);
+    LogState::close(0,f,false);
     if(!fopen_s(&f,"DeusExHRVR-left-hand.log","a") && f){
         fprintf(f,"leftHand version=1 restPose=1 poses=%u draws=%u\n",leftPoses.load(),leftDraws.load());fclose(f);
     }

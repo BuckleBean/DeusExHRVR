@@ -5,7 +5,7 @@
 #include <cstddef>
 #include "ButtonBindings.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=42;
+inline constexpr uint32_t Magic=0x52485844, Version=43;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;
@@ -60,7 +60,7 @@ struct alignas(8) MenuState {
     uint8_t objectSound,requestedObjectSound;
     // Transport 40: scope style. 0 unavailable (ScopeLens=0) or keep, 1 full view, 2 lens.
     uint8_t scopeStyle,requestedScopeStyle;
-    // Independent developer mailbox: optional diagnostics are next-launch only.
+    // Independent developer mailbox: diagnostics apply after verified saves.
     uint32_t devEnabled,devStartup,devConfigured,devRequest,devAcknowledged,devSaved,devResult;
     uint32_t devMask,devValues,devHitSound,devObjectSound;
     // Cursor override epoch and a game frame confirmed without the native cursor.
@@ -74,10 +74,12 @@ struct alignas(8) MenuState {
     // Transport 41: combined menu/terminal options. Live: 0 unavailable, 1 off,
     // 2 on, 3 custom (INI keys differ). Requests: 0 keep, 1 both off, 2 both on.
     uint8_t menuPointer,requestedMenuPointer,menuScroll,requestedMenuScroll;
-    // Transport 42. INI-backed drafts for next launch, see ImagePresets.h.
+    // Transport 42. INI-backed drafts, see ImagePresets.h.
     uint8_t renderPercent,requestedRenderPercent,insetChoice,requestedInsetChoice;
+    // Transport 43. Actual recorder state, independent of drafts and saved defaults.
+    uint32_t devActive,devFull,devErrors,devRecorded,devHostAck,devReady;
 };
-static_assert(sizeof(MenuState)==600 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
+static_assert(sizeof(MenuState)==624 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};
 struct Vector {float x,y,z;};
 struct Pose {Quaternion orientation;Vector position;};
@@ -134,7 +136,7 @@ struct alignas(8) Header {
     uint32_t menuPadding;
     MenuState menu;
 };
-static_assert(sizeof(Header)==1360);
+static_assert(sizeof(Header)==1384);
 static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==368);
 inline bool Compatible(const Header* h,DWORD pid) {
     return h && h->magic==Magic && h->version==Version && h->pid==pid;

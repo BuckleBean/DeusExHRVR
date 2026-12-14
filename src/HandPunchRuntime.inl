@@ -8,12 +8,12 @@
 void HandPunchLine(const char* format,...) {
     if(!handPunchLog||handPunchLines>=8000)return;
     FILE* f{};
-    if(fopen_s(&f,"DeusExHRVR-hand-punch.log",handPunchLines?"a":"w"))return;
+    if(LogState::open(2,&f,"DeusExHRVR-hand-punch.log",handPunchLines?"a":"w"))return;
     ++handPunchLines;
     fprintf(f,"%llu ",GetTickCount64());
     va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);
     if(handPunchLines>=8000)fputs(" [log full]",f);
-    fputc('\n',f);fclose(f);
+    fputc('\n',f);LogState::close(2,f,handPunchLines>=8000);
 }
 // What can touch: the two hands, then points along a held weapon from grip to muzzle.
 #include "HandHitSoundRuntime.inl"

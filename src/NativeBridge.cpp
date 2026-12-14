@@ -286,6 +286,10 @@ struct Bridge {
         if(menuUI.blocked){controller.SuppressMapping();t.gamepad={};t.gamepad.valid=1;t.controllerButtons=0;}
         if(Transport::LockMenu(trackingChannel)) {
             auto& m=trackingChannel->menu;m.hostTick=t.tick;m.blocked=menuUI.blocked;
+            if(m.devReady){
+                DiagnosticOptions::runtime=(m.devActive&(1u<<16))!=0;
+                m.devHostAck=m.devActive&(1u<<16);
+            }
             m.recenterRequest=menuRecenterRequest;
             m.requestedResponse=menuUI.requestedResponse;
             m.requestedWorldScale=menuUI.requestedScale;

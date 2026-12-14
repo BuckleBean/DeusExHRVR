@@ -34,6 +34,10 @@ bool SnapTurnView(float& yaw){yaw=0;return view;}
 void SetDirectSnapEnabled(bool){}void CancelDirectSnap(){++cancels;}
 bool RequestDirectSnap(float degrees){requestedAngle=degrees;++requests;return true;}
 int QuickBarAutoHide(bool){assert(false);return 0;}unsigned QuickBarSetting(){return 0;}void SetBodyDirectionArrow(bool){}
+unsigned liveInset{},liveLogs{};
+void SetHudInset(unsigned n){liveInset=n;}
+void ApplyDiagnostics(unsigned mask,unsigned bits){liveLogs=(liveLogs&~mask)|(bits&mask);}
+unsigned ActiveDiagnostics(){return liveLogs;}
 void SetQuickBar(bool){}
 bool ImmersiveScopeButton(){return false;}void ArmHandCalibration(){}void Recenter(){}
 bool sprintBlocked{},nearWeapon{},weaponHeld{};

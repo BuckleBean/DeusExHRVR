@@ -1,4 +1,5 @@
 #pragma once
+#include "LogState.h"
 #include "DiagnosticOptions.h"
 #include <windows.h>
 #include <array>
@@ -87,7 +88,7 @@ inline void Flush() {
     {std::lock_guard lock(mutex);begin=written;end=captured;pending=snapshots;}
     if(started && begin==end && ++ticks%10!=0)return;
     FILE* f{};
-    if(fopen_s(&f,"DeusExHRVR-hand-mesh.log","a") || !f)return;
+    if(LogState::open(0,&f,"DeusExHRVR-hand-mesh.log","a") || !f)return;
     if(!started){fprintf(f,"handMeshDiagnostic version=2026-10-15-1 pid=%lu maxModels=4\n",GetCurrentProcessId());started=true;}
     fprintf(f,"status handSkeletonCalls=%u captured=%u state=%s\n",seen.load(),end,
         end?"captured":"waiting_for_hand_skeleton");
@@ -107,7 +108,7 @@ inline void Flush() {
         }
     }
     bool ok=!ferror(f);
-    if(fclose(f)!=0)ok=false;
+    if(LogState::close(0,f,false)!=0)ok=false;
     if(ok){std::lock_guard lock(mutex);written=end;}
 }
 }

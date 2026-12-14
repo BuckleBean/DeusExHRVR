@@ -89,6 +89,7 @@
 #include "GamepadBridge.h"
 #include "MuzzleQueryDiagnostic.h"
 #include "HandWeaponMotionDiagnostic.h"
+#include "LogState.h"
 #include "ScopeLensDraw.h"
 
 // Supported executable only. All preferred addresses are rebased for ASLR.
@@ -1429,7 +1430,7 @@ std::atomic<DirectionConfig::Source> movementDirection{DirectionConfig::Source::
 // SprintDirection: which way sprinting goes. Not set in the INI, or Walking, = as MovementDirection.
 // Also set from VR Settings > Movement (transport 32).
 std::atomic<unsigned> sprintMode{DirectionConfig::SprintWalking};
-bool sprintDirectionLog{},sprintDirectionReady{};
+std::atomic<bool> sprintDirectionLog{};bool sprintDirectionReady{};
 DirectionConfig::Source SprintSource(){const auto mode=sprintMode.load();return mode==DirectionConfig::SprintWalking?movementDirection.load():DirectionConfig::Source(mode-1);}
 std::atomic<bool> nativeSprintActive{};
 std::atomic<uint64_t> nativeSprintActiveTick{};
@@ -1521,22 +1522,26 @@ LiveWorldScale liveWorldScale;
 thread_local float handDrawScale=LiveWorldScale::Default;
 // Local patch: optional per-frame camera trace for head-bob analysis.
 // Buffered in memory (4 MB stdio buffer) so it rarely touches the disk.
-bool bobTrace=false;FILE* bobFile{};uint32_t bobLines{};
+std::mutex bobMutex;
+std::atomic<bool> bobTrace{};FILE* bobFile{};uint32_t bobLines{};
 // Extra interaction probes are off unless requested at startup.
-bool interactionDiagLog=false;
+std::atomic<bool> interactionDiagLog{};
+bool devObservers{},ladderObserver{},takedownObserver{};
 bool sleepFix=false; // [VR] SleepFix applied (see Install)
 void BobTrace(double ms,const CameraMath::Matrix& g,const float out[3],const Transport::Tracking& t) {
-    if(bobLines>=36000)return;
+    std::lock_guard lock(bobMutex);
+    if(!bobTrace||bobLines>=36000)return;
     if(!bobFile) {
-        if(fopen_s(&bobFile,"DeusExHRVR-bob.csv","w") || !bobFile){bobTrace=false;bobFile=nullptr;return;}
+        if(fopen_s(&bobFile,"DeusExHRVR-bob.csv",bobLines?"a":"w") || !bobFile){LogState::error(15);bobTrace=false;bobFile=nullptr;return;}
         setvbuf(bobFile,nullptr,_IOFBF,4<<20);
-        fprintf(bobFile,"ms,x,y,z,fx,fy,fz,outX,outY,outZ,lx,ly,headX,headY,headZ,headQx,headQy,headQz,headQw\n");
+        if(!bobLines)fprintf(bobFile,"ms,x,y,z,fx,fy,fz,outX,outY,outZ,lx,ly,headX,headY,headZ,headQx,headQy,headQz,headQw\n");
     }
     fprintf(bobFile,"%.3f,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.4f,%.4f,%.4f,%d,%d,%.4f,%.4f,%.4f,%.5f,%.5f,%.5f,%.5f\n",
         ms,g.m[12],g.m[13],g.m[14],g.m[8],g.m[9],g.m[10],out[0],out[1],out[2],
         int(t.gamepad.leftX),int(t.gamepad.leftY),t.head.position.x,t.head.position.y,t.head.position.z,
         t.head.orientation.x,t.head.orientation.y,t.head.orientation.z,t.head.orientation.w);
-    if(++bobLines>=36000){fclose(bobFile);bobFile=nullptr;}
+    LogState::note(15,++bobLines>=36000);
+    if(bobLines>=36000){fclose(bobFile);bobFile=nullptr;}
 }
 // Local patch: time-average filter, used by YawSwing below for the walk
 // animation's heading swing (heading is fed in as component 0).
@@ -2382,7 +2387,8 @@ thread_local InteractionSample interactionSample;
 std::atomic<uint64_t> interactionNextSample{};
 std::atomic<unsigned> interactionSampleCount{};
 bool interactionProbesReady{};
-bool handPush{},handPushLog{},handPushReady{},bodyPushLog{},bodyPushReady{};
+bool handPush{},bodyPushReady{};
+std::atomic<bool> handPushLog{},handPushReady{},bodyPushLog{};
 // [VR] ObjectHitSound (default 1): a pushed object makes its own impact sound. Read at launch;
 // the VR menu changes both while playing.
 std::atomic<bool> objectHitSound{};bool objectHitSoundReady{};std::atomic<int> objectHitSoundStrength{ObjectHitSound::DefaultStrengthPercent};
@@ -2403,10 +2409,10 @@ ObjectHitSound::Recent objectHapticRecent;
 // Touching people and things, each with its own switch in [VR]. Hits on people are off unless
 // turned on, there or in VR Settings > Hands (transport 33).
 // See HandPunch.h and HandPunchRuntime.inl.
-std::atomic<bool> handPunch{},handPunchReady{};bool handPunchLog{}; // HandPunch: a fast empty hand knocks out
+std::atomic<bool> handPunch{},handPunchReady{};std::atomic<bool> handPunchLog{}; // HandPunch: a fast empty hand knocks out
 bool handPunchCivilians{}; // HandPunchCivilians: not only enemies
 bool handPunchBody{};      // HandPunchBody: measure to the body, not only where they stand
-std::atomic<bool> handNpcBump{};bool handTakedownLog{}; // Optional native contact experiment and reward diagnostics.
+std::atomic<bool> handNpcBump{};std::atomic<bool> handTakedownLog{}; // Optional native contact experiment and reward diagnostics.
 bool handKnockdown{},handKnockdownReady{}; // [VR] HandKnockdown (default 1): experimental recoverable shoves; launch setting.
 // [VR] HandKnockdownNoEnergy (default 1): with HandKnockdown, a hit you cannot afford knocks down instead.
 bool handKnockdownNoEnergy{};
@@ -2448,7 +2454,7 @@ std::atomic<unsigned> leftHandedMirrored{},leftHandedMirrorFailed{};
 // Failure reasons, [0] not scoped, [1] immersive scope: 0 left hand not placed, 1 mirror
 // not built, 2-6 MirrorPose's reason 1-5.
 std::atomic<unsigned> leftHandedFail[2][7]{};
-bool leftHandedLog{}; // [VR] LeftHandedLog=1 (default 0)
+std::atomic<bool> leftHandedLog{},wantLeftLog{}; // [VR] LeftHandedLog=1 (default 0)
 // [VR] LeftHandedScopeMirror=1 (default 1): while scoped the gun, shots and scope view stay
 // mirrored. 0 restores bc72688: all three unmirrored while scoped (two-handed steering in
 // the scope then turns the wrong way).
@@ -2461,12 +2467,12 @@ bool leftHandedScopeMirror=true;
 // the shots. 0 restores the stored offsets. ScopeKeepsAimLog=1 (default 0) writes
 // DeusExHRVR-scope-aim.log, one line per scope entry (at most 200): how far the kept aim
 // is from the stored one.
-bool scopeKeepsAim=true,scopeKeepsAimLog{};
+bool scopeKeepsAim=true;std::atomic<bool> scopeKeepsAimLog{};
 // [VR] ScopeGestureLog=1 (default 0) writes DeusExHRVR-scope-gesture.log: while the gun
 // controller is within 60 cm of the head, at most five lines a second and 600 lines in
 // all, where its aim pose is relative to the head and which raise-to-eye limit it misses,
 // plus whether the scope may start (to find why the gesture never starts on a headset).
-bool scopeGestureLog{};
+std::atomic<bool> scopeGestureLog{};
 // [VR] ScopeGestureBarrel=1 (default): raise-to-eye tests where the gun's barrel points,
 // which two-handed steering turns away from the right controller's own direction.
 // 0 tests the controller's own direction, as before.
@@ -2486,9 +2492,9 @@ float AngleDegrees(const CameraMath::Vector& a,const CameraMath::Vector& b) {
 void ScopeAimLine(const char* format,...) {
     static unsigned lines{};
     if(!scopeKeepsAimLog||lines>=200)return;
-    FILE* f{};if(fopen_s(&f,"DeusExHRVR-scope-aim.log",lines?"a":"w"))return;
+    FILE* f{};if(LogState::open(9,&f,"DeusExHRVR-scope-aim.log",lines?"a":"w"))return;
     ++lines;fprintf(f,"%llu ",GetTickCount64());
-    va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);fputc('\n',f);fclose(f);
+    va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);fputc('\n',f);LogState::close(9,f,lines>=200);
 }
 float handPushRadiusMetres=HandPush::DefaultRadiusMetres,handPushStrength=1.f;
 bool handPushShove=true;
@@ -2524,7 +2530,7 @@ bool carriedGrabPointValid{},carriedContactTried{},carriedContactValid{};
 unsigned carriedPlacementLogCount[2]{};
 // Two-handed weapons, stage one. [VR] TwoHandedWeapons=0 turns it off;
 // TwoHandedWeaponsLog=1 writes DeusExHRVR-twohand.log.
-bool twoHandedWeapons{},twoHandedLog{};
+bool twoHandedWeapons{};std::atomic<bool> twoHandedLog{};
 // [VR] TwoHandedAim=0 leaves all aiming on the right hand.
 bool twoHandedAim{};
 std::atomic<uint64_t> leftSteerTick{};
@@ -2540,7 +2546,7 @@ void TakedownNote(const char* what,uint64_t frame) {
     static unsigned lines{};
     if(!takedownLog.load()||lines>=200)return;
     ++lines;FILE* f{};
-    if(!fopen_s(&f,"DeusExHRVR-takedown.log","a")&&f){fprintf(f,"[%llu] %s frame=%llu\n",GetTickCount64(),what,frame);fclose(f);}
+    if(!LogState::open(14,&f,"DeusExHRVR-takedown.log","a")&&f){fprintf(f,"[%llu] %s frame=%llu\n",GetTickCount64(),what,frame);LogState::close(14,f,lines>=200);}
 }
 // The wrist HUD follows the visible hands: [0] left on the weapon, [1] right while steering.
 std::mutex twoHandHudMutex;
@@ -2601,12 +2607,12 @@ uintptr_t VA(uintptr_t preferred);
 void BodyPushLine(const char* format,...) {
     if(!bodyPushLog||bodyPushLines>=4000)return;
     FILE* f{};
-    if(fopen_s(&f,"DeusExHRVR-body-push.log",bodyPushLines?"a":"w"))return;
+    if(LogState::open(5,&f,"DeusExHRVR-body-push.log",bodyPushLines?"a":"w"))return;
     ++bodyPushLines;
     fprintf(f,"%llu ",GetTickCount64());
     va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);
     if(bodyPushLines>=4000)fputs(" [log full]",f);
-    fputc('\n',f);fclose(f);
+    fputc('\n',f);LogState::close(5,f,bodyPushLines>=4000);
 }
 uintptr_t Rel(uintptr_t a){return a?a-base+0x400000:0;}
 // What one hit's other shape is: usable owner? physics body? body kind?
@@ -2758,7 +2764,7 @@ void __fastcall BodyForceHook(void* body,void*,const float* force,const float* p
 }
 std::atomic<uintptr_t> grabManager{},forgivingPlayer{};
 std::atomic<uint64_t> grabStart{};
-bool forgivingAimLog{}; // [VR] ForgivingAimLog=1 writes its diagnostic lines
+std::atomic<bool> forgivingAimLog{}; // [VR] ForgivingAimLog=1 writes its diagnostic lines
 InteractionSurfaceTrace::Recorder surfaceTrace;
 std::atomic<uint64_t> surfaceLadderTick{};
 bool surfaceLogRequested{};
@@ -2766,18 +2772,18 @@ thread_local LadderTrace::Palms ladderPalms{};
 thread_local bool ladderLeftTracked{};
 // [VR] InteractionTimingLog=1: DeusExHRVR-interaction-timing.log, replaced each launch,
 // one summary a second plus carry start/end, at most 3600 lines. Off by default.
-bool interactionTimingLog{},timingStarted{};
+std::atomic<bool> restartTiming{},interactionTimingLog{};bool timingStarted{};
 InteractionTiming::Second timingSecond;
 uint64_t timingLast{},timingNextWrite{};unsigned timingLines{};double timingMicros{};
 std::atomic<unsigned> timingHandItemMoved{},timingHandItemSkipped{},timingHandItemPull{};
 std::atomic<unsigned> timingThrowCalls{},timingThrowApplied{};std::atomic<uint64_t> timingThrowLast{};
 uint64_t TimingNow(){LARGE_INTEGER v{};QueryPerformanceCounter(&v);return uint64_t(v.QuadPart);}
 void TimingLine(const char* text) {
-    if(timingLines>=3600)return;
+    if(!interactionTimingLog||timingLines>=3600)return;
     FILE* f{};
-    if(fopen_s(&f,"DeusExHRVR-interaction-timing.log",timingStarted?"a":"w"))return;
+    if(LogState::open(8,&f,"DeusExHRVR-interaction-timing.log",timingStarted?"a":"w"))return;
     timingStarted=true;++timingLines;
-    fprintf(f,"%llu %s\n",GetTickCount64(),text);fclose(f);
+    fprintf(f,"%llu %s\n",GetTickCount64(),text);LogState::close(8,f,timingLines>=3600);
 }
 float forgivingTan=.26795f;
 ForgivingAim::Selector forgivingSelector;
@@ -3196,6 +3202,8 @@ bool InstallLadderValidator(){
 }
 void InstallInteractionProbes(){
     wchar_t diagConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,diagConfig,nullptr);
+    LogState::displayOverride=GetPrivateProfileIntW(L"VR",L"DisplayFollowLog",0,diagConfig)!=0;
+    devObservers=GetPrivateProfileIntW(L"VR",L"DeveloperMenu",0,diagConfig)!=0;
     interactionDiagLog=GetPrivateProfileIntW(L"VR",L"InteractionDiagnosticLog",0,diagConfig)!=0;
     forgivingAimEnabled=GetPrivateProfileIntW(L"VR",L"ForgivingAim",1,diagConfig)!=0;
     forgivingSelector.ConfigureContact(
@@ -3205,9 +3213,9 @@ void InstallInteractionProbes(){
     surfaceLogRequested=GetPrivateProfileIntW(L"VR",L"InteractionSurfaceLog",0,diagConfig)!=0;
     surfaceTrace.start(surfaceLogRequested&&forgivingAimEnabled);
     interactionTimingLog=GetPrivateProfileIntW(L"VR",L"InteractionTimingLog",0,diagConfig)!=0;
-    if(interactionTimingLog) {
+    {
         LARGE_INTEGER rate{};QueryPerformanceFrequency(&rate);
-        if(rate.QuadPart>0){timingMicros=1000000./double(rate.QuadPart);TimingLine("started");}
+        if(rate.QuadPart>0){timingMicros=1000000./double(rate.QuadPart);if(interactionTimingLog)TimingLine("started");}
         else interactionTimingLog=false;
     }
     interactionFromEye=GetPrivateProfileIntW(L"VR",L"InteractionFromEye",1,diagConfig)!=0;
@@ -3268,7 +3276,7 @@ void InstallInteractionProbes(){
     handPunchReady=InstallHandPunch();
     InstallSoundTrace();
     bodyPushLog=GetPrivateProfileIntW(L"VR",L"BodyPushLog",0,diagConfig)!=0;
-    if(bodyPushLog&&HandPushNative::Matches(base)) {
+    if((devObservers||bodyPushLog)&&HandPushNative::Matches(base)) {
         // Observation only: the game's own walk-into-object search and push.
         auto overlap=reinterpret_cast<void*>(base+0x50f1c0-0x400000);
         auto force=reinterpret_cast<void*>(base+0x4f9020-0x400000);
@@ -3296,7 +3304,8 @@ void InstallInteractionProbes(){
     twoHandedLog=twoHandedWeapons&&GetPrivateProfileIntW(L"VR",L"TwoHandedWeaponsLog",0,diagConfig)!=0;
     twoHandedAim=twoHandedWeapons&&GetPrivateProfileIntW(L"VR",L"TwoHandedAim",1,diagConfig)!=0;
     leftHanded=GetPrivateProfileIntW(L"VR",L"LeftHanded",0,diagConfig)!=0;
-    leftHandedLog=leftHanded&&GetPrivateProfileIntW(L"VR",L"LeftHandedLog",0,diagConfig)!=0;
+    wantLeftLog=GetPrivateProfileIntW(L"VR",L"LeftHandedLog",0,diagConfig)!=0;
+    leftHandedLog=leftHanded&&wantLeftLog;
     leftHandedScopeMirror=GetPrivateProfileIntW(L"VR",L"LeftHandedScopeMirror",1,diagConfig)!=0;
     scopeKeepsAim=GetPrivateProfileIntW(L"VR",L"ScopeKeepsAim",1,diagConfig)!=0;
     scopeKeepsAimLog=GetPrivateProfileIntW(L"VR",L"ScopeKeepsAimLog",0,diagConfig)!=0;
@@ -3346,8 +3355,9 @@ void InstallInteractionProbes(){
     const bool ladderLog=GetPrivateProfileIntW(L"VR",L"LadderInteractionLog",0,diagConfig)!=0;
     // Install capabilities once. A valid left-hand plan still requires Both Hands.
     const bool ladderGrip=GetPrivateProfileIntW(L"VR",L"LeftGripLadder",1,diagConfig)!=0;
-    if(ladderLog||ladderGrip||roomLog){
+    if(devObservers||ladderLog||ladderGrip||roomLog){
         const bool installed=forgivingAimEnabled&&interactionProbesReady&&InstallLadderValidator();
+        ladderObserver=installed;
         LadderGrip::gate.enabled.store(installed&&ladderGrip);
         if(ladderLog||roomLog)LadderTrace::log.start(installed);
         if(roomLog)RoomscaleTrace::log.start(LadderTrace::log.active.load());
@@ -3407,7 +3417,7 @@ void RecordInteractionTransform(const CameraMath::Matrix& aim){
 }
 void WriteInteractionSample(){
     auto& s=interactionSample;FILE* f{};
-    if(fopen_s(&f,"DeusExHRVR-interaction.log","a"))return;
+    if(LogState::open(7,&f,"DeusExHRVR-interaction.log","a"))return;
     fprintf(f,"sample tick=%llu source=%u substituted=%d selectedEvent=%d selectedObject=%p candidates=%u scale=%g nativeOrigin=%g,%g,%g aimOrigin=%g,%g,%g aimForward=%g,%g,%g\n",
         s.tick,s.source,int(s.substituted),int(s.selected),reinterpret_cast<void*>(s.selectedObject),s.count,s.scale,
         s.native.m[12],s.native.m[13],s.native.m[14],s.aim.m[12],s.aim.m[13],s.aim.m[14],s.aim.m[8],s.aim.m[9],s.aim.m[10]);
@@ -3418,7 +3428,7 @@ void WriteInteractionSample(){
             unsigned(h.site),reinterpret_cast<void*>(h.object),reinterpret_cast<void*>(h.descriptor),int(h.readable),h.type,
             h.origin[0],h.origin[1],h.origin[2],h.point[0],h.point[1],h.point[2],distance,h.range,int(h.readable&&distance>h.range),int(h.extended),h.extraRangeSquared);
     }
-    fclose(f);
+    LogState::close(7,f,interactionSampleCount.load()>=300);
 }
 
 uintptr_t VA(uintptr_t preferred);
@@ -3545,11 +3555,11 @@ float pathEye[3]{},pathScale{1};
 void PathLog(const char* format,...) {
     if(!forgivingAimLog||pathLogLines>=4000)return;
     FILE* f{};
-    if(fopen_s(&f,"DeusExHRVR-interaction-path.log",pathLogStarted?"a":"w"))return;
+    if(LogState::open(6,&f,"DeusExHRVR-interaction-path.log",pathLogStarted?"a":"w"))return;
     pathLogStarted=true;++pathLogLines;
     fprintf(f,"%llu ",GetTickCount64());
     va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);
-    fputc('\n',f);fclose(f);
+    fputc('\n',f);LogState::close(6,f,pathLogLines>=4000);
 }
 void PathResult(const ForgivingAim::Plan& plan,uintptr_t selected,uint64_t now) {
     const char* hand=plan.hand?"left":"right";
@@ -3704,6 +3714,7 @@ void ForgivingEnd() {
     contactTouchingCount=0;
 }
 void TimingFinish(uint64_t begin,uint64_t afterBegin,uint64_t afterGame) {
+    if(restartTiming.exchange(false)){timingSecond={};timingLast=timingNextWrite=0;}
     const auto done=TimingNow();
     const auto gap=timingLast?begin-timingLast:0;
     timingLast=begin;
@@ -3748,12 +3759,12 @@ unsigned pushTrackedNext{};
 void HandPushLine(const char* format,...) {
     if(!handPushLog||handPushLogLines>=6000)return;
     FILE* f{};
-    if(fopen_s(&f,"DeusExHRVR-hand-push.log",handPushLogLines?"a":"w"))return;
+    if(LogState::open(4,&f,"DeusExHRVR-hand-push.log",handPushLogLines?"a":"w"))return;
     ++handPushLogLines;
     fprintf(f,"%llu ",GetTickCount64());
     va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);
     if(handPushLogLines>=6000)fputs(" [log full]",f);
-    fputc('\n',f);fclose(f);
+    fputc('\n',f);LogState::close(4,f,handPushLogLines>=6000);
 }
 void PushStatsText(char* out,size_t size,const PushStats& s) {
     int used=sprintf_s(out,size,"searches=%u found=%u paired=%u withBody=%u kind1=%u kind2=%u kindOther=%u eligible=%u pushed=%u forceAdded=%u forceNotAdded=%u atCentre=%u shoves=%u",
@@ -4433,13 +4444,13 @@ void SprintDirectionLine(uintptr_t instance,float angle,const float* before,cons
         if(fromTick&&now>fromTick&&now-fromTick<300){const float x=at[0]-from[0],y=at[1]-from[1];moved=std::hypot(x,y)*1000.f/float(now-fromTick);heading=std::atan2(y,x)*57.29578f;}
         from[0]=at[0];from[1]=at[1];fromTick=now;
     }
-    FILE* f{};if(fopen_s(&f,"DeusExHRVR-sprint.log",lines?"a":"w"))return;
+    FILE* f{};if(LogState::open(13,&f,"DeusExHRVR-sprint.log",lines?"a":"w"))return;
     if(!lines)fprintf(f,"# degrees on the ground; faces = Jensen, game = what the game made, sent = what it was given (units a second), moved = how he really went\n");
     ++lines;
     fprintf(f,"%llu source=%s faces=%.1f turn=%.1f game=%.1f/%.0f sent=%.1f/%.0f moved=%.1f/%.0f\n",now,DirectionConfig::Name(SprintSource()),
         std::atan2(-std::cos(yaw),std::sin(yaw))*57.29578f,angle*57.29578f,std::atan2(before[1],before[0])*57.29578f,std::hypot(before[0],before[1]),
         std::atan2(after[1],after[0])*57.29578f,std::hypot(after[0],after[1]),heading,moved);
-    fclose(f);
+    LogState::close(13,f,lines>=1500);
 }
 using PlayerVelocity=float*(__thiscall*)(void*,float*);
 using PlayerLocalVelocity=float*(__cdecl*)(float*,void*,int);
@@ -6080,9 +6091,9 @@ void TwoHandNote(const char* what,uint32_t key,float spread,float reach,float ga
     static unsigned lines{};
     if(!twoHandedLog||lines>=200)return;
     ++lines;FILE* f{};
-    if(!fopen_s(&f,"DeusExHRVR-twohand.log","a")&&f) {
+    if(!LogState::open(11,&f,"DeusExHRVR-twohand.log","a")&&f) {
         fprintf(f,"[%llu] %s weapon=%08x palmSpread=%.1f reach=%.1f handGap=%.1f state=%u pending=%u\n",GetTickCount64(),what,key,spread,reach,gap,weaponState,pending);
-        fclose(f);
+        LogState::close(11,f,lines>=200);
     }
 }
 float WorldDistance(const CameraMath::Matrix& a,const CameraMath::Matrix& b) {
@@ -6180,9 +6191,9 @@ float TwoHandStep(CameraMath::Matrix* palette,const std::array<bool,223>& select
 unsigned leftHandedLogLines{};
 void LeftHandedLine(const char* format,...) {
     if(!leftHandedLog||leftHandedLogLines>=400)return;
-    FILE* f{};if(fopen_s(&f,"DeusExHRVR-left-handed.log",leftHandedLogLines?"a":"w"))return;
+    FILE* f{};if(LogState::open(12,&f,"DeusExHRVR-left-handed.log",leftHandedLogLines?"a":"w"))return;
     ++leftHandedLogLines;fprintf(f,"%llu ",GetTickCount64());
-    va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);fputc('\n',f);fclose(f);
+    va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);fputc('\n',f);LogState::close(12,f,leftHandedLogLines>=400);
 }
 void LeftHandedSummary() {
     if(!leftHandedLog)return;
@@ -7553,7 +7564,7 @@ void __fastcall UpdateHook(void* self,void*) {
             const auto own=ImmersiveScope::Measured(scopeTracking,wasEngaged);
             if(lines<600 && m.distance<.6f && now>=last+200) {
                 FILE* f{};
-                if(!fopen_s(&f,"DeusExHRVR-scope-gesture.log",lines?"a":"w")&&f) {
+                if(!LogState::open(10,&f,"DeusExHRVR-scope-gesture.log",lines?"a":"w")&&f) {
                     if(!lines)fprintf(f,"# head space, metres: x right, y up, z back (in front is negative). Limits to enter: distance<0.28, z<0.08, |x|<0.22, |y|<0.25, forwardZ<-0.65 (pointing within about 49 deg of where the head looks). missed bits: 1 distance 2 notInFront 4 side 8 height 16 pointing 32 nan. barrel=1: pointing is the gun barrel's (ScopeGestureBarrel), controllerDeg the controller's own\n");
                     const float pointingDeg=std::acos(std::clamp(-m.f.z,-1.f,1.f))*57.29578f;
                     const float controllerDeg=std::acos(std::clamp(-own.f.z,-1.f,1.f))*57.29578f;
@@ -7562,7 +7573,7 @@ void __fastcall UpdateHook(void* self,void*) {
                         now,m.distance,m.d.x,m.d.y,m.d.z,m.f.z,pointingDeg,int(barrel!=nullptr),controllerDeg,m.missed,int(wasEngaged),int(nearEye),
                         int(scopeAllowed),int(immersiveScope.load()),int(motionControls),int(experimentalMotionControls),int(requested),
                         int(scopeWeapon),screenReasons,int(gameMenuOpen.load()),int(calibrating),int(nativeScope),int(leftHanded));
-                    fclose(f);++lines;last=now;
+                    LogState::close(10,f,lines+1>=600);++lines;last=now;
                 }
             }
         }
@@ -9987,6 +9998,7 @@ void SetLeftHandOnWeapon(bool on){leftOnWeapon=on;}
 bool LeftHanded(){return leftHanded;}
 void SetLeftHanded(bool on){
     if(on==leftHanded)return;
+    leftHandedLog=on&&wantLeftLog;
     leftHanded=on;ModelHandAlignment::swapHands=on;ModelWristHud::swapWrists=on;
     leftOnWeapon=false;++twoHandCancelGeneration;
     PublishTwoHandHud(0,nullptr);PublishTwoHandHud(1,nullptr);
@@ -10113,7 +10125,7 @@ void InstallTakedownHooks() {
     }
     const bool madeStart=MH_CreateHook(start,(void*)&TakedownStartHook,(void**)&originalTakedownStart)==MH_OK;
     const bool madeEnd=madeStart&&MH_CreateHook(end,(void*)&TakedownEndHook,(void**)&originalTakedownEnd)==MH_OK;
-    if(madeEnd&&MH_EnableHook(start)==MH_OK&&MH_EnableHook(end)==MH_OK){firstPersonTakedowns=first;TakedownNote(first?"installed":"entry only",0);return;}
+    if(madeEnd&&MH_EnableHook(start)==MH_OK&&MH_EnableHook(end)==MH_OK){takedownObserver=true;firstPersonTakedowns=first;TakedownNote(first?"installed":"entry only",0);return;}
     if(madeStart){MH_DisableHook(start);MH_RemoveHook(start);}
     if(madeEnd){MH_DisableHook(end);MH_RemoveHook(end);}
     TakedownNote("not installed: hook failed",0);
@@ -10143,6 +10155,70 @@ unsigned QuickBarSetting() {
     if(!quickBarHooks)return 0;
     const int value=QuickBarAutoHide(false);
     return value<0?0u:QuickBarRule::MenuValue(quickBarPreference.load(),value!=0,QuickBarInputByte());
+}
+void SetHudInset(unsigned inset){
+    if(inset<=240)HudIsolationCheck::hudInset.store(int(inset));
+}
+// Called on Present only after the writer verified the requested INI values.
+// No hook installation/removal while the player is in the menu.
+void ApplyDiagnostics(unsigned changed,unsigned saved){
+    LogState::clear(changed);
+    auto set=[&](unsigned i,std::atomic<bool>& flag,bool ready=true){
+        if(changed&(1u<<i))flag.store(ready&&(saved&(1u<<i)));
+    };
+    const bool handsReady=!handsConfigPath.empty();
+    set(0,DiagnosticOptions::hands,handsReady);
+    set(1,HandWeaponMotionDiagnostic::enabled,handsReady);
+    if((changed&2)&&!HandWeaponMotionDiagnostic::enabled)HandWeaponMotionDiagnostic::Flush(true);
+    if((changed&3)&&handsReady&&(DiagnosticOptions::hands||HandWeaponMotionDiagnostic::enabled)){
+        try{StartHandsConfigWatcher();}
+        catch(...){LogState::errors.fetch_or(changed&3);}
+    }
+    set(2,handPunchLog);set(3,handTakedownLog);set(4,handPushLog);
+    set(5,bodyPushLog,bodyPushReady);
+    set(6,forgivingAimLog,forgivingAimEnabled);set(7,interactionDiagLog,interactionProbesReady);
+    if(changed&(1u<<8))restartTiming=true;
+    set(8,interactionTimingLog,timingMicros>0);
+    set(9,scopeKeepsAimLog);set(10,scopeGestureLog);set(11,twoHandedLog,twoHandedWeapons);
+    set(12,wantLeftLog);
+    if(changed&(1u<<12))leftHandedLog=wantLeftLog&&leftHanded;
+    set(13,sprintDirectionLog,sprintDirectionReady);
+    set(14,takedownLog,takedownObserver);
+    if(changed&(1u<<15)){
+        std::lock_guard lock(bobMutex);
+        set(15,bobTrace);
+        if(!bobTrace&&bobFile){if(fclose(bobFile))LogState::error(15);bobFile=nullptr;}
+    }
+    set(16,DiagnosticOptions::runtime);
+    if(changed&(1u<<17))LogState::displayOverride=(saved&(1u<<17))!=0;
+    set(18,SoundTraceRuntime::on,SoundTraceRuntime::ready);
+    constexpr unsigned room=1u<<20,ladder=1u<<21;
+    if(changed&(room|ladder)){
+        // Roomscale needs the ladder stream even when standalone ladder logging is off.
+        if(!(saved&room))RoomscaleTrace::log.stop();
+        if(!(saved&(room|ladder)))LadderTrace::log.stop();
+        else if(!LadderTrace::log.active&&ladderObserver){
+            LogState::clear(ladder);
+            LadderTrace::log.start(true);
+        }
+        if((saved&room)&&!RoomscaleTrace::log.active)
+            RoomscaleTrace::log.start(LadderTrace::log.active.load());
+    }
+}
+unsigned ActiveDiagnostics(){
+    const bool enabled[]={
+        DiagnosticOptions::hands&&!handsConfigPath.empty(),HandWeaponMotionDiagnostic::enabled&&!handsConfigPath.empty(),
+        handPunchLog&&PunchOn(),handTakedownLog&&PunchOn(),handPushLog&&handPushReady&&handPush,
+        bodyPushLog&&bodyPushReady,forgivingAimLog&&forgivingAimEnabled,interactionDiagLog&&interactionProbesReady,
+        interactionTimingLog.load(),scopeKeepsAimLog.load(),scopeGestureLog.load(),twoHandedLog.load(),
+        leftHandedLog.load(),sprintDirectionLog&&sprintDirectionReady,takedownLog&&takedownObserver,
+        bobTrace.load(),DiagnosticOptions::runtime.load(),LogState::displayOverride.load()==1,
+        SoundTraceRuntime::on&&SoundTraceRuntime::ready,bodyDirectionArrow.load(),
+        RoomscaleTrace::log.active.load(),LadderTrace::log.active.load()
+    };
+    unsigned mask=0;
+    for(unsigned i=0;i<sizeof(enabled)/sizeof(enabled[0]);++i)if(enabled[i])mask|=1u<<i;
+    return mask;
 }
 void SetBodyDirectionArrow(bool enabled) { bodyDirectionArrow=enabled; }
 void SetQuickBar(bool autoHide) {

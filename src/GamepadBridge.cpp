@@ -1,5 +1,6 @@
 #include "GamepadBridge.h"
 #include "LadderTrace.h"
+#include "LogState.h"
 #include "RoomscaleTrace.h"
 #include "LadderGrip.h"
 #include "OwnedKeyState.h"
@@ -841,11 +842,17 @@ void MenuTick(unsigned screenReasons) {
         if(devWriter.ApplyArrow(devResult))
             EngineCamera::SetBodyDirectionArrow((developerConfigured&DeveloperSettings::ArrowBit)!=0);
         if(devResult.ok){
+            if(devWriter.changed)EngineCamera::ApplyDiagnostics(devWriter.changed,developerConfigured);
             if(devWriter.hit)EngineCamera::SetHitSound(devWriter.hit);
             if(devWriter.object)EngineCamera::SetObjectSound(devWriter.object);
             m.hitSound=uint8_t(EngineCamera::HitSoundSetting());m.objectSound=uint8_t(EngineCamera::ObjectSoundSetting());
             m.devSaved=devWriter.sequence;m.devResult=0;
         }else m.devResult=3;
+    }
+    if(developerEnabled){
+        m.devActive=EngineCamera::ActiveDiagnostics();
+        m.devFull=LogState::full.load();m.devErrors=LogState::errors.load();
+        m.devRecorded=LogState::recorded.load();m.devReady=1;
     }
     if(m.devRequest!=m.devAcknowledged&&Transport::Fresh(m.hostTick,now)&&!devWriter.Busy()){
         m.devAcknowledged=m.devRequest;
@@ -950,7 +957,10 @@ void MenuTick(unsigned screenReasons) {
             m.saved=m.acknowledged;m.result=0;
             if(imageSequence==m.saved) {
                 if(imagePending.scale)m.renderPercent=imageNext.scale=imagePending.scale;
-                if(imagePending.inset)m.insetChoice=imageNext.inset=imagePending.inset;
+                if(imagePending.inset){
+                    m.insetChoice=imageNext.inset=imagePending.inset;
+                    EngineCamera::SetHudInset(imagePending.inset-1);
+                }
                 imageSequence=0;
             }
         }

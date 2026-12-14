@@ -79,6 +79,10 @@ void CancelDirectSnap(){directPending=false;}
 bool RequestDirectSnap(float){return true;}
 int QuickBarAutoHide(bool){return 1;}
 unsigned quickBarSetting=1;unsigned QuickBarSetting(){return quickBarSetting;}void SetBodyDirectionArrow(bool){}
+unsigned liveInset{},liveLogs{};
+void SetHudInset(unsigned n){liveInset=n;}
+void ApplyDiagnostics(unsigned mask,unsigned bits){liveLogs=(liveLogs&~mask)|(bits&mask);}
+unsigned ActiveDiagnostics(){return liveLogs;}
 void SetQuickBar(bool v){quickBarSetting=v?2:1;}
 bool ImmersiveScopeButton(){return false;}
 void ArmHandCalibration(){}
@@ -644,6 +648,8 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedRenderPercent=110;request(9004,30);assert(h.menu.result!=2);
             for(int n=0;n<200&&h.menu.saved!=9004;++n){Sleep(10);GamepadBridge::MenuTick(2);}
             assert(h.menu.saved==9004&&h.menu.renderPercent==110&&h.menu.insetChoice==121);
+            assert(EngineCamera::liveInset==120);
+            printf("PASS live HUD inset decoded after successful save\n");
             assert(GetPrivateProfileIntW(L"VR",L"HudInset",0,path.c_str())==120);
             wchar_t multiplier[32]{};
             GetPrivateProfileStringW(L"VR",L"ExperimentalRenderScale",L"",multiplier,32,path.c_str());

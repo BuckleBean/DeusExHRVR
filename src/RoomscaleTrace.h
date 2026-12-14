@@ -1,4 +1,5 @@
 #pragma once
+#include "LogState.h"
 #include "NativeHeading.h"
 #include <atomic>
 #include <cstdio>
@@ -71,11 +72,31 @@ struct Recorder {
     uint64_t next{},flushAt{};
     int lastMode=-999,lastRide=-1;
     bool urgent{};
-    void start(bool ladder){
+    static constexpr unsigned Id=20;
+    static constexpr const char* Previous="DeusExHRVR-roomscale.previous.log";
+    bool opened{},linked{};
+    bool segment(bool resume){
         FILE* f{};
-        if(fopen_s(&f,Path,"w"))return;
-        fprintf(f,"RoomscaleLog v3 ladderStream=%d cap=%u tick=ms xyz=gameUnits yaw=degLeftFromY playerYaw=nativeAimOnlyIfAim1 headM=right,forward,up,yaw reset=1initial/2mod ladderGetter=countsSincePriorSample lastForwardYaw=matrixBeforeNegation/999_unavailable\n",ladder,Limit);
-        fclose(f);active.store(true);
+        if(fopen_s(&f,Path,resume?"a":"w"))return false;
+        const bool ok=fprintf(f,"RoomscaleLog v3 ladderStream=%d cap=%u tick=ms xyz=gameUnits yaw=degLeftFromY playerYaw=nativeAimOnlyIfAim1 headM=right,forward,up,yaw reset=1initial/2mod ladderGetter=countsSincePriorSample lastForwardYaw=matrixBeforeNegation/999_unavailable\n",linked,Limit)>0;
+        if(fclose(f)||!ok)return false;
+        opened=true;return true;
+    }
+    bool advance(){
+        if(written<Limit)return true;
+        if(!LogState::rotate(Path,Previous))return false;
+        written=0;opened=false;
+        return segment(false);
+    }
+    void fail(){active=false;LogState::error(Id);}
+    void start(bool ladder){
+        std::lock_guard serial(writer);
+        if(active.load())return;
+        linked=ladder;
+        if(!segment(opened)){fail();return;}
+        std::lock_guard lock(guard);
+        presses=0;down=false;forward=999.f;for(auto& q:queries)q=0;
+        active=true;
     }
     void button(bool x){
         if(x!=down.exchange(x)&&x)++presses;
@@ -93,21 +114,28 @@ struct Recorder {
         lastMode=r.mode;lastRide=r.ride;next=r.tick+150;
         rows[count++]=r;
     }
+    void stop(){
+        std::lock_guard serial(writer);
+        if(active.exchange(false))flush(0,true);
+    }
     void drain(uint64_t now){
         std::unique_lock serial(writer,std::try_to_lock);
-        if(!serial)return;
+        if(serial&&active.load())flush(now,false);
+    }
+    void flush(uint64_t now,bool force){
         unsigned n{};
         {
             std::lock_guard lock(guard);
-            if(!count||(!urgent&&now<flushAt&&count<Capacity))return;
+            if(!count||(!force&&!urgent&&now<flushAt&&count<Capacity))return;
             n=count;for(unsigned i=0;i<n;++i)batch[i]=rows[i];
             count=0;urgent=false;flushAt=now+1000;
         }
         FILE* f{};
-        if(fopen_s(&f,Path,"a")){active.store(false);return;}
-        for(unsigned i=0;i<n&&written<Limit;++i,++written)batch[i].write(f);
-        if(written>=Limit){fprintf(f,"limit reached\n");active.store(false);}
-        if(fclose(f))active.store(false);
+        if(!advance()||fopen_s(&f,Path,"a")){fail();return;}
+        for(unsigned i=0;i<n;++i,++written)batch[i].write(f);
+        const bool failed=ferror(f)!=0;
+        if(fclose(f)||failed)fail();
+        else if(n)LogState::note(Id);
     }
 };
 inline Recorder log;

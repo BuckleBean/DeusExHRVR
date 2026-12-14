@@ -5,6 +5,7 @@
 #include "EngineCamera.h"
 #include "GamepadBridge.h"
 #include "DisplayFollow.h"
+#include "LogState.h"
 #include "NativeCursorVisibility.h"
 #include "TerminalKeyboardPointer.h"
 #include <wrl/client.h>
@@ -181,5 +182,11 @@ static bool Setting(const wchar_t* name,int value) {
     return GetPrivateProfileIntW(L"VR",name,value,config)!=0;
 }
 bool Enabled(){static const bool on=Setting(L"DisplayFollow",1);return on;}
-bool Log(){static const bool on=Setting(L"DisplayFollowLog",0);return on;}
+bool Log(){
+    static const bool startup=Setting(L"DisplayFollowLog",0);
+    const int next=LogState::displayOverride.load();
+    const bool on=next<0?startup:next!=0;
+    if(on)LogState::note(17);
+    return on;
+}
 }

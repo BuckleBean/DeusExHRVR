@@ -103,9 +103,9 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         if(s.originalImage.Changed()){
             const bool scale=s.originalImage.scale&&s.originalImage.scale!=ImagePresets::Custom;
             const bool inset=s.originalImage.inset&&s.originalImage.inset!=ImagePresets::Custom;
-            row(3,L"Render scale",L"Experimental. Higher values can sharpen text but may cause stutter or crashes. 100% uses the headset recommendation.",s.draftImage.scale!=s.originalImage.scale,L"RESTART GAME");
+            row(3,L"Render scale",L"Game sets eye size at launch. 100% uses headset size. Higher values may stutter or crash.",s.draftImage.scale!=s.originalImage.scale,L"RESTART GAME");
             swprintf_s(value,L"%u%%",unsigned(s.draftImage.scale));number(RenderMinus,RenderPlus,scale?value:L"INI ONLY",scale);
-            row(4,L"HUD inset",L"Moves side indicators inward without shrinking text. Requires DEFAULT HUD placement. Zero restores original positions.",s.draftImage.inset!=s.originalImage.inset,L"RESTART GAME");
+            row(4,L"HUD inset",L"Moves side indicators inward without shrinking text. Requires DEFAULT HUD placement. Zero restores original positions.",s.draftImage.inset!=s.originalImage.inset,L"ON SAVE");
             swprintf_s(value,L"%d",int(s.draftImage.inset)-1);number(InsetMinus,InsetPlus,inset?value:L"INI ONLY",inset);
         }
     }
@@ -140,11 +140,9 @@ void Developer(const SettingsMenu::State& s,const Transport::MenuState& game){
         if(selected<DeveloperSettings::Count){const auto& entry=DeveloperSettings::Diagnostics[selected];uint32_t bit=1u<<selected;
             Paragraph(entry.key,240,625,800,42,RGB(170,166,145));
             Paragraph(entry.label,1100,236,260,85,RGB(233,185,79));
-            const bool live=bit==DeveloperSettings::ArrowBit;
-            if(live)swprintf_s(value,L"Saved: %ls\nDraft: %ls",game.devConfigured&bit?L"ON":L"OFF",s.devDraft&bit?L"ON":L"OFF");
-            else swprintf_s(value,L"At startup: %ls\nSaved next launch: %ls\nDraft: %ls",game.devStartup&bit?L"ON":L"OFF",game.devConfigured&bit?L"ON":L"OFF",s.devDraft&bit?L"ON":L"OFF");
+            swprintf_s(value,L"Now: %ls\nSaved: %ls\nDraft: %ls",DeveloperSettings::Status(game,bit),game.devConfigured&bit?L"ON":L"OFF",s.devDraft&bit?L"ON":L"OFF");
             Paragraph(value,1100,326,260,150);
-            Paragraph(entry.help,1100,490,260,150);Paragraph(live?L"APPLIES ON SAVE":L"RESTART REQUIRED",1100,652,260,48,RGB(233,185,79));
+            Paragraph(entry.help,1100,490,260,150);Paragraph(L"APPLIES ON SAVE",1100,652,260,48,RGB(233,185,79));
         }
         Flat(DevPrevious,L"< PREV",hover(DevPrevious)&&s.devPage>0,!s.devSaving&&s.devPage>0);Flat(DevNext,L"NEXT >",hover(DevNext)&&unsigned((s.devPage+1)*DevRows)<DeveloperSettings::Count,!s.devSaving&&unsigned((s.devPage+1)*DevRows)<DeveloperSettings::Count);
         swprintf_s(value,L"Page %d of %u",s.devPage+1,(DeveloperSettings::Count+DevRows-1)/DevRows);Text(value,240,680,380,45,false,true);
@@ -156,7 +154,7 @@ void Developer(const SettingsMenu::State& s,const Transport::MenuState& game){
         Paragraph(s.helpRow==1?L"Scales impact strength supplied to the game's object sound system. Requires a supported pushed object.":L"Scales the impact sound gain. Sound plays only when an enabled hand or weapon hit lands.",1100,340,260,240);
         Paragraph(L"APPLIES AFTER SAVE",1100,652,260,48,RGB(233,185,79));
     }
-    Text(s.devSaving?L"Saving developer settings...":game.devResult==3?L"Save failed; some values may be saved. Retry to complete.":game.devResult==2?L"Change refused. Reopen Developer Tools and retry.":s.DevDirty()?L"Developer changes only. Player edits stay separate.":L"Optional logs require restart; startup ON does not mean recording.",240,StatusY,1120,40,false,true);
+    Text(s.devSaving?L"Saving developer settings...":game.devResult==3?L"Save failed; some values may be saved. Retry to complete.":game.devResult==2?L"Change refused. Reopen Developer Tools and retry.":s.DevDirty()?L"Developer changes only. Player edits stay separate.":L"Armed waits for data. Full means the session limit was reached.",240,StatusY,1120,40,false,true);
     Flat(Back,L"VR SETTINGS",hover(Back),!s.devSaving);Flat(Discard,L"DISCARD CHANGES",hover(Discard)&&s.DevDirty(),!s.devSaving&&s.DevDirty());Flat(SettingsMenu::Save,L"SAVE CHANGES",hover(SettingsMenu::Save)&&s.DevDirty(),!s.devSaving&&s.DevDirty());
     if(s.DevDirty()&&!s.devSaving)Accent(SettingsMenu::Save,L"SAVE CHANGES");
 }

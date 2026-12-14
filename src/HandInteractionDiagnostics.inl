@@ -7,12 +7,12 @@ void TakedownLine(const char* format,...) {
     std::lock_guard lock(takedownLogMutex);
     if(takedownLogLines>=2000)return;
     FILE* f{};
-    if(fopen_s(&f,"DeusExHRVR-hand-takedown.log",takedownLogLines?"a":"w"))return;
+    if(LogState::open(3,&f,"DeusExHRVR-hand-takedown.log",takedownLogLines?"a":"w"))return;
     ++takedownLogLines;
     fprintf(f,"%llu ",GetTickCount64());
     va_list args;va_start(args,format);vfprintf(f,format,args);va_end(args);
     if(takedownLogLines==2000)fputs(" [log full]",f);
-    fputc('\n',f);fclose(f);
+    fputc('\n',f);LogState::close(3,f,takedownLogLines>=2000);
 }
 struct RewardSnapshot {
     uintptr_t instance{};unsigned baseXp{},nonlethalXp{};

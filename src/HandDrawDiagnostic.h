@@ -1,4 +1,5 @@
 #pragma once
+#include "LogState.h"
 #include "HandMeshDiagnostic.h"
 
 namespace HandDrawDiagnostic {
@@ -78,7 +79,7 @@ inline void Flush() {
     std::array<Event,512> copy{};unsigned begin{},end{};
     {std::lock_guard lock(mutex);copy=events;begin=written;end=eventCount;}
     if(++ticks!=1 && begin==end && ticks%10!=0)return;
-    FILE* f{};if(fopen_s(&f,"DeusExHRVR-hand-draw.log","a") || !f)return;
+    FILE* f{};if(LogState::open(0,&f,"DeusExHRVR-hand-draw.log","a") || !f)return;
     fprintf(f,"handDraw version=2026-10-15-2 pid=%lu hook=%d calls=%u modelMatches=%u nullStreams=%u readFailures=%u lockMisses=%u unique=%u capacity=512\n",
         GetCurrentProcessId(),hookStatus.load(),calls.load(),modelMatches.load(),nullStreams.load(),readFailures.load(),lockMisses.load(),end);
     for(unsigned i=begin;i<end;i++) {
@@ -86,7 +87,7 @@ inline void Flush() {
         fprintf(f,"draw frame=%llu poseFrame=%llu poseMatched=%d group=%d batch=%d startIndex=%u triangles=%u groupTriangles=%u flags=%08x twice=%d drawable=%08x pose=%08x\n",
             e.frame,e.poseFrame,int(e.poseMatched),e.groupIndex,e.batchIndex,e.start,e.triangles,e.groupTriangles,e.flags,int(e.twice),unsigned(e.drawable),unsigned(e.pose));
     }
-    bool ok=!ferror(f);if(fclose(f)!=0)ok=false;
+    bool ok=!ferror(f);if(LogState::close(0,f,false)!=0)ok=false;
     if(ok){std::lock_guard lock(mutex);written=end;}
 }
 }

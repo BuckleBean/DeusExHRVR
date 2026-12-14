@@ -1,6 +1,7 @@
 #pragma once
-// Loaded once at startup, before diagnostic consumers/worker are started.
+#include <atomic>
 // These flags gate observation only; never gate rendering or validation.
 namespace DiagnosticOptions {
-inline bool hands{},runtime{},liveHandConfig{};
+inline std::atomic<bool> hands{},runtime{};
+inline bool liveHandConfig{};
 }

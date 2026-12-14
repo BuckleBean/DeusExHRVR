@@ -8,34 +8,50 @@
 #include "HandHitSound.h"
 #include "ObjectHitSound.h"
 
-// Explicit allow-list. Logs use startup values. The facing arrow applies on save.
+// Explicit allow-list. Indices also identify status bits in both processes.
 namespace DeveloperSettings {
 struct Diagnostic {const wchar_t* key;const wchar_t* label;const wchar_t* help;};
 inline constexpr Diagnostic Diagnostics[]={
- {L"HandDiagnosticLog",L"Hand poses / rendering",L"Hand mesh, draw and muzzle diagnostics.\nStarts collection on the next launch."},
+ {L"HandDiagnosticLog",L"Hand poses / rendering",L"Hand mesh, draw and muzzle diagnostics.\nRecords new observations."},
  {L"HandWeaponMotionLog",L"Hand / weapon motion",L"Tracks hand and weapon motion.\nEnable only for a motion investigation."},
  {L"HandPunchLog",L"Hand / weapon hits",L"Hits, refused hits and missed swings.\nRequires the relevant hit feature."},
  {L"HandTakedownLog",L"Hit takedown diagnostics",L"Native hit / takedown diagnostics.\nDepends on the tested hit path."},
  {L"HandPushLog",L"Hand pushes",L"Contact and movement of pushed objects.\nAt most 6,000 lines."},
  {L"BodyPushLog",L"Native body pushes",L"Observes the game's walk-into-object push.\nAt most 4,000 lines."},
  {L"ForgivingAimLog",L"Interaction targeting",L"Records forgiving aim selection.\nRequires the interaction aim feature."},
- {L"InteractionDiagnosticLog",L"Interaction probes",L"Adds native targeting probes.\nAt most 300 samples; restart required."},
- {L"InteractionTimingLog",L"Interaction timing",L"Interaction timing and carry events.\nReplaces its log each launch."},
+ {L"InteractionDiagnosticLog",L"Interaction probes",L"Adds native targeting probes.\nAt most 300 samples per session."},
+ {L"InteractionTimingLog",L"Interaction timing",L"Interaction timing and carry events.\nIncludes carry events."},
  {L"ScopeKeepsAimLog",L"Scope retained aim",L"Records aim at scope entry.\nAt most 200 lines."},
  {L"ScopeGestureLog",L"Scope raise-to-eye",L"Why raising the gun did not open the scope.\nAt most 600 lines."},
  {L"TwoHandedWeaponsLog",L"Two-handed weapons",L"Requires two-handed weapons enabled.\nRecords its diagnostic observations."},
  {L"LeftHandedLog",L"Left-handed poses",L"Requires left-handed mode enabled.\nAt most 400 lines."},
- {L"SprintDirectionLog",L"Sprint direction",L"Records sprint direction decisions.\nApplies on the next launch."},
+ {L"SprintDirectionLog",L"Sprint direction",L"Records sprint direction decisions.\nUp to 1,500 lines."},
  {L"FirstPersonTakedownsLog",L"First-person takedowns",L"Requires experimental first-person takedowns.\nDoes not enable that experiment."},
  {L"BobTrace",L"Camera motion trace",L"Per-frame camera measurements.\nCan affect frame time; leave off for play."},
- {L"RuntimeDiagnosticLog",L"Runtime / controllers",L"Runtime and controller observations.\nRestart both game and companion."},
- {L"DisplayFollowLog",L"Display recovery",L"Records display replacement after focus loss.\nThe setting is cached until restart."},
- {L"SoundTraceLog",L"Native sound trace",L"Installs sound observation hooks at launch.\nAt most 20,000 lines; leave off for play."},
- {L"BodyDirectionArrow",L"Body direction arrow",L"Shows Jensen's facing.\nUp means aligned.\nNo logging required."}
+ {L"RuntimeDiagnosticLog",L"Runtime / controllers",L"Runtime and controller observations.\nGame and VR companion."},
+ {L"DisplayFollowLog",L"Display recovery",L"Records display replacement after focus loss.\nWaits for display changes."},
+ {L"SoundTraceLog",L"Native sound trace",L"Records native sound events.\nAt most 20,000 lines; leave off for play."},
+ {L"BodyDirectionArrow",L"Body direction arrow",L"Shows Jensen's facing.\nUp means aligned.\nNo logging required."},
+ {L"RoomscaleLog",L"Roomscale",L"Recent movement and turns.\nAlso requests ladder recording."},
+ {L"LadderInteractionLog",L"Ladder interactions",L"Recent climb attempts.\nRoomscale also keeps this active."}
 };
 inline constexpr unsigned Count=sizeof(Diagnostics)/sizeof(Diagnostics[0]);
 inline constexpr uint32_t ArrowBit=1u<<19; // BodyDirectionArrow in Diagnostics
 inline constexpr uint32_t Mask=(1u<<Count)-1;
+template<class Menu> const wchar_t* Status(const Menu& m,uint32_t bit){
+    if(!m.devReady)return L"Connecting";
+    if(m.devErrors&bit)return L"Error";
+    if(bit==(1u<<16)&&((m.devHostAck^m.devActive)&bit))return L"Syncing";
+    if(bit==ArrowBit)return m.devActive&bit?L"On":L"Off";
+    if(!(m.devActive&bit)){
+        if((bit==1u<<21)&&(m.devActive&(1u<<20)))return L"Unavailable";
+        return m.devConfigured&bit?L"Unavailable":L"Off";
+    }
+    if(m.devFull&bit)return L"Full";
+    if(bit==1u<<21&&!(m.devConfigured&bit))return L"Via roomscale";
+    if(bit==1u<<16)return L"Enabled";
+    return m.devRecorded&bit?L"Recording":L"Armed";
+}
 inline std::mutex& FileMutex(){static std::mutex value;return value;}
 inline uint32_t Read(const wchar_t* path){uint32_t bits=0;for(unsigned i=0;i<Count;++i)if(GetPrivateProfileIntW(L"VR",Diagnostics[i].key,0,path))bits|=1u<<i;return bits;}
 inline bool Valid(uint32_t mask,uint32_t bits,uint32_t hit,uint32_t object){return !(mask&~Mask)&&!(bits&~Mask)&&(!hit||HandHitSound::ValidWire(hit))&&(!object||ObjectHitSound::ValidWire(object));}

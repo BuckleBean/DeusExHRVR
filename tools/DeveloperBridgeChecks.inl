@@ -10,6 +10,24 @@
         m.requestedDegrees=179;const float before=GamepadBridge::snapDegrees;
         m.devHitSound=25;m.devObjectSound=15;dev(2);assert(m.devResult==1&&m.devAcknowledged==2);
         waitDev();assert(m.devResult==0&&m.devSaved==2&&m.devStartup==1&&m.devConfigured&(1u<<10));
+        assert(EngineCamera::liveLogs==(1u<<10)&&m.devActive==EngineCamera::liveLogs);
+        assert(!wcscmp(DeveloperSettings::Status(m,1u<<10),L"Armed"));
+        m.devRecorded=1u<<10;assert(!wcscmp(DeveloperSettings::Status(m,1u<<10),L"Recording"));
+        m.devFull=1u<<10;assert(!wcscmp(DeveloperSettings::Status(m,1u<<10),L"Full"));
+        m.devErrors=1u<<10;assert(!wcscmp(DeveloperSettings::Status(m,1u<<10),L"Error"));
+        auto live=m;
+        constexpr uint32_t room=1u<<20,ladder=1u<<21,runtime=1u<<16;
+        live.devActive=room|ladder|runtime;live.devConfigured=room|runtime;
+        assert(!wcscmp(DeveloperSettings::Status(live,ladder),L"Via roomscale"));
+        assert(!wcscmp(DeveloperSettings::Status(live,runtime),L"Syncing"));
+        live.devHostAck=runtime;
+        assert(!wcscmp(DeveloperSettings::Status(live,runtime),L"Enabled"));
+        live.devActive=room;
+        assert(!wcscmp(DeveloperSettings::Status(live,ladder),L"Unavailable"));
+        live.devActive=0;live.devConfigured=0;
+        assert(!wcscmp(DeveloperSettings::Status(live,ladder),L"Off"));
+        printf("PASS dependent ladder, unavailable, off and companion acknowledgement states\n");
+        printf("PASS developer live save and independent recording status\n");
         assert(EngineCamera::hitSound==25&&EngineCamera::objectSound==15&&GamepadBridge::snapDegrees==before);
         assert(GetPrivateProfileIntW(L"VR",L"ScopeGestureLog",0,path.c_str())==1);
         EngineCamera::hitSound=30;dev(2);assert(EngineCamera::hitSound==30); // no duplicate application

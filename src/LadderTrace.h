@@ -1,4 +1,5 @@
 #pragma once
+#include "LogState.h"
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -6,7 +7,7 @@
 #include <mutex>
 
 // One chronological stream for input, player sense, native checks and camera.
-// All addresses are opaque IDs. Only the sense thread drains to disk.
+// All addresses are opaque IDs. Serialized drains from sense or the stop request.
 namespace LadderTrace {
 struct Point {float x{},y{},z{};};
 inline bool finitePoint(Point p){
@@ -79,20 +80,41 @@ struct Recorder {
     static constexpr unsigned Capacity=192,Limit=16000;
     static constexpr const char* Path="DeusExHRVR-ladder.log";
     std::atomic<bool> active{};
-    std::mutex guard;
+    std::mutex guard,writer;
     Row rows[Capacity]{},batch[Capacity]{};
     unsigned head{},count{},written{},dropped{};
     uint64_t until{},nextWrite{},palmTick{},senseTick{};
     Palms palms{};
     Input last{};
     bool pending{};
-    void start(bool ready){
+    static constexpr unsigned Id=21;
+    static constexpr const char* Previous="DeusExHRVR-ladder.previous.log";
+    bool opened{},linked{};
+    bool segment(bool resume){
         FILE* f{};
-        if(fopen_s(&f,Path,"w"))return;
-        fprintf(f,"LadderInteractionLog v1 hook=%d cap=%u distances=-1_if_unavailable mask=1R+2L\n",ready,Limit);
-        fclose(f);active.store(ready);
+        if(fopen_s(&f,Path,resume?"a":"w"))return false;
+        const bool ok=fprintf(f,"LadderInteractionLog v1 hook=%d cap=%u distances=-1_if_unavailable mask=1R+2L\n",linked,Limit)>0;
+        if(fclose(f)||!ok)return false;
+        opened=true;return true;
+    }
+    bool advance(){
+        if(written<Limit)return true;
+        if(!LogState::rotate(Path,Previous))return false;
+        written=0;opened=false;
+        return segment(false);
+    }
+    void fail(){active=false;LogState::error(Id);}
+    void start(bool ready){
+        std::lock_guard serial(writer);
+        if(active.load()||!ready)return;
+        linked=ready;
+        if(!segment(opened)){fail();return;}
+        std::lock_guard lock(guard);
+        last={};palms={};palmTick=senseTick=until=nextWrite=0;pending=false;
+        active=true;
     }
     void add(const Row& r,bool trigger){
+        if(!active.load())return;
         if(trigger){pending=true;until=r.tick+400;}
         if(count==Capacity){head=(head+1)%Capacity;--count;++dropped;}
         rows[(head+count++)%Capacity]=r;
@@ -111,27 +133,38 @@ struct Recorder {
         Row r{};r.tick=now;r.kind=Native;r.check=c;r.palmTick=palmTick;r.palms=palms;add(r,false);
     }
     void sense(uint64_t now,uint64_t frame,const Palms& p){
+        std::lock_guard serial(writer);
+        if(active.load())flush(now,frame,&p);
+    }
+    void stop(){
+        std::lock_guard serial(writer);
+        if(active.exchange(false))flush(0,0,nullptr);
+    }
+    void flush(uint64_t now,uint64_t frame,const Palms* sample){
         unsigned n=0,lost=0;
         {
             std::lock_guard lock(guard);
-            palms=p;palmTick=now;
-            while(count&&rows[head].tick+750<now){head=(head+1)%Capacity;--count;}
-            if(pending||now-senseTick>=40){
-                Row r{};r.tick=now;r.kind=Sense;r.frame=frame;r.palms=p;add(r,false);senseTick=now;
-            }
-            if(!pending&&(!until||now<nextWrite))return;
-            pending=false;nextWrite=now+120;
-            if(now>=until)until=0;
+            if(sample){
+                palms=*sample;palmTick=now;
+                while(count&&rows[head].tick+750<now){head=(head+1)%Capacity;--count;}
+                if(pending||now-senseTick>=40){
+                    Row r{};r.tick=now;r.kind=Sense;r.frame=frame;r.palms=*sample;add(r,false);senseTick=now;
+                }
+                if(!pending&&(!until||now<nextWrite))return;
+                pending=false;nextWrite=now+120;
+                if(now>=until)until=0;
+            }else if(!count)return;
             lost=dropped;dropped=0;
-            while(count&&written+n<Limit){batch[n++]=rows[head];head=(head+1)%Capacity;--count;}
+            while(count){batch[n++]=rows[head];head=(head+1)%Capacity;--count;}
         }
         FILE* f{};
-        if(fopen_s(&f,Path,"a")){active.store(false);return;}
+        if(!advance()||fopen_s(&f,Path,"a")){fail();return;}
         fprintf(f,"window=%llu rows=%u overwritten=%u\n",now,n,lost);
         for(unsigned j=0;j<n;j++)batch[j].write(f);
         written+=n;
-        if(written>=Limit){fprintf(f,"limit reached\n");active.store(false);}
-        fclose(f);
+        const bool failed=ferror(f)!=0;
+        if(fclose(f)||failed)fail();
+        else if(n)LogState::note(Id);
     }
 };
 inline Recorder log;

@@ -1,7 +1,8 @@
 [VR]
 ; Temporary alignment diagnostic. Also records ladder checks and controller input.
-; Set to 0 and restart to stop both unless LadderInteractionLog is separately enabled.
+; DEV > Diagnostics changes recording live. Turn off both switches to stop both streams.
 RoomscaleLog=0
+LadderInteractionLog=0
 ; Experimental snap and smooth turning around the current headset in normal gameplay.
 ; Requires NativeLookHeading, YawOnlyCamera and LevelRecenter. Restart to change.
 HeadCenteredTurning=0
@@ -27,8 +28,8 @@ WalkSlideCredit=0
 ; Neutral stick only. Avoid ledges. Keep HeadCenteredTurning on for the headset pivot.
 SnapPositionFollow=0
 ; Developer tools: 1 reveals DEV in VR Settings; 0 (default) hides it.
-; Restart after changing. Diagnostics are saved for the next launch; sound tuning
-; applies after Save. Hiding this panel does not reset its saved settings.
+; Restart after changing. Diagnostics and sound tuning apply on Save.
+; Roomscale and ladder keep the current and previous log segments. Hiding this panel does not reset its saved settings.
 DeveloperMenu=0
 ; Experimental translucent shell; text and controls stay solid. Restart companion.
 ; Leave off until native-cursor overlap and readability are checked in the headset.
@@ -653,7 +654,7 @@ PocketSecretaryYellow=0
 ; This 32-bit game can stutter, run out of memory or crash at higher values. If it
 ; does, set this back to 1.0. Restart the game after editing.
 ExperimentalRenderScale=1.0
-; Show experimental restart-only Render scale and HUD inset rows under VR Settings > Image.
+; Show experimental Render scale (restart) and HUD inset (live) rows under VR Settings > Image.
 ; 0 hides the controls without resetting the settings.
 ExperimentalImageControls=0
 ; DEFAULT HUD placement only. Move seven side indicators inward (0 off, up to 240).

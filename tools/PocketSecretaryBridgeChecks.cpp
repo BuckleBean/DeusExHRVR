@@ -56,6 +56,10 @@ void SetHandHudConfigured(bool){}
 void SetDirectSnapEnabled(bool){}
 unsigned int QuickBarSetting(void){return {};}
 void SetBodyDirectionArrow(bool){}
+unsigned liveInset{},liveLogs{};
+void SetHudInset(unsigned n){liveInset=n;}
+void ApplyDiagnostics(unsigned mask,unsigned bits){liveLogs=(liveLogs&~mask)|(bits&mask);}
+unsigned ActiveDiagnostics(){return liveLogs;}
 void SetQuickBar(bool){}
 void SetLeftHanded(bool){}
 void Recenter(void){}

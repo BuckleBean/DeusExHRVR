@@ -1,6 +1,7 @@
 #pragma once
 #include "CameraMath.h"
 #include <array>
+#include "LogState.h"
 #include <mutex>
 #include <cstdio>
 
@@ -30,7 +31,7 @@ inline uint64_t dropped{},lastFrame[2]{UINT64_MAX,UINT64_MAX},written{};
 // DeusExHRVR-hand-weapon-motion.log for nobody. Nothing is queued while this
 // is false, and Flush() returns early on an empty queue, so the file is never
 // opened.
-inline bool enabled{};
+inline std::atomic<bool> enabled{};
 inline bool Wanted(unsigned site,uint64_t frame){
     if(!enabled || site>1 || frame%3)return false;
     std::lock_guard lock(mutex);
@@ -39,19 +40,23 @@ inline bool Wanted(unsigned site,uint64_t frame){
 }
 inline void Push(const Sample& s){
     std::lock_guard lock(mutex);
+    if(!enabled)return;
     if(used<queue.size())queue[used++]=s;else ++dropped;
 }
 inline void Matrix(FILE* f,const char* name,const CameraMath::Matrix& m){
     fprintf(f," %s=",name);for(float v:m.m)fprintf(f," %.9g",double(v));
 }
-inline void Flush(){
-    if(!enabled)return;
+inline void Flush(bool force=false){
+    static std::mutex flushing;
+    std::lock_guard serial(flushing);
+    if(!force&&!enabled)return;
     // Static storage: do not put this large batch on the x86 watcher stack.
     static std::array<Sample,128> batch;
     unsigned n{};uint64_t lost{};
     {std::lock_guard lock(mutex);n=used;if(!n)return;
         for(unsigned i=0;i<n;i++)batch[i]=queue[i];used=0;lost=dropped;written+=n;}
-    FILE* f{};if(fopen_s(&f,"DeusExHRVR-hand-weapon-motion.log","a") || !f)return;
+    FILE* f{};if(LogState::open(1,&f,"DeusExHRVR-hand-weapon-motion.log","a") || !f){LogState::error(1);return;}
+    LogState::note(1,written>=24000);
     for(unsigned i=0;i<n;i++){
         const auto& s=batch[i];
         fprintf(f,"motion version=1 site=%u frame=%llu tick=%llu tracking=%llu weapon=%08x instance=%08x key=%08x sprint=%u nativeValid=%u count=%u captured=%u dropped=%llu",
@@ -64,6 +69,6 @@ inline void Flush(){
         }
         fprintf(f,"\n");
     }
-    fclose(f);
+    LogState::close(1,f,written>=24000);
 }
 }

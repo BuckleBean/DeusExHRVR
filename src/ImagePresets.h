@@ -4,7 +4,7 @@
 #include <cstdint>
 #include "RenderScale.h"
 
-// Experimental, restart-only choices. 0 means hidden/unchanged, 255 means
+// Experimental choices. Only scale requires restart. 0 means hidden/unchanged, 255 means
 // an existing custom INI value which this menu must not silently round.
 namespace ImagePresets {
 inline constexpr uint8_t Custom=255;
