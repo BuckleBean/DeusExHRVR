@@ -5,28 +5,28 @@ RoomscaleLog=0
 LadderInteractionLog=0
 ; Experimental snap and smooth turning around the current headset in normal gameplay.
 ; Requires NativeLookHeading, YawOnlyCamera and LevelRecenter. Restart to change.
-HeadCenteredTurning=0
+HeadCenteredTurning=1
 ; Experimental first-person headset follow, same prerequisites as above.
 ; Independent switches. Restart to change. F9 resets the tracking reference.
 ; Follow the headset one-to-one in yaw during ordinary gameplay.
-PhysicalRotation=0
+PhysicalRotation=1
 ; Independent roomscale switches. Set any to 0 and restart to disable.
 ; Align Jensen on snap turns. Enable HeadCenteredTurning for headset pivot.
-SnapRealign=0
+SnapRealign=1
 ; Center on entry to ladders and third-person takedowns.
-AlignThirdPerson=0
+AlignThirdPerson=1
 ; Preserve a held fixed conversation camera through shop screens.
-DialogueContinuity=0
+DialogueContinuity=1
 ; Debug arrow below center. Up means Jensen faces where you look.
 BodyDirectionArrow=0
 ; Neutral stick only. Test on level ground. No headset wall collision.
-PhysicalWalking=0
+PhysicalWalking=1
 ; Both require PhysicalWalking. Set either to 0 and restart to disable.
 ; Credit actual travel when Jensen slides diagonally along an obstruction.
-WalkSlideCredit=0
+WalkSlideCredit=1
 ; A snap turn can initiate a short walk to close the horizontal gap to your head.
 ; Neutral stick only. Avoid ledges. Keep HeadCenteredTurning on for the headset pivot.
-SnapPositionFollow=0
+SnapPositionFollow=1
 ; Developer tools: 1 reveals DEV in VR Settings; 0 (default) hides it.
 ; Restart after changing. Diagnostics and sound tuning apply on Save.
 ; Roomscale and ladder keep the current and previous log segments. Hiding this panel does not reset its saved settings.
@@ -635,12 +635,15 @@ ReaderControlsOnBorder=1
 ReaderLog=0
 ; Observation-only e-book lifecycle probe; 0 installs no probe hooks and writes no probe log.
 PocketSecretaryProbe=0
+; Open newly collected pocket secretaries in the interacting hand. Requires ReaderInHand.
+; Set to 0 for log-only reading. This also disables the loot reader.
+PocketSecretaryInHand=1
 ; Include secretary transfers from the loot interface when PocketSecretaryInHand=1.
 ; Open after loot closes, in the hand selected when loot opened. 0 disables only this route.
 ; Default 1; restart required.
 PocketSecretaryLootInHand=1
 ; One-shot synthetic page experiment: first ordinary e-book reading arms a test message.
-; After closing that book, wait for the separate test page in the same hand. No secretary/journal changes.
+; Set PocketSecretaryInHand=0 to run the experiment. After closing that book, wait for the separate test page in the same hand. No secretary/journal changes.
 ; 0 = no synthetic experiment; real pickups use PocketSecretaryInHand independently. Restart required.
 PocketSecretaryIndependentExperiment=0
 ; Optional startup/pickup/style/cleanup diagnostics; 0 = no boundary file access (default).
@@ -648,7 +651,7 @@ PocketSecretaryIndependentExperiment=0
 PocketSecretaryBoundaryLog=0
 ; Secretary theme: dark backing, gold outline/title/header/controls, ivory body/labels. 0 keeps original styling.
 ; Synthetic experiment retains gold title/body only. Ordinary e-books are unchanged. Restart required.
-PocketSecretaryYellow=0
+PocketSecretaryYellow=1
 ; EXPERIMENTAL, USE AT YOUR OWN RISK. Multiplies the resolution your VR runtime asks for
 ; (1.0 to 2.0). Costs far more GPU power: 1.25 is 56% more pixels, 1.5 is 125% more.
 ; This 32-bit game can stutter, run out of memory or crash at higher values. If it

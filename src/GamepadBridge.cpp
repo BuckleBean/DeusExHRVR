@@ -792,7 +792,7 @@ void SetChannel(Transport::Header* header) {
     if(!configured) {
         GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,configPath,nullptr);
         independentInputEnabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,configPath)!=0||
-            GetPrivateProfileIntW(L"VR",L"PocketSecretaryInHand",0,configPath)!=0;
+            GetPrivateProfileIntW(L"VR",L"PocketSecretaryInHand",1,configPath)!=0;
         imageNext=ImagePresets::Read(configPath);
         imageBrightness=ImageAdjust::Read(L"Brightness",configPath);imageContrast=ImageAdjust::Read(L"Contrast",configPath);
         developerEnabled=GetPrivateProfileIntW(L"VR",L"DeveloperMenu",0,configPath)!=0;

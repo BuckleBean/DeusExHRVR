@@ -160,7 +160,7 @@ inline void OrdinaryBook(bool open,void* controller,uint64_t serial,bool left) n
 }
 inline bool Install(uintptr_t base,const wchar_t* config,Functional functions={}){
     const bool enabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,config)!=0||
-        GetPrivateProfileIntW(L"VR",L"PocketSecretaryInHand",0,config)!=0;
+        GetPrivateProfileIntW(L"VR",L"PocketSecretaryInHand",1,config)!=0;
     if(!enabled)return PocketSecretaryNativeBindings::Install(base,config,false);
     image=base;
     functional=functions;

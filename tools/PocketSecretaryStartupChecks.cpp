@@ -121,7 +121,7 @@ int wmain(int argc,wchar_t** argv){
     std::fputs("preserve-existing-log",sentinel);std::fclose(sentinel);
     for(unsigned mode=0;mode<3;++mode){
         Reset();setProbe(false);Runtime::ready=false;
-        Check(WritePrivateProfileStringW(L"VR",L"PocketSecretaryInHand",L"1",config)!=FALSE,"enable pickups independently of experiment");
+        Check(WritePrivateProfileStringW(L"VR",L"PocketSecretaryInHand",mode==0?nullptr:L"1",config)!=FALSE,"test absent and explicit pickup-on settings independently of experiment");
         Check(WritePrivateProfileStringW(L"VR",L"PocketSecretaryBoundaryLog",mode==0?nullptr:mode==1?L"0":L"1",config)!=FALSE,"select absent, off or requested diagnostics");
         HANDLE locked=CreateFileW(L"DeusExHRVR-pocket-secretary-boundary.log",GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,0,nullptr);
         Check(locked!=INVALID_HANDLE_VALUE,"hold test report unwritable without altering permissions");

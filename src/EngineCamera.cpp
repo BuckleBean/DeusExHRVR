@@ -9284,14 +9284,14 @@ void Install() {
     liveWorldScale.Request(WorldScaleConfig::Read(config));
     const float worldScale=liveWorldScale.BeginCamera();
     lockVerticalCamera=GetPrivateProfileIntW(L"VR",L"LockVerticalCamera",0,config)!=0;
-    snapRealign=GetPrivateProfileIntW(L"VR",L"SnapRealign",0,config)!=0;
-    dialogueContinuity=GetPrivateProfileIntW(L"VR",L"DialogueContinuity",0,config)!=0;
+    snapRealign=GetPrivateProfileIntW(L"VR",L"SnapRealign",1,config)!=0;
+    dialogueContinuity=GetPrivateProfileIntW(L"VR",L"DialogueContinuity",1,config)!=0;
     bodyDirectionArrow=GetPrivateProfileIntW(L"VR",L"BodyDirectionArrow",0,config)!=0;
-    physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",0,config)!=0;
-    walkSlideCredit=GetPrivateProfileIntW(L"VR",L"WalkSlideCredit",0,config)!=0;
-    snapPositionFollow=GetPrivateProfileIntW(L"VR",L"SnapPositionFollow",0,config)!=0;
-    physicalWalking=GetPrivateProfileIntW(L"VR",L"PhysicalWalking",0,config)!=0;
-    headCenteredTurning=GetPrivateProfileIntW(L"VR",L"HeadCenteredTurning",0,config)!=0;
+    physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",1,config)!=0;
+    walkSlideCredit=GetPrivateProfileIntW(L"VR",L"WalkSlideCredit",1,config)!=0;
+    snapPositionFollow=GetPrivateProfileIntW(L"VR",L"SnapPositionFollow",1,config)!=0;
+    physicalWalking=GetPrivateProfileIntW(L"VR",L"PhysicalWalking",1,config)!=0;
+    headCenteredTurning=GetPrivateProfileIntW(L"VR",L"HeadCenteredTurning",1,config)!=0;
     levelRecenter=GetPrivateProfileIntW(L"VR",L"LevelRecenter",1,config)!=0;
     levelMenu=GetPrivateProfileIntW(L"VR",L"LevelMenu",1,config)!=0;
     yawOnlyCamera=GetPrivateProfileIntW(L"VR",L"YawOnlyCamera",0,config)!=0;
@@ -10113,7 +10113,7 @@ void __fastcall TakedownStartHook(void* self,void*){takedownStarted=true;origina
 void __fastcall TakedownEndHook(void* self,void*){takedownEnded=true;originalTakedownEnd(self);}
 void InstallTakedownHooks() {
     wchar_t config[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
-    alignThirdPerson=GetPrivateProfileIntW(L"VR",L"AlignThirdPerson",0,config)!=0;
+    alignThirdPerson=GetPrivateProfileIntW(L"VR",L"AlignThirdPerson",1,config)!=0;
     const bool first=GetPrivateProfileIntW(L"VR",L"FirstPersonTakedowns",0,config)!=0;
     if(!first&&!alignThirdPerson)return;
     takedownLog=GetPrivateProfileIntW(L"VR",L"FirstPersonTakedownsLog",0,config)!=0;

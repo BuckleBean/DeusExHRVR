@@ -7,10 +7,29 @@
 ; To change anything: edit DeusExHRVR.ini beside DXHRDC.exe and restart the
 ; game. Every option the mod has, with its default, is listed in
 ; DeusExHRVR.ini.example. Deleting a line here returns that option to its
-; default, which for most of them means off.
+; default.
 ;
 ; Tested on a Quest 3, through Virtual Desktop (VDXR) and Steam Link (SteamVR).
 
+
+; ---------------------------------------------------------------------------
+; ROOMSCALE AND READING
+; Jensen follows your turns and steps. PhysicalWalking=0 keeps him in place
+; during physical steps. A snap can move him toward you with SnapPositionFollow=1.
+; Set any switch to 0 to disable it. F9 recenters.
+HeadCenteredTurning=1
+PhysicalRotation=1
+PhysicalWalking=1
+WalkSlideCredit=1
+SnapPositionFollow=1
+SnapRealign=1
+AlignThirdPerson=1
+DialogueContinuity=1
+
+; Pocket secretaries open in your hand. Set PocketSecretaryInHand=0 for log only.
+PocketSecretaryInHand=1
+PocketSecretaryLootInHand=1
+PocketSecretaryYellow=1
 
 ; ---------------------------------------------------------------------------
 ; TURNING - this one is personal taste, and you may well want to change it

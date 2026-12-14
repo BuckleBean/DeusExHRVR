@@ -60,10 +60,10 @@ inline bool Omit(void* movie,unsigned thread) noexcept {
     return thread==BoundaryRuntime::expectedThread.load()&&coordinator&&coordinator->omit(movie,thread);
 }
 inline BoundaryRuntime::Functional Prepare(uintptr_t base,const wchar_t* config,SyntheticCoordinator::Services services){
-    const bool pickups=GetPrivateProfileIntW(L"VR",L"PocketSecretaryInHand",0,config)!=0;
+    const bool pickups=GetPrivateProfileIntW(L"VR",L"PocketSecretaryInHand",1,config)!=0;
     if(!pickups&&GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,config)==0)return {};
     if(!NativeCalls::Validate(base)){preparation="native call signature mismatch; observation only";return {};}
-    yellow=GetPrivateProfileIntW(L"VR",L"PocketSecretaryYellow",0,config)!=0;
+    yellow=GetPrivateProfileIntW(L"VR",L"PocketSecretaryYellow",1,config)!=0;
     services.log=Log;
     services.takeCommand=Take;
     services.pendingCommand=GamepadBridge::IndependentPageCommandPending;
