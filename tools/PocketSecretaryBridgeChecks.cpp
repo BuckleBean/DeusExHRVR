@@ -55,6 +55,7 @@ bool HandHudActive(void){return {};}
 void SetHandHudConfigured(bool){}
 void SetDirectSnapEnabled(bool){}
 unsigned int QuickBarSetting(void){return {};}
+void SetBodyDirectionArrow(bool){}
 void SetQuickBar(bool){}
 void SetLeftHanded(bool){}
 void Recenter(void){}

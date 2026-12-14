@@ -78,7 +78,8 @@ void SetDirectSnapEnabled(bool value){directEnabled=value;directPending=false;}
 void CancelDirectSnap(){directPending=false;}
 bool RequestDirectSnap(float){return true;}
 int QuickBarAutoHide(bool){return 1;}
-unsigned quickBarSetting=1;unsigned QuickBarSetting(){return quickBarSetting;}void SetQuickBar(bool v){quickBarSetting=v?2:1;}
+unsigned quickBarSetting=1;unsigned QuickBarSetting(){return quickBarSetting;}void SetBodyDirectionArrow(bool){}
+void SetQuickBar(bool v){quickBarSetting=v?2:1;}
 bool ImmersiveScopeButton(){return false;}
 void ArmHandCalibration(){}
 unsigned recenterCount{};void Recenter(){++recenterCount;}

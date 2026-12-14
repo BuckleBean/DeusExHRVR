@@ -838,6 +838,8 @@ void MenuTick(unsigned screenReasons) {
     auto& devWriter=DeveloperWriter();DeveloperSettings::Writer::Result devResult{};
     if(devWriter.Poll(devResult)){
         developerConfigured=devResult.configured;m.devConfigured=developerConfigured;
+        if(devWriter.ApplyArrow(devResult))
+            EngineCamera::SetBodyDirectionArrow((developerConfigured&DeveloperSettings::ArrowBit)!=0);
         if(devResult.ok){
             if(devWriter.hit)EngineCamera::SetHitSound(devWriter.hit);
             if(devWriter.object)EngineCamera::SetObjectSound(devWriter.object);

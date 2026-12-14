@@ -96,7 +96,14 @@
         {std::ofstream f(file,std::ios::binary);f<<"; preserve comment\n[VR]\nDeveloperMenu=1\nWorldUnitsPerMetre=325\nScopeGestureLog=0\nUnknownSetting=preserve\n[Buttons]\nRightA=X\n";}
         assert(DeveloperSettings::Save(file.wstring(),1u<<10,1u<<10,25,15));
         assert(DeveloperSettings::Read(file.c_str())==(1u<<10));
-        constexpr uint32_t arrow=1u<<19;
+        constexpr uint32_t arrow=DeveloperSettings::ArrowBit;
+        DeveloperSettings::Writer writer;
+        writer.changed=1u<<10;
+        assert(!writer.ApplyArrow({true,arrow}));
+        writer.changed=arrow;
+        assert(!writer.ApplyArrow({false,0}));
+        assert(writer.ApplyArrow({true,arrow}) && writer.ApplyArrow({true,0}));
+        printf("PASS live arrow applies on successful on/off saves only, independent of logs\n");
         assert(DeveloperSettings::Save(file.wstring(),arrow,arrow));
         assert(GetPrivateProfileIntW(L"VR",L"BodyDirectionArrow",0,file.c_str())==1);
         assert(DeveloperSettings::Read(file.c_str())==((1u<<10)|arrow));

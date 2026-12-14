@@ -1490,7 +1490,8 @@ void RefreshScreenMode() {
 Transport::Pose reference{},recenterPose{};
 bool headCenteredTurning{},physicalRotation{},physicalWalking{};
 bool walkSlideCredit{},snapPositionFollow{};
-bool snapRealign{},alignThirdPerson{},dialogueContinuity{},bodyDirectionArrow{};
+bool snapRealign{},alignThirdPerson{},dialogueContinuity{};
+std::atomic<bool> bodyDirectionArrow{};
 RoomOrientation::Entry roomEntry;
 RoomOrientation::Conversation shopView;
 PhysicalFollow::State followBody; // stateMutex
@@ -10143,6 +10144,7 @@ unsigned QuickBarSetting() {
     const int value=QuickBarAutoHide(false);
     return value<0?0u:QuickBarRule::MenuValue(quickBarPreference.load(),value!=0,QuickBarInputByte());
 }
+void SetBodyDirectionArrow(bool enabled) { bodyDirectionArrow=enabled; }
 void SetQuickBar(bool autoHide) {
     if(!quickBarHooks)return;
     // The choice is stored first so the frame hook cannot mistake this for the tilde key.

@@ -29,6 +29,7 @@ int QuickBarAutoHide(bool set);
 // VR menu: 0 unavailable, 1 always shown, 2 auto-hide. SetQuickBar applies live and is remembered.
 unsigned QuickBarSetting();
 void SetQuickBar(bool autoHide);
+void SetBodyDirectionArrow(bool enabled);
 void InstallQuickBarHooks();
 void InstallTakedownHooks();
 bool ImmersiveScopeButton();

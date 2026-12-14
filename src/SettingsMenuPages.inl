@@ -140,8 +140,11 @@ void Developer(const SettingsMenu::State& s,const Transport::MenuState& game){
         if(selected<DeveloperSettings::Count){const auto& entry=DeveloperSettings::Diagnostics[selected];uint32_t bit=1u<<selected;
             Paragraph(entry.key,240,625,800,42,RGB(170,166,145));
             Paragraph(entry.label,1100,236,260,85,RGB(233,185,79));
-            swprintf_s(value,L"At startup: %ls\nSaved next launch: %ls\nDraft: %ls",game.devStartup&bit?L"ON":L"OFF",game.devConfigured&bit?L"ON":L"OFF",s.devDraft&bit?L"ON":L"OFF");Paragraph(value,1100,326,260,150);
-            Paragraph(entry.help,1100,490,260,150);Paragraph(L"RESTART REQUIRED",1100,652,260,48,RGB(233,185,79));
+            const bool live=bit==DeveloperSettings::ArrowBit;
+            if(live)swprintf_s(value,L"Saved: %ls\nDraft: %ls",game.devConfigured&bit?L"ON":L"OFF",s.devDraft&bit?L"ON":L"OFF");
+            else swprintf_s(value,L"At startup: %ls\nSaved next launch: %ls\nDraft: %ls",game.devStartup&bit?L"ON":L"OFF",game.devConfigured&bit?L"ON":L"OFF",s.devDraft&bit?L"ON":L"OFF");
+            Paragraph(value,1100,326,260,150);
+            Paragraph(entry.help,1100,490,260,150);Paragraph(live?L"APPLIES ON SAVE":L"RESTART REQUIRED",1100,652,260,48,RGB(233,185,79));
         }
         Flat(DevPrevious,L"< PREV",hover(DevPrevious)&&s.devPage>0,!s.devSaving&&s.devPage>0);Flat(DevNext,L"NEXT >",hover(DevNext)&&unsigned((s.devPage+1)*DevRows)<DeveloperSettings::Count,!s.devSaving&&unsigned((s.devPage+1)*DevRows)<DeveloperSettings::Count);
         swprintf_s(value,L"Page %d of %u",s.devPage+1,(DeveloperSettings::Count+DevRows-1)/DevRows);Text(value,240,680,380,45,false,true);

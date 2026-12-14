@@ -33,7 +33,8 @@ unsigned CurrentScreenReasons(){return view?0:2;}
 bool SnapTurnView(float& yaw){yaw=0;return view;}
 void SetDirectSnapEnabled(bool){}void CancelDirectSnap(){++cancels;}
 bool RequestDirectSnap(float degrees){requestedAngle=degrees;++requests;return true;}
-int QuickBarAutoHide(bool){assert(false);return 0;}unsigned QuickBarSetting(){return 0;}void SetQuickBar(bool){}
+int QuickBarAutoHide(bool){assert(false);return 0;}unsigned QuickBarSetting(){return 0;}void SetBodyDirectionArrow(bool){}
+void SetQuickBar(bool){}
 bool ImmersiveScopeButton(){return false;}void ArmHandCalibration(){}void Recenter(){}
 bool sprintBlocked{},nearWeapon{},weaponHeld{};
 bool TwoHandSprintBlocked(){return sprintBlocked;}

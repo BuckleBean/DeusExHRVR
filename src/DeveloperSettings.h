@@ -8,7 +8,7 @@
 #include "HandHitSound.h"
 #include "ObjectHitSound.h"
 
-// Explicit allow-list. These are startup configurations, not recording telemetry.
+// Explicit allow-list. Logs use startup values. The facing arrow applies on save.
 namespace DeveloperSettings {
 struct Diagnostic {const wchar_t* key;const wchar_t* label;const wchar_t* help;};
 inline constexpr Diagnostic Diagnostics[]={
@@ -34,6 +34,7 @@ inline constexpr Diagnostic Diagnostics[]={
  {L"BodyDirectionArrow",L"Body direction arrow",L"Shows Jensen's facing.\nUp means aligned.\nNo logging required."}
 };
 inline constexpr unsigned Count=sizeof(Diagnostics)/sizeof(Diagnostics[0]);
+inline constexpr uint32_t ArrowBit=1u<<19; // BodyDirectionArrow in Diagnostics
 inline constexpr uint32_t Mask=(1u<<Count)-1;
 inline std::mutex& FileMutex(){static std::mutex value;return value;}
 inline uint32_t Read(const wchar_t* path){uint32_t bits=0;for(unsigned i=0;i<Count;++i)if(GetPrivateProfileIntW(L"VR",Diagnostics[i].key,0,path))bits|=1u<<i;return bits;}
@@ -55,10 +56,11 @@ inline bool Save(const std::wstring& path,uint32_t mask,uint32_t bits,uint32_t h
 }
 struct Writer {
  struct Result{bool ok;uint32_t configured;};std::future<Result> job;
- uint32_t sequence{},hit{},object{};
+ uint32_t sequence{},hit{},object{},changed{};
+ bool ApplyArrow(const Result& result)const{return result.ok && (changed&ArrowBit)!=0;}
  bool Busy()const{return job.valid();}
  void Queue(const wchar_t* path,uint32_t seq,uint32_t mask,uint32_t bits,uint32_t h,uint32_t o){
-  sequence=seq;hit=h;object=o;std::wstring file(path);
+  sequence=seq;changed=mask;hit=h;object=o;std::wstring file(path);
   job=std::async(std::launch::async,[file,mask,bits,h,o]{bool ok=Save(file,mask,bits,h,o);return Result{ok,Read(file.c_str())};});
  }
  bool Poll(Result& r){if(!job.valid()||job.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;try{r=job.get();}catch(...){r={false,0};}return true;}
