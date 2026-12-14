@@ -27,9 +27,13 @@ inline void Run(){
         Word(component,0xaa63ec);Word(component+8,actor);Word(component+0x10,0x10000);
         Word(0x12814,0);Word(0x12818,0);Word(0x6000c,42);Word(0x1cac220,1);
     };
-    auto open=[&](bool bind=true,uint32_t who=0){
+    auto emptyEntry=[&](){
+        auto e=notice(H::Kind::Enqueue,0x10000,0x776d5a);e.count=1;e.args[0]=0;begin(e);end(e);
+    };
+    auto open=[&](bool bind=true,uint32_t who=0,bool emptyBeforeBind=false){
         if(!who)who=player;
         auto n=notice(H::Kind::LootOpen,owner,0x6d5bd7);n.count=1;n.args[0]=who;begin(n);
+        if(emptyBeforeBind)emptyEntry();
         Word(owner+0x10,who);Word(owner+8,wrapper);
         if(bind){auto b=notice(H::Kind::LootBind,controller,0x6d5aa1);b.count=1;b.args[0]=owner;begin(b);end(b);}
         end(n);
@@ -104,5 +108,20 @@ inline void Run(){
     LootSessionAdapter off(reader,Hand,false);off.changeWorld(1);
     Check(!off.admit(component).proven&&off.state(1)==LootSessionAdapter::State::Cancelled,"loot off switch cannot admit transfers");
     Check(!p.failed(),"loot refusal and lifecycle cases leave shared pickup pipeline usable");
+    for(auto site:{0x7f3312u,0x7f33c3u}){
+        setup();open(true,0,true);emptyEntry();
+        Check(!p.failed()&&!p.take(),"null data before and after loot binding leaves capture active");
+        transfer(125,false,true,site,false);emptyEntry();
+        transfer(1,false,true,site);emptyEntry();
+        transfer(1,false,true,site,false);
+        Check(!p.failed()&&!p.take(),"empty entries cannot complete a pending journal message");
+        flush();close();auto page=p.take();
+        Check(page&&p.lootState(page->lootSession)==LootSessionAdapter::State::Closed&&!p.take()&&!p.failed(),
+              "mixed loot with null entries delivers exactly one page on either route");
+    }
+    auto bad=notice(H::Kind::Enqueue,0x10000,0x776d5a);bad.count=1;bad.args[0]=0xfffffffcu;
+    begin(bad);end(bad);Check(p.failed(),"unreadable non-null data still disables capture");
+    p.changeWorld(3);bad.count=0;bad.args[0]=0;begin(bad);end(bad);
+    Check(p.failed(),"missing enqueue argument is not a null entry");
 }
 }

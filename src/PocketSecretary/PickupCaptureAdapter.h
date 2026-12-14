@@ -40,6 +40,9 @@ private:
     void collect(){for(auto& t:tokens_)if(t&&ledger_.retire(t))t=0;}
     Frame* world(){for(size_t i=depth_;i;--i)if(stack_[i-1].kind==K::WorldAcquire)return &stack_[i-1];return nullptr;}
     void enqueue(Frame& frame,const H& n){
+        // 0x776908 skips a null argument before touching the queue. Keep the
+        // observer frame balanced but reserve no ordinal for this native no-op.
+        if(n.count==1&&!n.args[0])return;
         const auto inventory=uint32_t(uintptr_t(n.self));uint32_t loader{},pointer{},count{},id{};
         if(n.count!=1||!memory_.field(n.args[0],12,4,id)||
            !memory_.field(inventory,0x2814,4,loader)||!memory_.field(inventory,0x2818,4,pointer)){fail();return;}

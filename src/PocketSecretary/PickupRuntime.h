@@ -57,7 +57,8 @@ inline void Progress(const PickupNativeHooks::Notice& n) noexcept {
     const auto& c=pipeline->captureCounts();
     char stage[272]{};
     sprintf_s(stage,"%s complete=%d shape=%d quantity=%d acquired=%u enqueue=%u attributed=%u decoded=%u journal=%u added=%u failed=%d",
-        inventoryCall?"inventory":n.kind==K::LootTransfer?"transfer-end":n.kind==K::Enqueue?"enqueue":n.kind==K::Journal?"journal":"flush",
+        inventoryCall?"inventory":n.kind==K::LootTransfer?"transfer-end":
+        n.kind==K::Enqueue?(n.count==1&&!n.args[0]?"enqueue-null":"enqueue"):n.kind==K::Journal?"journal":"flush",
         int(n.completed),int(inventoryCall&&n.count==7&&!n.args[3]&&!n.args[4]&&n.args[5]==1&&n.args[6]==1),
         inventoryCall?int(int16_t(n.result&0xffff)):0,c.acquisitions,seen[unsigned(K::Enqueue)],c.attributedEnqueues,
         c.decoded,seen[unsigned(K::Journal)],c.journalAdded,int(pipeline->failed()));
