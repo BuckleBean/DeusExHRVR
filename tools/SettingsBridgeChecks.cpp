@@ -79,8 +79,7 @@ void CancelDirectSnap(){directPending=false;}
 bool RequestDirectSnap(float){return true;}
 int QuickBarAutoHide(bool){return 1;}
 unsigned quickBarSetting=1;unsigned QuickBarSetting(){return quickBarSetting;}void SetBodyDirectionArrow(bool){}
-unsigned liveInset{},liveLogs{};
-void SetHudInset(unsigned n){liveInset=n;}
+unsigned liveLogs{};
 void ApplyDiagnostics(unsigned mask,unsigned bits){liveLogs=(liveLogs&~mask)|(bits&mask);}
 unsigned ActiveDiagnostics(){return liveLogs;}
 void SetQuickBar(bool v){quickBarSetting=v?2:1;}
@@ -639,38 +638,24 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedHudSize=45;request(139,30);assert(h.menu.result==2&&EngineCamera::hudSize==85);
             h.menu.requestedHudSize=105;request(140,30);assert(h.menu.result==2&&EngineCamera::hudSize==85);
             h.menu.requestedHudSize=0;
-            assert(!h.menu.renderPercent&&h.menu.insetChoice==1);
-            h.menu.requestedInsetChoice=121;request(8999,30);
-            for(int n=0;n<200&&h.menu.saved!=8999;++n){Sleep(10);GamepadBridge::MenuTick(2);}
-            assert(h.menu.saved==8999&&EngineCamera::liveInset==120&&h.menu.insetChoice==121);
-            assert(GetPrivateProfileIntW(L"VR",L"HudInset",0,path.c_str())==120);
-            assert(GetPrivateProfileIntW(L"VR",L"ExperimentalRenderScale",77,path.c_str())==77);
-            h.menu.requestedInsetChoice=1;request(9000,30);
-            for(int n=0;n<200&&h.menu.saved!=9000;++n){Sleep(10);GamepadBridge::MenuTick(2);}
-            assert(h.menu.saved==9000&&!EngineCamera::liveInset);
-            h.menu.requestedInsetChoice=0;
+            assert(!h.menu.renderPercent);
             h.menu.requestedRenderPercent=110;request(9001,30);assert(h.menu.result==2);
             assert(WritePrivateProfileStringW(L"VR",L"ExperimentalImageControls",L"1",path.c_str()));
             GamepadBridge::imageNext=ImagePresets::Read(path.c_str());
-            assert(GamepadBridge::imageNext.scale==100&&GamepadBridge::imageNext.inset==1);
-            h.menu.requestedInsetChoice=122;request(9002,30);assert(h.menu.result==2);
-            h.menu.requestedInsetChoice=121;h.menu.requestedRenderPercent=150;request(9003,30);assert(h.menu.result==2);
+            assert(GamepadBridge::imageNext.scale==100);
+            h.menu.requestedRenderPercent=150;request(9003,30);assert(h.menu.result==2);
             h.menu.requestedRenderPercent=110;request(9004,30);assert(h.menu.result!=2);
             for(int n=0;n<200&&h.menu.saved!=9004;++n){Sleep(10);GamepadBridge::MenuTick(2);}
-            assert(h.menu.saved==9004&&h.menu.renderPercent==110&&h.menu.insetChoice==121);
-            assert(EngineCamera::liveInset==120);
-            printf("PASS live HUD inset decoded after successful save\n");
-            assert(GetPrivateProfileIntW(L"VR",L"HudInset",0,path.c_str())==120);
+            assert(h.menu.saved==9004&&h.menu.renderPercent==110);
             wchar_t multiplier[32]{};
             GetPrivateProfileStringW(L"VR",L"ExperimentalRenderScale",L"",multiplier,32,path.c_str());
             assert(RenderScale::Parse(multiplier)==1.1f);
             assert(WritePrivateProfileStringW(L"VR",L"ExperimentalRenderScale",L"1.33",path.c_str()));
-            assert(!ImagePresets::Save(path.c_str(),{100,0}));
-            assert(ImagePresets::Save(path.c_str(),{0,1}));
+            assert(!ImagePresets::Save(path.c_str(),{100}));
             assert(ImagePresets::Read(path.c_str()).scale==ImagePresets::Custom);
-            for(auto key:{L"ExperimentalImageControls",L"ExperimentalRenderScale",L"HudInset"})
+            for(auto key:{L"ExperimentalImageControls",L"ExperimentalRenderScale"})
                 assert(WritePrivateProfileStringW(L"VR",key,nullptr,path.c_str()));
-            h.menu.requestedRenderPercent=h.menu.requestedInsetChoice=0;
+            h.menu.requestedRenderPercent=0;
             GamepadBridge::imageNext={};
             printf("PASS experimental image choices gated, validated, saved, custom multiplier preserved\n");
             // Sprint direction (transport 32).

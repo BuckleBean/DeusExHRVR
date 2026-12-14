@@ -9273,8 +9273,6 @@ void Install() {
         wchar_t hudConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,hudConfig,nullptr);
         TerminalKeyboard::Install(base,hudConfig);
         handHudSetting=GetPrivateProfileIntW(L"VR",L"HandHud",1,hudConfig)!=0;
-        const auto inset=GetPrivateProfileIntW(L"VR",L"HudInset",0,hudConfig);
-        HudIsolationCheck::hudInset=inset<=240?int(inset):0;
         HudIsolationCheck::Install(base,true,handHudSetting.load());
         HudIsolationCheck::afterUpdate=&ReaderAfterUpdate;
     }
@@ -10155,9 +10153,6 @@ unsigned QuickBarSetting() {
     if(!quickBarHooks)return 0;
     const int value=QuickBarAutoHide(false);
     return value<0?0u:QuickBarRule::MenuValue(quickBarPreference.load(),value!=0,QuickBarInputByte());
-}
-void SetHudInset(unsigned inset){
-    if(inset<=240)HudIsolationCheck::hudInset.store(int(inset));
 }
 // Called on Present only after the writer verified the requested INI values.
 // No hook installation/removal while the player is in the menu.

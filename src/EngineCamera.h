@@ -30,7 +30,6 @@ int QuickBarAutoHide(bool set);
 unsigned QuickBarSetting();
 void SetQuickBar(bool autoHide);
 void SetBodyDirectionArrow(bool enabled);
-void SetHudInset(unsigned inset);
 void ApplyDiagnostics(unsigned changed,unsigned saved);
 unsigned ActiveDiagnostics();
 void InstallQuickBarHooks();

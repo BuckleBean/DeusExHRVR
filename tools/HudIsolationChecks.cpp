@@ -727,23 +727,6 @@ int main() {
             for(int n=0;n<31;++n)UpdateHook(&weapon,nullptr,0.016f);
             assert(values[paths[2]]==originals[2]+park[2] && values[consumable]==25+park[3]);
             assert(values[outline]==0 && values[blackPlate]==0 && values[dots]==0);
-            // Compact DEFAULT: unpark both siblings and restore their artwork.
-            hudInset=120;SetHandHudShown(false);UpdateHook(&weapon,nullptr,0.016f);
-            assert(!handHudActive && values[paths[2]]==originals[2]-120 && values[consumable]==25-120);
-            assert(values[outline]==100 && values[blackPlate]==100 && values[dots]==1);
-            const auto stableWrites=writes;
-            for(int i=0;i<100;++i)UpdateHook(&weapon,nullptr,0.016f);
-            assert(writes==stableWrites);
-            values[paths[2]]=originals[2];UpdateHook(&weapon,nullptr,0.016f);
-            assert(values[paths[2]]==originals[2]-120);
-            for(int i=0;i<7;++i) {
-                assert(InsetFor(i,120)==((i==2||i==3||i==5)?-120:120));
-                assert(!InsetFor(i,0)&&!InsetFor(i,241));
-            }
-            SetHandHudShown(true);UpdateHook(&weapon,nullptr,0.016f);
-            assert(values[paths[2]]==originals[2]+park[2] && values[consumable]==25+park[3]);
-            hudInset=0;SetHandHudShown(false);UpdateHook(&weapon,nullptr,0.016f);
-            assert(values[paths[2]]==originals[2] && values[consumable]==25);
             // Hooks not in place: the switch never claims the hand HUD is drawn.
             handHooksReady=false;SetHandHudShown(true);assert(!handHudActive);
         }
@@ -769,23 +752,6 @@ int main() {
         // Re-parking after a rebuild does not re-measure, and a later reading cannot change it.
         values[std::string(radarMovie.prefix)+"._xscale"]=80;
         UpdateHook(&radar,nullptr,0.016f);assert(std::abs(radarScale-0.6f)<1e-6f);
-        {
-            Controller aug{VA(0xAB8C4C),{},&radarMovie},mark{VA(0xABED1C),{},&radarMovie};
-            const auto augPath=Qualify(&radarMovie,slots[5].path),markPath=Qualify(&radarMovie,slots[6].path);
-            values[augPath]=200;values[markPath]=10;
-            auto tick=[&]{
-                updateAll(1);
-                for(auto* c:{&radar,&aug,&mark})UpdateHook(c,nullptr,0.016f);
-            };
-            hudInset=120;SetHandHudShown(false);tick();tick();
-            assert(values[paths[0]]==originals[0]+120 && values[paths[1]]==originals[1]+120);
-            assert(values[paths[2]]==originals[2]-120 && values[consumable]==25-120);
-            assert(values[radarPath]==160 && values[augPath]==80 && values[markPath]==130);
-            hudInset=0;tick();
-            assert(values[radarPath]==40 && values[augPath]==200 && values[markPath]==10);
-            SetHandHudShown(true);tick();
-            printf("PASS compact DEFAULT layout moves seven groups inward and restores native positions\n");
-        }
         // The radar is recognised where it is, by its projection and tilt, and
         // carried as it is: no translation, World untouched.
         {

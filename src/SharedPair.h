@@ -75,7 +75,7 @@ struct alignas(8) MenuState {
     // 2 on, 3 custom (INI keys differ). Requests: 0 keep, 1 both off, 2 both on.
     uint8_t menuPointer,requestedMenuPointer,menuScroll,requestedMenuScroll;
     // Transport 42. INI-backed drafts, see ImagePresets.h.
-    uint8_t renderPercent,requestedRenderPercent,insetChoice,requestedInsetChoice;
+    uint8_t renderPercent,requestedRenderPercent,imagePadding[2];
     // Transport 43. Actual recorder state, independent of drafts and saved defaults.
     uint32_t devActive,devFull,devErrors,devRecorded,devHostAck,devReady;
 };

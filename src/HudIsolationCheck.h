@@ -30,7 +30,7 @@ struct Slot {
     // Hand HUD mode: times the game put the element back and it was parked
     // again, and times its clip could not be found after it had been.
     unsigned reparks{}, lost{};
-    bool missing{},insetMode{};
+    bool missing{};
 };
 inline Slot slots[]={
     {0xABBD3C,"_root.mainHealthBar_mc.healthBar_mc._x",240},
@@ -51,13 +51,6 @@ inline Slot slots[]={
     {0xABED1C,"_root.Main.markingCounter_mc._x",240}
 };
 inline bool desktopMode{}, handHudMode{}, compareRequested{};
-// Opt-in inset in native clip units. Only DEFAULT placement uses this.
-// Use the original X stored on each clip, never the previous frame's result.
-inline std::atomic<int> hudInset{};
-inline int InsetFor(int index,int amount) {
-    if(index<0||index>=7||amount<1||amount>240)return 0;
-    return (index==2||index==3||index==5)?-amount:amount;
-}
 // Hand HUD mode (HandHud setting, [VR], default 1) runs in VR. It addresses
 // and parks the elements exactly as the desktop check does; EngineCamera then
 // redraws their draws on a hand. handHudActive is set only once this header's
@@ -403,7 +396,7 @@ inline void __fastcall InitHook(void* self,void*,void* movie,void* config) {
         if(handHudMode && s==&slots[2])Reset(slots[3],self,movie);
     }
 }
-inline void UpdateSlot(void* self,Slot* s,int inset=0) {
+inline void UpdateSlot(void* self,Slot* s) {
     const int index=int(s-slots);
     auto liveMovie=*reinterpret_cast<void**>(static_cast<char*>(self)+0x20);
     if(s->controller!=self || s->movie!=liveMovie)Reset(*s,self,liveMovie);
@@ -456,7 +449,7 @@ inline void UpdateSlot(void* self,Slot* s,int inset=0) {
         }
         s->original=saved;resolved[index]=true;
         if(handHudMode)MeasureChain(index,movie);
-        const int offset=inset?InsetFor(index,inset):requested[index].load();
+        const int offset=requested[index].load();
         s->target=saved+offset;
         if(!s->applied || std::abs(s->target-x)>0.05) {
             // Desktop check: only one write per request; subsequent native
@@ -763,20 +756,10 @@ inline void __fastcall UpdateHook(void* self,void*,float elapsed) {
     if(afterUpdate)afterUpdate(self);
     auto s=Match(self);if(!s)return;
     if(handHudMode && !handHudShown.load()) {
-        const int inset=hudInset.load();
-        auto place=[&](Slot* piece) {
-            // Restore all wrist-only changes once when leaving HANDS. Do not
-            // hide backplates or feed these pieces through wrist projection.
-            if(!inset || !piece->insetMode)Unpark(self,piece);
-            piece->insetMode=inset!=0;
-            if(inset)UpdateSlot(self,piece,inset);
-        };
-        place(s);
-        if(s==&slots[2])place(&slots[3]);
+        Unpark(self,s);
+        if(s==&slots[2])Unpark(self,&slots[3]);
         return;
     }
-    s->insetMode=false;
-    if(handHudMode && s==&slots[2])slots[3].insetMode=false;
     UpdateSlot(self,s);
     if(handHudMode)Backplates(self,int(s-slots));
     // Ammo and consumable are siblings serviced by the same native controller.

@@ -258,33 +258,21 @@ int wmain(int argc,wchar_t** argv) {
     auto click=[&](float px,float py){in.rightTrigger=0;update(px,py);in.rightTrigger=.8f;update(px,py);};
     {
         auto before=s;const auto oldInput=in;
-        game.insetChoice=1;game.renderPercent=0;s.LoadTabDrafts(game);
+        game.renderPercent=0;s.LoadTabDrafts(game);
         s.tab=SettingsMenu::TabImage;assert(s.HelpRows()==3);
         click(990,430);click(990,490);assert(!s.ImageChanged());
-        s.tab=SettingsMenu::TabView;assert(s.HelpRows()==7);
-        for(int i=1;i<=7;++i){
-            click(990,370);assert(s.draftImage.inset==1+40*std::min(i,6)&&s.helpRow==2);
-        }
-        for(int i=5;i>=-1;--i){
-            click(675,370);assert(s.draftImage.inset==1+40*std::max(i,0));
-        }
-        assert(!s.ImageChanged());
-        click(990,370);click(1100,820);
-        assert(s.saving&&!s.requestedImage.scale&&s.requestedImage.inset==41);
-        s=before;in=oldInput;
-        game.renderPercent=100;game.insetChoice=1;s.LoadTabDrafts(game);
+        s.tab=SettingsMenu::TabView;assert(s.HelpRows()==6);
+        game.renderPercent=100;s.LoadTabDrafts(game);
         s.tab=SettingsMenu::TabImage;assert(s.HelpRows()==4&&!s.ImageChanged());
         click(990,430);click(990,490);
-        assert(s.ImageChanged()&&s.draftImage.scale==105&&s.draftImage.inset==1);
+        assert(s.ImageChanged()&&s.draftImage.scale==105);
         click(720,370);assert(s.draftImage.scale==105);
         s.ResetTabDrafts();assert(!s.ImageChanged());
         for(int i=0;i<8;++i)click(990,430);
-        s.tab=SettingsMenu::TabView;
-        for(int i=0;i<8;++i)click(990,370);
-        assert(s.draftImage.scale==125&&s.draftImage.inset==241);
-        click(1100,820);assert(s.saving&&s.requestedImage.scale==125&&s.requestedImage.inset==241);
-        s=before;in=oldInput;game.renderPercent=game.insetChoice=0;
-        printf("PASS seven View HUD inset choices, independent optional render scale, bounds, discard and save\n");
+        assert(s.draftImage.scale==125);
+        click(1100,820);assert(s.saving&&s.requestedImage.scale==125);
+        s=before;in=oldInput;game.renderPercent=0;
+        printf("PASS six View rows, optional render scale, bounds, discard and save\n");
     }
     update(PX,PY);assert(!s.request);
     for(int n=0;n<4;++n)click(PX,PY);
@@ -644,7 +632,7 @@ int wmain(int argc,wchar_t** argv) {
     s.tab=SettingsMenu::TabImage;s.imageAvailable=true;s.draftBrightness=s.originalBrightness=15;s.draftContrast=s.originalContrast=-10;s.draftHudSize=s.originalHudSize=85;
     assert(draw.Save((out/L"menu-tab-image.bmp").c_str(),s,game));
     {
-        auto preview=s;preview.originalImage={100,1};preview.draftImage={110,121};preview.helpRow=3;
+        auto preview=s;preview.originalImage={100};preview.draftImage={110};preview.helpRow=3;
         assert(draw.Save((out/L"menu-tab-image-experimental.bmp").c_str(),preview,game));
     }
     s.imageAvailable=false;s.draftBrightness=s.originalBrightness=0;s.draftContrast=s.originalContrast=0;s.draftHudSize=s.originalHudSize=0;
@@ -693,9 +681,9 @@ int wmain(int argc,wchar_t** argv) {
         assert(draw.Save((out/L"menu-interaction-method.bmp").c_str(),preview,game));
     }
     for(int i=0;i<4;++i)assert(bright({240,SettingsMenu::MainRowY(i),470,52})>100);
-    s.tab=SettingsMenu::TabView;s.helpRow=2;s.draftImage.inset=s.originalImage.inset=121;s.draftCrosshair=s.originalCrosshair=CoverCrosshair::Third;assert(draw.Save((out/L"menu-tab-view.bmp").c_str(),s,game));pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
+    s.tab=SettingsMenu::TabView;s.draftCrosshair=s.originalCrosshair=CoverCrosshair::Third;assert(draw.Save((out/L"menu-tab-view.bmp").c_str(),s,game));pixels=static_cast<const uint32_t*>(draw.Draw(s,game));assert(pixels);
     for(auto r:{SettingsMenu::HandHud,SettingsMenu::QuickBarRow,SettingsMenu::CrosshairRow,SettingsMenu::Camera})assert(bright(r)>100);
-    for(int i=0;i<7;++i)assert(bright({240,SettingsMenu::MainRowY(i),400,52})>100);
+    for(int i=0;i<6;++i)assert(bright({240,SettingsMenu::MainRowY(i),400,52})>100);
     s.draftThrowAim=1;s.tab=SettingsMenu::TabGrenades;assert(draw.Save((out/L"menu-tab-controls-default-throw.bmp").c_str(),s,game));
     game.throwAim=game.throwMarker=game.coverFollow=game.immersiveScope=0;s.LoadTabDrafts(game);s.tab=SettingsMenu::TabMovement;s.x=PX;s.y=PY;
     game.handHud=1;game.activeHandHud=2;s.draftHandHud=s.originalHandHud=false;

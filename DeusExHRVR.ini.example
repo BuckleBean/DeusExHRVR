@@ -585,7 +585,7 @@ Contrast=0
 ; the middle of your view. Wrist pieces are not affected; the scope, in-game menu and wheel stay
 ; full size. 100 (default) is the original size. Also at VR Settings > View & HUD > HUD size.
 HudSize=100
-; Readables in your hand. Not headset tested. While an e-book or newspaper is open, its page is
+; Readables in your hand. While an e-book or newspaper is open, its page is
 ; held by its lower corner in the hand you pressed interact with (lower-left corner in the left
 ; hand, lower-right in the right), instead of in front of you. Holding the controller as usual
 ; (pointing forward, thumb up) the page stands upright facing you; it is fixed to your hand, so
@@ -660,8 +660,6 @@ ExperimentalRenderScale=1.0
 ; Show experimental Render scale under VR Settings > Image (restart required).
 ; 0 hides Render scale without resetting it.
 ExperimentalImageControls=0
-; VR Settings > View & HUD > HUD inset. DEFAULT placement only. Applies on Save, 0 to 240 in steps of 40.
-HudInset=0
 ; Diagnostics only. F8 tags the next delivered pair for game and companion screenshots.
 LinkedPairCapture=0
 ; Keep the view at Jensen's eyes during conversations instead of following the
