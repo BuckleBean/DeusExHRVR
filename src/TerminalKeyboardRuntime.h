@@ -14,7 +14,8 @@ struct Value {void* owner{};unsigned type{};double data{};};
 static_assert(sizeof(Value)==16);
 inline uintptr_t image{};
 inline bool keyboardEnabled=true,keypadEnabled=true;
-template<class T>T At(uintptr_t va){return reinterpret_cast<T>(image+va-0x400000);}
+inline uintptr_t Address(uintptr_t va){return image+va-0x400000;}
+template<class T>T At(uintptr_t va){return reinterpret_cast<T>(Address(va));}
 using Set=bool(__thiscall*)(void*,const char*,const Value*,unsigned);
 using Event=unsigned(__thiscall*)(void*,const void*);
 using Advance=float(__thiscall*)(void*,float,unsigned);
@@ -195,7 +196,7 @@ inline bool Install(uintptr_t base,const wchar_t* config){
     if((!keyboardEnabled&&!keypadEnabled)||!GetPrivateProfileIntW(L"VR",L"TerminalPointer",1,config))return false;
     image=base;
     unsigned char decision[]{0x80,0x3d,0xb9,0xd9,0xca,0x01,0x00,0x74,0x0e,0x80,0x3d,0x54,0x3e,0xb2,0x00,0x00,0xc6,0x44,0x24,0x0a,0x01,0x75,0x05,0xc6,0x44,0x24,0x0a,0x00};
-    const auto requested=At<uintptr_t>(0x1cad9b9),mode=At<uintptr_t>(0xb23e54);
+    const auto requested=Address(0x1cad9b9),mode=Address(0xb23e54);
     memcpy(decision+2,&requested,4);memcpy(decision+11,&mode,4);
     if(memcmp(At<void*>(0x81a15c),decision,sizeof(decision)))return false;
     visibleContinuation=At<void*>(0x81a178);
