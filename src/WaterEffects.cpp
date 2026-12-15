@@ -1,4 +1,5 @@
 #include "ImpactTrial.h"
+#include "EffectLifetime.h"
 #include <mutex>
 #include "LogState.h"
 #include <MinHook.h>
@@ -75,6 +76,11 @@ void follow(const Pool& p){
     if(ticks-t.started>=90||GetTickCount()-t.startMs>=10000)finish("timeout");
 }
 ImpactTrial impacts{};
+LifetimeTracker lifetime{};
+LifetimeReport currentLife{},publishedLife{};
+std::atomic<bool> resetLife{};
+struct Keys {unsigned counts[17]{},other{};};
+Keys observedKeys{},publishedKeys{};
 std::atomic<bool> variantReady{},foreign{};
 using Variant=uint32_t(__cdecl*)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
 Variant variant{};
@@ -92,6 +98,10 @@ uint32_t __cdecl variantHook(uint32_t owner,uint32_t desc,uint32_t key,uint32_t 
     if(desc<65536||desc>0xffffff9f||!read(desc+0x14,type)||type!=4066)return result;
     auto& s=impacts.stats;
     ++s.variants;s.lastKey=key;
+    if(options.load()&TraceBit){
+        if(key>=88048&&key<=88064)++observedKeys.counts[key-88048];
+        else ++observedKeys.other;
+    }
     if(key!=88050)return result;
     ++s.matched;
     Pool p{};Job h{};uint32_t actual{},parent{};
@@ -138,7 +148,11 @@ void beforeFx(unsigned mode){
     auto& t=trial;
     bool valid=read(poolVA,p)&&p.next&&p.used<=Capacity&&slot(p.slots,p.slots)==0;
     const bool discontinuity=t.last.slots&&(!valid||p.slots!=t.last.slots||p.next<t.last.next);
-    if(resetFx.exchange(false)||discontinuity||!valid){
+    const bool reset=resetFx.exchange(false);
+    if(resetLife.exchange(false)||reset||discontinuity){
+        lifetime.clear();currentLife={};
+    }
+    if(reset||discontinuity||!valid){
         simulation.clear();t.candidate={};t.valid=false;t.report={};
         if(t.watch)finish("reset");
         impacts.clear(); // Discard evidence on load, never consume an unused arm.
@@ -153,6 +167,13 @@ void beforeFx(unsigned mode){
     t.lastCheck=now;++t.checks;
     Report r{};
     t.valid=inspect(p,r);t.report=r;
+    if(mode&TraceBit){
+        Pool after{};
+        if(!t.valid||mixed.load()||!lifetime.scan(read,p,inspector,ticks,currentLife)||
+            !read(poolVA,after)||memcmp(&p,&after,sizeof p)){
+            lifetime.clear();currentLife={};
+        }
+    }
     if(!t.valid){++t.invalid;t.candidate={};return;}
     if(!(mode&TrialBit)||free>=StartBelow||!r.pick.owner||mixed.load()){
         t.candidate={};return;
@@ -184,6 +205,7 @@ void publish(){
     std::lock_guard lock(snapshotLock);
     snapshot=trial;
     impactSnapshot=impacts.stats;
+    publishedKeys=observedKeys;publishedLife=currentLife;
     if(trial.dirty||impacts.stats.dirty)reportChanged=true;
     impacts.stats.dirty=false;
     trial.dirty=false;
@@ -288,7 +310,7 @@ void configure(unsigned changed,unsigned saved){
     while(!options.compare_exchange_weak(prior,(prior&~changed)|(saved&changed))){}
     if((!(prior&ObserveBits)&&(saved&changed&ObserveBits))||
        (!(prior&(ImpactBit|TraceBit))&&(saved&changed&(ImpactBit|TraceBit))))resetFx=true;
-    if(changed&TraceBit)restart=true;
+    if(changed&TraceBit){restart=true;resetLife=true;}
 }
 void install(const wchar_t* path,bool developer,uintptr_t base){
     unsigned desired=(GetPrivateProfileIntW(L"VR",L"WaterEffectReserve",GuardDefault,path)?GuardBit:0)|
@@ -376,7 +398,8 @@ void sample(){
         s.agedPending,s.agedHeld,s.agedBlocked,s.impact,s.gas);
     Attempt a{};
     ImpactStats v{};
-    {std::lock_guard lock(snapshotLock);a=snapshot;v=impactSnapshot;}
+    LifetimeReport life{};Keys keys{};
+    {std::lock_guard lock(snapshotLock);a=snapshot;v=impactSnapshot;life=publishedLife;keys=publishedKeys;}
     const auto& r=a.report;
     fprintf(f," fxHook=%d mixed=%d trial=%d fxChecks=%u invalid=%u graph=%d scanned=%u simAged=%u refs=%u noTimeline=%u finished=%u cleanup=%u emitters=%u marked=%u other=%u nested=%u particles=%u delay=%u eligible=%u oldestTicks=%u elapsed=%u timelineFlags=%u repeats=%u timer=%d count=%d jobs=%u target=%u outcome=%s stopSeen=%d zeroSeen=%d queuedSeen=%d",
         int(fxReady.load()),int(mixed.load()),int((mode&TrialBit)!=0),a.checks,a.invalid,int(a.valid),r.scanned,r.aged,r.held,r.missing,r.finished,r.cleanup,r.emitters,r.marked,r.other,r.nested,r.particles,r.delayed,r.eligible,r.oldest,r.elapsed,r.flags,r.repeats,r.timer,r.count,r.jobs,a.request.serial,a.outcome,int(a.marked),int(a.decrement),int(a.queued));
@@ -384,6 +407,16 @@ void sample(){
         int(variantReady.load()),int(foreign.load()),int((mode&ImpactBit)!=0),v.variants,v.lastKey,v.matched,v.invalid,v.overflow,
         v.resets,v.reused,v.lost,v.timeout,v.noParent,v.complex,v.blocked,v.twos,v.ones,v.marks,v.zero,v.pending,v.controls,
         v.target,v.stamp,v.generation,v.attemptGeneration,v.outcome,int(v.markSeen),int(v.zeroSeen),int(v.pendingSeen),v.elapsed,v.ms);
+    fprintf(f," keyTotals=%u",keys.other);
+    for(unsigned k=0;k<17;++k)if(keys.counts[k])fprintf(f,",%u:%u",88048+k,keys.counts[k]);
+    fprintf(f," life=%d epoch=%u simTick=%u owners=%u unread=%u freed=%u recycled=%u groups=%u/%u",
+        int(life.valid),life.generation,life.tick,life.tracked,life.unknown,life.removed,life.reused,life.size,life.groups);
+    for(unsigned i=0;i<life.size;++i){
+        const auto& x=life.rows[i];
+        fprintf(f," fx%u=%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%d,%u,%d,%u,%u,%u",
+            x.id,x.live,x.placed,x.baseline,x.fresh,x.old,x.returned,x.reused,x.held,x.pending,x.blocked,
+            x.serial,x.age,x.refs,x.jobs,x.timer,x.marked,x.particles,x.bad);
+    }
     if(stable){
         for(const auto& row:pop.table)if(row.count&&(row.id==1325||row.id==198||row.id==200||row.id==621||row.id==4066))
             fprintf(f," family%u=%u/%u",row.id,row.count,row.fresh);

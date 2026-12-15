@@ -524,6 +524,7 @@ bool SyncQuickSave() {
         INPUT input{};input.type=INPUT_KEYBOARD;input.ki.wScan=0x3f;
         input.ki.dwFlags=KEYEVENTF_SCANCODE|(down?0:KEYEVENTF_KEYUP);
         const bool sent=SendInput(1,&input,sizeof(input))==1;
+        if(sent&&down&&SessionTrace::quick)++SessionTrace::quickTap;
         SessionTrace::write(SessionTrace::Quick,"F5 down=%d sent=%d menuBlocked=%d",down,sent,menuBlocked);
         InputLog("quickSave F5 %s%s",down?"down":"up",sent?"":" (SendInput failed)");
         return sent;

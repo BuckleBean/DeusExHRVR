@@ -1,6 +1,8 @@
 #include "SaveNotices.h"
 #include "SessionTrace.h"
 #include <MinHook.h>
+#include <intrin.h>
+#include "SaveGateRuntime.inl"
 
 namespace SaveNotices {
 // HUD dispatch registers cdecl callbacks for 29, 2a/2b, 2c, 2d/2e (hex).
@@ -18,6 +20,7 @@ void start(const wchar_t* path,bool developer,uintptr_t base){
     const bool q=GetPrivateProfileIntW(L"VR",L"QuickSaveLog",0,path)!=0;
     const bool c=GetPrivateProfileIntW(L"VR",L"CrashTraceLog",0,path)!=0;
     if(q||developer){
+        SaveGateTrace::install(base);
         constexpr uintptr_t methods[]{0xaabeb0,0xaabec8,0xabe050,0xabe06c};
         const Fn hooks[]{notice<0>,notice<1>,notice<2>,notice<3>};
         for(unsigned i=0;i<4;i++){

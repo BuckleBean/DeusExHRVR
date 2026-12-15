@@ -41,10 +41,12 @@ inline constexpr Diagnostic Diagnostics[]={
  {L"WaterCleanupLog",L"Effect cleanup trace",L"Samples effect ages and free slots.\nUp to 12,000 samples per session."},
  {L"AugGestureLog",L"Aug gesture grips",L"Grip positions and commands.\nUp to 600 lines per session."},
  {L"WaterCleanupTrial",L"Water cleanup trial",L"Ask one old splash to finish under pressure.\nOne attempt per arm, this session only."},
- {L"ImpactCleanupTrial",L"Impact cleanup trial",L"Observe natural expiry, then stop one visual.\nOne attempt per arm, this session only."}
+ {L"ImpactCleanupTrial",L"Impact cleanup trial",L"Observe natural expiry, then stop one visual.\nOne attempt per arm, this session only."},
+ {L"FullBodyLog",L"Full arms / body",L"Compare native poses and player draws.\nUp to 1,200 samples. No visual changes."}
 };
 inline constexpr unsigned Count=sizeof(Diagnostics)/sizeof(Diagnostics[0]);
-static_assert(Count==WaterEffects::Impact+1);
+inline constexpr unsigned FullBodyLog=29;
+static_assert(FullBodyLog==WaterEffects::Impact+1 && Count==FullBodyLog+1 && Count<32);
 inline constexpr unsigned AugLog=26;
 inline constexpr uint32_t AugLogBit=1u<<AugLog;
 inline constexpr uint32_t ArrowBit=1u<<19; // BodyDirectionArrow in Diagnostics

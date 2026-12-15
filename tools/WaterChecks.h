@@ -1,4 +1,6 @@
 #include "ImpactTrial.h"
+#include "EffectLifetime.h"
+#include "SaveGateTrace.h"
 #include "AugView.h"
 namespace WaterTest {
     struct Memory{
@@ -121,6 +123,59 @@ namespace WaterTest {
     AugView::sample(260,100);Check(AugView::read(101).stance==1&&AugView::read(351).stance==0,"crouch and stale");
     AugView::sample(566,500);Check(AugView::read(510).stance==2,"standing");
     AugView::sample(0,510);Check(!AugView::read(511).stance,"unknown");
+    {
+        using namespace SaveGateTrace;
+        History history{};
+        State st{};st.manager=1;st.device=1;st.pool=1;st.serial=2;
+        st.ready=st.enabled=st.key=1;
+        Check(st.edge()&&!strcmp(st.input(),"edge")&&history.sample(st,10,1),"F5 edge");
+        st.previous=1;
+        Check(!st.edge()&&!strcmp(st.input(),"held")&&history.sample(st,20,1),"held key");
+        st.pending=1;st.listReady=1;st.listState=3;st.counter=2;
+        Check(!strcmp(st.queue(),"counter")&&history.sample(st,40,1),"deferred save");
+        st.overrideWait=1;Check(!strcmp(st.queue(),"eligibility"),"override");
+        st.delay=1;Check(!strcmp(st.queue(),"timer"),"timer");
+        st.state=2;Check(!strcmp(st.queue(),"busy"),"busy");
+        st.state=0;st.counter=0;Check(history.sample(st,940,1)&&history.longest==900,"counter duration");
+        st.serial=1;Check(history.sample(st,950,1)&&history.longest==0&&history.generation==2,"history reset");
+        Check(!history.sample(st,960,1)&&history.sample(st,970,2),"bounded sampling and absent input edge");
+        puts("PASS save key edge, deferred queue, counter timing, reload and no-edge tap");
+    }
+    {
+        static unsigned char data[Stride*Capacity+0x200]{};
+        static LifetimeTracker life{};
+        static Inspector view{};
+        struct TestMemory {
+            bool operator()(unsigned p,void* out,size_t n)const{
+                if(p<0x10000||p-0x10000>sizeof(data)-n)return false;
+                memcpy(out,data+p-0x10000,n);return true;
+            }
+            bool operator()(unsigned p,unsigned& v)const{return (*this)(p,&v,4);}
+            bool operator()(unsigned p,int16_t& v)const{return (*this)(p,&v,2);}
+        } memory;
+        auto set=[](unsigned p,unsigned val){memcpy(data+p-0x10000,&val,4);};
+        const unsigned base=0x10000,def=base+Stride*Capacity;
+        Pool pop{2,base,3,base+2*Stride,base};
+        for(unsigned j=0;j<Capacity;++j){
+            const auto addr=base+j*Stride;
+            set(addr,j+1<Capacity?addr+Stride:0);set(addr+8,def);
+        }
+        set(def+0x14,198);set(def+0x5c,def+0x80);memcpy(data+Stride*Capacity+0x80,"fx_",3);
+        set(base+0x124,1);set(base+Stride+0x1dc,2);
+        view.graphs[0].serial=1;view.graphs[1].serial=2;
+        LifetimeReport out{};
+        auto scan=[&](unsigned tick){return life.scan(memory,pop,view,tick,out);};
+        Check(scan(1)&&scan(151)&&out.size==1&&out.rows[0].old==1&&out.rows[0].placed==1&&
+            out.rows[0].held==1&&out.rows[0].baseline==1,"distinguish placement from aged effect");
+        view.graphs[1].serial=3;pop.next=4;
+        Check(scan(180)&&out.reused==1&&!out.removed&&!out.rows[0].old&&out.rows[0].fresh==1,"slot reuse");
+        Check(scan(180)&&!out.rows[0].fresh,"paused tick cannot count the same arrival twice");
+        view.graphs[1]={};pop.freeHead=base+Stride;pop.used=1;
+        Check(scan(182)&&out.removed==1&&!out.reused&&out.rows[0].returned==1,"verified return");
+        life.clear();Check(scan(200)&&!out.removed&&!out.reused,"reload forgets lifetime");
+        set(base+Stride,base+Stride);Check(!scan(201),"corrupt free list");
+        puts("PASS effect lifetime, placement, held refs, verified return, reuse and reload");
+    }
     puts("PASS impact countdown, owner identity, release, reset, independent arm and stance samples");
     puts("PASS water one-shot eligibility, effect graph exclusions, rollover, free list and switches");
     puts("PASS water effect routing, reserve, cleanup and slot reuse");

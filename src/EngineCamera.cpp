@@ -86,6 +86,7 @@
 #include "HandOnlyGeometry.h"
 #include "ModelHandAlignment.h"
 #include "NativeHandWeapon.h"
+#include "FullBodyTrace.h"
 #include "InteractionCurl.h"
 #include "GamepadBridge.h"
 #include "MuzzleQueryDiagnostic.h"
@@ -718,13 +719,14 @@ __declspec(noinline) void RefreshForcedHandFallback(const wchar_t* path) {
     }
 }
 void StartHandsConfigWatcher() {
-    if(!DiagnosticOptions::hands && !HandWeaponMotionDiagnostic::enabled && !DiagnosticOptions::liveHandConfig)return;
+    if(!DiagnosticOptions::hands && !HandWeaponMotionDiagnostic::enabled && !DiagnosticOptions::liveHandConfig && !FullBodyTrace::enabled)return;
     static std::once_flag once;
     std::call_once(once,[]{
         std::thread([]{
             for(;;) {
                 std::this_thread::sleep_for(std::chrono::seconds(1));
                 if(handsConfigPath.empty())continue;
+                FullBodyTrace::flush();
                 if(DiagnosticOptions::hands){
                 HandMeshDiagnostic::Flush();
                 HandDrawDiagnostic::Flush();
@@ -5930,6 +5932,8 @@ CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
 }
 
 void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
+    FullBodyTrace::ActorScope traceActor;
+    if(FullBodyTrace::enabled.load(std::memory_order_relaxed))FullBodyTrace::actor(frameId.load(),self);
     {
         // Riding along in a takedown: draw only his arms, and not his weapon. Only while the
         // camera code keeps confirming the hold, so a stall cannot leave him invisible.
@@ -6362,6 +6366,13 @@ void __cdecl SkeletonHook(void* model,void* bones,uint32_t flags,uint32_t count,
         handGripHavePrev=false;handGripSamples=0;handGripWindowOpen=false;
     }
     originalSkeleton(model,bones,flags,count,state);
+    FullBodyTrace::Skeleton traceSkeleton;
+    if(FullBodyTrace::enabled.load(std::memory_order_relaxed)){
+        uintptr_t palette{};
+        if(state && *static_cast<uintptr_t*>(state)==base+0xa97524-0x400000)
+            palette=*reinterpret_cast<uintptr_t*>(static_cast<unsigned char*>(state)+0x10);
+        traceSkeleton.begin(frameId.load(),uintptr_t(model),uintptr_t(bones),flags,count,palette,handDrawing,takedownRideDrawing);
+    }
     // Every freshly generated palette invalidates any previous VR-only tag,
     // including native third-person draws that bypass handDrawing entirely.
     if(state && *static_cast<uintptr_t*>(state)==base+0xa97524-0x400000)
@@ -8435,6 +8446,19 @@ void __fastcall UpdateHook(void* self,void*) {
             current.tracking=immersiveScopeActive?ImmersiveScope::Zoom(t,scopeMagnification.load()):t;
             current.active=true;current.managerAddress=reinterpret_cast<uintptr_t>(self);
             current.playerInstance=active==manager+0x6f0?*reinterpret_cast<void**>(active+0xaa0):nullptr;
+            if(FullBodyTrace::enabled.load(std::memory_order_relaxed)&&current.playerInstance&&!gameMenuOpen){
+                FullBodyTrace::start(now,frameId.load(),[&](FullBodyTrace::Camera& r){
+                    r.actor=uintptr_t(current.playerInstance);r.tracking=t.id;r.mode=cameraModeIndex.load();
+                    r.ride=roomRide;r.dialogue=dialogue;r.scope=immersiveScopeActive;r.scale=worldScale;
+                    r.sprint=handPoseSprinting.load();r.pad=t.gamepad.valid!=0;
+                    r.stickX=t.gamepad.leftX;r.stickY=t.gamepad.leftY;
+                    r.nativeHeading=current.nativeHeading;r.heading=RoomscaleTrace::pose(renderBase).yaw;
+                    float yaw{};
+                    if(turnActor&&ReadSprintMemory(turnActor+0x38,&yaw,4))r.bodyYaw=yaw*RoomscaleTrace::Degrees;
+                    r.eye=FullBodyTrace::row(current.world,3);r.back=FullBodyTrace::row(current.world,2);
+                    r.headValid=t.valid!=0;r.head=t.head;r.left=t.leftGrip;r.right=t.rightGrip;
+                });
+            }
             current.facingArrow=0;
             if(bodyDirectionArrow&&turnActor&&!entryKind&&!holdingPlayerBase&&roomRide<=0&&!calibrating&&
                !readerOpen.load()&&!current.immersiveScoped&&now>=t.tick&&now-t.tick<100){
@@ -8606,7 +8630,7 @@ using ModelDraw=void(__thiscall*)(void*,void*,void*,void*,bool);
 ModelDraw originalModelDraw{};
 void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* stream,bool twice) {
     auto frame=frameId.load();
-    if(!HandOnlyGeometry::DrawSelected(self,device,state,stream,twice,frame,originalModelDraw)) {
+    if(!FullBodyTrace::select(self,device,state,stream,twice,frame,originalModelDraw)) {
         originalModelDraw(self,device,state,stream,twice);
         if(DiagnosticOptions::hands)HandDrawDiagnostic::Observe(self,stream,twice,frame);
     }
@@ -8687,6 +8711,7 @@ void ExportThrowMarker(Transport::RenderInfo& info,const Snapshot& frame) {
     }
 }
 void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
+    FullBodyTrace::SceneScope traceScene;
     auto previous=drawing;auto previousEyes=drawnEyes;
     {
         std::lock_guard lock(stateMutex);auto scene=static_cast<unsigned char*>(self)-4;drawing=scenes.Find(scene);
@@ -8697,6 +8722,9 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
             drawing.tracking.eyes[0]=drawing.scopeEye;
         }
         auto v=reinterpret_cast<float*>(scene+0x10);
+        if(FullBodyTrace::enabled.load(std::memory_order_relaxed))
+            FullBodyTrace::scene(frameId.load(),uintptr_t(scene),pass,drawing.tracking.id,drawing.active,
+                                 scopeLensPass,v[6],VA(0x12ab940));
         if(v[8]>0 && v[7]>1000 && !scopeLensPass)scopeSceneNear.store(v[6],std::memory_order_relaxed);
         if(v[8]>0 && v[7]>1000){
             SceneTrace trace{};trace.frame=frameId.load()+1;trace.tick=GetTickCount64();trace.pose=drawing.tracking.id;trace.scene=reinterpret_cast<uintptr_t>(scene);
@@ -9619,6 +9647,8 @@ void Install() {
     // Only while the feature is on, so fubar's default build starts no thread.
     if(controllerHands){
         if(enabled)InstallHandDrawDiagnostic();
+        FullBodyTrace::configure(HandDrawDiagnostic::hookStatus.load()==1 &&
+            GetPrivateProfileIntW(L"VR",L"FullBodyLog",0,config)!=0);
         handsConfigPath=config;StartHandsConfigWatcher();
     }
     if(!(controllerHandsRadius>0)||controllerHandsRadius>500)controllerHandsRadius=15.f;
@@ -10232,12 +10262,17 @@ void ApplyDiagnostics(unsigned changed,unsigned saved){
         if(changed&(1u<<i))flag.store(ready&&(saved&(1u<<i)));
     };
     const bool handsReady=!handsConfigPath.empty();
+    if(changed&FullBodyTrace::Bit)
+        FullBodyTrace::configure(handsReady&&HandDrawDiagnostic::hookStatus.load()==1&&(saved&FullBodyTrace::Bit));
     set(0,DiagnosticOptions::hands,handsReady);
     set(1,HandWeaponMotionDiagnostic::enabled,handsReady);
     if((changed&2)&&!HandWeaponMotionDiagnostic::enabled)HandWeaponMotionDiagnostic::Flush(true);
-    if((changed&3)&&handsReady&&(DiagnosticOptions::hands||HandWeaponMotionDiagnostic::enabled)){
+    if((changed&(3u|FullBodyTrace::Bit))&&handsReady&&(DiagnosticOptions::hands||HandWeaponMotionDiagnostic::enabled||FullBodyTrace::enabled)){
         try{StartHandsConfigWatcher();}
-        catch(...){LogState::errors.fetch_or(changed&3);}
+        catch(...){
+            if(changed&FullBodyTrace::Bit)FullBodyTrace::configure(false);
+            LogState::errors.fetch_or(changed&(3u|FullBodyTrace::Bit));
+        }
     }
     set(2,handPunchLog);set(3,handTakedownLog);set(4,handPushLog);
     set(5,bodyPushLog,bodyPushReady);
@@ -10283,7 +10318,7 @@ unsigned ActiveDiagnostics(){
     };
     unsigned mask=0;
     for(unsigned i=0;i<sizeof(enabled)/sizeof(enabled[0]);++i)if(enabled[i])mask|=1u<<i;
-    return mask|SaveNotices::active()|WaterEffects::active();
+    return mask|SaveNotices::active()|WaterEffects::active()|(FullBodyTrace::enabled?FullBodyTrace::Bit:0u);
 }
 void SetBodyDirectionArrow(bool enabled) { bodyDirectionArrow=enabled; }
 void SetQuickBar(bool autoHide) {
