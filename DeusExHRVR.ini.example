@@ -115,9 +115,7 @@ AugGestureLeft=0
 AugGestureSilent=0
 ; Typhoon. Bring right controller by left shoulder, then hold right grip for 0.4 s.
 AugGestureTyphoon=0
-; Practice vibrates for recognized gestures without sending an aug command.
-AugGesturePractice=0
-; Short vibration in the hand that sends an aug command. Practice always vibrates.
+; Short vibration in the hand that sends an aug command.
 AugGestureVibration=0
 ; Temporary diagnostic, DEV > Diagnostics > Aug gesture grips. Off by default.
 AugGestureLog=0

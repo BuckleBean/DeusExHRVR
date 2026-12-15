@@ -710,9 +710,8 @@ int wmain(int argc,wchar_t** argv) {
         assert(draw.Save((out/L"menu-reading.bmp").c_str(),preview,live));
         preview.tab=SettingsMenu::TabRoom;preview.helpRow=5;
         assert(draw.Save((out/L"menu-roomscale.bmp").c_str(),preview,live));
-        preview.tab=SettingsMenu::TabGestures;preview.helpRow=5;
-        live.pages.flags|=PlayerPages::augs|PlayerPages::bit(PlayerPages::AugVibration);live.practiceRight=3;live.practiceLeft=2;
-        live.practiceSilent=2;live.practiceTyphoon=1;
+        preview.tab=SettingsMenu::TabGestures;preview.helpRow=4;
+        live.pages.flags|=PlayerPages::augs|PlayerPages::bit(PlayerPages::AugVibration);
         preview.LoadTabDrafts(live);preview.ResetDraft();
         assert(draw.Save((out/L"menu-aug-gestures.bmp").c_str(),preview,live));
         preview.tab=SettingsMenu::TabImage;preview.helpRow=3;

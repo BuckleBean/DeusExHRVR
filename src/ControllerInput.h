@@ -274,7 +274,7 @@ public:
     void ApplyAugHaptics(XrSession session,Transport::AugFeedback previous,const Transport::MenuState& menu,
                          bool allowed,uint64_t now){
         if(!allowed||menu.eligible||menu.pointerEligible||!Transport::Fresh(menu.gameTick,now))return;
-        if(!menu.pages.on(PlayerPages::AugPractice)&&!menu.pages.on(PlayerPages::AugVibration))return;
+        if(!menu.pages.on(PlayerPages::AugVibration))return;
         auto fresh=[&](uint64_t tick,uint64_t prior){return tick&&tick!=prior&&now>=tick&&now-tick<250;};
         if(fresh(menu.augFeedback.right,previous.right))Vibrate(session,false,140);
         if(fresh(menu.augFeedback.left,previous.left))Vibrate(session,true,140);

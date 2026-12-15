@@ -6,7 +6,7 @@
 #include "ButtonBindings.h"
 #include "PlayerPages.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=48;
+inline constexpr uint32_t Magic=0x52485844, Version=49;
 // Same monotonic clock in the game and companion. Only accepted gestures publish a pulse.
 struct AugFeedback {uint64_t right,left;};
 // Tracking quality for optional grip diagnostics. Validity remains in GripPose.
@@ -85,11 +85,9 @@ struct alignas(8) MenuState {
     uint32_t devActive,devFull,devErrors,devRecorded,devHostAck,devReady;
     PlayerPages::Values pages,requestedPages;
     uint32_t pageCold;
-    uint16_t practiceRight,practiceLeft; // Session counts on the Practice page.
-    uint16_t practiceSilent,practiceTyphoon;
     AugFeedback augFeedback;
 };
-static_assert(sizeof(MenuState)==672 && offsetof(MenuState,augFeedback)==656 && offsetof(MenuState,pages)==624 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
+static_assert(sizeof(MenuState)==664 && offsetof(MenuState,augFeedback)==648 && offsetof(MenuState,pages)==624 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};
 struct Vector {float x,y,z;};
 struct Pose {Quaternion orientation;Vector position;};
@@ -146,7 +144,7 @@ struct alignas(8) Header {
     uint32_t menuPadding;
     MenuState menu;
 };
-static_assert(sizeof(Header)==1432);
+static_assert(sizeof(Header)==1424);
 static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==368);
 inline bool Compatible(const Header* h,DWORD pid) {
     return h && h->magic==Magic && h->version==Version && h->pid==pid;

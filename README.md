@@ -128,7 +128,7 @@ For the shoulder gestures, face forward and reach across your chest to the oppos
 
 Turn on **Live vibration** (`AugGestureVibration=1` under `[VR]`, default `0`) for a short buzz in the hand that sent the command. Typhoon gives feedback only after the hold completes. The buzz confirms the mod sent your command. The game still decides whether the aug can activate. Button shortcuts are unchanged.
 
-Enable **Practice only** (`AugGesturePractice=0` by default) to rehearse in ordinary first-person play. A recognized gesture gives a short vibration and increments its practice count on this page without sending an aug command. Turn Practice off and save to use the enabled gestures. Changes apply on Save without restarting. The game handles unlocks, energy and aug availability.
+Changes apply on Save without restarting. The game handles unlocks, energy and aug availability.
 
 For temporary troubleshooting, **DEV > Diagnostics > Aug gesture grips** (`AugGestureLog=1` under `[VR]`) records controller positions relative to the headset, tracking status, grip presses, decisions and outgoing buttons in `DeusExHRVR-aug-gestures.log` in the game folder. It also records a status line after ten seconds without a press, up to 600 lines per session. Switch it off and save after testing. The default is `AugGestureLog=0`.
 

@@ -55,7 +55,6 @@ inline WORD Match(const Position& pos,bool right,unsigned flags){
 struct Router {
     WORD ready{},captured{},direction{},pressed{},candidate{};
     uint64_t until{},holdStart{},lastSample{};
-    uint16_t practiceRight{},practiceLeft{},practiceSilent{},practiceTyphoon{};
     Transport::AugFeedback feedback{};
     const char* result{};
     void block(){direction=candidate=0;until=holdStart=lastSample=0;}
@@ -119,19 +118,10 @@ struct Router {
         }
         if(candidate){
             until=now+PulseMs;
-            const bool practice=(flags&PlayerPages::bit(PlayerPages::AugPractice))!=0;
-            if(practice){
-                if(candidate==Vision)++practiceRight;
-                if(candidate==Cloak)++practiceLeft;
-                if(candidate==Silent)++practiceSilent;
-                if(candidate==Typhoon)++practiceTyphoon;
-                result="practice";direction=0;
-            }else{
-                direction=candidate;
-                result=direction==Vision?"smart-vision":direction==Cloak?"cloak":direction==Silent?"move-silently":"typhoon";
-            }
-            // Confirm the command once, after manual input and hold checks. Practice always buzzes.
-            if(practice||(flags&PlayerPages::bit(PlayerPages::AugVibration))){
+            direction=candidate;
+            result=direction==Vision?"smart-vision":direction==Cloak?"cloak":direction==Silent?"move-silently":"typhoon";
+            // Confirm the command once, after manual input and hold checks.
+            if(flags&PlayerPages::bit(PlayerPages::AugVibration)){
                 const bool right=candidate==Vision||candidate==Typhoon;
                 (right?feedback.right:feedback.left)=now;
             }

@@ -85,9 +85,9 @@ void CheckAugHaptics(ControllerInput& input){
     menu.augFeedback={1500,2050};frame();
     menu.gameTick=500;menu.augFeedback.right=1995;frame();menu.gameTick=2000;frame();
     Check(Mock::buzzes==2,"no muted, stale, future, blocked or replayed feedback");
-    menu.pages.flags=augs|bit(AugPractice);menu.augFeedback={2000,2000};frame();frame();
-    Check(Mock::buzzes==4&&!input.hapticPulses,"practice still buzzes independently of live and hit haptics");
-    printf("PASS OpenXR gesture vibration: both hands, fresh once, mute, screen, focus and practice\n");
+    menu.pages.flags=augs|bit(AugVibration);menu.augFeedback={2000,2000};frame();frame();
+    Check(Mock::buzzes==4&&!input.hapticPulses,"gesture vibration independent of hit haptics");
+    printf("PASS OpenXR gesture vibration: both hands, fresh once, mute, screen, focus and simultaneous feedback\n");
 }
 Transport::Tracking Fixture(){
     Transport::Tracking t{};t.id=0x1020304050607080ull;t.tick=1000;t.valid=1;

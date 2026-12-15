@@ -898,8 +898,6 @@ void MenuTick(unsigned screenReasons) {
     m.throwAim=EngineCamera::ThrowAimSetting();m.throwMarker=EngineCamera::ThrowMarkerSetting();
     m.renderPercent=imageNext.scale;
     m.pages=playerPages;m.pageCold=PlayerPages::cold.load();
-    m.practiceRight=augDelivery.practiceRight;m.practiceLeft=augDelivery.practiceLeft;
-    m.practiceSilent=augDelivery.practiceSilent;m.practiceTyphoon=augDelivery.practiceTyphoon;
     m.augFeedback=augDelivery.feedback;
     m.brightness=ImageAdjust::Encode(imageBrightness);m.contrast=ImageAdjust::Encode(imageContrast);
     m.quickBar=EngineCamera::QuickBarSetting();m.crosshair=EngineCamera::CrosshairSetting();m.handPointers=EngineCamera::HandPointerSetting();m.coverFollow=EngineCamera::CoverFollowSetting();m.immersiveScope=EngineCamera::ImmersiveScopeSetting();m.scopeStyle=uint8_t(EngineCamera::ScopeStyleSetting());m.scopeSteady=uint8_t(EngineCamera::ScopeSteadySetting());m.scopeShadow=uint8_t(EngineCamera::ScopeShadowSetting());
