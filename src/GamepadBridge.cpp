@@ -924,6 +924,7 @@ void MenuTick(unsigned screenReasons) {
     }
     if(developerEnabled){
         m.devActive=EngineCamera::ActiveDiagnostics()|(developerConfigured&DeveloperSettings::AugLogBit);
+        m.devConfigured=(m.devConfigured&~WaterEffects::TrialBit)|(m.devActive&WaterEffects::TrialBit);
         m.devFull=LogState::full.load();m.devErrors=LogState::errors.load();
         m.devRecorded=LogState::recorded.load();m.devReady=1;
     }else m.devActive=unsigned(SessionTrace::crash.load())<<SessionTrace::Crash;

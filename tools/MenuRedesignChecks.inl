@@ -143,6 +143,11 @@
         const auto file=std::filesystem::absolute(out/L"developer-settings.ini");
         {std::ofstream f(file,std::ios::binary);f<<"; preserve comment\n[VR]\nDeveloperMenu=1\nWorldUnitsPerMetre=325\nScopeGestureLog=0\nUnknownSetting=preserve\n[Buttons]\nRightA=X\n";}
         constexpr auto reserve=WaterEffects::GuardBit;
+        constexpr auto trial=WaterEffects::TrialBit;
+        static_assert(!(trial&(reserve|WaterEffects::TraceBit|DeveloperSettings::AugLogBit)));
+        assert(DeveloperSettings::Save(file.wstring(),trial,trial));
+        assert(DeveloperSettings::Read(file.c_str())==(reserve|trial));
+        assert(DeveloperSettings::Save(file.wstring(),trial,0));
         constexpr auto traces=(1u<<22)|(1u<<23)|WaterEffects::TraceBit;
         assert(DeveloperSettings::Read(file.c_str())==reserve);
         assert(DeveloperSettings::Save(file.wstring(),traces,traces));
@@ -157,6 +162,13 @@
         assert(DeveloperSettings::Read(file.c_str())==(1u<<10));
         constexpr uint32_t arrow=DeveloperSettings::ArrowBit;
         DeveloperSettings::Writer writer;
+        writer.Queue(file.c_str(),72,trial,trial,0,0);
+        auto arm=writer.job.get();
+        assert(arm.ok&&arm.configured==((1u<<10)|trial)&&DeveloperSettings::Read(file.c_str())==(1u<<10));
+        writer.Queue(file.c_str(),73,trial,0,0,0);
+        auto cancel=writer.job.get();
+        assert(cancel.ok&&cancel.configured==(1u<<10));
+        printf("PASS water trial arm and cancel stay session-only and preserve other settings\n");
         writer.changed=1u<<10;
         assert(!writer.ApplyArrow({true,arrow}));
         writer.changed=arrow;

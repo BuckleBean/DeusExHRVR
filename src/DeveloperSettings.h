@@ -39,9 +39,11 @@ inline constexpr Diagnostic Diagnostics[]={
  {L"CrashTraceLog",L"Crash and freeze trace",L"Frames, memory, stalls and exceptions.\nHandled exceptions may also appear."},
  {L"WaterEffectReserve",L"Water effect reserve",L"Skip secondary water splashes below\n512 free slots. Experimental."},
  {L"WaterCleanupLog",L"Water cleanup trace",L"Samples effect ages and free slots.\nUp to 12,000 samples per session."},
- {L"AugGestureLog",L"Aug gesture grips",L"Grip positions and commands.\nUp to 600 lines per session."}
+ {L"AugGestureLog",L"Aug gesture grips",L"Grip positions and commands.\nUp to 600 lines per session."},
+ {L"WaterCleanupTrial",L"Water cleanup trial",L"Ask one old splash to finish under pressure.\nOne attempt per arm, this session only."}
 };
 inline constexpr unsigned Count=sizeof(Diagnostics)/sizeof(Diagnostics[0]);
+static_assert(Count==WaterEffects::Trial+1);
 inline constexpr unsigned AugLog=26;
 inline constexpr uint32_t AugLogBit=1u<<AugLog;
 inline constexpr uint32_t ArrowBit=1u<<19; // BodyDirectionArrow in Diagnostics
@@ -50,6 +52,7 @@ template<class Menu> const wchar_t* Status(const Menu& m,uint32_t bit){
     if(!m.devReady)return L"Connecting";
     if(m.devErrors&bit)return L"Error";
     if(bit==(1u<<16)&&((m.devHostAck^m.devActive)&bit))return L"Syncing";
+    if(bit==WaterEffects::TrialBit)return m.devActive&bit?L"Armed":m.devRecorded&bit?L"Attempted":L"Off";
     if(bit==ArrowBit)return m.devActive&bit?L"On":L"Off";
     if(!(m.devActive&bit)){
         if((bit==1u<<21)&&(m.devActive&(1u<<20)))return L"Unavailable";
@@ -92,7 +95,12 @@ struct Writer {
  bool Busy()const{return job.valid();}
  void Queue(const wchar_t* path,uint32_t seq,uint32_t mask,uint32_t bits,uint32_t h,uint32_t o){
   sequence=seq;changed=mask;hit=h;object=o;std::wstring file(path);
-  job=std::async(std::launch::async,[file,mask,bits,h,o]{bool ok=Save(file,mask,bits,h,o);return Result{ok,Read(file.c_str())};});
+  job=std::async(std::launch::async,[file,mask,bits,h,o]{
+      // A menu arm is valid only for this process. Never persist it for next launch.
+      constexpr auto trial=WaterEffects::TrialBit;
+      bool ok=Save(file,mask,bits&~trial,h,o);
+      return Result{ok,(Read(file.c_str())&~trial)|(bits&mask&trial)};
+  });
  }
  bool Poll(Result& r){if(!job.valid()||job.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return false;try{r=job.get();}catch(...){r={false,0};}return true;}
 };

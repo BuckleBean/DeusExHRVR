@@ -6,6 +6,7 @@
 namespace WaterEffects {
 constexpr bool GuardDefault=true;
 constexpr unsigned Guard=24, Trace=25, GuardBit=1u<<Guard, TraceBit=1u<<Trace;
+constexpr unsigned Trial=27, TrialBit=1u<<Trial, ObserveBits=TraceBit|TrialBit;
 constexpr uint32_t Capacity=3000, Stride=0x310, Reserve=512;
 void install(const wchar_t* path,bool developer,uintptr_t base);
 void configure(unsigned changed,unsigned saved);
@@ -44,6 +45,17 @@ inline int slot(uint32_t base,uint32_t p){
        p-base>=Capacity*Stride||(p-base)%Stride)return -1;
     return int((p-base)/Stride);
 }
+struct Population {
+    // Exact counts for all descriptor IDs present in one stable snapshot.
+    struct Bucket {unsigned id{},count{},fresh{};};
+    Bucket table[4096]{};
+    unsigned since{};
+    void add(unsigned id,unsigned serial){
+        unsigned i=(id*2654435769u)>>20;
+        while(table[i].count&&table[i].id!=id)i=(i+1)&4095;
+        auto& b=table[i];b.id=id;++b.count;b.fresh+=since&&serial>=since;
+    }
+};
 struct Summary {
     unsigned water{},extra{},matched{},pending{},held{},blocked{},oldest{},aged{},impact{},gas{};
     unsigned agedPending{},agedHeld{},agedBlocked{},unknownWater{};
@@ -55,7 +67,7 @@ struct Tracker {
         if(index>=0&&index<int(Capacity)&&serial)birth[index]=(uint64_t(serial)<<32)|tick;
     }
     void clear(){for(auto& b:birth)b=0;}
-    template<class Read> bool scan(Read read,const Pool& pool,uint32_t now,Summary& out){
+    template<class Read> bool scan(Read read,const Pool& pool,uint32_t now,Summary& out,Population* pop=nullptr){
         if(pool.used>Capacity||!pool.next||slot(pool.slots,pool.slots)!=0)return false;
         uint32_t p=pool.prefix?pool.prefix:pool.head;
         bool seen[Capacity]{};
@@ -68,6 +80,7 @@ struct Tracker {
             if(!read(p,node)||!node.serial||node.serial>=pool.next)return false;
             uint32_t type{};
             if(node.desc>=65536&&node.desc<=0xffffff9f&&read(node.desc+0x14,type)){
+                if(pop)pop->add(type,node.serial);
                 if(type==4066)++s.impact;
                 if(type==621)++s.gas;
                 if(type==253||type==254){
