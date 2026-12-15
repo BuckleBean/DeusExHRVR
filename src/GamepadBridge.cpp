@@ -135,8 +135,8 @@ void LeftGripOnScreen(XINPUT_GAMEPAD& pad) {
 }
 Transport::Header* channel{};
 Transport::Tracking latest{};
-Transport::AugTap latestTap{};
-AugGestures::Delivery augDelivery;
+AugGestures::Router augDelivery;
+bool developerEnabled{};uint32_t developerStartup{},developerConfigured{};
 using GetState=DWORD(WINAPI*)(DWORD,XINPUT_STATE*);
 using SetState=DWORD(WINAPI*)(DWORD,XINPUT_VIBRATION*);
 GetState originalGet{};SetState originalSet{};
@@ -602,6 +602,37 @@ void RouteIndependentInput(XINPUT_GAMEPAD& raw,bool vrAvailable,XINPUT_GAMEPAD& 
         PublishInteraction(false,0);snapArmed=false;EngineCamera::CancelDirectSnap();
     }
 }
+const char* augBlocked{};
+const char* AugBlock(uint64_t now,WORD physical){
+    if(independentExclusive)return "page";
+    if(menuBlocked||menuGate.physicalRelease)return "menu";
+    if(calibrationInputBlocked||independentCalibrationWait)return "calibration";
+    if(inDialogue.load())return "dialogue";
+    if(!latest.tick||now<latest.tick||now-latest.tick>=150||!latest.gamepad.valid)return "input";
+    if((latest.controllerButtons&2u)||((latest.gamepad.buttons|physical)&AugGestures::Manual))return "manual";
+    if(!GameInForeground())return "foreground";
+    return EngineCamera::AugGestureBlock(latest.tick);
+}
+// Called under guard after the final merge, including any manual override.
+void LogAugGrip(WORD output){
+    if(!(developerConfigured&DeveloperSettings::AugLogBit))return;
+    static unsigned lines{};
+    static uint64_t next{};
+    const auto now=GetTickCount64();
+    if(lines>=600||(!augDelivery.pressed&&now<next))return;
+    next=now+10000;
+    const auto r=AugGestures::Locate(latest,true),l=AugGestures::Locate(latest,false);
+    FILE* file{};
+    if(LogState::open(DeveloperSettings::AugLog,&file,"DeusExHRVR-aug-gestures.log","a"))return;
+    fprintf(file,"tick=%llu session=%lu flags=%04x pressed=%04x captured=%04x decision=%s output=%04x "
+        "head=%u/%d R=%d/%d %.1f,%.1f,%.1f L=%d/%d %.1f,%.1f,%.1f cm\n",
+        now,GetCurrentProcessId(),unsigned(playerPages.flags&PlayerPages::gestures),unsigned(augDelivery.pressed),
+        unsigned(augDelivery.captured),augDelivery.result?augDelivery.result:augBlocked?augBlocked:"ready",unsigned(output),
+        latest.valid,!!(latest.reserved&Transport::HeadTracked),
+        r.valid,!!(latest.reserved&Transport::RightTracked),r.local.x*100.,r.local.y*100.,r.local.z*100.,
+        l.valid,!!(latest.reserved&Transport::LeftTracked),l.local.x*100.,l.local.y*100.,l.local.z*100.);
+    LogState::close(DeveloperSettings::AugLog,file,++lines>=600);
+}
 bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
     pickupMappedSources=0;
     independentExclusive=false;
@@ -610,7 +641,7 @@ bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
         PublishInteraction(false,0);return independentExclusive;
     }
     Transport::Tracking sample{};
-    if(Transport::ReadTracking(channel,sample,&latestTap))latest=sample;
+    if(Transport::ReadTracking(channel,sample))latest=sample;
     auto now=GetTickCount64();
     bool fresh=latest.tick && now>=latest.tick && now-latest.tick<250;
     Transport::ReadMenu(channel,menuGate.latest);
@@ -622,6 +653,10 @@ bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
         std::memcpy(&raw,&latest.gamepad.buttons,sizeof(raw));
     }
     RouteIndependentInput(raw,vrAvailable,physical,physicalAvailable);
+    if((playerPages.flags&PlayerPages::temples)||augDelivery.captured||(developerConfigured&DeveloperSettings::AugLogBit)){
+        augBlocked=AugBlock(now,physical.wButtons);
+        augDelivery.filter(raw,latest,playerPages.flags,now,vrAvailable&&!menuBlocked,augBlocked);
+    }
     if(independentExclusive){pad={};connected=true;return true;}
     if(vrAvailable&&!latest.controllerButtons)independentCalibrationWait=false;
     if(menuBlocked){
@@ -695,7 +730,7 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     std::lock_guard lock(guard);XINPUT_GAMEPAD pad{};
     XINPUT_GAMEPAD physical=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
     bool active=Read(pad,physical,result==ERROR_SUCCESS);
-    if(!active||independentExclusive)augDelivery.block();
+    if(!active||independentExclusive)augDelivery.interrupt();
     const SHORT vrScrollY=pad.sThumbRY;
     if(!active||independentExclusive||menuBlocked||!latest.gamepad.valid||
        GetTickCount64()-latest.tick>=250)handoff={};
@@ -721,15 +756,9 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     const XINPUT_GAMEPAD real=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
     const bool suppressed=menuGate.Physical(menuBlocked,real);
     if(suppressed)pad={}; // includes physical pad release after closing
-    if(playerPages.flags&PlayerPages::temples){
-        const auto now=GetTickCount64();
-        const bool allowed=!suppressed&&!calibrationInputBlocked&&!independentCalibrationWait&&
-            !inDialogue.load()&&latest.valid&&latest.gamepad.valid&&latest.tick&&
-            now>=latest.tick&&now-latest.tick<AugGestures::MaxGap&&!(latest.controllerButtons&2u)&&
-            !((pad.wButtons|latest.gamepad.buttons)&AugGestures::Manual)&&
-            GameInForeground()&&EngineCamera::AugGestureGameplay(latestTap.started);
-        pad.wButtons|=augDelivery.poll(latestTap,now,playerPages.flags,allowed);
-    }
+    if(playerPages.flags&PlayerPages::temples)
+        augDelivery.finish(pad,GetTickCount64(),playerPages.flags,suppressed);
+    LogAugGrip(pad.wButtons);
     if(latest.gamepad.valid&&(pad.wButtons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_B)))menuABTick=latest.tick;
     EngineCamera::SetGameSprintHeld((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0);
     {
@@ -819,7 +848,6 @@ PickupInputDelivery LastPickupInputDelivery(){return pickupInputObservation.load
 bool InteractionHeld(uint64_t now){auto tick=interactionPress.load(std::memory_order_relaxed);return tick&&now>=tick&&now-tick<250;}
 bool InteractionVisualHeld(uint64_t now){auto tick=interactionVisualPress.load(std::memory_order_relaxed);return tick&&now>=tick&&now-tick<250;}
 namespace {
-bool developerEnabled{};uint32_t developerStartup{},developerConfigured{};
 bool gameMenuPointer=true; // [VR] GameMenuPointer: the controller pointer on the in-game menu (GameMenuPointer.h)
 bool terminalPointer=true; // [VR] TerminalPointer: the pointer on terminals, keypads and hacking (screen reason 1)
 DeveloperSettings::Writer& DeveloperWriter(){static auto* w=new DeveloperSettings::Writer;return *w;}
@@ -849,7 +877,7 @@ void SetChannel(Transport::Header* header) {
         if(enabled){LoadButtons();LoadSnap();}
     }
     channel=header;latest={};connected=false;menuBlocked=false;menuGate={};menuABTick=0;handoff={};
-    augDelivery={};latestTap={};
+    augDelivery={};augBlocked=nullptr;
 }
 void MenuTick(unsigned screenReasons) {
     std::lock_guard lock(guard);
@@ -893,7 +921,7 @@ void MenuTick(unsigned screenReasons) {
         }else m.devResult=3;
     }
     if(developerEnabled){
-        m.devActive=EngineCamera::ActiveDiagnostics();
+        m.devActive=EngineCamera::ActiveDiagnostics()|(developerConfigured&DeveloperSettings::AugLogBit);
         m.devFull=LogState::full.load();m.devErrors=LogState::errors.load();
         m.devRecorded=LogState::recorded.load();m.devReady=1;
     }else m.devActive=unsigned(SessionTrace::crash.load())<<SessionTrace::Crash;
@@ -1001,7 +1029,7 @@ void MenuTick(unsigned screenReasons) {
             if(imageSequence==m.saved) {
                 if(imagePending.scale)m.renderPercent=imageNext.scale=imagePending.scale;
                 if(imagePending.pages.after.present()){
-                    if((playerPages.flags^imagePending.pages.after.flags)&PlayerPages::gestures)augDelivery.block();
+                    if((playerPages.flags^imagePending.pages.after.flags)&PlayerPages::gestures)augDelivery.interrupt();
                     m.pages=playerPages=imagePending.pages.after;
                     PlayerPages::pending.store(playerPages);
                 }

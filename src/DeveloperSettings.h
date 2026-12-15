@@ -38,9 +38,12 @@ inline constexpr Diagnostic Diagnostics[]={
  {L"QuickSaveLog",L"Quicksave events",L"Controller taps, F5 and save notices.\nDoes not read save files."},
  {L"CrashTraceLog",L"Crash and freeze trace",L"Frames, memory, stalls and exceptions.\nHandled exceptions may also appear."},
  {L"WaterEffectReserve",L"Water effect reserve",L"Skip secondary water splashes below\n512 free slots. Experimental."},
- {L"WaterCleanupLog",L"Water cleanup trace",L"Samples effect ages and free slots.\nUp to 12,000 samples per session."}
+ {L"WaterCleanupLog",L"Water cleanup trace",L"Samples effect ages and free slots.\nUp to 12,000 samples per session."},
+ {L"AugGestureLog",L"Aug gesture grips",L"Grip positions and commands.\nUp to 600 lines per session."}
 };
 inline constexpr unsigned Count=sizeof(Diagnostics)/sizeof(Diagnostics[0]);
+inline constexpr unsigned AugLog=26;
+inline constexpr uint32_t AugLogBit=1u<<AugLog;
 inline constexpr uint32_t ArrowBit=1u<<19; // BodyDirectionArrow in Diagnostics
 inline constexpr uint32_t Mask=(1u<<Count)-1;
 template<class Menu> const wchar_t* Status(const Menu& m,uint32_t bit){

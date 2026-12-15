@@ -32,7 +32,7 @@ bool RequestDirectSnap(float){++snapRequests;return true;}
 bool ImmersiveScopeButton(){return scopePulse;}
 bool IndependentPageCalibrationBusy(){return calibrationBusy;}
 bool augGameplay=true;
-bool AugGestureGameplay(uint64_t){return augGameplay&&!calibrationBusy&&!scopePulse;}
+const char* AugGestureBlock(uint64_t){return augGameplay&&!calibrationBusy&&!scopePulse?nullptr:"camera";}
 void ArmHandCalibration(){++calibrations;}
 bool ThrowMarkerEnabled(){return true;}
 void SetThrowAiming(bool on){if(on)++throws;}

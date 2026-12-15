@@ -13,7 +13,7 @@ UINT WINAPI TestSendInput(UINT count,LPINPUT,int){return count;}
 #include <utility>
 namespace EngineCamera {
 bool IndependentPageCalibrationBusy(){return false;}
-bool AugGestureGameplay(uint64_t){return false;}
+const char* AugGestureBlock(uint64_t){return "camera";}
 bool nativeCover{};bool NativeCoverControls(){return nativeCover;}
 bool dialogue{},available=true;
 bool DialogueEnabled(){return dialogue;}

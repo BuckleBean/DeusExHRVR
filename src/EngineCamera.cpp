@@ -10057,15 +10057,16 @@ void NoteDetonatePress(uint64_t heldMs){NoteDetonate("press passed through as RB
 void SetMovementDirection(unsigned value){if(value<=3)movementDirection.store(static_cast<DirectionConfig::Source>(value));}
 unsigned CurrentScreenReasons(){std::lock_guard lock(stateMutex);return screenReasons|(gameMenuOpen?32u:0u)|(readerOpen?64u:0u)|(wheelOpen?128u:0u);}
 bool NativeCoverControls(){return NativeCoverActive();}
-bool AugGestureGameplay(uint64_t started){
+const char* AugGestureBlock(uint64_t sampleTick){
     std::lock_guard lock(stateMutex);
     const auto now=GetTickCount64();
-    return requested&&referenceValid&&!recenterRequested&&(!started||started>referenceTick)&&
-        current.active&&current.playerInstance&&cameraModeIndex.load()==0&&
-        current.tracking.valid&&now>=current.tracking.tick&&now-current.tracking.tick<150&&
-        !screenReasons&&!gameMenuOpen&&!wheelOpen&&!readerOpen&&!conversationCamera.load()&&
-        !handCalibrateArmed.load()&&!calibration.Busy()&&scopeFrame.mode==ScopeState::None&&
-        !scopeFrame.nearEye&&!ImmersiveScopeButton();
+    if(screenReasons||gameMenuOpen||wheelOpen||readerOpen||conversationCamera.load())return "screen";
+    if(!requested||!referenceValid||recenterRequested||sampleTick<=referenceTick)return "reference";
+    if(!current.active||!current.playerInstance||cameraModeIndex.load()!=0)return "camera";
+    if(!current.tracking.valid||now<current.tracking.tick||now-current.tracking.tick>=150)return "stale-view";
+    if(handCalibrateArmed.load()||calibration.Busy())return "calibration";
+    if(scopeFrame.mode!=ScopeState::None||scopeFrame.nearEye||ImmersiveScopeButton())return "scope";
+    return nullptr;
 }
 bool SnapTurnView(float& yaw) {
     std::lock_guard lock(stateMutex);

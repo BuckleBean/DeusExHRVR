@@ -71,7 +71,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(4,L"Interaction method",L"Choose how to select objects. With Both Hands, either hand can select a target when Forgiving Aim is on. Button bindings stay the same.",s.draftInteraction!=s.originalInteraction);
         choice(Interaction,DirectionConfig::Interaction::Label(s.draftInteraction));
         row(5,L"Grenades",L"Choose throw direction and whether to show the landing ring.",s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker);control(Grenades,L"CONFIGURE  >");
-        row(6,L"Aug gestures",L"Toggle Smart Vision or Cloak with a quick motion beside your temple. Button controls stay available.",s.GesturesChanged());
+        row(6,L"Aug gestures",L"Squeeze the side grip beside your temple for Smart Vision or Cloak. The usual button controls still work.",s.GesturesChanged());
         control(PageLink,L"CONFIGURE  >",s.draftPages.valid());
     }else if(s.tab==TabGrenades){
         row(0,L"Grenade aim",L"Choose which direction steers grenade throws. Default uses the game's own aim.",s.draftThrowAim!=s.originalThrowAim);choice(ThrowAimRow,s.originalThrowAim?(s.draftThrowAim==2?L"HEAD":s.draftThrowAim==3?L"RIGHT HAND":s.draftThrowAim==4?L"LEFT HAND":L"DEFAULT"):L"UNAVAILABLE",s.originalThrowAim!=0);
@@ -105,9 +105,9 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             {L"Snap realignment",L"Align Jensen with the direction you face when you snap turn."},
             {L"Third-person alignment",L"Center the view when entering a ladder climb or third-person takedown."},
             {L"Left grip on ladders",L"Use left grip to climb when offered. Requires Forgiving Aim and both hands. Use Sprint or an unassigned grip."},
-            {L"Right temple",L"Use your right controller for Smart Vision, even in left-handed mode. The usual energy and unlock rules apply."},
-            {L"Left temple",L"Use your left controller for Cloak, even in left-handed mode. The usual energy and unlock rules apply."},
-            {L"Practice only",L"Enable either temple and practice in gameplay. A short vibration marks each tap. Turn Practice off to use your augs."},
+            {L"Right temple",L"Squeeze the right grip by your right temple for Smart Vision, even in left-handed mode. Energy and unlock rules apply."},
+            {L"Left temple",L"Squeeze the left grip by your left temple for Cloak, even in left-handed mode. Energy and unlock rules apply."},
+            {L"Practice only",L"Try an enabled side in gameplay. A short vibration confirms each squeeze. Turn Practice off to use your augs."},
             {L"Device width",L"Set the width of e-books and pocket secretaries in centimeters."},
             {L"Newspaper width",L"Set the width of newspapers in centimeters."}
         };
@@ -129,8 +129,8 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         if(s.tab==TabGestures){
             const auto gold=RGB(233,185,79);
             Paragraph(L"HOW TO USE",232,444,794,38,gold);
-            Paragraph(L"Bring one controller beside your temple and pull it away quickly. Leave space between the controller and headset. A quick one-handed adjustment can also trigger a tap.",232,488,794,136);
-            swprintf_s(value,L"Practice taps this session      Right  %u      Left  %u",unsigned(game.practiceRight),unsigned(game.practiceLeft));
+            Paragraph(L"Bring the controller beside your temple, leaving a gap by the headset. Then squeeze the side grip once. Release to repeat. Gripping elsewhere works as usual.",232,488,794,136);
+            swprintf_s(value,L"Practice squeezes      Right  %u      Left  %u",unsigned(game.practiceRight),unsigned(game.practiceLeft));
             Text(value,232,636,794,52,false,true);
         }
     }else if(s.tab==TabPointers){

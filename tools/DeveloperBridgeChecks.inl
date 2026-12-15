@@ -38,5 +38,14 @@
         wcscpy_s(GamepadBridge::configPath,missing.c_str());m.devHitSound=35;dev(7);waitDev();
         assert(m.devResult==3&&m.devSaved==2&&EngineCamera::hitSound==30); // failed disk write never changes sound
         wcscpy_s(GamepadBridge::configPath,path.c_str());dev(8);waitDev();assert(m.devSaved==8&&EngineCamera::hitSound==35);
+        constexpr auto augLog=DeveloperSettings::AugLogBit;
+        assert(!(m.devConfigured&augLog));
+        m.devHitSound=0;m.devMask=augLog;m.devValues=augLog;dev(9);waitDev();
+        assert(m.devSaved==9&&(m.devConfigured&augLog)&&(m.devActive&augLog));
+        assert(GetPrivateProfileIntW(L"VR",L"AugGestureLog",0,path.c_str())==1);
+        m.devValues=0;dev(10);waitDev();
+        assert(m.devSaved==10&&!(m.devConfigured&augLog)&&!(m.devActive&augLog));
+        assert(GetPrivateProfileIntW(L"VR",L"AugGestureLog",1,path.c_str())==0);
+        printf("PASS Aug gesture logging defaults off and switches on and off on Save\n");
         printf("PASS developer bridge: opt-in gate, independent mailbox, async save/retry, stale/refused requests, sound applied only after persistence\n");
     }

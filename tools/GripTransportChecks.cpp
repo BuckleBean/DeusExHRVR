@@ -112,7 +112,7 @@ int main(int argc,char** argv){try{
     leftAim.flags=3;sample(false);Check(!t.leftController.valid,"left aim cleared on focus loss");
     sample();
     Check(t.leftGrip.valid && t.rightGrip.valid && t.rightController.valid,"all three poses valid");
-    Check(!input.rightGripTracked&&!input.leftGripTracked,"inferred grips cannot trigger gestures");
+    Check(!input.rightGripTracked&&!input.leftGripTracked,"inferred grips distinguished for diagnostics");
     right.flags|=XR_SPACE_LOCATION_POSITION_TRACKED_BIT;sample();
     Check(input.rightGripTracked&&!input.leftGripTracked,"grip tracking is per hand");
     left.flags=right.flags;sample();
@@ -136,6 +136,7 @@ int main(int argc,char** argv){try{
     Transport::Header h{};h.magic=Transport::Magic;h.version=Transport::Version;h.pid=123;
     Check(Transport::Compatible(&h,123),"matching transport");h.version=5;Check(!Transport::Compatible(&h,123),"v5 must be rejected");h.version=Transport::Version;
     h.version=44;Check(!Transport::Compatible(&h,123),"pre-gesture transport rejected");h.version=Transport::Version;
+    h.version=45;Check(!Transport::Compatible(&h,123),"motion-only transport rejected");h.version=Transport::Version;
     Check(!Transport::Compatible(&h,124) && !Transport::Compatible(nullptr,123),"wrong process/null rejected");
     auto fixture=Fixture();Transport::WriteTracking(&h,fixture);Transport::Tracking out{};Transport::TrackingReader reader;
     Check(reader.Read(&h,out,1000) && !memcmp(&out,&fixture,sizeof(out)),"mailbox preserves both grip poses");

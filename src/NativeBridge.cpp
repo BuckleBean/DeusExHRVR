@@ -4,7 +4,6 @@
 #include "PairCapture.h"
 #include "FrameCapture.h"
 #include "ControllerInput.h"
-#include "AugGestures.h"
 #include "DirectionConfig.h"
 #include "SettingsMenuDraw.h"
 #include "GameMenuPointer.h"
@@ -113,7 +112,6 @@ struct Bridge {
     ImageAdjust::Settings imageSaved{};
     bool imagePassLogged{};
     ControllerInput controller;
-    AugGestures::Recognizer augGestures;
     // Controller profiles and binding log (IndexControllerProfile, FrameControllerProfile, ControllerBindingLog).
     ControllerInput::Profiles profiles;bool bindingLog=true;unsigned profileLines{};
     // Off unless asked for (December 7): [VR] RuntimePacingLog=1 logs each runtime frame-rate change,
@@ -465,7 +463,7 @@ struct Bridge {
         menuDraw.Reset();menuUI={};menuGame={};gamePointer={};gamePointerWasActive=gamePointerWasDown=false;menuRecenterRequest=0;menuReady=menuFailed=false;
         menuFormat=DXGI_FORMAT_UNKNOWN;menuPixels.clear();menuWasVisible=menuWasOpen=false;
         menuLastRequest=menuLastAck=menuLastResult=menuLastSaved=0;
-        controller.Reset();augGestures={};
+        controller.Reset();
         if(headSpace) xrDestroySpace(headSpace);
         if(space) xrDestroySpace(space);
         if(session) xrDestroySession(session);
@@ -730,18 +728,18 @@ struct Bridge {
                 "set this game's controller binding in SteamVR back to the default.",static_cast<unsigned long long>(ControllerInput::PosesMissingMs/1000));
         }
         const auto previousRight=menuGame.practiceRight,previousLeft=menuGame.practiceLeft;
+        const bool practiceWasOn=menuGame.pages.on(PlayerPages::AugPractice);
         MenuInput(tracking);
         if(menuUI.recenterPulse){recenter=true;Log("Menu recenter countdown completed");}
         tracking.reserved=(crosshairReady?1u:0u)|Transport::PackGrips(controller.raw.leftGrip,controller.raw.rightGrip);
         constexpr auto headTracked=XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
-        const bool gesturing=(menuGame.pages.flags&PlayerPages::temples)&&!recenter&&!menuUI.blocked&&
-            state==XR_SESSION_STATE_FOCUSED&&fs.shouldRender&&(head.locationFlags&headTracked)==headTracked&&
-            Transport::Fresh(menuGame.gameTick,GetTickCount64())&&!menuGame.eligible&&!menuGame.pointerEligible;
-        const auto tap=augGestures.update(tracking,menuGame.pages.flags,gesturing,
-            controller.rightGripTracked,controller.leftGripTracked);
-        Transport::WriteTracking(trackingChannel,tracking,tap);
-        // Only practice gives feedback, after the game-side input checks accept the tap.
-        if(gesturing&&menuGame.pages.on(PlayerPages::AugPractice)&&tap.finished){
+        if((head.locationFlags&headTracked)==headTracked)tracking.reserved|=Transport::HeadTracked;
+        if(controller.rightGripTracked)tracking.reserved|=Transport::RightTracked;
+        if(controller.leftGripTracked)tracking.reserved|=Transport::LeftTracked;
+        Transport::WriteTracking(trackingChannel,tracking);
+        if(practiceWasOn&&menuGame.pages.on(PlayerPages::AugPractice)&&!recenter&&!menuUI.blocked&&
+           state==XR_SESSION_STATE_FOCUSED&&Transport::Fresh(menuGame.gameTick,GetTickCount64())&&
+           !menuGame.eligible&&!menuGame.pointerEligible){
             if(previousRight!=menuGame.practiceRight)controller.Vibrate(session,false,140);
             if(previousLeft!=menuGame.practiceLeft)controller.Vibrate(session,true,140);
         }

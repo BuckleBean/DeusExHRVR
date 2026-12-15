@@ -6,7 +6,9 @@
 #include "ButtonBindings.h"
 #include "PlayerPages.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=45;
+inline constexpr uint32_t Magic=0x52485844, Version=46;
+// Tracking quality for optional grip diagnostics. Validity remains in GripPose.
+inline constexpr uint32_t RightTracked=2,LeftTracked=4,HeadTracked=8;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;
@@ -122,12 +124,6 @@ struct RenderInfo {Tracking tracking;uint32_t mode,eyeMask;float markerPosition[
 static_assert(sizeof(Tracking)==296 && sizeof(RenderInfo)==384);
 static_assert(offsetof(Tracking,rightController)==136 && offsetof(Tracking,gamepad)==168);
 static_assert(offsetof(Tracking,leftController)==192 && offsetof(Tracking,leftGrip)==224 && offsetof(Tracking,rightGrip)==256 && offsetof(Tracking,displayTime)==288);
-// Transport 45. One recent withdrawal, published with the matching tracking sample.
-// Both processes share GetTickCount64. The game must have allowed input since start.
-struct AugTap {
-    uint64_t started,finished;
-    uint32_t option,settings; // Physical temple option and the gesture flags used to recognize it.
-};
 // Identical ABI in the x86 game and x64 companion. GPU keyed mutex protects
 // texture contents + frameId; generation publishes a new texture description.
 struct alignas(8) Header {
@@ -145,9 +141,8 @@ struct alignas(8) Header {
     volatile LONG menuLock;
     uint32_t menuPadding;
     MenuState menu;
-    AugTap tap;
 };
-static_assert(sizeof(Header)==1424 && offsetof(Header,tap)==1400);
+static_assert(sizeof(Header)==1400);
 static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==368);
 inline bool Compatible(const Header* h,DWORD pid) {
     return h && h->magic==Magic && h->version==Version && h->pid==pid;
@@ -171,15 +166,13 @@ struct MenuReader {
         result=latest;return true;
     }
 };
-inline bool ReadTracking(Header* h,Tracking& result,AugTap* tap=nullptr) {
+inline bool ReadTracking(Header* h,Tracking& result) {
     if(!h || InterlockedCompareExchange(&h->trackingLock,1,0))return false;
-    result=h->tracking;
-    if(tap)*tap=h->tap;
-    InterlockedExchange(&h->trackingLock,0);return true;
+    result=h->tracking;InterlockedExchange(&h->trackingLock,0);return true;
 }
-inline void WriteTracking(Header* h,const Tracking& value,AugTap tap={}) {
+inline void WriteTracking(Header* h,const Tracking& value) {
     if(!h || InterlockedCompareExchange(&h->trackingLock,1,0))return;
-    h->tracking=value;h->tap=tap;InterlockedExchange(&h->trackingLock,0);
+    h->tracking=value;InterlockedExchange(&h->trackingLock,0);
 }
 // A contended nonblocking mailbox read is not loss of tracking. Preserve the
 // last sample briefly, but honour newly received invalid data and sample age.

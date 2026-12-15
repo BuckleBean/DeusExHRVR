@@ -73,7 +73,7 @@ void Recenter();
 // snap turn still works over a reader. 128 a wheel screen pausing gameplay: keep
 // [Buttons], and the display is left as it is).
 unsigned CurrentScreenReasons();
-bool AugGestureGameplay(uint64_t started);
+const char* AugGestureBlock(uint64_t sampleTick);
 unsigned MovementDirection();
 unsigned MovementResponse();
 // Menu method (DirectionConfig::Interaction), including 4 for Both Hands.

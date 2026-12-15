@@ -108,10 +108,13 @@ NativeLookHeadingMaxDeg=5
 MotionControls=1
 ; VR Settings > Controls > Aug gestures. Each physical side is optional.
 ; Right toggles Smart Vision. Left toggles Cloak. Existing buttons still work.
-; Practice vibrates for enabled taps without sending an augmentation command.
+; Bring the controller beside the matching temple, then squeeze its side grip.
+; Practice vibrates for recognized squeezes without sending an aug command.
 AugGestureRight=0
 AugGestureLeft=0
 AugGesturePractice=0
+; Temporary diagnostic, DEV > Diagnostics > Aug gesture grips. Off by default.
+AugGestureLog=0
 ; Raise a scoped gun to your eye to scope in (default 1, on); requires weapon motion. 0 = off.
 ; Also available in VR Settings > View & HUD > Camera & scope > Scope (OFF, FULL VIEW or LENS).
 ImmersiveScope=1
