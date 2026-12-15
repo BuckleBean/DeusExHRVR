@@ -105,10 +105,10 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             {L"Snap realignment",L"Align Jensen with the direction you face when you snap turn."},
             {L"Third-person alignment",L"Center the view when entering a ladder climb or third-person takedown."},
             {L"Left grip on ladders",L"Use left grip to climb when offered. Requires Forgiving Aim and both hands. Use Sprint or an unassigned grip."},
-            {L"Right temple",L"Squeeze the right grip by your right temple for Smart Vision, even in left-handed mode. Energy and unlock rules apply."},
-            {L"Left temple",L"Squeeze the left grip by your left temple for Cloak, even in left-handed mode. Energy and unlock rules apply."},
-            {L"Left hand to right shoulder",L"Reach across your chest to your right shoulder with your left hand. Squeeze once for Move Silently."},
-            {L"Right hand to left shoulder",L"Reach across your chest to your left shoulder. Hold the right grip for 0.4 seconds. Release early to cancel."},
+            {L"Right temple",L"Bring your right hand beside your right temple. Leave space between the controller and headset."},
+            {L"Left temple",L"Bring your left hand beside your left temple. Leave space between the controller and headset."},
+            {L"Left hand to right shoulder",L"Reach across your chest with your left hand and use the left grip."},
+            {L"Right hand to left shoulder",L"Reach across your chest with your right hand and use the right grip."},
             {L"Live vibration",L"Feel a short buzz when a gesture sends an aug command. The game still checks energy and availability."},
             {L"Device width",L"Set the width of e-books and pocket secretaries in centimeters."},
             {L"Newspaper width",L"Set the width of newspapers in centimeters."}
@@ -122,15 +122,17 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
                 k==HideCrosshair?L"Turn on Hide weapon first.":L"Turn on Pocket secretaries first.";
             row(i,fields[k].label,detail,s.draftPages.value(k)!=s.originalPages.value(k),
                 !enabled?L"INACTIVE":restart?L"RESTART GAME":s.tab==TabReading?L"NEXT READING":L"SAVE, THEN RESUME");
-            if(k<Device)choice(MainRow(i),!s.draftPages.on(k)?L"OFF":k==AugRight?L"SMART VISION":k==AugLeft?L"CLOAK":
-                                k==AugSilent?L"MOVE SILENTLY":k==AugTyphoon?L"TYPHOON":L"ON",enabled);
+            if(PlayerPages::location(k)){
+                constexpr const wchar_t* actions[]={L"OFF",L"SMART VISION",L"CLOAK",L"MOVE SILENTLY",L"TYPHOON"};
+                choice(MainRow(i),actions[unsigned(assigned(s.draftPages.flags,k))],enabled);
+            }else if(k<Device)choice(MainRow(i),s.draftPages.on(k)?L"ON":L"OFF",enabled);
             else{
                 swprintf_s(value,L"%u cm",s.draftPages.value(k));
                 number(MainMinus(i),MainPlus(i),value,enabled);
             }
         }
         if(s.tab==TabGestures){
-            Paragraph(L"For shoulders, reach across your chest. Move into place first, then squeeze the side grip. Hold for 0.4 seconds for Typhoon.",232,606,810,69);
+            Paragraph(L"Select a row to cycle through augs or Off. Move into place, then squeeze the side grip. Hold for 0.4 seconds for Typhoon.",232,606,810,69);
         }
     }else if(s.tab==TabPointers){
         row(0,L"Hand pointers",L"Show where the selected hands' interaction lines land in the world.",s.draftHandPointers!=s.originalHandPointers);choice(HandPointerRow,s.originalHandPointers?HandPointer::Label(s.draftHandPointers):L"UNAVAILABLE",s.originalHandPointers!=0);

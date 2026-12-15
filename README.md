@@ -4,7 +4,9 @@ Experimental VR mod for **Deus Ex: Human Revolution — Director's Cut**, using 
 
 Gameplay stereo, headset tracking, HUD alignment, motion-controlled weapon aiming, controller buttons, and selectable interaction/walking directions have been tested in-headset. Automatic widescreen menus and several lighting, shadow and sky corrections are included. This remains an experimental prerelease; weapon visibility at extreme viewing angles and untested missions/effects still need broader testing.
 
-Version 0.9.0 brings **in-hand reading and roomscale movement**. Pick up a pocket secretary or loot one from a character to read its gold page in your hand. E-books and newspapers follow the hand you used to interact. Jensen follows your physical turns and steps during ordinary gameplay. These features are enabled by default. Existing INI choices take precedence.
+Version 0.9.1 adds **assignable augmentation gestures** and improves roomscale recovery after interrupted movement. See **VR Settings > Controls > Aug gestures** to change or disable individual gestures.
+
+Pick up a pocket secretary or loot one from a character to read its gold page in your hand. E-books and newspapers follow the hand you used to interact. Jensen follows your physical turns and steps during ordinary gameplay. These features are enabled by default. Existing INI choices take precedence.
 
 In **VR Settings > Controls**, choose Head, Right Hand or Both Hands for interaction. The update also improves ladder interactions, terminal keyboards, keypads and shop menus. Use **F8 Capture** beside Recenter for a screenshot after you resume gameplay.
 
@@ -113,16 +115,20 @@ These are the buttons you will use to play. They emulate Xbox controller 1 when 
 
 Any of these can be remapped — see [Remapping buttons](#remapping-buttons).
 
-**Optional augmentation gestures**
+**Augmentation gestures**
 
-In **VR Settings > Controls > Aug gestures**, enable any combination, save and resume. Move the controller into place first, leaving a gap by the headset. Then squeeze the side grip. Release to repeat.
+In **VR Settings > Controls > Aug gestures**, select a location repeatedly to cycle through Smart Vision, Cloak, Move Silently, Typhoon and Off. Save and resume to apply. You can assign the same aug to multiple locations. Existing button shortcuts still work.
 
-| Augmentation | Controller position and grip | Default in `[VR]` |
+Move into position before squeezing the side grip. Leave a gap beside the headset. **Typhoon always requires a 0.4-second hold** in the same position. Squeeze once for the other augs. Release before repeating.
+
+| Controller position | Default action | INI key under [VR] |
 |---|---|---|
-| Smart Vision | Right hand by right temple, squeeze once | `AugGestureRight=0` |
-| Cloak | Left hand by left temple, squeeze once | `AugGestureLeft=0` |
-| Move Silently | Left hand by right shoulder, squeeze once | `AugGestureSilent=0` |
-| Typhoon | Right hand by left shoulder, hold for 0.4 seconds | `AugGestureTyphoon=0` |
+| Right hand by right temple | Smart Vision | `AugGestureRight` |
+| Left hand by left temple | Cloak | `AugGestureLeft` |
+| Left hand by right shoulder | Move Silently | `AugGestureSilent` |
+| Right hand by left shoulder | Typhoon | `AugGestureTyphoon` |
+
+All four gestures start enabled. Existing explicit assignments take precedence. Each key accepts 0 for Off, 1 for the location's default, 2 for Smart Vision, 3 for Cloak, 4 for Move Silently or 5 for Typhoon.
 
 For the shoulder gestures, face forward and reach across your chest to the opposite shoulder. The mod estimates shoulder positions from the headset. Releasing early or moving away cancels Typhoon. Gripping elsewhere keeps its usual action, even if you then raise your hand. The sides stay the same in left-handed mode. You can keep walking, and the usual button shortcuts still work.
 

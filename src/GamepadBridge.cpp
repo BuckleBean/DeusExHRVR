@@ -639,7 +639,7 @@ void LogAugGrip(WORD output,bool suppressed){
         "stance=%s height=%u viewAge=%u LS=%d raw=%04x gripRL=%.2f/%.2f menu=%d suppressed=%d block=%s feedbackRL=%llu/%llu "
         "head=%u/%d R=%d/%d %.1f,%.1f,%.1f L=%d/%d %.1f,%.1f,%.1f "
         "levelR=%.1f,%.1f,%.1f levelL=%.1f,%.1f,%.1f cm\n",
-        now,GetCurrentProcessId(),unsigned(playerPages.flags&PlayerPages::gestures),unsigned(augDelivery.pressed),
+        now,GetCurrentProcessId(),unsigned(playerPages.flags&PlayerPages::gestureMask),unsigned(augDelivery.pressed),
         unsigned(augDelivery.captured),augDelivery.result?augDelivery.result:augBlocked?augBlocked:"ready",unsigned(output),
         view.stance==1?"crouched":view.stance==2?"standing":"unknown",view.height,view.age,int(stick!=0),
         unsigned(latest.gamepad.buttons),double(Transport::RightGrip(latest.reserved)),double(Transport::LeftGrip(latest.reserved)),
@@ -1048,7 +1048,7 @@ void MenuTick(unsigned screenReasons) {
             if(imageSequence==m.saved) {
                 if(imagePending.scale)m.renderPercent=imageNext.scale=imagePending.scale;
                 if(imagePending.pages.after.present()){
-                    if((playerPages.flags^imagePending.pages.after.flags)&PlayerPages::gestures)augDelivery.interrupt();
+                    if((playerPages.flags^imagePending.pages.after.flags)&PlayerPages::gestureMask)augDelivery.interrupt();
                     m.pages=playerPages=imagePending.pages.after;
                     PlayerPages::pending.store(playerPages);
                 }

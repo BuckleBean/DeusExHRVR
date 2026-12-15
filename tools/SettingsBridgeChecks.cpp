@@ -641,7 +641,7 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedHudSize=0;
             assert(h.menu.renderPercent==100);
             const auto defaults=h.menu.pages;
-            assert(defaults.valid()&&defaults.flags==0xfff&&defaults.device==30&&defaults.news==42);
+            assert(defaults.valid()&&defaults.flags==0xffff&&defaults.device==30&&defaults.news==42);
             h.menu.requestedPages=defaults;h.menu.requestedPages.news=151;
             request(8997,30);assert(h.menu.result==2&&!PlayerPages::pending.load().present());
             h.menu.requestedPages=defaults;h.menu.requestedPages.flags=PlayerPages::bit(PlayerPages::Device);
@@ -658,6 +658,7 @@ int wmain(int argc,wchar_t** argv) {
             assert(!(beforeGestures.flags&PlayerPages::gestures));
             h.menu.requestedPages=beforeGestures;
             h.menu.requestedPages.flags|=PlayerPages::gestures;
+            h.menu.requestedPages.assign(PlayerPages::AugLeft,PlayerPages::Action::Typhoon);
             request(9000,30);
             for(int n=0;n<200&&h.menu.saved!=9000;++n){Sleep(10);GamepadBridge::MenuTick(2);}
             assert(h.menu.saved==9000&&GamepadBridge::playerPages==h.menu.requestedPages);
@@ -671,7 +672,7 @@ int wmain(int argc,wchar_t** argv) {
             for(auto key:{L"AugGestureSilent",L"AugGestureTyphoon",L"AugGestureVibration"})
                 assert(GetPrivateProfileIntW(L"VR",key,1,path.c_str())==0);
             h.menu.requestedPages={};PlayerPages::pending.store({});
-            printf("PASS Aug gestures: default off, verified live save and return to off\n");
+            printf("PASS Aug gestures: default assignments, verified live remap and return to off\n");
             assert(WritePrivateProfileStringW(L"VR",L"ExperimentalImageControls",L"0",path.c_str()));
             GamepadBridge::imageNext=ImagePresets::Read(path.c_str());
             assert(GamepadBridge::imageNext.scale==100);

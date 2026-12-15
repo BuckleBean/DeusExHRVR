@@ -124,6 +124,43 @@ inline void Feedback(){
     std::printf("PASS Aug vibration: four mappings, disabled, hold, cancellation and no repeat\n");
 }
 inline void RunAll(){
+    for(unsigned n=0;n<625;++n){
+        Values v{reading|room|gestures,30,42};
+        unsigned digits=n;
+        for(unsigned i=AugRight;i<AugVibration;++i,digits/=5)v.assign(i,PlayerPages::Action(digits%5));
+        Check(v.valid()&&(v.flags&~gestureMask)==(reading|room)&&v.on(AugVibration),"independent assignment fields");
+        digits=n;
+        for(unsigned i=AugRight;i<AugVibration;++i,digits/=5){
+            const unsigned a=digits%5;
+            Check(unsigned(assigned(v.flags,i))==a&&v.value(i)==(!a?0:a==1+i-AugRight?1:a+1),"all 625 layouts");
+        }
+    }
+    constexpr WORD actions[]={0,Vision,Cloak,AugGestures::Silent,AugGestures::Typhoon};
+    for(unsigned i=AugRight;i<AugVibration;++i){
+        const bool right=i==AugRight||i==AugTyphoon;
+        const WORD hand=right?Right:Left;
+        for(unsigned a=0;a<5;++a){
+            Values v{gestures,30,42};v.assign(i,PlayerPages::Action(a));
+            Check(v.valid()&&unsigned(assigned(v.flags,i))==a,"gesture assignment");
+            Trial sim;if(i>=AugSilent)sim.t=Pose(-.19f,-.21f,-.03f);
+            sim.step(100,0,v.flags);
+            sim.tracked=Transport::HeadTracked|(right?Transport::RightTracked:Transport::LeftTracked);
+            Check(sim.step(200,hand,v.flags)==(!a?hand:a==4?0:actions[a]),"remapped squeeze or ordinary grip");
+            if(a==4){
+                for(unsigned t:{300,400,500,599})Check(!sim.step(t,hand,v.flags),"no early Typhoon");
+                Check(sim.step(600,hand,v.flags)==actions[a],"400 ms in any location");
+            }
+            const auto buzz=sim.router.feedback;
+            Check((right?buzz.right:buzz.left)==(!a?0:a==4?600:200)&&!(right?buzz.left:buzz.right),"feedback follows hand");
+        }
+        Trial moved;Values both{augs,30,42};
+        both.assign(right?AugRight:AugLeft,PlayerPages::Action::Typhoon);
+        both.assign(right?AugTyphoon:AugSilent,PlayerPages::Action::Typhoon);
+        moved.step(100,0,both.flags);moved.step(200,hand,both.flags);
+        moved.t=Pose(-.19f,-.21f,-.03f);
+        for(unsigned t:{300,400,500,600})Check(!moved.step(t,hand,both.flags),"no hold transfer");
+    }
+    std::printf("PASS 4 gesture positions x 5 choices, hand-specific haptics, tracking and Typhoon timing\n");
     Feedback();
     Shoulders();
     for(auto hand:{Right,Left}){

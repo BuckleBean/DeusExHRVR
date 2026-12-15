@@ -203,7 +203,7 @@ struct State {
             draftPages.device!=originalPages.device||draftPages.news!=originalPages.news;
     }
     bool RoomChanged()const{return ((draftPages.flags^originalPages.flags)&PlayerPages::room)!=0;}
-    bool GesturesChanged()const{return ((draftPages.flags^originalPages.flags)&PlayerPages::gestures)!=0;}
+    bool GesturesChanged()const{return ((draftPages.flags^originalPages.flags)&PlayerPages::gestureMask)!=0;}
     unsigned PageOption(int i)const{
         if(tab==TabReading)return readingRows[i];
         return (tab==TabGestures?PlayerPages::AugRight:PlayerPages::Walking)+unsigned(i);
@@ -213,7 +213,10 @@ struct State {
             if(!MainRow(i).Has(x,y))continue;
             const unsigned option=PageOption(i);
             if(!draftPages.enabled(option))return;
-            if(option<PlayerPages::Device)draftPages.flags^=PlayerPages::bit(option);
+            if(PlayerPages::location(option)){
+                const auto current=PlayerPages::assigned(draftPages.flags,option);
+                draftPages.assign(option,PlayerPages::Action((unsigned(current)+1)%5));
+            }else if(option<PlayerPages::Device)draftPages.flags^=PlayerPages::bit(option);
             else if(MainMinus(i).Has(x,y)||MainPlus(i).Has(x,y)){
                 auto& cm=option==PlayerPages::Device?draftPages.device:draftPages.news;
                 cm=uint8_t(std::clamp(int(cm)+(MainPlus(i).Has(x,y)?1:-1),20,150));

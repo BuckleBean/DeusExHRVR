@@ -6,7 +6,7 @@
 #include "ButtonBindings.h"
 #include "PlayerPages.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=49;
+inline constexpr uint32_t Magic=0x52485844, Version=50;
 // Same monotonic clock in the game and companion. Only accepted gestures publish a pulse.
 struct AugFeedback {uint64_t right,left;};
 // Tracking quality for optional grip diagnostics. Validity remains in GripPose.

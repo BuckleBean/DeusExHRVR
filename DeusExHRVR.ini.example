@@ -116,15 +116,16 @@ NativeLookHeadingMaxDeg=5
 ; tracking, Xbox button emulation, weapon motion, and controller directions.
 ; Headset VR and Headset direction settings still work. Restart to apply.
 MotionControls=1
-; VR Settings > Controls > Aug gestures. Each gesture is optional.
-; Right toggles Smart Vision. Left toggles Cloak. Existing buttons still work.
-; Bring the controller beside the matching temple, then squeeze its side grip.
-AugGestureRight=0
-AugGestureLeft=0
-; Move Silently. Bring left controller by right shoulder, then squeeze left grip.
-AugGestureSilent=0
-; Typhoon. Bring right controller by left shoulder, then hold right grip for 0.4 s.
-AugGestureTyphoon=0
+; VR Settings > Controls > Aug gestures. Move into place, then squeeze the side grip.
+; 0 Off, 1 location default, 2 Smart Vision, 3 Cloak, 4 Move Silently, 5 Typhoon.
+; Typhoon always needs a 0.4 second hold. Release early to cancel.
+; Right temple defaults to Smart Vision. Left temple defaults to Cloak.
+AugGestureRight=1
+AugGestureLeft=1
+; Left hand at right shoulder defaults to Move Silently.
+AugGestureSilent=1
+; Right hand at left shoulder defaults to Typhoon.
+AugGestureTyphoon=1
 ; Short vibration in the hand that sends an aug command.
 AugGestureVibration=0
 ; Temporary diagnostic, DEV > Diagnostics > Aug gesture grips. Off by default.

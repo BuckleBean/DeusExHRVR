@@ -45,15 +45,21 @@ inline Position Locate(const Transport::Tracking& t,bool right){
                          -(f.x*delta.x+f.z*delta.z)/length};
     return {v,level,std::isfinite(v.x)&&std::isfinite(v.y)&&std::isfinite(v.z)};
 }
-inline WORD Match(const Position& pos,bool right,unsigned flags){
+inline unsigned Location(const Position& pos,bool right){
     using namespace PlayerPages;
-    if(pos.beside(right))return (flags&bit(right?AugRight:AugLeft))?(right?Vision:Cloak):0;
-    if(pos.across(right)&&(flags&bit(right?AugTyphoon:AugSilent)))return right?Typhoon:Silent;
-    return 0;
+    if(pos.beside(right))return right?AugRight:AugLeft;
+    if(pos.across(right))return right?AugTyphoon:AugSilent;
+    return Count;
+}
+inline WORD Match(unsigned location,unsigned flags){
+    constexpr WORD buttons[]={0,Vision,Cloak,Silent,Typhoon};
+    return buttons[unsigned(PlayerPages::assigned(flags,location))];
 }
 
 struct Router {
     WORD ready{},captured{},direction{},pressed{},candidate{};
+    unsigned holdLocation{};
+    bool commandRight{};
     uint64_t until{},holdStart{},lastSample{};
     Transport::AugFeedback feedback{};
     const char* result{};
@@ -84,28 +90,33 @@ struct Router {
             return;
         }
         if(!pressed&&!holdStart)return;
-        const WORD right=((pressed&Right)||holdStart)?Match(Locate(t,true),true,flags):0;
-        const WORD left=(pressed&Left)?Match(Locate(t,false),false,flags):0;
+        const unsigned r=((pressed&Right)||(holdStart&&commandRight))?Location(Locate(t,true),true):PlayerPages::Count;
+        const unsigned l=((pressed&Left)||(holdStart&&!commandRight))?Location(Locate(t,false),false):PlayerPages::Count;
+        const WORD right=Match(r,flags),left=Match(l,flags);
         // Claim a matching grip before normal bindings see it, even for an aborted hold.
         if(right&&(pressed&Right))captured|=Right;
-        if(left)captured|=Left;
+        if(left&&(pressed&Left))captured|=Left;
         vr.wButtons&=~captured;
         if(holdStart){
-            // Advance only on fresh samples with an unbroken grip at the shoulder.
-            if(left||!(down&Right)||right!=Typhoon||t.tick<lastSample||t.tick-lastSample>=MaxGapMs){
-                result=left?"both":"hold-cancelled";block();return;
+            // A hold cannot transfer to another hand or a second Typhoon location.
+            const bool conflict=commandRight?left!=0:right!=0;
+            if(conflict||!(down&(commandRight?Right:Left))||(commandRight?r:l)!=holdLocation||
+               (commandRight?right:left)!=Typhoon||t.tick<lastSample||t.tick-lastSample>=MaxGapMs){
+                result=conflict?"both":"hold-cancelled";block();return;
             }
             lastSample=t.tick;
             if(t.tick-holdStart<TyphoonHoldMs)return;
             // A frozen runtime estimate alone cannot complete a deliberate hold.
-            constexpr unsigned tracked=Transport::HeadTracked|Transport::RightTracked;
+            const unsigned tracked=Transport::HeadTracked|(commandRight?Transport::RightTracked:Transport::LeftTracked);
             if((t.reserved&tracked)!=tracked){result="hold-untracked";block();return;}
             holdStart=lastSample=0;candidate=Typhoon;
             return;
         }
         if(!left&&!right){result="outside-disabled-or-invalid";return;}
         if((right&&left)||now<until){result=(right&&left)?"both":"debounce";return;}
-        if(right==Typhoon){
+        commandRight=right!=0;
+        if(right==Typhoon||left==Typhoon){
+            holdLocation=commandRight?r:l;
             holdStart=lastSample=t.tick;result="typhoon-hold";return;
         }
         candidate=right?right:left;
@@ -122,8 +133,7 @@ struct Router {
             result=direction==Vision?"smart-vision":direction==Cloak?"cloak":direction==Silent?"move-silently":"typhoon";
             // Confirm the command once, after manual input and hold checks.
             if(flags&PlayerPages::bit(PlayerPages::AugVibration)){
-                const bool right=candidate==Vision||candidate==Typhoon;
-                (right?feedback.right:feedback.left)=now;
+                (commandRight?feedback.right:feedback.left)=now;
             }
             candidate=0;
         }

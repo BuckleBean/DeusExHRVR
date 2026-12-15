@@ -41,7 +41,15 @@
         assert(ui.draftPages.on(PlayerPages::AugSilent)&&ui.draftPages.on(PlayerPages::AugVibration));
         assert(!ui.draftPages.on(PlayerPages::AugTyphoon));
         click(Back);assert(ui.tab==TabControls);click(Discard);assert(!ui.Dirty());
-        click(PageLink);click(MainRow(1));click(MainRow(3));click(MainRow(4));click(Tab(TabMovement));click(Save);
+        click(PageLink);
+        for(unsigned n=1;n<=5;++n){
+            click(MainRow(0));
+            assert(unsigned(PlayerPages::assigned(ui.draftPages.flags,PlayerPages::AugRight))==n%5);
+        }
+        assert(!ui.Dirty());
+        for(int n=0;n<2;++n)click(MainRow(1));
+        for(int n=0;n<4;++n)click(MainRow(3));
+        click(MainRow(4));click(Tab(TabMovement));click(Save);
         assert(ui.saving&&ui.requestedPages.flags==(PlayerPages::bit(PlayerPages::AugLeft)|
                PlayerPages::bit(PlayerPages::AugTyphoon)|PlayerPages::bit(PlayerPages::AugVibration)));
         printf("PASS Aug gestures: independent sides, vibration, reading disabled, discard and save across tabs\n");

@@ -14,6 +14,17 @@ constexpr unsigned bit(unsigned i){return 1u<<i;}
 constexpr unsigned reading=bit(Walking)-1, room=bit(AugRight)-1-reading;
 constexpr unsigned temples=bit(AugRight)|bit(AugLeft), shoulders=bit(AugSilent)|bit(AugTyphoon);
 constexpr unsigned augs=temples|shoulders, gestures=augs|bit(AugVibration);
+// Keep the existing enable bits. Two spare bits per location encode a change
+// from its original action, so old enabled flags still mean the same thing.
+enum class Action : unsigned { Off, Vision, Cloak, Silent, Typhoon };
+constexpr bool location(unsigned i){return i>=AugRight&&i<AugVibration;}
+constexpr unsigned shift(unsigned i){return Count+2*(i-AugRight);}
+constexpr unsigned assignments=0xffu<<Count;
+constexpr unsigned gestureMask=gestures|assignments;
+constexpr Action assigned(unsigned flags,unsigned i){
+    if(!location(i)||!(flags&bit(i)))return Action::Off;
+    return Action(1+((i-AugRight)^((flags>>shift(i))&3u)));
+}
 inline constexpr const wchar_t* keys[]={
     L"ReaderInHand",L"PocketSecretaryInHand",L"PocketSecretaryLootInHand",L"PocketSecretaryYellow",
     L"ReaderHidesGun",L"ReaderHidesCrosshair",L"PhysicalWalking",L"PhysicalRotation",L"HeadCenteredTurning",
@@ -27,8 +38,22 @@ struct Values {
     bool operator==(const Values&)const=default;
     bool on(unsigned i)const{return (flags&bit(i))!=0;}
     bool present()const{return flags||device||news;}
-    bool valid()const{return flags<bit(Device)&&device>=20&&device<=150&&news>=20&&news<=150;}
-    unsigned value(unsigned i)const{return i==Device?device:i==News?news:unsigned(on(i));}
+    bool valid()const{
+        if(flags&~((bit(Device)-1)|assignments))return false;
+        for(unsigned i=AugRight;i<AugVibration;++i)
+            if(!on(i)&&(flags&(3u<<shift(i))))return false;
+        return device>=20&&device<=150&&news>=20&&news<=150;
+    }
+    void assign(unsigned i,Action action){
+        if(!location(i)||action>Action::Typhoon)return;
+        flags&=~(bit(i)|(3u<<shift(i)));
+        if(action!=Action::Off)flags|=bit(i)|(((unsigned(action)-1)^(i-AugRight))<<shift(i));
+    }
+    unsigned value(unsigned i)const{
+        // INI 0 and 1 retain their original meaning. Explicit actions use 2..5.
+        if(location(i)&&on(i))return (flags&(3u<<shift(i)))?1+unsigned(assigned(flags,i)):1;
+        return i==Device?device:i==News?news:unsigned(on(i));
+    }
     bool enabled(unsigned i)const{
         if(!valid())return false;
         if(i==InHand||(i>=Walking&&i<Device))return true;
@@ -41,8 +66,9 @@ static_assert(sizeof(Values)==8);
 inline Values Read(const wchar_t* path){
     Values v{};
     for(unsigned i=0;i<Device;++i){
-        const unsigned setting=GetPrivateProfileIntW(L"VR",keys[i],i<AugRight?1:0,path);
-        if(i<AugRight?setting!=0:setting==1)v.flags|=bit(i);
+        const unsigned setting=GetPrivateProfileIntW(L"VR",keys[i],i<AugVibration?1:0,path);
+        if(location(i)&&setting>=2&&setting<=5)v.assign(i,Action(setting-1));
+        else if(i<AugRight?setting!=0:setting==1)v.flags|=bit(i);
     }
     auto width=[&](unsigned i,unsigned fallback){
         unsigned n=GetPrivateProfileIntW(L"VR",keys[i],fallback,path);
