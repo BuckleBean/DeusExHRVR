@@ -23,18 +23,83 @@ struct Trial {
     AugGestures::Router router;
     GamepadMapping::Mapper mapper;
     Transport::Tracking t=Pose();
+    unsigned tracked=Transport::RightTracked|Transport::LeftTracked|Transport::HeadTracked;
     WORD step(uint64_t ms,WORD side=0,unsigned options=temples,const char* blocked=nullptr,float squeeze=1){
         GamepadMapping::Input input{};
         input.active=true;input.leftGrip=(side&Left)?squeeze:0;input.rightGrip=(side&Right)?squeeze:0;
         t.gamepad=mapper.Update(input,ms);
-        t.reserved=Transport::PackGrips(input.leftGrip,input.rightGrip);
+        t.tick=ms;t.reserved=tracked|Transport::PackGrips(input.leftGrip,input.rightGrip);
         XINPUT_GAMEPAD pad{};pad.wButtons=t.gamepad.buttons;
         router.filter(pad,t,options,ms,true,blocked);
         router.finish(pad,ms,options,false);
         return pad.wButtons;
     }
 };
+inline void Shoulders(){
+    using AugGestures::Silent;using AugGestures::Typhoon;
+    const auto shoulder=Pose(-.19f,-.21f,-.03f);
+    for(auto hz:{15,30,60,72,90,120,144,240}){
+        for(const auto yaw:{Transport::Quaternion{0,0,0,1},Transport::Quaternion{0,.70710678f,0,.70710678f},
+                            Transport::Quaternion{0,-1,0,0}}){
+            Trial sim;sim.t=Pose(-.19f,-.21f,-.03f,yaw);
+            sim.t.head.orientation=CameraMath::Multiply(yaw,{.38268343f,0,0,.92387953f});
+            sim.step(100,0,augs);
+            Check(sim.step(200,Left,augs)==Silent,"crossed left squeeze immediately sends Move Silently");
+            Check(!sim.step(350,Left,augs)&&!sim.step(400,0,augs),"no repeat or release leak");
+            unsigned first{};
+            for(unsigned i=0;i<=unsigned(hz);++i){
+                const auto ms=1000*i/hz;
+                if(!first&&ms>=400)first=ms;
+                const auto expected=first&&ms<first+120?Typhoon:0;
+                Check(sim.step(500+ms,Right,augs)==expected,"one Typhoon after 400 ms while facing different headings");
+            }
+            sim.step(1550,0,augs);
+            Check(!sim.step(1600,Both,augs)&&!sim.step(1800,Right,augs)&&!sim.router.holdStart,
+                  "simultaneous shoulder grips choose neither action");
+        }
+    }
+    for(auto off:{Pose(.20f,-.25f),Pose(-.04f,-.25f),Pose(-.37f,-.20f),Pose(-.22f,-.42f),
+                  Pose(-.19f,-.05f),Pose(-.17f,-.22f,-.27f),Pose(-.17f,-.18f,.19f)}){
+        Trial sim;sim.t=off;sim.step(100,0,shoulders);
+        Check(sim.step(150,Both,shoulders)==Both,"same side, center, too high, low, far or forward keep normal controls");
+        sim.t=shoulder;
+        Check(sim.step(200,Both,shoulders)==Both,"crossing after squeeze cannot steal grip");
+    }
+    for(int cancel=0;cancel<10;++cancel){
+        Trial sim;sim.t=shoulder;sim.step(100,0,augs);
+        for(uint64_t ms=200;ms<=500;ms+=100)Check(!sim.step(ms,Right,augs),"no early Typhoon");
+        Check(sim.router.holdStart==200,"shoulder hold armed");
+        switch(cancel){
+        case 0: sim.step(599,0,augs);break;
+        case 1: sim.t=Pose();sim.step(580,Right,augs);break;
+        case 2: sim.t.rightGrip.valid=0;sim.step(580,Right,augs);break;
+        case 3: sim.step(580,Right,augs,"menu");break;
+        case 4: sim.step(580,Right,temples);break;
+        case 5: sim.router.interrupt();break;
+        case 6: sim.step(580,Both,augs);break;
+        case 7: sim.step(650,Right,augs);break;
+        case 8: sim.tracked=0;sim.step(600,Right,augs);break;
+        case 9: {XINPUT_GAMEPAD manual{};manual.wButtons=Vision;sim.router.finish(manual,580,augs,false);break;}
+        }
+        Check(!sim.router.holdStart&&!sim.router.direction,"release, movement, invalid data, competing input and interruption cancel hold");
+        if(cancel!=0){
+            sim.t=shoulder;
+            Check(!sim.step(710,Right,augs)&&!sim.step(1100,Right,augs),"cancelled squeeze stays swallowed with no late command");
+        }
+    }
+    Trial sim;sim.t=shoulder;sim.step(100);
+    Check(sim.step(150,Both,temples)==Both,"temples alone preserve both shoulder bindings");
+    sim.step(200);Check(sim.step(250,Both,bit(AugSilent))==(Silent|Right),"Move Silently enabled independently");
+    sim.step(400);Check(sim.step(450,Both,bit(AugTyphoon))==Left,"Typhoon enabled independently");
+    sim.router.interrupt();sim.step(550);
+    Check(!sim.step(600,Left,gestures)&&sim.router.practiceSilent==1,"silent practice acknowledges left grip");
+    sim.step(800);
+    for(uint64_t ms=900;ms<=1500;ms+=100)Check(!sim.step(ms,Right,gestures),"Typhoon practice never sends a command");
+    Check(sim.router.practiceTyphoon==1&&!sim.router.practiceRight&&!sim.router.practiceLeft,"separate shoulder practice counts");
+    std::printf("PASS Cross-body grips: directions, timing, cancellations, original bindings, practice and independent switches\n");
+}
 inline void RunAll(){
+    Shoulders();
     for(auto hand:{Right,Left}){
         const WORD aug=hand==Right?Vision:Cloak;
         for(auto hz:{15,30,60,72,90,120,144,240}){
@@ -73,7 +138,7 @@ inline void RunAll(){
         Check(sim.step(250,hand)==hand,"invalid grip cannot trigger");
         sim.t=Pose();sim.step(300);
         Check(sim.step(350,hand,bit(hand==Right?AugLeft:AugRight))==hand,"disabled grip remains ordinary");
-        sim.step(400);
+        sim.step(400);sim.tracked=0;
         Check(sim.step(450,hand,temples,"blocked")==hand&&sim.step(500,hand)==hand,"no delayed action from blocked input");
         sim.step(550);
         Check(sim.step(600,hand)==aug,"valid estimated pose accepted without tracked bits");

@@ -34,13 +34,15 @@
             input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
         };
         click(Entry);click(Tab(TabControls));assert(ui.HelpRows()==7);click(PageLink);
-        assert(ui.tab==TabGestures&&ui.HelpRows()==3&&!ui.Dirty());
-        click(MainRow(0));click(MainRow(2));
-        assert(ui.Changes()==2&&ui.GesturesChanged()&&!ui.ReadingChanged()&&!ui.RoomChanged());
+        assert(ui.tab==TabGestures&&ui.HelpRows()==5&&!ui.Dirty());
+        click(MainRow(0));click(MainRow(2));click(MainRow(4));
+        assert(ui.Changes()==3&&ui.GesturesChanged()&&!ui.ReadingChanged()&&!ui.RoomChanged());
         assert(ui.draftPages.on(PlayerPages::AugRight)&&!ui.draftPages.on(PlayerPages::AugLeft));
+        assert(ui.draftPages.on(PlayerPages::AugSilent)&&ui.draftPages.on(PlayerPages::AugPractice));
+        assert(!ui.draftPages.on(PlayerPages::AugTyphoon));
         click(Back);assert(ui.tab==TabControls);click(Discard);assert(!ui.Dirty());
-        click(PageLink);click(MainRow(1));click(Tab(TabMovement));click(Save);
-        assert(ui.saving&&ui.requestedPages.flags==PlayerPages::bit(PlayerPages::AugLeft));
+        click(PageLink);click(MainRow(1));click(MainRow(3));click(Tab(TabMovement));click(Save);
+        assert(ui.saving&&ui.requestedPages.flags==(PlayerPages::bit(PlayerPages::AugLeft)|PlayerPages::bit(PlayerPages::AugTyphoon)));
         printf("PASS Aug gestures: independent sides, practice, reading disabled, discard and save across tabs\n");
     }
     // Combined options retain custom INI pairs until explicitly changed.

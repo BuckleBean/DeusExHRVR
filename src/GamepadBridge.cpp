@@ -619,18 +619,20 @@ void LogAugGrip(WORD output){
     static unsigned lines{};
     static uint64_t next{};
     const auto now=GetTickCount64();
-    if(lines>=600||(!augDelivery.pressed&&now<next))return;
+    if(lines>=600||(!augDelivery.pressed&&!augDelivery.result&&now<next))return;
     next=now+10000;
     const auto r=AugGestures::Locate(latest,true),l=AugGestures::Locate(latest,false);
     FILE* file{};
     if(LogState::open(DeveloperSettings::AugLog,&file,"DeusExHRVR-aug-gestures.log","a"))return;
     fprintf(file,"tick=%llu session=%lu flags=%04x pressed=%04x captured=%04x decision=%s output=%04x "
-        "head=%u/%d R=%d/%d %.1f,%.1f,%.1f L=%d/%d %.1f,%.1f,%.1f cm\n",
+        "head=%u/%d R=%d/%d %.1f,%.1f,%.1f L=%d/%d %.1f,%.1f,%.1f "
+        "levelR=%.1f,%.1f,%.1f levelL=%.1f,%.1f,%.1f cm\n",
         now,GetCurrentProcessId(),unsigned(playerPages.flags&PlayerPages::gestures),unsigned(augDelivery.pressed),
         unsigned(augDelivery.captured),augDelivery.result?augDelivery.result:augBlocked?augBlocked:"ready",unsigned(output),
         latest.valid,!!(latest.reserved&Transport::HeadTracked),
         r.valid,!!(latest.reserved&Transport::RightTracked),r.local.x*100.,r.local.y*100.,r.local.z*100.,
-        l.valid,!!(latest.reserved&Transport::LeftTracked),l.local.x*100.,l.local.y*100.,l.local.z*100.);
+        l.valid,!!(latest.reserved&Transport::LeftTracked),l.local.x*100.,l.local.y*100.,l.local.z*100.,
+        r.level.x*100.,r.level.y*100.,r.level.z*100.,l.level.x*100.,l.level.y*100.,l.level.z*100.);
     LogState::close(DeveloperSettings::AugLog,file,++lines>=600);
 }
 bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
@@ -653,7 +655,7 @@ bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
         std::memcpy(&raw,&latest.gamepad.buttons,sizeof(raw));
     }
     RouteIndependentInput(raw,vrAvailable,physical,physicalAvailable);
-    if((playerPages.flags&PlayerPages::temples)||augDelivery.captured||(developerConfigured&DeveloperSettings::AugLogBit)){
+    if((playerPages.flags&PlayerPages::augs)||augDelivery.captured||(developerConfigured&DeveloperSettings::AugLogBit)){
         augBlocked=AugBlock(now,physical.wButtons);
         augDelivery.filter(raw,latest,playerPages.flags,now,vrAvailable&&!menuBlocked,augBlocked);
     }
@@ -756,7 +758,7 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     const XINPUT_GAMEPAD real=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
     const bool suppressed=menuGate.Physical(menuBlocked,real);
     if(suppressed)pad={}; // includes physical pad release after closing
-    if(playerPages.flags&PlayerPages::temples)
+    if(playerPages.flags&PlayerPages::augs)
         augDelivery.finish(pad,GetTickCount64(),playerPages.flags,suppressed);
     LogAugGrip(pad.wButtons);
     if(latest.gamepad.valid&&(pad.wButtons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_B)))menuABTick=latest.tick;
@@ -897,6 +899,7 @@ void MenuTick(unsigned screenReasons) {
     m.renderPercent=imageNext.scale;
     m.pages=playerPages;m.pageCold=PlayerPages::cold.load();
     m.practiceRight=augDelivery.practiceRight;m.practiceLeft=augDelivery.practiceLeft;
+    m.practiceSilent=augDelivery.practiceSilent;m.practiceTyphoon=augDelivery.practiceTyphoon;
     m.brightness=ImageAdjust::Encode(imageBrightness);m.contrast=ImageAdjust::Encode(imageContrast);
     m.quickBar=EngineCamera::QuickBarSetting();m.crosshair=EngineCamera::CrosshairSetting();m.handPointers=EngineCamera::HandPointerSetting();m.coverFollow=EngineCamera::CoverFollowSetting();m.immersiveScope=EngineCamera::ImmersiveScopeSetting();m.scopeStyle=uint8_t(EngineCamera::ScopeStyleSetting());m.scopeSteady=uint8_t(EngineCamera::ScopeSteadySetting());m.scopeShadow=uint8_t(EngineCamera::ScopeShadowSetting());
     m.response=EngineCamera::MovementResponse();

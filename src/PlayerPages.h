@@ -9,19 +9,20 @@
 namespace PlayerPages {
 enum Option : unsigned { InHand, Secretary, Loot, Gold, HideGun, HideCrosshair,
     Walking, Rotation, Pivot, Realign, ThirdPerson, Ladder,
-    AugRight, AugLeft, AugPractice, Device, News, Count };
+    AugRight, AugLeft, AugSilent, AugTyphoon, AugPractice, Device, News, Count };
 constexpr unsigned bit(unsigned i){return 1u<<i;}
 constexpr unsigned reading=bit(Walking)-1, room=bit(AugRight)-1-reading;
-constexpr unsigned temples=bit(AugRight)|bit(AugLeft), gestures=temples|bit(AugPractice);
+constexpr unsigned temples=bit(AugRight)|bit(AugLeft), shoulders=bit(AugSilent)|bit(AugTyphoon);
+constexpr unsigned augs=temples|shoulders, gestures=augs|bit(AugPractice);
 inline constexpr const wchar_t* keys[]={
     L"ReaderInHand",L"PocketSecretaryInHand",L"PocketSecretaryLootInHand",L"PocketSecretaryYellow",
     L"ReaderHidesGun",L"ReaderHidesCrosshair",L"PhysicalWalking",L"PhysicalRotation",L"HeadCenteredTurning",
     L"SnapRealign",L"AlignThirdPerson",L"LeftGripLadder",L"AugGestureRight",L"AugGestureLeft",
-    L"AugGesturePractice",L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm"};
+    L"AugGestureSilent",L"AugGestureTyphoon",L"AugGesturePractice",L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm"};
 static_assert(sizeof(keys)/sizeof(*keys)==Count);
 struct Values {
-    uint16_t flags{};
-    uint8_t device{},news{};
+    uint32_t flags{};
+    uint16_t device{},news{};
     bool operator==(const Values&)const=default;
     bool on(unsigned i)const{return (flags&bit(i))!=0;}
     bool present()const{return flags||device||news;}
@@ -35,12 +36,12 @@ struct Values {
         return i!=HideCrosshair||on(HideGun);
     }
 };
-static_assert(sizeof(Values)==4);
+static_assert(sizeof(Values)==8);
 inline Values Read(const wchar_t* path){
     Values v{};
     for(unsigned i=0;i<Device;++i){
         const unsigned setting=GetPrivateProfileIntW(L"VR",keys[i],i<AugRight?1:0,path);
-        if(i<AugRight?setting!=0:setting==1)v.flags|=uint16_t(bit(i));
+        if(i<AugRight?setting!=0:setting==1)v.flags|=bit(i);
     }
     auto width=[&](unsigned i,unsigned fallback){
         unsigned n=GetPrivateProfileIntW(L"VR",keys[i],fallback,path);

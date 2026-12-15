@@ -728,6 +728,7 @@ struct Bridge {
                 "set this game's controller binding in SteamVR back to the default.",static_cast<unsigned long long>(ControllerInput::PosesMissingMs/1000));
         }
         const auto previousRight=menuGame.practiceRight,previousLeft=menuGame.practiceLeft;
+        const auto previousSilent=menuGame.practiceSilent,previousTyphoon=menuGame.practiceTyphoon;
         const bool practiceWasOn=menuGame.pages.on(PlayerPages::AugPractice);
         MenuInput(tracking);
         if(menuUI.recenterPulse){recenter=true;Log("Menu recenter countdown completed");}
@@ -740,8 +741,8 @@ struct Bridge {
         if(practiceWasOn&&menuGame.pages.on(PlayerPages::AugPractice)&&!recenter&&!menuUI.blocked&&
            state==XR_SESSION_STATE_FOCUSED&&Transport::Fresh(menuGame.gameTick,GetTickCount64())&&
            !menuGame.eligible&&!menuGame.pointerEligible){
-            if(previousRight!=menuGame.practiceRight)controller.Vibrate(session,false,140);
-            if(previousLeft!=menuGame.practiceLeft)controller.Vibrate(session,true,140);
+            if(previousRight!=menuGame.practiceRight||previousTyphoon!=menuGame.practiceTyphoon)controller.Vibrate(session,false,140);
+            if(previousLeft!=menuGame.practiceLeft||previousSilent!=menuGame.practiceSilent)controller.Vibrate(session,true,140);
         }
         // Low-rate status for an ordinary later session; no calibration gesture needed.
         static uint64_t gripLogTick{};

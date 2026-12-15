@@ -71,7 +71,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(4,L"Interaction method",L"Choose how to select objects. With Both Hands, either hand can select a target when Forgiving Aim is on. Button bindings stay the same.",s.draftInteraction!=s.originalInteraction);
         choice(Interaction,DirectionConfig::Interaction::Label(s.draftInteraction));
         row(5,L"Grenades",L"Choose throw direction and whether to show the landing ring.",s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker);control(Grenades,L"CONFIGURE  >");
-        row(6,L"Aug gestures",L"Squeeze the side grip beside your temple for Smart Vision or Cloak. The usual button controls still work.",s.GesturesChanged());
+        row(6,L"Aug gestures",L"Use the side grips near your temples or opposite shoulders. Choose each aug separately. Button shortcuts still work.",s.GesturesChanged());
         control(PageLink,L"CONFIGURE  >",s.draftPages.valid());
     }else if(s.tab==TabGrenades){
         row(0,L"Grenade aim",L"Choose which direction steers grenade throws. Default uses the game's own aim.",s.draftThrowAim!=s.originalThrowAim);choice(ThrowAimRow,s.originalThrowAim?(s.draftThrowAim==2?L"HEAD":s.draftThrowAim==3?L"RIGHT HAND":s.draftThrowAim==4?L"LEFT HAND":L"DEFAULT"):L"UNAVAILABLE",s.originalThrowAim!=0);
@@ -107,7 +107,9 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             {L"Left grip on ladders",L"Use left grip to climb when offered. Requires Forgiving Aim and both hands. Use Sprint or an unassigned grip."},
             {L"Right temple",L"Squeeze the right grip by your right temple for Smart Vision, even in left-handed mode. Energy and unlock rules apply."},
             {L"Left temple",L"Squeeze the left grip by your left temple for Cloak, even in left-handed mode. Energy and unlock rules apply."},
-            {L"Practice only",L"Try an enabled side in gameplay. A short vibration confirms each squeeze. Turn Practice off to use your augs."},
+            {L"Left hand to right shoulder",L"Bring your left controller near your right shoulder, then squeeze the left grip once for Move Silently."},
+            {L"Right hand to left shoulder",L"Hold the right grip by your left shoulder for 0.4 seconds for Typhoon. Release early or move away to cancel."},
+            {L"Practice only",L"Practice any enabled gesture in gameplay. A vibration confirms each one. Turn Practice off to use your augs."},
             {L"Device width",L"Set the width of e-books and pocket secretaries in centimeters."},
             {L"Newspaper width",L"Set the width of newspapers in centimeters."}
         };
@@ -120,18 +122,18 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
                 k==HideCrosshair?L"Turn on Hide weapon first.":L"Turn on Pocket secretaries first.";
             row(i,fields[k].label,detail,s.draftPages.value(k)!=s.originalPages.value(k),
                 !enabled?L"INACTIVE":restart?L"RESTART GAME":s.tab==TabReading?L"NEXT READING":L"SAVE, THEN RESUME");
-            if(k<Device)choice(MainRow(i),!s.draftPages.on(k)?L"OFF":k==AugRight?L"SMART VISION":k==AugLeft?L"CLOAK":L"ON",enabled);
+            if(k<Device)choice(MainRow(i),!s.draftPages.on(k)?L"OFF":k==AugRight?L"SMART VISION":k==AugLeft?L"CLOAK":
+                                k==AugSilent?L"MOVE SILENTLY":k==AugTyphoon?L"TYPHOON":L"ON",enabled);
             else{
                 swprintf_s(value,L"%u cm",s.draftPages.value(k));
                 number(MainMinus(i),MainPlus(i),value,enabled);
             }
         }
         if(s.tab==TabGestures){
-            const auto gold=RGB(233,185,79);
-            Paragraph(L"HOW TO USE",232,444,794,38,gold);
-            Paragraph(L"Bring the controller beside your temple, leaving a gap by the headset. Then squeeze the side grip once. Release to repeat. Gripping elsewhere works as usual.",232,488,794,136);
-            swprintf_s(value,L"Practice squeezes      Right  %u      Left  %u",unsigned(game.practiceRight),unsigned(game.practiceLeft));
-            Text(value,232,636,794,52,false,true);
+            Paragraph(L"Move into place first, then squeeze the side grip. Hold for 0.4 seconds for Typhoon. Release to repeat. Leave a gap by the headset.",232,552,794,103);
+            swprintf_s(value,L"Practice     Vision %u    Cloak %u    Silent %u    Typhoon %u",unsigned(game.practiceRight),
+                       unsigned(game.practiceLeft),unsigned(game.practiceSilent),unsigned(game.practiceTyphoon));
+            Text(value,232,662,814,52,false,true);
         }
     }else if(s.tab==TabPointers){
         row(0,L"Hand pointers",L"Show where the selected hands' interaction lines land in the world.",s.draftHandPointers!=s.originalHandPointers);choice(HandPointerRow,s.originalHandPointers?HandPointer::Label(s.draftHandPointers):L"UNAVAILABLE",s.originalHandPointers!=0);

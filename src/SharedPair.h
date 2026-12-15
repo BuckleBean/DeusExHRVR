@@ -6,7 +6,7 @@
 #include "ButtonBindings.h"
 #include "PlayerPages.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=46;
+inline constexpr uint32_t Magic=0x52485844, Version=47;
 // Tracking quality for optional grip diagnostics. Validity remains in GripPose.
 inline constexpr uint32_t RightTracked=2,LeftTracked=4,HeadTracked=8;
 struct alignas(8) MenuState {
@@ -84,8 +84,9 @@ struct alignas(8) MenuState {
     PlayerPages::Values pages,requestedPages;
     uint32_t pageCold;
     uint16_t practiceRight,practiceLeft; // Session counts acknowledged by the game, for practice feedback.
+    uint16_t practiceSilent,practiceTyphoon;
 };
-static_assert(sizeof(MenuState)==640 && offsetof(MenuState,pages)==624 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
+static_assert(sizeof(MenuState)==656 && offsetof(MenuState,pages)==624 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};
 struct Vector {float x,y,z;};
 struct Pose {Quaternion orientation;Vector position;};
@@ -142,7 +143,7 @@ struct alignas(8) Header {
     uint32_t menuPadding;
     MenuState menu;
 };
-static_assert(sizeof(Header)==1400);
+static_assert(sizeof(Header)==1416);
 static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==368);
 inline bool Compatible(const Header* h,DWORD pid) {
     return h && h->magic==Magic && h->version==Version && h->pid==pid;

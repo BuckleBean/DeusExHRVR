@@ -213,7 +213,7 @@ struct State {
             if(!MainRow(i).Has(x,y))continue;
             const unsigned option=PageOption(i);
             if(!draftPages.enabled(option))return;
-            if(option<PlayerPages::Device)draftPages.flags^=uint16_t(PlayerPages::bit(option));
+            if(option<PlayerPages::Device)draftPages.flags^=PlayerPages::bit(option);
             else if(MainMinus(i).Has(x,y)||MainPlus(i).Has(x,y)){
                 auto& cm=option==PlayerPages::Device?draftPages.device:draftPages.news;
                 cm=uint8_t(std::clamp(int(cm)+(MainPlus(i).Has(x,y)?1:-1),20,150));
@@ -223,7 +223,7 @@ struct State {
     }
     int HelpRows()const{
         if(!developer&&tab==TabReading)return 8;
-        if(!developer&&tab==TabGestures)return 3;
+        if(!developer&&tab==TabGestures)return PlayerPages::Device-PlayerPages::AugRight;
         if(!developer&&(tab==TabMovement||tab==TabView||tab==TabControls))return 7;
         if(developer)return devTab==1?2:std::min(DevRows,int(DeveloperSettings::Count)-devPage*DevRows);
         if(tab==TabImage&&originalImage.scale)return 4;

@@ -113,13 +113,20 @@ These are the buttons you will use to play. They emulate Xbox controller 1 when 
 
 Any of these can be remapped — see [Remapping buttons](#remapping-buttons).
 
-**Optional temple gestures (prototype)**
+**Optional augmentation gestures**
 
-In **VR Settings > Controls > Aug gestures**, enable the right temple for **Smart Vision** or the left for **Cloak**, or enable both. Save and resume. Bring the matching controller beside your temple, leaving a gap by the headset. Then squeeze the side grip once. Release to repeat. You can keep your hand there. Gripping elsewhere keeps its usual action, even if you then raise your hand. The sides stay the same in left-handed mode. You can keep walking, and the usual button shortcuts still work.
+In **VR Settings > Controls > Aug gestures**, enable any combination, save and resume. Move the controller into place first, leaving a gap by the headset. Then squeeze the side grip. Release to repeat.
 
-For a rehearsal, enable **Practice only** along with the sides you want to try. In ordinary first-person play, a recognized squeeze gives a short vibration and increments that side's practice count on this page. Practice sends no aug commands. Turn Practice off and save to use the enabled gestures. The game handles unlocks, energy and whether a command turns an aug on or off.
+| Augmentation | Controller position and grip | Default in `[VR]` |
+|---|---|---|
+| Smart Vision | Right hand by right temple, squeeze once | `AugGestureRight=0` |
+| Cloak | Left hand by left temple, squeeze once | `AugGestureLeft=0` |
+| Move Silently | Left hand by right shoulder, squeeze once | `AugGestureSilent=0` |
+| Typhoon | Right hand by left shoulder, hold for 0.4 seconds | `AugGestureTyphoon=0` |
 
-All three settings default to off. Set `[VR]` keys `AugGestureRight=0`, `AugGestureLeft=0` and `AugGesturePractice=0` to restore the defaults. Changes made in VR Settings apply on Save without restarting.
+Face forward for the shoulder gestures. The mod estimates shoulder positions from the headset. Releasing early or moving away cancels Typhoon. Gripping elsewhere keeps its usual action, even if you then raise your hand. The sides stay the same in left-handed mode. You can keep walking, and the usual button shortcuts still work.
+
+Enable **Practice only** (`AugGesturePractice=0` by default) to rehearse in ordinary first-person play. A recognized gesture gives a short vibration and increments its practice count on this page without sending an aug command. Turn Practice off and save to use the enabled gestures. Changes apply on Save without restarting. The game handles unlocks, energy and aug availability.
 
 For temporary troubleshooting, **DEV > Diagnostics > Aug gesture grips** (`AugGestureLog=1` under `[VR]`) records controller positions relative to the headset, tracking status, grip presses, decisions and outgoing buttons in `DeusExHRVR-aug-gestures.log` in the game folder. It also records a status line after ten seconds without a press, up to 600 lines per session. Switch it off and save after testing. The default is `AugGestureLog=0`.
 
