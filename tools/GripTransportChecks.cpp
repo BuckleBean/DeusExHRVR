@@ -112,6 +112,13 @@ int main(int argc,char** argv){try{
     leftAim.flags=3;sample(false);Check(!t.leftController.valid,"left aim cleared on focus loss");
     sample();
     Check(t.leftGrip.valid && t.rightGrip.valid && t.rightController.valid,"all three poses valid");
+    Check(!input.rightGripTracked&&!input.leftGripTracked,"inferred grips cannot trigger gestures");
+    right.flags|=XR_SPACE_LOCATION_POSITION_TRACKED_BIT;sample();
+    Check(input.rightGripTracked&&!input.leftGripTracked,"grip tracking is per hand");
+    left.flags=right.flags;sample();
+    Check(input.rightGripTracked&&input.leftGripTracked,"both grip positions tracked");
+    sample(false);Check(!input.rightGripTracked&&!input.leftGripTracked,"focus loss clears gesture tracking");
+    left.flags=right.flags=3;sample();
     Check(t.leftGrip.pose.position.x==-1 && t.rightGrip.pose.position.x==4 && t.rightController.aim.position.x==7,"poses independently copied without offsets");
     for(auto flags:{XrSpaceLocationFlags(0),XrSpaceLocationFlags(1),XrSpaceLocationFlags(2)}){
         left.flags=flags;sample();Check(!t.leftGrip.valid && t.leftGrip.pose.position.x==0 && t.rightGrip.valid && t.rightController.valid,"partial left tracking cleared independently");
@@ -128,6 +135,7 @@ int main(int argc,char** argv){try{
     input.Reset();input.Reset();Check(Mock::destroyedSpaces==4 && Mock::spaces.empty(),"all spaces cleaned up once");sample();Check(!t.leftGrip.valid && !t.rightGrip.valid,"reset clears sampling");
     Transport::Header h{};h.magic=Transport::Magic;h.version=Transport::Version;h.pid=123;
     Check(Transport::Compatible(&h,123),"matching transport");h.version=5;Check(!Transport::Compatible(&h,123),"v5 must be rejected");h.version=Transport::Version;
+    h.version=44;Check(!Transport::Compatible(&h,123),"pre-gesture transport rejected");h.version=Transport::Version;
     Check(!Transport::Compatible(&h,124) && !Transport::Compatible(nullptr,123),"wrong process/null rejected");
     auto fixture=Fixture();Transport::WriteTracking(&h,fixture);Transport::Tracking out{};Transport::TrackingReader reader;
     Check(reader.Read(&h,out,1000) && !memcmp(&out,&fixture,sizeof(out)),"mailbox preserves both grip poses");

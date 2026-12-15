@@ -4,17 +4,20 @@
 #include <cstdint>
 #include <cwchar>
 
-// The first six switches belong to Reading, the next six to Roomscale.
+// Six Reading switches, six Roomscale switches, then the optional Aug gestures.
 // Widths distinguish a real all-off selection from an absent request.
 namespace PlayerPages {
 enum Option : unsigned { InHand, Secretary, Loot, Gold, HideGun, HideCrosshair,
-    Walking, Rotation, Pivot, Realign, ThirdPerson, Ladder, Device, News, Count };
+    Walking, Rotation, Pivot, Realign, ThirdPerson, Ladder,
+    AugRight, AugLeft, AugPractice, Device, News, Count };
 constexpr unsigned bit(unsigned i){return 1u<<i;}
-constexpr unsigned reading=bit(Walking)-1, room=bit(Device)-1-reading;
+constexpr unsigned reading=bit(Walking)-1, room=bit(AugRight)-1-reading;
+constexpr unsigned temples=bit(AugRight)|bit(AugLeft), gestures=temples|bit(AugPractice);
 inline constexpr const wchar_t* keys[]={
     L"ReaderInHand",L"PocketSecretaryInHand",L"PocketSecretaryLootInHand",L"PocketSecretaryYellow",
     L"ReaderHidesGun",L"ReaderHidesCrosshair",L"PhysicalWalking",L"PhysicalRotation",L"HeadCenteredTurning",
-    L"SnapRealign",L"AlignThirdPerson",L"LeftGripLadder",L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm"};
+    L"SnapRealign",L"AlignThirdPerson",L"LeftGripLadder",L"AugGestureRight",L"AugGestureLeft",
+    L"AugGesturePractice",L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm"};
 static_assert(sizeof(keys)/sizeof(*keys)==Count);
 struct Values {
     uint16_t flags{};
@@ -26,7 +29,7 @@ struct Values {
     unsigned value(unsigned i)const{return i==Device?device:i==News?news:unsigned(on(i));}
     bool enabled(unsigned i)const{
         if(!valid())return false;
-        if(i==InHand||(i>=Walking&&i<=Ladder))return true;
+        if(i==InHand||(i>=Walking&&i<Device))return true;
         if(!on(InHand))return false;
         if(i==Loot||i==Gold)return on(Secretary);
         return i!=HideCrosshair||on(HideGun);
@@ -35,8 +38,10 @@ struct Values {
 static_assert(sizeof(Values)==4);
 inline Values Read(const wchar_t* path){
     Values v{};
-    for(unsigned i=0;i<Device;++i)
-        if(GetPrivateProfileIntW(L"VR",keys[i],1,path))v.flags|=uint16_t(bit(i));
+    for(unsigned i=0;i<Device;++i){
+        const unsigned setting=GetPrivateProfileIntW(L"VR",keys[i],i<AugRight?1:0,path);
+        if(i<AugRight?setting!=0:setting==1)v.flags|=uint16_t(bit(i));
+    }
     auto width=[&](unsigned i,unsigned fallback){
         unsigned n=GetPrivateProfileIntW(L"VR",keys[i],fallback,path);
         return uint8_t(n>=20&&n<=150?n:fallback);

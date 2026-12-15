@@ -35,6 +35,8 @@ public:
         return now>=since && now-since>=PosesMissingMs;
     }
     GamepadMapping::Input raw{};
+    // Valid but inferred positions can still draw hands. Gesture motion needs tracking.
+    bool rightGripTracked{},leftGripTracked{};
     void SuppressMapping(){mapper.Reset();}
     void Reset() {
         if(aimSpace)xrDestroySpace(aimSpace);
@@ -45,6 +47,7 @@ public:
         aimSpace=leftAimSpace=XR_NULL_HANDLE;actions=XR_NULL_HANDLE;
         leftGripSpace=rightGripSpace=XR_NULL_HANDLE;
         for(auto& a:action)a=XR_NULL_HANDLE;
+        rightGripTracked=leftGripTracked=false;
         mapper.Reset();noPoseTiming=false;
     }
     void SetLeftClickDelayMs(uint64_t ms){mapper.SetLeftClickDelay(ms);}
@@ -138,6 +141,7 @@ public:
     }
     void Sample(XrSession session,XrSpace local,XrTime time,bool focused,Transport::Tracking& tracking) {
         raw={};
+        rightGripTracked=leftGripTracked=false;
         tracking.leftController={};tracking.rightController={};tracking.gamepad={};tracking.controllerButtons=0;
         tracking.leftGrip={};tracking.rightGrip={};
         if(!aimSpace || !focused){mapper.Reset();noPoseTiming=false;return;}
@@ -165,6 +169,9 @@ public:
             if(XR_FAILED(xrLocateSpace(source,local,time,&location)) || (location.locationFlags&required)!=required)return;
             static_assert(sizeof(location.pose)==sizeof(out.pose));
             memcpy(&out.pose,&location.pose,sizeof(out.pose));out.valid=1;
+            const bool tracked=(location.locationFlags&XR_SPACE_LOCATION_POSITION_TRACKED_BIT)!=0;
+            if(id==RightGripPose)rightGripTracked=tracked;
+            if(id==LeftGripPose)leftGripTracked=tracked;
         };
         Transport::GripPose leftAim{};grip(LeftAim,leftAimSpace,leftAim);
         tracking.leftController={leftAim.pose,leftAim.valid};
@@ -254,16 +261,20 @@ public:
     };
     // Hit haptics: word is RenderInfo::hitHaptics from the game. Only while focused, as for input.
     HitHaptics::Reader hapticReader;uint64_t hapticPulses{};
+    bool Vibrate(XrSession session,bool left,uint8_t strength) {
+        if(!actions||!strength)return false;
+        XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};info.action=action[left?LeftHaptic:RightHaptic];
+        XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
+        vibration.duration=HitHaptics::DurationNs(strength);vibration.frequency=XR_FREQUENCY_UNSPECIFIED;
+        vibration.amplitude=HitHaptics::Amplitude(strength);
+        return XR_SUCCEEDED(xrApplyHapticFeedback(session,&info,reinterpret_cast<const XrHapticBaseHeader*>(&vibration)));
+    }
     void ApplyHitHaptics(XrSession session,bool focused,uint32_t word) {
         uint8_t strength[2]{};hapticReader.Read(word,strength);
         if(!actions||!focused)return;
         for(int hand=0;hand<2;hand++) {
             if(!strength[hand])continue;
-            XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO};info.action=action[hand==HitHaptics::Left?LeftHaptic:RightHaptic];
-            XrHapticVibration vibration{XR_TYPE_HAPTIC_VIBRATION};
-            vibration.duration=HitHaptics::DurationNs(strength[hand]);vibration.frequency=XR_FREQUENCY_UNSPECIFIED;
-            vibration.amplitude=HitHaptics::Amplitude(strength[hand]);
-            if(XR_SUCCEEDED(xrApplyHapticFeedback(session,&info,reinterpret_cast<const XrHapticBaseHeader*>(&vibration))))++hapticPulses;
+            if(Vibrate(session,hand==HitHaptics::Left,strength[hand]))++hapticPulses;
         }
     }
 };

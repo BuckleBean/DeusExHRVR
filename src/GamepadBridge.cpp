@@ -1,4 +1,5 @@
 #include "GamepadBridge.h"
+#include "AugGestures.h"
 #include "LadderTrace.h"
 #include "LogState.h"
 #include "SessionTrace.h"
@@ -134,6 +135,8 @@ void LeftGripOnScreen(XINPUT_GAMEPAD& pad) {
 }
 Transport::Header* channel{};
 Transport::Tracking latest{};
+Transport::AugTap latestTap{};
+AugGestures::Delivery augDelivery;
 using GetState=DWORD(WINAPI*)(DWORD,XINPUT_STATE*);
 using SetState=DWORD(WINAPI*)(DWORD,XINPUT_VIBRATION*);
 GetState originalGet{};SetState originalSet{};
@@ -607,7 +610,7 @@ bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
         PublishInteraction(false,0);return independentExclusive;
     }
     Transport::Tracking sample{};
-    if(Transport::ReadTracking(channel,sample))latest=sample;
+    if(Transport::ReadTracking(channel,sample,&latestTap))latest=sample;
     auto now=GetTickCount64();
     bool fresh=latest.tick && now>=latest.tick && now-latest.tick<250;
     Transport::ReadMenu(channel,menuGate.latest);
@@ -692,6 +695,7 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     std::lock_guard lock(guard);XINPUT_GAMEPAD pad{};
     XINPUT_GAMEPAD physical=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
     bool active=Read(pad,physical,result==ERROR_SUCCESS);
+    if(!active||independentExclusive)augDelivery.block();
     const SHORT vrScrollY=pad.sThumbRY;
     if(!active||independentExclusive||menuBlocked||!latest.gamepad.valid||
        GetTickCount64()-latest.tick>=250)handoff={};
@@ -715,7 +719,17 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
         pad.sThumbRX=Stronger(pad.sThumbRX,real.sThumbRX);pad.sThumbRY=Stronger(pad.sThumbRY,real.sThumbRY);
     }
     const XINPUT_GAMEPAD real=result==ERROR_SUCCESS?state->Gamepad:XINPUT_GAMEPAD{};
-    if(menuGate.Physical(menuBlocked,real))pad={}; // includes physical pad release after closing
+    const bool suppressed=menuGate.Physical(menuBlocked,real);
+    if(suppressed)pad={}; // includes physical pad release after closing
+    if(playerPages.flags&PlayerPages::temples){
+        const auto now=GetTickCount64();
+        const bool allowed=!suppressed&&!calibrationInputBlocked&&!independentCalibrationWait&&
+            !inDialogue.load()&&latest.valid&&latest.gamepad.valid&&latest.tick&&
+            now>=latest.tick&&now-latest.tick<AugGestures::MaxGap&&!(latest.controllerButtons&2u)&&
+            !((pad.wButtons|latest.gamepad.buttons)&AugGestures::Manual)&&
+            GameInForeground()&&EngineCamera::AugGestureGameplay(latestTap.started);
+        pad.wButtons|=augDelivery.poll(latestTap,now,playerPages.flags,allowed);
+    }
     if(latest.gamepad.valid&&(pad.wButtons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_B)))menuABTick=latest.tick;
     EngineCamera::SetGameSprintHeld((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0);
     {
@@ -835,9 +849,11 @@ void SetChannel(Transport::Header* header) {
         if(enabled){LoadButtons();LoadSnap();}
     }
     channel=header;latest={};connected=false;menuBlocked=false;menuGate={};menuABTick=0;handoff={};
+    augDelivery={};latestTap={};
 }
 void MenuTick(unsigned screenReasons) {
     std::lock_guard lock(guard);
+    if(screenReasons)augDelivery.block();
     if(!Transport::LockMenu(channel)){NativeMenuPointer::Update({},false,GetTickCount64());return;}
     auto& m=channel->menu;auto now=GetTickCount64();
     // Bit 2 is ScreenMode::Menu (TitleMenu/PauseMenu), not the inventory bit 32.
@@ -852,6 +868,7 @@ void MenuTick(unsigned screenReasons) {
     m.throwAim=EngineCamera::ThrowAimSetting();m.throwMarker=EngineCamera::ThrowMarkerSetting();
     m.renderPercent=imageNext.scale;
     m.pages=playerPages;m.pageCold=PlayerPages::cold.load();
+    m.practiceRight=augDelivery.practiceRight;m.practiceLeft=augDelivery.practiceLeft;
     m.brightness=ImageAdjust::Encode(imageBrightness);m.contrast=ImageAdjust::Encode(imageContrast);
     m.quickBar=EngineCamera::QuickBarSetting();m.crosshair=EngineCamera::CrosshairSetting();m.handPointers=EngineCamera::HandPointerSetting();m.coverFollow=EngineCamera::CoverFollowSetting();m.immersiveScope=EngineCamera::ImmersiveScopeSetting();m.scopeStyle=uint8_t(EngineCamera::ScopeStyleSetting());m.scopeSteady=uint8_t(EngineCamera::ScopeSteadySetting());m.scopeShadow=uint8_t(EngineCamera::ScopeShadowSetting());
     m.response=EngineCamera::MovementResponse();
@@ -984,6 +1001,7 @@ void MenuTick(unsigned screenReasons) {
             if(imageSequence==m.saved) {
                 if(imagePending.scale)m.renderPercent=imageNext.scale=imagePending.scale;
                 if(imagePending.pages.after.present()){
+                    if((playerPages.flags^imagePending.pages.after.flags)&PlayerPages::gestures)augDelivery.block();
                     m.pages=playerPages=imagePending.pages.after;
                     PlayerPages::pending.store(playerPages);
                 }

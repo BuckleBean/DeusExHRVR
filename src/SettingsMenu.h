@@ -27,7 +27,7 @@ inline constexpr Rect Entry{1250,30,320,56},Panel{180,40,1240,830};
 inline constexpr Rect ListPanel=Panel;
 inline constexpr Rect ListSave{940,790,420,60},ListDiscard{490,790,420,60},ListBack{220,790,240,60};
 // Five player categories. Camera and grenade controls are child pages.
-inline constexpr int Tabs=5,TabMovement=0,TabControls=1,TabHands=2,TabView=3,TabImage=4,TabCamera=5,TabGrenades=6,TabPointers=7,TabReading=8,TabRoom=9;
+inline constexpr int Tabs=5,TabMovement=0,TabControls=1,TabHands=2,TabView=3,TabImage=4,TabCamera=5,TabGrenades=6,TabPointers=7,TabReading=8,TabRoom=9,TabGestures=10;
 inline constexpr Rect Tab(int i){return {240+i*228,128,216,56};}
 inline int TabAt(float x,float y){for(int i=0;i<Tabs;++i)if(Tab(i).Has(x,y))return i;return -1;}
 inline constexpr int MainRowY(int i){return 216+i*66;}
@@ -203,7 +203,11 @@ struct State {
             draftPages.device!=originalPages.device||draftPages.news!=originalPages.news;
     }
     bool RoomChanged()const{return ((draftPages.flags^originalPages.flags)&PlayerPages::room)!=0;}
-    unsigned PageOption(int i)const{return tab==TabReading?readingRows[i]:PlayerPages::Walking+unsigned(i);}
+    bool GesturesChanged()const{return ((draftPages.flags^originalPages.flags)&PlayerPages::gestures)!=0;}
+    unsigned PageOption(int i)const{
+        if(tab==TabReading)return readingRows[i];
+        return (tab==TabGestures?PlayerPages::AugRight:PlayerPages::Walking)+unsigned(i);
+    }
     void ClickPage(){
         for(int i=0;i<HelpRows();++i){
             if(!MainRow(i).Has(x,y))continue;
@@ -219,7 +223,8 @@ struct State {
     }
     int HelpRows()const{
         if(!developer&&tab==TabReading)return 8;
-        if(!developer&&(tab==TabMovement||tab==TabView))return 7;
+        if(!developer&&tab==TabGestures)return 3;
+        if(!developer&&(tab==TabMovement||tab==TabView||tab==TabControls))return 7;
         if(developer)return devTab==1?2:std::min(DevRows,int(DeveloperSettings::Count)-devPage*DevRows);
         if(tab==TabImage&&originalImage.scale)return 4;
         return tab==TabPointers?3:tab==TabCamera?6:tab==TabGrenades?2:(tab==TabHands||tab==TabImage)?3:6;
@@ -455,7 +460,7 @@ struct State {
             else if(!saving&&Back.Has(x,y)){
                 if(tab==TabCamera||tab==TabPointers||tab==TabReading){tab=TabView;helpRow=0;}
                 else if(tab==TabRoom){tab=TabMovement;helpRow=0;}
-                else if(tab==TabGrenades)tab=TabControls;
+                else if(tab==TabGrenades||tab==TabGestures){tab=TabControls;helpRow=0;}
                 else if(Dirty()&&!committed)exitConfirm=true;
                 else {open=false;armed=false;}
             }
@@ -466,10 +471,10 @@ struct State {
             else if(!saving&&tab==TabView&&Camera.Has(x,y)){tab=TabCamera;helpRow=0;}
             else if(!saving&&Dirty()&&Save.Has(x,y))Submit();
             else if(!saving&&TabAt(x,y)>=0){tab=TabAt(x,y);helpRow=0;}
-            else if(!saving&&draftPages.valid()&&(tab==TabMovement||tab==TabView)&&PageLink.Has(x,y)){
-                tab=tab==TabMovement?TabRoom:TabReading;helpRow=0;
+            else if(!saving&&draftPages.valid()&&(tab==TabMovement||tab==TabView||tab==TabControls)&&PageLink.Has(x,y)){
+                tab=tab==TabMovement?TabRoom:tab==TabControls?TabGestures:TabReading;helpRow=0;
             }
-            else if(!saving&&(tab==TabRoom||tab==TabReading)&&!Recenter.Has(x,y))ClickPage();
+            else if(!saving&&(tab==TabRoom||tab==TabReading||tab==TabGestures)&&!Recenter.Has(x,y))ClickPage();
             // Movement tab.
             else if(!saving&&tab<Tabs&&CaptureF8.Has(x,y))captureF8.Toggle(now);
             else if(!saving&&Recenter.Has(x,y)){recenterAt=now+3000;recenterSeconds=3;}

@@ -698,6 +698,7 @@ int wmain(int argc,wchar_t** argv) {
         assert(draw.Save((out/L"menu-developer-diagnostics.bmp").c_str(),preview,live));
         preview.devTab=1;preview.helpRow=1;assert(draw.Save((out/L"menu-developer-sound.bmp").c_str(),preview,live));
         preview.developer=false;preview.tab=SettingsMenu::TabControls;preview.leftHandedAvailable=preview.swapSticksAvailable=true;preview.helpRow=0;
+        preview.draftPages=preview.originalPages=live.pages={0xfff,30,42};
         assert(draw.Save((out/L"menu-player-controls.bmp").c_str(),preview,live));
         preview.exitConfirm=true;assert(draw.Save((out/L"menu-unsaved-exit.bmp").c_str(),preview,live));
     }
@@ -709,6 +710,10 @@ int wmain(int argc,wchar_t** argv) {
         assert(draw.Save((out/L"menu-reading.bmp").c_str(),preview,live));
         preview.tab=SettingsMenu::TabRoom;preview.helpRow=5;
         assert(draw.Save((out/L"menu-roomscale.bmp").c_str(),preview,live));
+        preview.tab=SettingsMenu::TabGestures;preview.helpRow=2;
+        live.pages.flags|=PlayerPages::gestures;live.practiceRight=3;live.practiceLeft=2;
+        preview.LoadTabDrafts(live);preview.ResetDraft();
+        assert(draw.Save((out/L"menu-aug-gestures.bmp").c_str(),preview,live));
         preview.tab=SettingsMenu::TabImage;preview.helpRow=3;
         assert(draw.Save((out/L"menu-resolution.bmp").c_str(),preview,live));
     }

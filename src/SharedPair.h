@@ -6,7 +6,7 @@
 #include "ButtonBindings.h"
 #include "PlayerPages.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=44;
+inline constexpr uint32_t Magic=0x52485844, Version=45;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;
@@ -80,7 +80,8 @@ struct alignas(8) MenuState {
     // Transport 43. Actual recorder state, independent of drafts and saved defaults.
     uint32_t devActive,devFull,devErrors,devRecorded,devHostAck,devReady;
     PlayerPages::Values pages,requestedPages;
-    uint32_t pageCold,pagePadding;
+    uint32_t pageCold;
+    uint16_t practiceRight,practiceLeft; // Session counts acknowledged by the game, for practice feedback.
 };
 static_assert(sizeof(MenuState)==640 && offsetof(MenuState,pages)==624 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};
@@ -121,6 +122,12 @@ struct RenderInfo {Tracking tracking;uint32_t mode,eyeMask;float markerPosition[
 static_assert(sizeof(Tracking)==296 && sizeof(RenderInfo)==384);
 static_assert(offsetof(Tracking,rightController)==136 && offsetof(Tracking,gamepad)==168);
 static_assert(offsetof(Tracking,leftController)==192 && offsetof(Tracking,leftGrip)==224 && offsetof(Tracking,rightGrip)==256 && offsetof(Tracking,displayTime)==288);
+// Transport 45. One recent withdrawal, published with the matching tracking sample.
+// Both processes share GetTickCount64. The game must have allowed input since start.
+struct AugTap {
+    uint64_t started,finished;
+    uint32_t option,settings; // Physical temple option and the gesture flags used to recognize it.
+};
 // Identical ABI in the x86 game and x64 companion. GPU keyed mutex protects
 // texture contents + frameId; generation publishes a new texture description.
 struct alignas(8) Header {
@@ -138,8 +145,9 @@ struct alignas(8) Header {
     volatile LONG menuLock;
     uint32_t menuPadding;
     MenuState menu;
+    AugTap tap;
 };
-static_assert(sizeof(Header)==1400);
+static_assert(sizeof(Header)==1424 && offsetof(Header,tap)==1400);
 static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==368);
 inline bool Compatible(const Header* h,DWORD pid) {
     return h && h->magic==Magic && h->version==Version && h->pid==pid;
@@ -163,13 +171,15 @@ struct MenuReader {
         result=latest;return true;
     }
 };
-inline bool ReadTracking(Header* h,Tracking& result) {
+inline bool ReadTracking(Header* h,Tracking& result,AugTap* tap=nullptr) {
     if(!h || InterlockedCompareExchange(&h->trackingLock,1,0))return false;
-    result=h->tracking;InterlockedExchange(&h->trackingLock,0);return true;
+    result=h->tracking;
+    if(tap)*tap=h->tap;
+    InterlockedExchange(&h->trackingLock,0);return true;
 }
-inline void WriteTracking(Header* h,const Tracking& value) {
+inline void WriteTracking(Header* h,const Tracking& value,AugTap tap={}) {
     if(!h || InterlockedCompareExchange(&h->trackingLock,1,0))return;
-    h->tracking=value;InterlockedExchange(&h->trackingLock,0);
+    h->tracking=value;h->tap=tap;InterlockedExchange(&h->trackingLock,0);
 }
 // A contended nonblocking mailbox read is not loss of tracking. Preserve the
 // last sample briefly, but honour newly received invalid data and sample age.

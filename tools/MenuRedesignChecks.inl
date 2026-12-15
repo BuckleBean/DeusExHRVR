@@ -25,6 +25,24 @@
         assert(!ui.saving&&ui.Dirty()&&ui.open);
         printf("PASS Reading and Roomscale navigation, dependencies, size limits, discard, cross-tab save and retry\n");
     }
+    {
+        using namespace SettingsMenu;
+        State ui;Transport::MenuState gm{};GamepadMapping::Input input{};input.active=true;
+        gm.pages={0,30,42};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;
+        auto click=[&](Rect r){
+            input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
+            input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
+        };
+        click(Entry);click(Tab(TabControls));assert(ui.HelpRows()==7);click(PageLink);
+        assert(ui.tab==TabGestures&&ui.HelpRows()==3&&!ui.Dirty());
+        click(MainRow(0));click(MainRow(2));
+        assert(ui.Changes()==2&&ui.GesturesChanged()&&!ui.ReadingChanged()&&!ui.RoomChanged());
+        assert(ui.draftPages.on(PlayerPages::AugRight)&&!ui.draftPages.on(PlayerPages::AugLeft));
+        click(Back);assert(ui.tab==TabControls);click(Discard);assert(!ui.Dirty());
+        click(PageLink);click(MainRow(1));click(Tab(TabMovement));click(Save);
+        assert(ui.saving&&ui.requestedPages.flags==PlayerPages::bit(PlayerPages::AugLeft));
+        printf("PASS Aug gestures: independent sides, practice, reading disabled, discard and save across tabs\n");
+    }
     // Combined options retain custom INI pairs until explicitly changed.
     {
         using namespace SettingsMenu;

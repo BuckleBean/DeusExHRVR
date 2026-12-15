@@ -113,6 +113,14 @@ These are the buttons you will use to play. They emulate Xbox controller 1 when 
 
 Any of these can be remapped — see [Remapping buttons](#remapping-buttons).
 
+**Optional temple gestures (prototype)**
+
+In **VR Settings > Controls > Aug gestures**, enable the right temple for **Smart Vision** or the left for **Cloak**, or enable both. Save and resume. Bring the matching controller beside your temple and pull it away promptly. Leave a gap beside the headset. The gesture triggers on withdrawal. The sides stay the same in left-handed mode. You can keep walking, and the usual buttons still work.
+
+For a rehearsal, enable **Practice only** along with the sides you want to try. In ordinary first-person play, a recognized tap gives a short vibration and increments that side's practice count on this page. Practice sends no aug commands. Turn Practice off and save to use the enabled gestures. The game handles unlocks, energy and whether a command turns an aug on or off. A quick one-handed headset adjustment can resemble a tap.
+
+All three settings default to off. Set `[VR]` keys `AugGestureRight=0`, `AugGestureLeft=0` and `AugGesturePractice=0` to restore the defaults. Changes made in VR Settings apply on Save without restarting.
+
 **Steam Frame and Valve Index controllers.** The mod offers SteamVR a layout for each, so it no longer relies on SteamVR's remapping to Touch. On a Steam Frame (when the installed SteamVR offers the Frame profile) the right A, B, X and Y act as the Xbox A, B, X and Y; the left D-pad is the D-pad; the left View button acts as the left menu button in the table above; and the right Menu button is Start. Without this profile SteamVR joins the Frame's right B, X and Y into one button and its D-pad left, up and right into another. On a Valve Index the left A and B act as left X and Y, and a firm press on the left trackpad acts as the left menu button. The VR settings panel's button remapping names the buttons of the controller SteamVR reports in use (for example RIGHT Y on a Frame, LEFT A on an Index); other controllers keep the Touch names. The Frame's D-pad, View and Menu buttons are not remappable. Turn either off with `FrameControllerProfile=0` or `IndexControllerProfile=0` under `[VR]` (restart to apply). One player has confirmed the Steam Frame layout; the Valve Index layout has not been tested on that hardware.
 
 **Custom SteamVR bindings.** If a custom SteamVR controller binding is active for this game and leaves out the hand poses, the buttons still work but the hands and guns do not follow the controllers. Set the game's binding in SteamVR back to the default. With `ControllerBindingLog=1` (default; `0` turns it off), `DeusExHRVR.log` lists the controller profiles offered and in use and warns once per run when buttons work for 3 seconds with no hand pose bound.

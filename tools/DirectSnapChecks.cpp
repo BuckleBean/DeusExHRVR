@@ -19,6 +19,7 @@ UINT WINAPI TestSendInput(UINT count,LPINPUT,int){return count;}
 #undef GetWindowThreadProcessId
 namespace EngineCamera {
 bool IndependentPageCalibrationBusy(){return false;}
+bool AugGestureGameplay(uint64_t){return false;}
 bool nativeCover{};bool NativeCoverControls(){return nativeCover;}
 bool view=true;float requestedAngle{};unsigned requests{},cancels{};
 bool DialogueEnabled(){return false;}bool DialogueAvailable(){return true;}void SetDialogueEnabled(bool){}

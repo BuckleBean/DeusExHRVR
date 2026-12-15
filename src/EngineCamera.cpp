@@ -1492,6 +1492,7 @@ void RefreshScreenMode() {
     }
 }
 Transport::Pose reference{},recenterPose{};
+uint64_t referenceTick{};
 std::atomic<bool> headCenteredTurning{},physicalRotation{},physicalWalking{};
 bool walkSlideCredit{},snapPositionFollow{};
 std::atomic<bool> snapRealign{},alignThirdPerson{};
@@ -7746,7 +7747,7 @@ void __fastcall UpdateHook(void* self,void*) {
             }
             if(!referenceValid || recenterRequested){
                 reference=recenterPose=LevelReference(t.head);turnPivot.reset(reference);followBody.pause();
-                referenceValid=true;recenterRequested=false;
+                referenceValid=true;recenterRequested=false;referenceTick=now;
             }
             PhysicalFollow::Feedback feedback{};
             if(followBody.applied&&active==manager+0x6f0&&followBody.manager==uintptr_t(manager)&&
@@ -10056,6 +10057,16 @@ void NoteDetonatePress(uint64_t heldMs){NoteDetonate("press passed through as RB
 void SetMovementDirection(unsigned value){if(value<=3)movementDirection.store(static_cast<DirectionConfig::Source>(value));}
 unsigned CurrentScreenReasons(){std::lock_guard lock(stateMutex);return screenReasons|(gameMenuOpen?32u:0u)|(readerOpen?64u:0u)|(wheelOpen?128u:0u);}
 bool NativeCoverControls(){return NativeCoverActive();}
+bool AugGestureGameplay(uint64_t started){
+    std::lock_guard lock(stateMutex);
+    const auto now=GetTickCount64();
+    return requested&&referenceValid&&!recenterRequested&&(!started||started>referenceTick)&&
+        current.active&&current.playerInstance&&cameraModeIndex.load()==0&&
+        current.tracking.valid&&now>=current.tracking.tick&&now-current.tracking.tick<150&&
+        !screenReasons&&!gameMenuOpen&&!wheelOpen&&!readerOpen&&!conversationCamera.load()&&
+        !handCalibrateArmed.load()&&!calibration.Busy()&&scopeFrame.mode==ScopeState::None&&
+        !scopeFrame.nearEye&&!ImmersiveScopeButton();
+}
 bool SnapTurnView(float& yaw) {
     std::lock_guard lock(stateMutex);
     auto now=GetTickCount64();

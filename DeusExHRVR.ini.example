@@ -106,6 +106,12 @@ NativeLookHeadingMaxDeg=5
 ; tracking, Xbox button emulation, weapon motion, and controller directions.
 ; Headset VR and Headset direction settings still work. Restart to apply.
 MotionControls=1
+; VR Settings > Controls > Aug gestures. Each physical side is optional.
+; Right toggles Smart Vision. Left toggles Cloak. Existing buttons still work.
+; Practice vibrates for enabled taps without sending an augmentation command.
+AugGestureRight=0
+AugGestureLeft=0
+AugGesturePractice=0
 ; Raise a scoped gun to your eye to scope in (default 1, on); requires weapon motion. 0 = off.
 ; Also available in VR Settings > View & HUD > Camera & scope > Scope (OFF, FULL VIEW or LENS).
 ImmersiveScope=1

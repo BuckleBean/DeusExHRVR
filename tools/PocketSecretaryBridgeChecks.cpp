@@ -31,6 +31,8 @@ void CancelDirectSnap(){}
 bool RequestDirectSnap(float){++snapRequests;return true;}
 bool ImmersiveScopeButton(){return scopePulse;}
 bool IndependentPageCalibrationBusy(){return calibrationBusy;}
+bool augGameplay=true;
+bool AugGestureGameplay(uint64_t){return augGameplay&&!calibrationBusy&&!scopePulse;}
 void ArmHandCalibration(){++calibrations;}
 bool ThrowMarkerEnabled(){return true;}
 void SetThrowAiming(bool on){if(on)++throws;}
@@ -122,6 +124,7 @@ XINPUT_GAMEPAD Poll(){
     XINPUT_STATE state{};Check(GamepadBridge::GetHook(0,&state)==ERROR_SUCCESS,"actual bridge returns virtual pad state");return state.Gamepad;
 }
 bool Neutral(const XINPUT_GAMEPAD& pad){const XINPUT_GAMEPAD zero{};return std::memcmp(&pad,&zero,sizeof(pad))==0;}
+#include "AugGestureChecks.h"
 int wmain(int argc,wchar_t** argv){
     Check(argc==2&&SetCurrentDirectoryW(argv[1]),"use isolated test log directory");
     using namespace GamepadBridge;
@@ -205,5 +208,7 @@ int wmain(int argc,wchar_t** argv){
     Check(IndependentPageInputStatus(rejected)==PageInputStatus::Rejected&&calibrations==0,
           "active calibration rejects page request");
     calibrationBusy=false;
+    AugGestureChecks::RunAll();
+    AugGestureChecks::Bridge();
     std::printf("PASS %u actual gamepad bridge checks\n",checks);return 0;
 }

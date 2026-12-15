@@ -31,16 +31,16 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     auto choice=[&](Rect r,const wchar_t* value,bool enabled=true){Choice(r,value,!s.saving&&enabled&&hover(r),enabled&&!s.saving);};
     const wchar_t* help=L"Select a setting to see what it changes.";
     const wchar_t* heading=L"SELECTED SETTING";const wchar_t* timing=L"APPLIES AFTER SAVE";
-    Text(s.tab==TabReading?L"VIEW & HUD / READING":s.tab==TabRoom?L"MOVEMENT / ROOMSCALE":s.tab==TabPointers?L"VIEW & HUD / POINTERS & MENUS":s.tab==TabGrenades?L"CONTROLS / GRENADES":s.tab==TabCamera?L"VIEW & HUD / CAMERA & SCOPE":L"VR SETTINGS",240,60,760,55,true,true);
+    Text(s.tab==TabGestures?L"CONTROLS / AUG GESTURES":s.tab==TabReading?L"VIEW & HUD / READING":s.tab==TabRoom?L"MOVEMENT / ROOMSCALE":s.tab==TabPointers?L"VIEW & HUD / POINTERS & MENUS":s.tab==TabGrenades?L"CONTROLS / GRENADES":s.tab==TabCamera?L"VIEW & HUD / CAMERA & SCOPE":L"VR SETTINGS",240,60,760,55,true,true);
     if(s.tab<Tabs)Flat(CaptureF8,s.captureF8.expires?L"CANCEL F8":L"F8 CAPTURE",hover(CaptureF8)&&!s.saving,!s.saving);
     Flat(Recenter,L"RECENTER",hover(Recenter)&&!s.saving,!s.saving);
     if(game.devEnabled)Flat(DeveloperEntry,L"DEV >",hover(DeveloperEntry)&&!s.saving,!s.saving);
     const wchar_t* names[]={L"MOVEMENT",L"CONTROLS",L"COMBAT",L"VIEW & HUD",L"IMAGE"};
-    int active=s.tab==TabRoom?TabMovement:(s.tab==TabCamera||s.tab==TabPointers||s.tab==TabReading)?TabView:s.tab==TabGrenades?TabControls:s.tab;
+    int active=s.tab==TabRoom?TabMovement:(s.tab==TabCamera||s.tab==TabPointers||s.tab==TabReading)?TabView:(s.tab==TabGrenades||s.tab==TabGestures)?TabControls:s.tab;
     for(int i=0;i<Tabs;++i){const auto r=Tab(i);Flat(r,names[i],active==i||(!s.saving&&hover(r)));if(active==i)Accent(r,names[i]);}
     const bool changedTabs[]={
         s.RoomChanged()||s.draftSnap!=s.originalSnap||s.draft!=s.original||s.draftMovement!=s.originalMovement||s.draftSprint!=s.originalSprint||s.draftResponse!=s.originalResponse||s.draftScale!=s.originalScale,
-        s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
+        s.GesturesChanged()||s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
         s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
         s.ReadingChanged()||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
         s.draftImage.scale!=s.originalImage.scale||s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
@@ -71,6 +71,8 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(4,L"Interaction method",L"Choose how to select objects. With Both Hands, either hand can select a target when Forgiving Aim is on. Button bindings stay the same.",s.draftInteraction!=s.originalInteraction);
         choice(Interaction,DirectionConfig::Interaction::Label(s.draftInteraction));
         row(5,L"Grenades",L"Choose throw direction and whether to show the landing ring.",s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker);control(Grenades,L"CONFIGURE  >");
+        row(6,L"Aug gestures",L"Toggle Smart Vision or Cloak with a quick motion beside your temple. Button controls stay available.",s.GesturesChanged());
+        control(PageLink,L"CONFIGURE  >",s.draftPages.valid());
     }else if(s.tab==TabGrenades){
         row(0,L"Grenade aim",L"Choose which direction steers grenade throws. Default uses the game's own aim.",s.draftThrowAim!=s.originalThrowAim);choice(ThrowAimRow,s.originalThrowAim?(s.draftThrowAim==2?L"HEAD":s.draftThrowAim==3?L"RIGHT HAND":s.draftThrowAim==4?L"LEFT HAND":L"DEFAULT"):L"UNAVAILABLE",s.originalThrowAim!=0);
         row(1,L"Grenade landing ring",s.draftThrowAim==1?L"Inactive with Default grenade aim. Select Head or a hand to use the landing ring.":L"Hold the throw button to preview the grenade's first landing point.",s.draftThrowMarker!=s.originalThrowMarker);choice(ThrowMarkerRow,s.throwMarkerAvailable?(s.draftThrowMarker?L"ON":L"OFF"):L"UNAVAILABLE",s.throwMarkerAvailable&&s.draftThrowAim!=1);
@@ -87,7 +89,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(5,L"Camera & scope",L"Scope style, zoom, steadying and shadow, cover camera and conversation camera.",s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue);control(Camera,L"CONFIGURE  >");
         row(6,L"Reading",L"Choose how you hold and read books, newspapers and pocket secretaries.",s.ReadingChanged());
         control(PageLink,L"CONFIGURE  >",s.draftPages.valid());
-    }else if(s.tab==TabRoom||s.tab==TabReading){
+    }else if(s.tab==TabRoom||s.tab==TabReading||s.tab==TabGestures){
         using namespace PlayerPages;
         struct Field{const wchar_t* label;const wchar_t* detail;};
         constexpr Field fields[]={
@@ -103,6 +105,9 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             {L"Snap realignment",L"Align Jensen with the direction you face when you snap turn."},
             {L"Third-person alignment",L"Center the view when entering a ladder climb or third-person takedown."},
             {L"Left grip on ladders",L"Use left grip to climb when offered. Requires Forgiving Aim and both hands. Use Sprint or an unassigned grip."},
+            {L"Right temple",L"Use your right controller for Smart Vision, even in left-handed mode. The usual energy and unlock rules apply."},
+            {L"Left temple",L"Use your left controller for Cloak, even in left-handed mode. The usual energy and unlock rules apply."},
+            {L"Practice only",L"Enable either temple and practice in gameplay. A short vibration marks each tap. Turn Practice off to use your augs."},
             {L"Device width",L"Set the width of e-books and pocket secretaries in centimeters."},
             {L"Newspaper width",L"Set the width of newspapers in centimeters."}
         };
@@ -114,12 +119,19 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             const auto detail=enabled?fields[k].detail:!s.draftPages.on(InHand)?L"Turn on In-hand reading first.":
                 k==HideCrosshair?L"Turn on Hide weapon first.":L"Turn on Pocket secretaries first.";
             row(i,fields[k].label,detail,s.draftPages.value(k)!=s.originalPages.value(k),
-                !enabled?L"INACTIVE":restart?L"RESTART GAME":s.tab==TabRoom?L"SAVE, THEN RESUME":L"NEXT READING");
-            if(k<Device)choice(MainRow(i),s.draftPages.on(k)?L"ON":L"OFF",enabled);
+                !enabled?L"INACTIVE":restart?L"RESTART GAME":s.tab==TabReading?L"NEXT READING":L"SAVE, THEN RESUME");
+            if(k<Device)choice(MainRow(i),!s.draftPages.on(k)?L"OFF":k==AugRight?L"SMART VISION":k==AugLeft?L"CLOAK":L"ON",enabled);
             else{
                 swprintf_s(value,L"%u cm",s.draftPages.value(k));
                 number(MainMinus(i),MainPlus(i),value,enabled);
             }
+        }
+        if(s.tab==TabGestures){
+            const auto gold=RGB(233,185,79);
+            Paragraph(L"HOW TO USE",232,444,794,38,gold);
+            Paragraph(L"Bring one controller beside your temple and pull it away quickly. Leave space between the controller and headset. A quick one-handed adjustment can also trigger a tap.",232,488,794,136);
+            swprintf_s(value,L"Practice taps this session      Right  %u      Left  %u",unsigned(game.practiceRight),unsigned(game.practiceLeft));
+            Text(value,232,636,794,52,false,true);
         }
     }else if(s.tab==TabPointers){
         row(0,L"Hand pointers",L"Show where the selected hands' interaction lines land in the world.",s.draftHandPointers!=s.originalHandPointers);choice(HandPointerRow,s.originalHandPointers?HandPointer::Label(s.draftHandPointers):L"UNAVAILABLE",s.originalHandPointers!=0);
@@ -146,7 +158,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         }
     }
     Fill(1080,216,300,480,RGB(25,29,22));Paragraph(heading,1100,236,260,85,RGB(233,185,79));Paragraph(help,1100,330,260,275);Paragraph(timing,1100,625,260,65,RGB(233,185,79));
-    if(s.tab==TabControls&&s.helpRow==0){auto fire=Assigned(TriggerRT,s.draftBindings,game),aim=Assigned(TriggerLT,s.draftBindings,game);Paragraph((L"Fire: "+fire+L"    Aim: "+aim).c_str(),240,650,800,80);}
+    if(s.tab==TabControls&&s.helpRow==0){auto fire=Assigned(TriggerRT,s.draftBindings,game),aim=Assigned(TriggerLT,s.draftBindings,game);Paragraph((L"Fire: "+fire+L"    Aim: "+aim).c_str(),240,674,800,64);}
     const wchar_t* status=L"Select a value to change it.";
     if(s.saving)status=L"Saving...";
     else if(s.committed&&(s.ImageChanged()||s.draftPages!=s.originalPages)&&game.result==3)status=L"Save failed. Check settings and retry.";
@@ -156,7 +168,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     else if(game.worldScale!=game.activeWorldScale)status=L"World scale saved. Resume to apply it.";
     else if(game.handHud&&game.activeHandHud&&game.handHud!=game.activeHandHud)status=L"HUD saved; not active. Restart the game to retry.";
     Text(status,240,StatusY,1120,40,false,true);
-    const wchar_t* backLabel=s.tab==TabRoom?L"MOVEMENT":s.tab==TabGrenades?L"CONTROLS":(s.tab==TabCamera||s.tab==TabPointers||s.tab==TabReading)?L"VIEW & HUD":L"CLOSE";
+    const wchar_t* backLabel=s.tab==TabRoom?L"MOVEMENT":(s.tab==TabGrenades||s.tab==TabGestures)?L"CONTROLS":(s.tab==TabCamera||s.tab==TabPointers||s.tab==TabReading)?L"VIEW & HUD":L"CLOSE";
     Flat(Back,backLabel,hover(Back)&&!s.saving,!s.saving);
     Flat(Discard,s.committed?L"CLOSE":L"DISCARD CHANGES",hover(Discard)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);
     Flat(SettingsMenu::Save,s.saving?L"SAVING...":L"SAVE & BACK",hover(SettingsMenu::Save)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);

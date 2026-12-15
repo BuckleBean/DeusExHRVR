@@ -13,6 +13,7 @@ UINT WINAPI TestSendInput(UINT count,LPINPUT,int){return count;}
 #include <utility>
 namespace EngineCamera {
 bool IndependentPageCalibrationBusy(){return false;}
+bool AugGestureGameplay(uint64_t){return false;}
 bool nativeCover{};bool NativeCoverControls(){return nativeCover;}
 bool dialogue{},available=true;
 bool DialogueEnabled(){return dialogue;}
@@ -653,6 +654,20 @@ int wmain(int argc,wchar_t** argv) {
             assert(GetPrivateProfileIntW(L"VR",L"ReaderNewsWidthCm",999,path.c_str())==999);
             h.menu.requestedPages={};
             printf("PASS player pages reject bad requests and publish only verified settings\n");
+            const auto beforeGestures=h.menu.pages;
+            assert(!(beforeGestures.flags&PlayerPages::gestures));
+            h.menu.requestedPages=beforeGestures;
+            h.menu.requestedPages.flags|=PlayerPages::gestures;
+            request(9000,30);
+            for(int n=0;n<200&&h.menu.saved!=9000;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+            assert(h.menu.saved==9000&&GamepadBridge::playerPages==h.menu.requestedPages);
+            assert(PlayerPages::Read(path.c_str())==h.menu.requestedPages);
+            h.menu.requestedPages=beforeGestures;request(9001,30);
+            for(int n=0;n<200&&h.menu.saved!=9001;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+            assert(h.menu.saved==9001&&GamepadBridge::playerPages==beforeGestures);
+            assert(PlayerPages::Read(path.c_str())==beforeGestures);
+            h.menu.requestedPages={};PlayerPages::pending.store({});
+            printf("PASS Aug gestures: default off, verified live save and return to off\n");
             assert(WritePrivateProfileStringW(L"VR",L"ExperimentalImageControls",L"0",path.c_str()));
             GamepadBridge::imageNext=ImagePresets::Read(path.c_str());
             assert(GamepadBridge::imageNext.scale==100);
