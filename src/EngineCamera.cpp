@@ -1497,7 +1497,7 @@ void RefreshScreenMode() {
 Transport::Pose reference{},recenterPose{};
 uint64_t referenceTick{};
 std::atomic<bool> headCenteredTurning{},physicalRotation{},physicalWalking{};
-bool walkSlideCredit{},snapPositionFollow{};
+bool walkSlideCredit{},snapPositionFollow{},walkRecovery{};
 std::atomic<bool> snapRealign{},alignThirdPerson{};
 bool dialogueContinuity{};
 std::atomic<bool> bodyDirectionArrow{};
@@ -8134,7 +8134,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     const bool neutral=t.gamepad.valid&&std::abs(int(t.gamepad.leftX))<6000&&
                         std::abs(int(t.gamepad.leftY))<6000&&!NativeSprinting();
                     followBody.update(body,t.id,t.tick,t.head,reference,turnPivot,
-                        physicalRotation,physicalWalking&&neutral,feedback,snapRealign,walkSlideCredit);
+                        physicalRotation,physicalWalking&&neutral,feedback,snapRealign,walkSlideCredit,walkRecovery&&physicalWalking);
                 }else followBody.pause();
                 if(headCenteredTurning)pivotChange=turnPivot.update(sample,t.head,reference);
                 else turnPivot.pause();
@@ -9366,6 +9366,7 @@ void Install() {
     dialogueContinuity=GetPrivateProfileIntW(L"VR",L"DialogueContinuity",1,config)!=0;
     bodyDirectionArrow=GetPrivateProfileIntW(L"VR",L"BodyDirectionArrow",0,config)!=0;
     physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",1,config)!=0;
+    walkRecovery=GetPrivateProfileIntW(L"VR",L"WalkRecovery",1,config)!=0;
     walkSlideCredit=GetPrivateProfileIntW(L"VR",L"WalkSlideCredit",1,config)!=0;
     snapPositionFollow=GetPrivateProfileIntW(L"VR",L"SnapPositionFollow",1,config)!=0;
     physicalWalking=GetPrivateProfileIntW(L"VR",L"PhysicalWalking",1,config)!=0;

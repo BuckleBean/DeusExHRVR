@@ -178,6 +178,34 @@ int main() {
     }
     {
         using namespace PhysicalFollow;
+        // Replay a 60 cm sidestep, then stand still for 1.4 seconds.
+        for(bool recover:{false,true})for(int scenario=0;scenario<5;++scenario){
+            State st;Transport::Pose h{},ref{};h.orientation.w=ref.orientation.w=1;
+            HeadCenteredTurning::Pivot pivot{};pivot.reset(ref);
+            float body=0;bool ok=true;
+            for(int j=0;j<=240;++j){
+                const uint64_t now=1000+10*j;
+                h.position.x=.006f*(j>100?100:j);
+                if(scenario==4&&j>100)h.position.x=0;
+                HeadCenteredTurning::Sample s{1,2,now,0,300,{body,0,0}};
+                if(scenario==2&&j<=100){st.pause();pivot.pause();continue;}
+                Feedback log{};
+                const bool walk=scenario!=1||j>100;
+                st.update(s,j+1,now,h,ref,pivot,true,walk,log,true,true,recover);
+                pivot.update(s,h,ref);st.finishSnap(s,ref,log);
+                if(!Near(body/300,ref.position.x))ok=false;
+                float v[2]{};
+                if(st.offer(v)){
+                    if(!walk||v[0]<0||v[0]>481||v[1]!=0)ok=false;
+                    if(scenario<3||j>100)body+=.01f*v[0];
+                }
+            }
+            if(scenario==4&&!recover)continue;
+            const float expected=scenario==4 ? 0.f : ((recover||scenario==0) ? .145f : .6f);
+            Check(ok&&Near(h.position.x-ref.position.x,expected)&&!st.velocity.length(),
+                recover?"walk recovery: preserve view, stick priority, pause, collision and retreat":
+                        "walk recovery off: preserve original sidestep response");
+        }
         auto trial=[](bool slides,float x,float y,bool issue=true){
             State st;Feedback log{};
             Transport::Pose h{},ref{};h.orientation.w=ref.orientation.w=1;

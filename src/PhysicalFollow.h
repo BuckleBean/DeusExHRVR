@@ -29,7 +29,8 @@ struct State {
     uint64_t tick{},id{},sample{},waiting{};
     XY lastHead{},anchor{},player{},velocity{};
     float heading{},turn{},mapping{},scale{},applied{};
-    bool level{},snapPending{};
+    bool level{},snapPending{},resumeWalk{},interrupted{};
+    uint64_t retryAt{};
     uint64_t catchUntil{};
     float accumulated{};
     unsigned calls{},issued{};
@@ -77,9 +78,22 @@ struct State {
     // Called after crediting the last movement and applying the headset pivot.
     // Realign via normal velocity only. Never relocate either the player or the eyes.
     void finishSnap(const HeadCenteredTurning::Sample& camera,const Transport::Pose& ref,Feedback& log){
-        if(!snapPending)return;
+        // A pause can discard the movement request, but the headset still uses
+        // the shared render origin. Rebuild the gap only after pivot correction.
+        const bool resume=resumeWalk;
+        resumeWalk=false;
+        if(!snapPending&&!resume)return;
+        const bool snap=snapPending;
         snapPending=false;
         if(!ready(camera.actor,camera.manager,camera.tick)||camera.scale!=scale||log.blocked)return;
+        if(resume){
+            const XY origin{ref.position.x,-ref.position.z};
+            if(!std::isfinite(origin.length()))return;
+            anchor=origin;
+            waiting=catchUntil=0;accumulated=0;
+            requestWalk(camera.yaw,ref,log);
+            if(!snap)return;
+        }
         const XY base{camera.base.x,camera.base.y};
         const XY offset=(base-player)*(1.f/scale);
         if(!std::isfinite(offset.length())||offset.length()>.15f)return;
@@ -90,7 +104,7 @@ struct State {
     }
     void update(const HeadCenteredTurning::Sample& s,uint64_t poseId,uint64_t stamp,
                 const Transport::Pose& head,Transport::Pose& ref,HeadCenteredTurning::Pivot& pivot,
-                bool rotate,bool walk,Feedback& log,bool snapAlign=false,bool slides=false){
+                bool rotate,bool walk,Feedback& log,bool snapAlign=false,bool slides=false,bool recover=false){
         const XY h{head.position.x,-head.position.z},p{s.base.x,s.base.y};
         const auto f=CameraMath::Rotate(head.orientation,{0,0,-1});
         const float yaw=std::atan2(-f.x,-f.z);
@@ -103,9 +117,10 @@ struct State {
         const float residual=std::remainder(yaw-2*std::atan2(ref.orientation.y,ref.orientation.w),Tau);
         const bool fresh=poseId!=id;
         const float delta=std::remainder(yaw-heading,Tau);
-        if(!ready(s.actor,s.manager,s.tick)||scale!=s.scale||poseId<id||stamp<sample||
+        const bool reset=!ready(s.actor,s.manager,s.tick)||scale!=s.scale||poseId<id||stamp<sample||
            (h-lastHead).length()>.25f||(p-player).length()>.25f*s.scale||
-           (horizontal&&level&&std::abs(delta)>60*Deg)){
+           (horizontal&&level&&std::abs(delta)>60*Deg);
+        if(reset){
             pause();actor=s.actor;manager=s.manager;scale=s.scale;anchor=h;
         }else{
             // Multiple native reads are one request. Credit measured motion
@@ -144,8 +159,22 @@ struct State {
         }
         calls=issued=0;
         tick=s.tick;id=poseId;sample=stamp;heading=yaw;level=horizontal;lastHead=h;player=p;
-        if(!walk)cancelWalk(h);
-        else requestWalk(s.yaw,ref,log);
+        if(!recover){
+            retryAt=0;interrupted=resumeWalk=false;
+            if(!walk)cancelWalk(h);
+            else requestWalk(s.yaw,ref,log);
+        }else if(!walk){
+            // Stick input and sprint take priority. Re-evaluate on release.
+            cancelWalk(h);retryAt=0;interrupted=true;resumeWalk=false;
+        }else if(reset||interrupted||retryAt){
+            // Back off after collision. Never accumulate blocked velocity or
+            // reverse it when the player physically steps back during the wait.
+            if(tick<retryAt&&!snapPending){velocity={};resumeWalk=false;return;}
+            retryAt=0;interrupted=false;resumeWalk=true;
+        }else{
+            requestWalk(s.yaw,ref,log);
+            if(log.blocked)retryAt=tick+350;
+        }
     }
     void confirmed(float step){applied+=step;}
 };

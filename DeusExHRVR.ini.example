@@ -22,7 +22,9 @@ BodyDirectionArrow=0
 ; Neutral stick only. Test on level ground. No headset wall collision.
 ; VR Settings > Movement > Roomscale includes walking and rotation.
 PhysicalWalking=1
-; Both require PhysicalWalking. Set either to 0 and restart to disable.
+; These corrections require PhysicalWalking. Set an individual switch to 0 and restart to disable it.
+; Resume walking toward the headset after stick input, sprint, interruptions or a blocked step.
+WalkRecovery=1
 ; Credit actual travel when Jensen slides diagonally along an obstruction.
 WalkSlideCredit=1
 ; A snap turn can initiate a short walk to close the horizontal gap to your head.
