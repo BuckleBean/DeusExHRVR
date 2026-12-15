@@ -98,7 +98,39 @@ inline void Shoulders(){
     Check(sim.router.practiceTyphoon==1&&!sim.router.practiceRight&&!sim.router.practiceLeft,"separate shoulder practice counts");
     std::printf("PASS Cross-body grips: directions, timing, cancellations, original bindings, practice and independent switches\n");
 }
+inline void Feedback(){
+    constexpr unsigned live=augs|bit(AugVibration);
+    for(auto hand:{Right,Left})for(bool across:{false,true}){
+        const bool right=hand==Right;
+        const bool hold=right&&across;
+        const WORD action=right?(across?AugGestures::Typhoon:Vision):(across?AugGestures::Silent:Cloak);
+        for(unsigned options:{augs,live,augs|bit(AugPractice),gestures}){
+            Trial sim;
+            if(across)sim.t=Pose(-.19f,-.22f);
+            sim.step(100,0,options);
+            auto& f=sim.router.feedback;
+            const bool practice=(options&bit(AugPractice))!=0;
+            const bool buzz=practice||(options&bit(AugVibration));
+            if(hold)for(unsigned ms=200;ms<600;ms+=100){
+                Check(!sim.step(ms,hand,options)&&!f.right&&!f.left,"holding before Typhoon stays silent");
+            }
+            Check(sim.step(600,hand,options)==(practice?0:action),"live feedback independent of game command");
+            Check((right?f.right:f.left)==(buzz?600u:0u)&&!(right?f.left:f.right),"only accepted hand gets feedback");
+            sim.step(620,hand,options);sim.step(800,hand,options);
+            Check((right?f.right:f.left)==(buzz?600u:0u),"held grip cannot repeat feedback");
+        }
+    }
+    Trial sim;sim.step(100,0,live);sim.t=Pose(-.19f,-.22f);
+    sim.step(200,Right,live);sim.step(250,0,live);
+    Check(!sim.router.feedback.right,"no feedback after early release");
+    sim.step(300,Left,live,"manual");
+    Check(!sim.router.feedback.left,"no feedback after manual veto");
+    sim.step(400,0,live);sim.step(500,Both,live);
+    Check(!sim.router.feedback.left&&!sim.router.feedback.right,"no feedback on conflicting gestures");
+    std::printf("PASS Aug vibration: four mappings, practice, disabled, hold, cancellation and no repeat\n");
+}
 inline void RunAll(){
+    Feedback();
     Shoulders();
     for(auto hand:{Right,Left}){
         const WORD aug=hand==Right?Vision:Cloak;
@@ -156,7 +188,7 @@ inline void RunAll(){
 
 inline void Bridge(){
     using namespace GamepadBridge;
-    playerPages={temples,30,42};
+    playerPages={temples|bit(AugVibration),30,42};
     remapActive=true;
     buttonTarget[5]=XINPUT_GAMEPAD_X;buttonTarget[4]=XINPUT_GAMEPAD_Y;
     buttonHoldMs[5]=buttonHoldMs[4]=0;
@@ -174,6 +206,8 @@ inline void Bridge(){
     Check(pressed.wButtons==(XINPUT_GAMEPAD_A|Vision)&&pressed.sThumbLX==10300&&
           pressed.sThumbLY==16000&&pressed.sThumbRX==19000&&pressed.bRightTrigger==55,"merge preserves movement, buttons and triggers");
     Check(Poll().wButtons==pressed.wButtons&&packet==serial,"same packet for repeated polls");
+    MenuTick(0);Check(transport.menu.augFeedback.right&&!transport.menu.augFeedback.left&&
+                      !transport.menu.practiceRight,"live feedback published without practice count");
     physicalPad.wButtons=XINPUT_GAMEPAD_DPAD_LEFT;
     Check(Poll().wButtons==XINPUT_GAMEPAD_DPAD_LEFT&&packet!=serial,"real D-pad wins immediately");
     physicalPad={};Check(!Poll().wButtons,"no delayed aug or ordinary binding on manual release");

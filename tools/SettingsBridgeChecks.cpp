@@ -662,13 +662,13 @@ int wmain(int argc,wchar_t** argv) {
             for(int n=0;n<200&&h.menu.saved!=9000;++n){Sleep(10);GamepadBridge::MenuTick(2);}
             assert(h.menu.saved==9000&&GamepadBridge::playerPages==h.menu.requestedPages);
             assert(PlayerPages::Read(path.c_str())==h.menu.requestedPages);
-            for(auto key:{L"AugGestureSilent",L"AugGestureTyphoon",L"AugGesturePractice"})
+            for(auto key:{L"AugGestureSilent",L"AugGestureTyphoon",L"AugGesturePractice",L"AugGestureVibration"})
                 assert(GetPrivateProfileIntW(L"VR",key,0,path.c_str())==1);
             h.menu.requestedPages=beforeGestures;request(9001,30);
             for(int n=0;n<200&&h.menu.saved!=9001;++n){Sleep(10);GamepadBridge::MenuTick(2);}
             assert(h.menu.saved==9001&&GamepadBridge::playerPages==beforeGestures);
             assert(PlayerPages::Read(path.c_str())==beforeGestures);
-            for(auto key:{L"AugGestureSilent",L"AugGestureTyphoon",L"AugGesturePractice"})
+            for(auto key:{L"AugGestureSilent",L"AugGestureTyphoon",L"AugGesturePractice",L"AugGestureVibration"})
                 assert(GetPrivateProfileIntW(L"VR",key,1,path.c_str())==0);
             h.menu.requestedPages={};PlayerPages::pending.store({});
             printf("PASS Aug gestures: default off, verified live save and return to off\n");

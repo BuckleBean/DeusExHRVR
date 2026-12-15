@@ -9,16 +9,17 @@
 namespace PlayerPages {
 enum Option : unsigned { InHand, Secretary, Loot, Gold, HideGun, HideCrosshair,
     Walking, Rotation, Pivot, Realign, ThirdPerson, Ladder,
-    AugRight, AugLeft, AugSilent, AugTyphoon, AugPractice, Device, News, Count };
+    AugRight, AugLeft, AugSilent, AugTyphoon, AugPractice, AugVibration, Device, News, Count };
 constexpr unsigned bit(unsigned i){return 1u<<i;}
 constexpr unsigned reading=bit(Walking)-1, room=bit(AugRight)-1-reading;
 constexpr unsigned temples=bit(AugRight)|bit(AugLeft), shoulders=bit(AugSilent)|bit(AugTyphoon);
-constexpr unsigned augs=temples|shoulders, gestures=augs|bit(AugPractice);
+constexpr unsigned augs=temples|shoulders, gestures=augs|bit(AugPractice)|bit(AugVibration);
 inline constexpr const wchar_t* keys[]={
     L"ReaderInHand",L"PocketSecretaryInHand",L"PocketSecretaryLootInHand",L"PocketSecretaryYellow",
     L"ReaderHidesGun",L"ReaderHidesCrosshair",L"PhysicalWalking",L"PhysicalRotation",L"HeadCenteredTurning",
     L"SnapRealign",L"AlignThirdPerson",L"LeftGripLadder",L"AugGestureRight",L"AugGestureLeft",
-    L"AugGestureSilent",L"AugGestureTyphoon",L"AugGesturePractice",L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm"};
+    L"AugGestureSilent",L"AugGestureTyphoon",L"AugGesturePractice",L"AugGestureVibration",
+    L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm"};
 static_assert(sizeof(keys)/sizeof(*keys)==Count);
 struct Values {
     uint32_t flags{};

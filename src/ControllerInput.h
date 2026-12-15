@@ -269,6 +269,16 @@ public:
         vibration.amplitude=HitHaptics::Amplitude(strength);
         return XR_SUCCEEDED(xrApplyHapticFeedback(session,&info,reinterpret_cast<const XrHapticBaseHeader*>(&vibration)));
     }
+    // Compare with the last menu snapshot even when a frame is blocked, so returning
+    // to play cannot replay a buzz from a menu, recenter or unfocused session.
+    void ApplyAugHaptics(XrSession session,Transport::AugFeedback previous,const Transport::MenuState& menu,
+                         bool allowed,uint64_t now){
+        if(!allowed||menu.eligible||menu.pointerEligible||!Transport::Fresh(menu.gameTick,now))return;
+        if(!menu.pages.on(PlayerPages::AugPractice)&&!menu.pages.on(PlayerPages::AugVibration))return;
+        auto fresh=[&](uint64_t tick,uint64_t prior){return tick&&tick!=prior&&now>=tick&&now-tick<250;};
+        if(fresh(menu.augFeedback.right,previous.right))Vibrate(session,false,140);
+        if(fresh(menu.augFeedback.left,previous.left))Vibrate(session,true,140);
+    }
     void ApplyHitHaptics(XrSession session,bool focused,uint32_t word) {
         uint8_t strength[2]{};hapticReader.Read(word,strength);
         if(!actions||!focused)return;

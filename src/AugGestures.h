@@ -56,9 +56,10 @@ struct Router {
     WORD ready{},captured{},direction{},pressed{},candidate{};
     uint64_t until{},holdStart{},lastSample{};
     uint16_t practiceRight{},practiceLeft{},practiceSilent{},practiceTyphoon{};
+    Transport::AugFeedback feedback{};
     const char* result{};
     void block(){direction=candidate=0;until=holdStart=lastSample=0;}
-    void interrupt(){block();ready=pressed=0;result=nullptr;} // keep claimed presses swallowed
+    void interrupt(){block();ready=pressed=0;result=nullptr;feedback={};} // keep claimed presses swallowed
     void filter(XINPUT_GAMEPAD& vr,const Transport::Tracking& t,unsigned flags,uint64_t now,
                 bool available,const char* blocked){
         candidate=pressed=0;result=nullptr;
@@ -118,7 +119,8 @@ struct Router {
         }
         if(candidate){
             until=now+PulseMs;
-            if(flags&PlayerPages::bit(PlayerPages::AugPractice)){
+            const bool practice=(flags&PlayerPages::bit(PlayerPages::AugPractice))!=0;
+            if(practice){
                 if(candidate==Vision)++practiceRight;
                 if(candidate==Cloak)++practiceLeft;
                 if(candidate==Silent)++practiceSilent;
@@ -127,6 +129,11 @@ struct Router {
             }else{
                 direction=candidate;
                 result=direction==Vision?"smart-vision":direction==Cloak?"cloak":direction==Silent?"move-silently":"typhoon";
+            }
+            // Confirm the command once, after manual input and hold checks. Practice always buzzes.
+            if(practice||(flags&PlayerPages::bit(PlayerPages::AugVibration))){
+                const bool right=candidate==Vision||candidate==Typhoon;
+                (right?feedback.right:feedback.left)=now;
             }
             candidate=0;
         }

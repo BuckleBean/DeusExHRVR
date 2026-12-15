@@ -179,9 +179,9 @@ int main() {
     // 34 adds the pose time at the end of Tracking, moving everything after it by 8 bytes.
     // 35 uses the two spare bytes after the hit settings for the hand-hit sound.
     // 36 uses the next two padding bytes for the object hit sound; sizes unchanged.
-    static_assert(Transport::Version==47 && offsetof(Transport::MenuState,hitSound)==514 && offsetof(Transport::MenuState,objectSound)==516);
-    static_assert(sizeof(Transport::MenuState)==656 && offsetof(Transport::MenuState,leftHanded)==452 && offsetof(Transport::MenuState,requestedHoldMs)==468 && offsetof(Transport::MenuState,handHud)==372 && offsetof(Transport::MenuState,throwAim)==388 && offsetof(Transport::Header,menu)==760 && offsetof(Transport::RenderInfo,handPointer)==352 && offsetof(Transport::RenderInfo,handPointerState)==376 && offsetof(Transport::MenuState,handPointers)==444 && offsetof(Transport::MenuState,hudSize)==504 && offsetof(Transport::MenuState,sprint)==506);
-    static_assert(sizeof(Transport::RenderInfo)==384 && sizeof(Transport::Header)==1416);
+    static_assert(Transport::Version==48 && offsetof(Transport::MenuState,hitSound)==514 && offsetof(Transport::MenuState,objectSound)==516);
+    static_assert(sizeof(Transport::MenuState)==672 && offsetof(Transport::MenuState,leftHanded)==452 && offsetof(Transport::MenuState,requestedHoldMs)==468 && offsetof(Transport::MenuState,handHud)==372 && offsetof(Transport::MenuState,throwAim)==388 && offsetof(Transport::Header,menu)==760 && offsetof(Transport::RenderInfo,handPointer)==352 && offsetof(Transport::RenderInfo,handPointerState)==376 && offsetof(Transport::MenuState,handPointers)==444 && offsetof(Transport::MenuState,hudSize)==504 && offsetof(Transport::MenuState,sprint)==506);
+    static_assert(sizeof(Transport::RenderInfo)==384 && sizeof(Transport::Header)==1432);
     static_assert(offsetof(Transport::RenderInfo,markerPosition)==304 && offsetof(Transport::RenderInfo,markerState)==316 &&
                   offsetof(Transport::RenderInfo,markerNormal)==320);
     static_assert(offsetof(Transport::RenderInfo,coverPosition)==336 && offsetof(Transport::RenderInfo,coverState)==348);

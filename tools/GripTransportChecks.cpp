@@ -20,10 +20,22 @@ std::set<std::string> bindings;
 uintptr_t next=1;
 XrResult sync=XR_SUCCESS;
 unsigned locateCalls{},destroyedSpaces{};
+unsigned buzzes{};
+std::string buzzHand;
+float buzzAmplitude{};
+int64_t buzzDuration{};
 XrSpace expectedBase=(XrSpace)(uintptr_t)900;
 constexpr XrTime expectedTime=123456789;
 }
 extern "C" {
+XRAPI_ATTR XrResult XRAPI_CALL xrApplyHapticFeedback(XrSession,const XrHapticActionInfo* info,const XrHapticBaseHeader* data){
+    if(data->type!=XR_TYPE_HAPTIC_VIBRATION)return XR_ERROR_VALIDATION_FAILURE;
+    const auto* buzz=reinterpret_cast<const XrHapticVibration*>(data);
+    Mock::buzzHand=Mock::names.at(info->action);
+    Mock::buzzAmplitude=buzz->amplitude;Mock::buzzDuration=buzz->duration;
+    ++Mock::buzzes;
+    return XR_SUCCESS;
+}
 XRAPI_ATTR XrResult XRAPI_CALL xrCreateActionSet(XrInstance,const XrActionSetCreateInfo*,XrActionSet* out){*out=(XrActionSet)(uintptr_t)1;return XR_SUCCESS;}
 XRAPI_ATTR XrResult XRAPI_CALL xrDestroyActionSet(XrActionSet){return XR_SUCCESS;}
 XRAPI_ATTR XrResult XRAPI_CALL xrCreateAction(XrActionSet,const XrActionCreateInfo* i,XrAction* out){*out=(XrAction)Mock::next++;Mock::names[*out]=i->actionName;return XR_SUCCESS;}
@@ -49,6 +61,34 @@ XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateBoolean(XrSession,const XrActionS
 XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateFloat(XrSession,const XrActionStateGetInfo*,XrActionStateFloat* out){out->isActive=1;out->currentState=.25f;return XR_SUCCESS;}
 XRAPI_ATTR XrResult XRAPI_CALL xrGetActionStateVector2f(XrSession,const XrActionStateGetInfo*,XrActionStateVector2f* out){out->isActive=1;out->currentState={.1f,.2f};return XR_SUCCESS;}
 }
+void CheckAugHaptics(ControllerInput& input){
+    using namespace PlayerPages;
+    const auto session=(XrSession)(uintptr_t)1;
+    Transport::MenuState menu{};
+    menu.gameTick=2000;
+    Transport::AugFeedback prior{};
+    auto frame=[&](bool allowed=true){
+        input.ApplyAugHaptics(session,prior,menu,allowed,2020);
+        prior=menu.augFeedback;
+    };
+    menu.pages={augs|bit(AugVibration),30,42};
+    menu.augFeedback.right=1950;frame();frame();
+    Check(Mock::buzzes==1&&Mock::buzzHand=="right_hit_haptic","right live feedback once");
+    Check(Mock::buzzDuration==41000000&&Mock::buzzAmplitude>.54f&&Mock::buzzAmplitude<.56f,"short gesture pulse");
+    menu.augFeedback.left=1960;frame();frame();
+    Check(Mock::buzzes==2&&Mock::buzzHand=="left_hit_haptic","left live feedback once");
+    menu.augFeedback.right=1970;frame(false);frame();
+    menu.eligible=1;menu.augFeedback.left=1980;frame();menu.eligible=0;frame();
+    menu.pointerEligible=1;menu.augFeedback.left=1985;frame();menu.pointerEligible=0;frame();
+    menu.pages.flags=augs;menu.augFeedback.right=1990;frame();
+    menu.pages.flags=augs|bit(AugVibration);frame();
+    menu.augFeedback={1500,2050};frame();
+    menu.gameTick=500;menu.augFeedback.right=1995;frame();menu.gameTick=2000;frame();
+    Check(Mock::buzzes==2,"no muted, stale, future, blocked or replayed feedback");
+    menu.pages.flags=augs|bit(AugPractice);menu.augFeedback={2000,2000};frame();frame();
+    Check(Mock::buzzes==4&&!input.hapticPulses,"practice still buzzes independently of live and hit haptics");
+    printf("PASS OpenXR gesture vibration: both hands, fresh once, mute, screen, focus and practice\n");
+}
 Transport::Tracking Fixture(){
     Transport::Tracking t{};t.id=0x1020304050607080ull;t.tick=1000;t.valid=1;
     t.head.orientation.w=1;t.head.position={1,2,3};
@@ -69,6 +109,7 @@ int main(int argc,char** argv){try{
     }
     ControllerInput input;
     Check(input.Init((XrInstance)(uintptr_t)1,(XrSession)(uintptr_t)1,{true,true}),"initialize actions");
+    CheckAugHaptics(input);
     Check(ControllerInput::NamesFor("/interaction_profiles/valve/index_controller")==ButtonBindings::Names::Index&&ControllerInput::NamesFor("/interaction_profiles/valve/frame_controller_valve")==ButtonBindings::Names::Frame&&ControllerInput::NamesFor("/interaction_profiles/valve/frame_controller")==ButtonBindings::Names::Frame&&ControllerInput::NamesFor("/interaction_profiles/oculus/touch_controller")==ButtonBindings::Names::Touch&&ControllerInput::NamesFor("")==ButtonBindings::Names::Touch,"menu names follow the profile in use");
     Check(input.indexResult==XR_SUCCESS&&input.frameResult==XR_SUCCESS&&!strcmp(input.frameProfile,frame),"Index and Frame profiles offered");
     for(auto profile:{index,frame})

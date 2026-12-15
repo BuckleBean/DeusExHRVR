@@ -727,9 +727,7 @@ struct Bridge {
                 "A custom SteamVR controller binding for this game that leaves out the poses causes this; "
                 "set this game's controller binding in SteamVR back to the default.",static_cast<unsigned long long>(ControllerInput::PosesMissingMs/1000));
         }
-        const auto previousRight=menuGame.practiceRight,previousLeft=menuGame.practiceLeft;
-        const auto previousSilent=menuGame.practiceSilent,previousTyphoon=menuGame.practiceTyphoon;
-        const bool practiceWasOn=menuGame.pages.on(PlayerPages::AugPractice);
+        const auto previousAug=menuGame.augFeedback;
         MenuInput(tracking);
         if(menuUI.recenterPulse){recenter=true;Log("Menu recenter countdown completed");}
         tracking.reserved=(crosshairReady?1u:0u)|Transport::PackGrips(controller.raw.leftGrip,controller.raw.rightGrip);
@@ -738,12 +736,8 @@ struct Bridge {
         if(controller.rightGripTracked)tracking.reserved|=Transport::RightTracked;
         if(controller.leftGripTracked)tracking.reserved|=Transport::LeftTracked;
         Transport::WriteTracking(trackingChannel,tracking);
-        if(practiceWasOn&&menuGame.pages.on(PlayerPages::AugPractice)&&!recenter&&!menuUI.blocked&&
-           state==XR_SESSION_STATE_FOCUSED&&Transport::Fresh(menuGame.gameTick,GetTickCount64())&&
-           !menuGame.eligible&&!menuGame.pointerEligible){
-            if(previousRight!=menuGame.practiceRight||previousTyphoon!=menuGame.practiceTyphoon)controller.Vibrate(session,false,140);
-            if(previousLeft!=menuGame.practiceLeft||previousSilent!=menuGame.practiceSilent)controller.Vibrate(session,true,140);
-        }
+        controller.ApplyAugHaptics(session,previousAug,menuGame,
+            !recenter&&!menuUI.blocked&&state==XR_SESSION_STATE_FOCUSED,GetTickCount64());
         // Low-rate status for an ordinary later session; no calibration gesture needed.
         static uint64_t gripLogTick{};
         if(DiagnosticOptions::runtime && (!gripLogTick || tracking.tick-gripLogTick>=5000)) {

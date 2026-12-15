@@ -107,9 +107,10 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             {L"Left grip on ladders",L"Use left grip to climb when offered. Requires Forgiving Aim and both hands. Use Sprint or an unassigned grip."},
             {L"Right temple",L"Squeeze the right grip by your right temple for Smart Vision, even in left-handed mode. Energy and unlock rules apply."},
             {L"Left temple",L"Squeeze the left grip by your left temple for Cloak, even in left-handed mode. Energy and unlock rules apply."},
-            {L"Left hand to right shoulder",L"Bring your left controller near your right shoulder, then squeeze the left grip once for Move Silently."},
-            {L"Right hand to left shoulder",L"Hold the right grip by your left shoulder for 0.4 seconds for Typhoon. Release early or move away to cancel."},
+            {L"Left hand to right shoulder",L"Reach across your chest to your right shoulder with your left hand. Squeeze once for Move Silently."},
+            {L"Right hand to left shoulder",L"Reach across your chest to your left shoulder. Hold the right grip for 0.4 seconds. Release early to cancel."},
             {L"Practice only",L"Practice any enabled gesture in gameplay. A vibration confirms each one. Turn Practice off to use your augs."},
+            {L"Live vibration",L"Feel a short buzz when a gesture sends an aug command. The game still checks energy and availability."},
             {L"Device width",L"Set the width of e-books and pocket secretaries in centimeters."},
             {L"Newspaper width",L"Set the width of newspapers in centimeters."}
         };
@@ -130,10 +131,10 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             }
         }
         if(s.tab==TabGestures){
-            Paragraph(L"Move into place first, then squeeze the side grip. Hold for 0.4 seconds for Typhoon. Release to repeat. Leave a gap by the headset.",232,552,794,103);
+            Paragraph(L"For shoulders, reach across your chest. Move into place first, then squeeze the side grip. Hold for 0.4 seconds for Typhoon.",232,606,810,69);
             swprintf_s(value,L"Practice     Vision %u    Cloak %u    Silent %u    Typhoon %u",unsigned(game.practiceRight),
                        unsigned(game.practiceLeft),unsigned(game.practiceSilent),unsigned(game.practiceTyphoon));
-            Text(value,232,662,814,52,false,true);
+            Text(value,232,676,814,52,false,true);
         }
     }else if(s.tab==TabPointers){
         row(0,L"Hand pointers",L"Show where the selected hands' interaction lines land in the world.",s.draftHandPointers!=s.originalHandPointers);choice(HandPointerRow,s.originalHandPointers?HandPointer::Label(s.draftHandPointers):L"UNAVAILABLE",s.originalHandPointers!=0);

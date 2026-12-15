@@ -124,7 +124,9 @@ In **VR Settings > Controls > Aug gestures**, enable any combination, save and r
 | Move Silently | Left hand by right shoulder, squeeze once | `AugGestureSilent=0` |
 | Typhoon | Right hand by left shoulder, hold for 0.4 seconds | `AugGestureTyphoon=0` |
 
-Face forward for the shoulder gestures. The mod estimates shoulder positions from the headset. Releasing early or moving away cancels Typhoon. Gripping elsewhere keeps its usual action, even if you then raise your hand. The sides stay the same in left-handed mode. You can keep walking, and the usual button shortcuts still work.
+For the shoulder gestures, face forward and reach across your chest to the opposite shoulder. The mod estimates shoulder positions from the headset. Releasing early or moving away cancels Typhoon. Gripping elsewhere keeps its usual action, even if you then raise your hand. The sides stay the same in left-handed mode. You can keep walking, and the usual button shortcuts still work.
+
+Turn on **Live vibration** (`AugGestureVibration=1` under `[VR]`, default `0`) for a short buzz in the hand that sent the command. Typhoon gives feedback only after the hold completes. The buzz confirms the mod sent your command. The game still decides whether the aug can activate. Button shortcuts are unchanged.
 
 Enable **Practice only** (`AugGesturePractice=0` by default) to rehearse in ordinary first-person play. A recognized gesture gives a short vibration and increments its practice count on this page without sending an aug command. Turn Practice off and save to use the enabled gestures. Changes apply on Save without restarting. The game handles unlocks, energy and aug availability.
 

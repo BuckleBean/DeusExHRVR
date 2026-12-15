@@ -117,6 +117,8 @@ AugGestureSilent=0
 AugGestureTyphoon=0
 ; Practice vibrates for recognized gestures without sending an aug command.
 AugGesturePractice=0
+; Short vibration in the hand that sends an aug command. Practice always vibrates.
+AugGestureVibration=0
 ; Temporary diagnostic, DEV > Diagnostics > Aug gesture grips. Off by default.
 AugGestureLog=0
 ; Raise a scoped gun to your eye to scope in (default 1, on); requires weapon motion. 0 = off.
