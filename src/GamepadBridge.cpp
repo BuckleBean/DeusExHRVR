@@ -1,5 +1,6 @@
 #include "GamepadBridge.h"
 #include "AugGestures.h"
+#include "AugView.h"
 #include "LadderTrace.h"
 #include "LogState.h"
 #include "SessionTrace.h"
@@ -614,21 +615,35 @@ const char* AugBlock(uint64_t now,WORD physical){
     return EngineCamera::AugGestureBlock(latest.tick);
 }
 // Called under guard after the final merge, including any manual override.
-void LogAugGrip(WORD output){
+void LogAugGrip(WORD output,bool suppressed){
+    if(AugView::enabled.load()!=bool(developerConfigured&DeveloperSettings::AugLogBit))
+        AugView::enabled=bool(developerConfigured&DeveloperSettings::AugLogBit);
     if(!(developerConfigured&DeveloperSettings::AugLogBit))return;
     static unsigned lines{};
     static uint64_t next{};
     const auto now=GetTickCount64();
-    if(lines>=600||(!augDelivery.pressed&&!augDelivery.result&&now<next))return;
+    static unsigned lastStance{},lastHeld{},lastStick{};
+    const auto view=AugView::read(unsigned(now));
+    const unsigned held=(Transport::RightGrip(latest.reserved)>.35f?1u:0u)|
+                        (Transport::LeftGrip(latest.reserved)>.35f?2u:0u);
+    const unsigned stick=output&XINPUT_GAMEPAD_LEFT_THUMB;
+    const bool edge=(held&~lastHeld)||view.stance!=lastStance||(stick&&!lastStick);
+    lastStance=view.stance;lastHeld=held;lastStick=stick;
+    if(lines>=600||(!edge&&!augDelivery.pressed&&!augDelivery.result&&now<next))return;
     next=now+10000;
     const auto r=AugGestures::Locate(latest,true),l=AugGestures::Locate(latest,false);
     FILE* file{};
     if(LogState::open(DeveloperSettings::AugLog,&file,"DeusExHRVR-aug-gestures.log","a"))return;
     fprintf(file,"tick=%llu session=%lu flags=%04x pressed=%04x captured=%04x decision=%s output=%04x "
+        "stance=%s height=%u viewAge=%u LS=%d raw=%04x gripRL=%.2f/%.2f menu=%d suppressed=%d block=%s feedbackRL=%llu/%llu "
         "head=%u/%d R=%d/%d %.1f,%.1f,%.1f L=%d/%d %.1f,%.1f,%.1f "
         "levelR=%.1f,%.1f,%.1f levelL=%.1f,%.1f,%.1f cm\n",
         now,GetCurrentProcessId(),unsigned(playerPages.flags&PlayerPages::gestures),unsigned(augDelivery.pressed),
         unsigned(augDelivery.captured),augDelivery.result?augDelivery.result:augBlocked?augBlocked:"ready",unsigned(output),
+        view.stance==1?"crouched":view.stance==2?"standing":"unknown",view.height,view.age,int(stick!=0),
+        unsigned(latest.gamepad.buttons),double(Transport::RightGrip(latest.reserved)),double(Transport::LeftGrip(latest.reserved)),
+        int(menuBlocked),int(suppressed),augBlocked?augBlocked:"none",
+        uint64_t(augDelivery.feedback.right),uint64_t(augDelivery.feedback.left),
         latest.valid,!!(latest.reserved&Transport::HeadTracked),
         r.valid,!!(latest.reserved&Transport::RightTracked),r.local.x*100.,r.local.y*100.,r.local.z*100.,
         l.valid,!!(latest.reserved&Transport::LeftTracked),l.local.x*100.,l.local.y*100.,l.local.z*100.,
@@ -760,7 +775,7 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     if(suppressed)pad={}; // includes physical pad release after closing
     if(playerPages.flags&PlayerPages::augs)
         augDelivery.finish(pad,GetTickCount64(),playerPages.flags,suppressed);
-    LogAugGrip(pad.wButtons);
+    LogAugGrip(pad.wButtons,suppressed);
     if(latest.gamepad.valid&&(pad.wButtons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_B)))menuABTick=latest.tick;
     EngineCamera::SetGameSprintHeld((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0);
     {
@@ -924,7 +939,7 @@ void MenuTick(unsigned screenReasons) {
     }
     if(developerEnabled){
         m.devActive=EngineCamera::ActiveDiagnostics()|(developerConfigured&DeveloperSettings::AugLogBit);
-        m.devConfigured=(m.devConfigured&~WaterEffects::TrialBit)|(m.devActive&WaterEffects::TrialBit);
+        m.devConfigured=(m.devConfigured&~WaterEffects::TrialBits)|(m.devActive&WaterEffects::TrialBits);
         m.devFull=LogState::full.load();m.devErrors=LogState::errors.load();
         m.devRecorded=LogState::recorded.load();m.devReady=1;
     }else m.devActive=unsigned(SessionTrace::crash.load())<<SessionTrace::Crash;

@@ -12,6 +12,7 @@
 #include "HitHaptics.h"
 #include <cstdarg>
 #include "CeilingGuard.h"
+#include "AugView.h"
 #include "TwoHandAttach.h"
 #include "NativeSprint.h"
 #include "SprintDirection.h"
@@ -8007,6 +8008,11 @@ void __fastcall UpdateHook(void* self,void*) {
                     // Keep the view, including the player's real head height, below a low ceiling.
                     static CeilingGuard::State ceiling;
                     auto guardEntity=*reinterpret_cast<const unsigned char* const*>(active+0xaa0);
+                    if(AugView::enabled.load()){
+                        const bool usable=guardEntity&&!coverCamera.held&&!dialogue&&!handsSuspendedByMode.load()&&
+                            referenceValid&&t.valid&&!gameMenuOpen&&!wheelOpen&&!immersiveScopeActive;
+                        AugView::sample(usable?renderBase.m[14]-*reinterpret_cast<const float*>(guardEntity+0x28):0.f,GetTickCount());
+                    }
                     if(!ceilingGuardOn.load()||!guardEntity){ceiling.Reset();ceilingCrouched=false;}
                     else if(coverCamera.held||dialogue||handsSuspendedByMode.load())renderBase.m[14]-=ceiling.Release(ms);
                     else if(!referenceValid||!t.valid||gameMenuOpen||wheelOpen||immersiveScopeActive)renderBase.m[14]-=ceiling.Hold(ms);

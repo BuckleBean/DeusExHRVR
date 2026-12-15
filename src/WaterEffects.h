@@ -6,7 +6,8 @@
 namespace WaterEffects {
 constexpr bool GuardDefault=true;
 constexpr unsigned Guard=24, Trace=25, GuardBit=1u<<Guard, TraceBit=1u<<Trace;
-constexpr unsigned Trial=27, TrialBit=1u<<Trial, ObserveBits=TraceBit|TrialBit;
+constexpr unsigned Trial=27, TrialBit=1u<<Trial, Impact=28, ImpactBit=1u<<Impact;
+constexpr unsigned TrialBits=TrialBit|ImpactBit, ObserveBits=TraceBit|TrialBits;
 constexpr uint32_t Capacity=3000, Stride=0x310, Reserve=512;
 void install(const wchar_t* path,bool developer,uintptr_t base);
 void configure(unsigned changed,unsigned saved);

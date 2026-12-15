@@ -37,6 +37,8 @@ WaterEffectReserve=1
 WaterCleanupLog=0
 ; Optional one-shot trial. An arm is consumed at startup. Never directly frees a slot.
 WaterCleanupTrial=0
+; Normal capacity, one verified near-expiry impact visual. One launch only.
+ImpactCleanupTrial=0
 QuickSaveLog=0
 CrashTraceLog=0
 ; Experimental translucent shell; text and controls stay solid. Restart companion.

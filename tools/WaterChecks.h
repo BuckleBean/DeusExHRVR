@@ -1,4 +1,5 @@
-#include "WaterTrial.h"
+#include "ImpactTrial.h"
+#include "AugView.h"
 namespace WaterTest {
     struct Memory{
         unsigned char* data;
@@ -82,6 +83,45 @@ namespace WaterTest {
     put(slots+16,4);Check(locate(read,almostFull,first)==Location::Reused,"reuse is inconclusive");
     almostFull.freeHead=slots;Check(locate(read,almostFull,first)==Location::Returned,"free list proof");
     put(slots,slots);Check(locate(read,almostFull,first)==Location::Unknown,"corrupt free list");
+    Check(syntheticImpactCheck(),"isolated impact control");
+    ImpactTrial test{};
+    std::atomic<unsigned> bits{GuardBit|TrialBits|TraceBit};
+    test.clear();
+    Check(!takeImpact(bits,test.control,900)&&!takeImpact(bits,true,639)&&
+          takeImpact(bits,true,640)&&bits==(GuardBit|TrialBit|TraceBit),"one shot is independent");
+    test.clear();
+    Check(!takeImpact(bits,true,640),"reload keeps consumed arm off");
+    put(slots+Stride,slots);put(slots,0);put(slots+16,3);put(slots+12,22);
+    put(desc+0x14,4066);put(desc,state);put(state+4,0x80000);
+    strcpy_s(reinterpret_cast<char*>(bytes+768),32,"fx_bullet_hit_master");
+    Check(impactOwner(read,first),"dynamic impact may have id");
+    put(slots+0x124,1);Check(!impactOwner(read,first),"placed rejected");put(slots+0x124,0);
+    put(tl+0x28,desc);put(tl+0x34,UINT32_MAX);
+    auto observe=[&](unsigned timer){
+        put(em+16,(timer<<16)|1);
+        Check(inspect(),"graph");
+        return test.observe(read,pool,inspector,175,1);
+    };
+    Choice impact{slots,3,desc,0,0,0,170};
+    test.track(impact,1);
+    Check(!observe(1)&&!observe(2),"requires countdown");
+    put(em+0x64,17);Check(!observe(1),"reject changed stamp");
+    Check(!observe(2)&&observe(1)&&observe(1),"countdown across repeated frames");
+    put(em+16,0x41);Check(inspect(),"marked");
+    test.observe(read,pool,inspector,176,2);
+    Check(test.stats.marks==1&&!test.control,"marker only");
+    put(tl,0);put(slots+0x1dc,0);put(slots+0x70,1);Check(inspect(),"queued");
+    test.observe(read,pool,inspector,177,3);
+    Check(test.stats.zero==1&&test.stats.pending==1&&!test.control,"pending alone insufficient");
+    inspector.graphs[0]={};
+    test.observe(read,almostFull,inspector,178,4);
+    Check(test.control&&test.stats.controls==1&&!test.count,"natural free list proof");
+    test.track(impact,4);test.requested(test.entries[0],179,5);test.clear();
+    Check(!test.count&&!test.control&&!strcmp(test.stats.outcome,"reset-inconclusive"),"break on reset");
+    AugView::sample(260,100);Check(AugView::read(101).stance==1&&AugView::read(351).stance==0,"crouch and stale");
+    AugView::sample(566,500);Check(AugView::read(510).stance==2,"standing");
+    AugView::sample(0,510);Check(!AugView::read(511).stance,"unknown");
+    puts("PASS impact countdown, owner identity, release, reset, independent arm and stance samples");
     puts("PASS water one-shot eligibility, effect graph exclusions, rollover, free list and switches");
     puts("PASS water effect routing, reserve, cleanup and slot reuse");
 }

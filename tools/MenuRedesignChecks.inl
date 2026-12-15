@@ -143,7 +143,7 @@
         const auto file=std::filesystem::absolute(out/L"developer-settings.ini");
         {std::ofstream f(file,std::ios::binary);f<<"; preserve comment\n[VR]\nDeveloperMenu=1\nWorldUnitsPerMetre=325\nScopeGestureLog=0\nUnknownSetting=preserve\n[Buttons]\nRightA=X\n";}
         constexpr auto reserve=WaterEffects::GuardBit;
-        constexpr auto trial=WaterEffects::TrialBit;
+        constexpr auto trial=WaterEffects::TrialBits;
         static_assert(!(trial&(reserve|WaterEffects::TraceBit|DeveloperSettings::AugLogBit)));
         assert(DeveloperSettings::Save(file.wstring(),trial,trial));
         assert(DeveloperSettings::Read(file.c_str())==(reserve|trial));

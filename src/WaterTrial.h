@@ -16,6 +16,7 @@ static_assert(sizeof(Job)==20);
 struct Graph {
     uint32_t serial{},timeline{},emitter{},stamp{},elapsed{};
     int16_t timer{};
+    uint32_t parent{},key{},markedEmitter{},markedStamp{};
     unsigned jobs{},marked{},other{},nested{},particles{},delayed{},repeats{},flags{},bad{};
 };
 struct Report {
@@ -60,10 +61,19 @@ struct Inspector {
             auto& g=graphs[idx];
             if(!g.serial||h.serial!=g.serial){++g.bad;continue;}
             ++g.jobs;
-            if(h.type&0x40){++g.marked;continue;}
+            if(h.type&0x40){
+                ++g.marked;
+                if(h.type==0x41&&h.update==image+(0x5933f0-0x400000)){
+                    uint16_t stamp{};
+                    if(!read(address+0x64,stamp))return false;
+                    g.markedEmitter=address;g.markedStamp=stamp;
+                }
+                continue;
+            }
             if(h.type==10&&h.update==image+(0x58cff0-0x400000)){
                 uint8_t repeat{},flags{};uint32_t callback{};
-                if(!read(address+0x20,g.elapsed)||!read(address+0x3d,repeat)||
+                if(!read(address+0x28,g.parent)||!read(address+0x34,g.key)||
+                   !read(address+0x20,g.elapsed)||!read(address+0x3d,repeat)||
                    !read(address+0x3e,flags)||!read(address+0x50,callback))return false;
                 g.timeline=address;g.repeats=repeat;g.flags=flags;
                 if(callback)++g.bad;

@@ -1,4 +1,4 @@
-#include "WaterTrial.h"
+#include "ImpactTrial.h"
 #include <mutex>
 #include "LogState.h"
 #include <MinHook.h>
@@ -74,6 +74,64 @@ void follow(const Pool& p){
     t.decrement|=count==0;t.queued|=(pending&1)!=0;
     if(ticks-t.started>=90||GetTickCount()-t.startMs>=10000)finish("timeout");
 }
+ImpactTrial impacts{};
+std::atomic<bool> variantReady{},foreign{};
+using Variant=uint32_t(__cdecl*)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
+Variant variant{};
+uint32_t __cdecl variantHook(uint32_t owner,uint32_t desc,uint32_t key,uint32_t a,uint32_t b,
+                             uint32_t c,uint32_t d,uint32_t e,uint32_t f){
+    const auto caller=uintptr_t(_ReturnAddress());
+    const auto result=variant(owner,desc,key,a,b,c,d,e,f);
+    if(!(options.load()&(TraceBit|ImpactBit))||caller!=image+(0x58156c-0x400000))return result;
+    if(GetCurrentThreadId()!=fxThread.load()){
+        if(key==88050&&fxThread.load())foreign=true;
+        return result;
+    }
+    Reader read;
+    uint32_t type{};
+    if(desc<65536||desc>0xffffff9f||!read(desc+0x14,type)||type!=4066)return result;
+    auto& s=impacts.stats;
+    ++s.variants;s.lastKey=key;
+    if(key!=88050)return result;
+    ++s.matched;
+    Pool p{};Job h{};uint32_t actual{},parent{};
+    if(!read(poolVA,p)||slot(p.slots,owner)<0||p.slots!=trial.last.slots||
+       result<65536||result>0xffffff9f||!read(result,h)||h.type!=10||h.owner!=owner||
+       !h.serial||h.serial>=p.next||h.update!=image+(0x58cff0-0x400000)||
+       !read(result+0x34,actual)||actual!=key||!read(result+0x28,parent)||parent!=desc||
+       a||b||c||d||e||f){++s.invalid;return result;}
+    Choice id{owner,h.serial,desc,0,0,0,ticks};
+    if(impactOwner(read,id))impacts.track(id,GetTickCount());
+    else ++s.invalid;
+    return result;
+}
+void impactStep(const Pool& p,bool before){
+    if(!impacts.count)return;
+    Report r{};
+    if(mixed.load()||foreign.load()||resetFx.load()||!inspect(p,r)){
+        ++impacts.stats.invalid;impacts.clear();return;
+    }
+    Reader read;
+    auto* pick=impacts.observe(read,p,inspector,ticks,GetTickCount());
+    if(!before||!pick||!impacts.control||!(options.load()&ImpactBit)||trial.watch||
+       p.used>Capacity-StartBelow)return;
+    uint32_t time{};float delta{};
+    if(!read(image+(0x1c68dd0-0x400000),time)||time<65536||time>0xffffffdf||
+       !read(time+0x18,delta)||!(delta>0&&delta<=.1f))return;
+    const auto prior=pick->id;
+    if(!stopCode()||!inspect(p,r)){impacts.clear();return;}
+    const auto now=GetTickCount();
+    if(impacts.observe(read,p,inspector,ticks,now)!=pick||prior!=pick->id||
+       mixed.load()||foreign.load()||resetFx.load()||
+       !takeImpact(options,impacts.control,Capacity-p.used))return;
+    impacts.requested(*pick,ticks,now);
+    LogState::note(Impact);
+    reinterpret_cast<void(__cdecl*)(uint32_t)>(image+(0x57f060-0x400000))(prior.emitter);
+    uint8_t type{};
+    if(read(prior.emitter+0x10,type)&&type==0x41){
+        pick->marked=true;impacts.stats.markSeen=true;++impacts.stats.marks;
+    }else {impacts.end(*pick,"mark-unconfirmed");LogState::error(Impact);}
+}
 void beforeFx(unsigned mode){
     Reader read;
     Pool p{};
@@ -83,11 +141,12 @@ void beforeFx(unsigned mode){
     if(resetFx.exchange(false)||discontinuity||!valid){
         simulation.clear();t.candidate={};t.valid=false;t.report={};
         if(t.watch)finish("reset");
-        if(discontinuity&&(options.fetch_and(~TrialBit)&TrialBit))finish("cancelled-reset");
+        impacts.clear(); // Discard evidence on load, never consume an unused arm.
     }
     t.last=valid?p:Pool{};
     if(!valid)return;
     follow(p);
+    if(mode&(ImpactBit|TraceBit))impactStep(p,true);
     if(t.watch||!(mode&ObserveBits))return;
     const unsigned now=GetTickCount(),free=Capacity-p.used;
     if(!t.candidate.owner&&now-t.lastCheck<(free<StartBelow?200u:1000u))return;
@@ -119,11 +178,14 @@ void beforeFx(unsigned mode){
 }
 std::mutex snapshotLock;
 Attempt snapshot{};
+ImpactStats impactSnapshot{};
 std::atomic<bool> reportChanged{};
 void publish(){
     std::lock_guard lock(snapshotLock);
     snapshot=trial;
-    if(trial.dirty)reportChanged=true;
+    impactSnapshot=impacts.stats;
+    if(trial.dirty||impacts.stats.dirty)reportChanged=true;
+    impacts.stats.dirty=false;
     trial.dirty=false;
 }
 void __cdecl fxHook(uint32_t context){
@@ -145,7 +207,11 @@ void __cdecl fxHook(uint32_t context){
     if(Reader{}(image+(0x16b6018-0x400000),step)&&step<=3)ticks+=step;
     else resetFx=true;
     if(trial.watch&&Reader{}(poolVA,p)&&p.slots==trial.last.slots&&p.next>=trial.last.next)follow(p);
-    if((mode&TraceBit)&&(trial.dirty||checks!=trial.checks))publish();
+    if(impacts.count&&(mode&(ImpactBit|TraceBit))){
+        if(Reader{}(poolVA,p)&&p.slots==trial.last.slots&&p.next>=trial.last.next)impactStep(p,false);
+        else impacts.clear();
+    }
+    if((mode&TraceBit)&&(trial.dirty||impacts.stats.dirty||checks!=trial.checks))publish();
     nested=false;
 }
 void setupFx(uintptr_t base){
@@ -162,6 +228,14 @@ void setupFx(uintptr_t base){
        MH_CreateHook(fx,(void*)&fxHook,(void**)&update)==MH_OK){
         if(MH_EnableHook(fx)==MH_OK)fxReady=true;
         else MH_RemoveHook(fx);
+    }
+    auto* target=reinterpret_cast<void*>(VA(0x58d290));
+    if(fxReady&&syntheticImpactCheck()&&
+       !memcmp(reinterpret_cast<void*>(VA(0x58d290)),"\x57\x8b\x7c\x24\x10\x85\xff\x75\x04\x33\xc0\x5f\xc3",13)&&
+       !memcmp(reinterpret_cast<void*>(VA(0x581567)),"\xe8\x24\xbd\x00\x00\x83\xc4\x24",8)&&
+       MH_CreateHook(target,(void*)&variantHook,(void**)&variant)==MH_OK){
+        if(MH_EnableHook(target)==MH_OK)variantReady=true;
+        else MH_RemoveHook(target);
     }
 }
 
@@ -209,9 +283,11 @@ void configure(unsigned changed,unsigned saved){
     changed&=GuardBit|ObserveBits;
     if(!changed||!ready)return;
     if(!fxReady&&(saved&changed&TrialBit)){saved&=~TrialBit;LogState::error(Trial);}
+    if(!variantReady&&(saved&changed&ImpactBit)){saved&=~ImpactBit;LogState::error(Impact);}
     auto prior=options.load();
     while(!options.compare_exchange_weak(prior,(prior&~changed)|(saved&changed))){}
-    if(!(prior&ObserveBits)&&(saved&changed&ObserveBits))resetFx=true;
+    if((!(prior&ObserveBits)&&(saved&changed&ObserveBits))||
+       (!(prior&(ImpactBit|TraceBit))&&(saved&changed&(ImpactBit|TraceBit))))resetFx=true;
     if(changed&TraceBit)restart=true;
 }
 void install(const wchar_t* path,bool developer,uintptr_t base){
@@ -222,6 +298,11 @@ void install(const wchar_t* path,bool developer,uintptr_t base){
         if(WritePrivateProfileStringW(L"VR",L"WaterCleanupTrial",L"0",path)&&
            GetPrivateProfileIntW(L"VR",L"WaterCleanupTrial",1,path)==0)desired|=TrialBit;
         else LogState::error(Trial);
+    }
+    if(GetPrivateProfileIntW(L"VR",L"ImpactCleanupTrial",0,path)==1){
+        if(WritePrivateProfileStringW(L"VR",L"ImpactCleanupTrial",L"0",path)&&
+           GetPrivateProfileIntW(L"VR",L"ImpactCleanupTrial",1,path)==0)desired|=ImpactBit;
+        else LogState::error(Impact);
     }
     if(!developer&&!desired)return;
     auto VA=[base](uintptr_t preferred){return base+preferred-0x400000;};
@@ -245,8 +326,9 @@ void install(const wchar_t* path,bool developer,uintptr_t base){
     if(desired&TraceBit){
         FILE* f{};
         if(!LogState::open(Trace,&f,fileName,"a")){
-            fprintf(f,"start pid=%lu tick=%lu hook=%d reserve=%u guard=%d fxHook=%d trial=%d\n",
-                    GetCurrentProcessId(),GetTickCount(),int(ready.load()),Reserve,int((active()&GuardBit)!=0),int(fxReady.load()),int((active()&TrialBit)!=0));
+            fprintf(f,"start pid=%lu tick=%lu hook=%d reserve=%u guard=%d fxHook=%d trial=%d synthetic=%d impactHook=%d impactArm=%d\n",
+                    GetCurrentProcessId(),GetTickCount(),int(ready.load()),Reserve,int((active()&GuardBit)!=0),int(fxReady.load()),int((active()&TrialBit)!=0),
+                    int(syntheticImpactCheck()),int(variantReady.load()),int((active()&ImpactBit)!=0));
             LogState::close(Trace,f);
         }
     }
@@ -293,11 +375,18 @@ void sample(){
         s.water,s.unknownWater,s.extra,s.matched,s.aged,s.oldest,s.pending,s.held,s.blocked,
         s.agedPending,s.agedHeld,s.agedBlocked,s.impact,s.gas);
     Attempt a{};
-    {std::lock_guard lock(snapshotLock);a=snapshot;}
+    ImpactStats v{};
+    {std::lock_guard lock(snapshotLock);a=snapshot;v=impactSnapshot;}
     const auto& r=a.report;
     fprintf(f," fxHook=%d mixed=%d trial=%d fxChecks=%u invalid=%u graph=%d scanned=%u simAged=%u refs=%u noTimeline=%u finished=%u cleanup=%u emitters=%u marked=%u other=%u nested=%u particles=%u delay=%u eligible=%u oldestTicks=%u elapsed=%u timelineFlags=%u repeats=%u timer=%d count=%d jobs=%u target=%u outcome=%s stopSeen=%d zeroSeen=%d queuedSeen=%d",
         int(fxReady.load()),int(mixed.load()),int((mode&TrialBit)!=0),a.checks,a.invalid,int(a.valid),r.scanned,r.aged,r.held,r.missing,r.finished,r.cleanup,r.emitters,r.marked,r.other,r.nested,r.particles,r.delayed,r.eligible,r.oldest,r.elapsed,r.flags,r.repeats,r.timer,r.count,r.jobs,a.request.serial,a.outcome,int(a.marked),int(a.decrement),int(a.queued));
+    fprintf(f," impactHook=%d foreign=%d impactArm=%d variants=%u lastKey=%u key88050=%u rejected=%u overflow=%u resets=%u reused=%u lost=%u timeout=%u noParent=%u complex=%u blocked=%u two=%u one=%u marks=%u zero=%u pendingVisual=%u controls=%u visualTarget=%u stamp=%u generation=%u attemptGeneration=%u visualOutcome=%s marker=%d dropped=%d pendingSeen=%d ticks=%u ms=%u",
+        int(variantReady.load()),int(foreign.load()),int((mode&ImpactBit)!=0),v.variants,v.lastKey,v.matched,v.invalid,v.overflow,
+        v.resets,v.reused,v.lost,v.timeout,v.noParent,v.complex,v.blocked,v.twos,v.ones,v.marks,v.zero,v.pending,v.controls,
+        v.target,v.stamp,v.generation,v.attemptGeneration,v.outcome,int(v.markSeen),int(v.zeroSeen),int(v.pendingSeen),v.elapsed,v.ms);
     if(stable){
+        for(const auto& row:pop.table)if(row.count&&(row.id==1325||row.id==198||row.id==200||row.id==621||row.id==4066))
+            fprintf(f," family%u=%u/%u",row.id,row.count,row.fresh);
         for(int k=0;k<2;++k){
             const Population::Bucket* top[5]{};
             for(const auto& b:pop.table){
