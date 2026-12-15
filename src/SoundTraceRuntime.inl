@@ -94,15 +94,6 @@ void __cdecl EventBHook(uintptr_t table,uintptr_t instance,uint32_t event,const 
     Line("object-event B instance=%08X event=%u table=%08X at=%s%.0f,%.0f,%.0f callers=%s",unsigned(instance),event,table,placed?"":"none ",at[0],at[1],at[2],callers);
     originalEventB(table,instance,event,position);
 }
-// 0x605950: cdecl, its arguments are logged raw (meaning not yet known).
-using EventC=void(__cdecl*)(uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t,uint32_t);
-EventC originalEventC{};
-void __cdecl EventCHook(uint32_t a1,uint32_t a2,uint32_t a3,uint32_t a4,uint32_t a5,uint32_t a6,uint32_t a7,uint32_t a8) {
-    if(!on)return originalEventC(a1,a2,a3,a4,a5,a6,a7,a8);
-    char callers[64];Callers(&a1,callers,sizeof(callers));
-    Line("object-event C args=%08X,%08X,%08X,%08X,%08X,%08X,%08X,%08X callers=%s",a1,a2,a3,a4,a5,a6,a7,a8,callers);
-    originalEventC(a1,a2,a3,a4,a5,a6,a7,a8);
-}
 }
 void InstallSoundTrace() {
     using SoundTraceRuntime::on;using SoundTraceRuntime::Line;
@@ -117,7 +108,6 @@ void InstallSoundTrace() {
         {0x605370,(void*)&SoundTraceRuntime::PlayHook,(void**)&SoundTraceRuntime::originalPlay,"objectSound"},
         {0x605820,(void*)&SoundTraceRuntime::EventAHook,(void**)&SoundTraceRuntime::originalEventA,"eventA"},
         {0x605b00,(void*)&SoundTraceRuntime::EventBHook,(void**)&SoundTraceRuntime::originalEventB,"eventB"},
-        {0x605950,(void*)&SoundTraceRuntime::EventCHook,(void**)&SoundTraceRuntime::originalEventC,"eventC"},
     };
     char result[160]{};size_t used=0;
     bool complete=true;

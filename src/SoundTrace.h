@@ -27,10 +27,9 @@ inline bool Matches(uintptr_t base) {
     if(std::memcmp(at(0x5f2f70),"\x55\x8b\xec\x83\xe4\xf0\x8b\xc1\x83\xec\x0c\xb9\x00\x01\x00\x00",16))return false;
     // One sound from an object's sound table, with its switch and strength.
     if(std::memcmp(at(0x605370),"\x55\x8b\xec\x83\xe4\xf0\x83\xec\x24\x53\x8b\x5d\x08\x56\x57\x85",16))return false;
-    // An object's sound table run for one event type (three entry points).
+    // Observe discrete sound events only. The timeline scheduler also controls effect cleanup.
     if(std::memcmp(at(0x605820),"\x8b\x44\x24\x14\x33\xc9\x83\xec\x08\x3b\xc1\x74\x2c",13))return false;
     if(std::memcmp(at(0x605b00),"\x55\x8b\xec\x83\xe4\xf0\x83\xec\x14\x8b\x45\x14",12))return false;
-    if(std::memcmp(at(0x605950),"\x8b\x44\x24\x1c\x33\xd2\x83\xec\x18\x3b\xc2\x74\x2c\x8b\x08\x89",16))return false;
     return true;
 }
 #endif
