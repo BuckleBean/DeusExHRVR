@@ -19,8 +19,13 @@ void start(const wchar_t* path,bool developer,uintptr_t base){
     using namespace SessionTrace;
     const bool q=GetPrivateProfileIntW(L"VR",L"QuickSaveLog",0,path)!=0;
     const bool c=GetPrivateProfileIntW(L"VR",L"CrashTraceLog",0,path)!=0;
-    if(q||developer){
+    const bool fix=GetPrivateProfileIntW(L"VR",L"QuickSaveCleanup",0,path)==1;
+    if(q||developer||fix){
         SaveGateTrace::install(base);
+        if(wcslen(path)<MAX_PATH){
+            wcscpy_s(SaveGateTrace::Owner::ini,path);
+            SaveGateTrace::Owner::cleanupAvailable=SaveGateTrace::Owner::compatible&&gateObservers==6;
+        }
         constexpr uintptr_t methods[]{0xaabeb0,0xaabec8,0xabe050,0xabe06c};
         const Fn hooks[]{notice<0>,notice<1>,notice<2>,notice<3>};
         for(unsigned i=0;i<4;i++){
@@ -36,6 +41,7 @@ void start(const wchar_t* path,bool developer,uintptr_t base){
         }
     }
     configure((1u<<Quick)|(1u<<Crash),(unsigned(q)<<Quick)|(unsigned(c)<<Crash));
+    write(Quick,"cleanup=config requested=%u enabled=%u",unsigned(fix),unsigned(SaveGateTrace::Owner::enabled()));
 }
 void mode(int camera,uint64_t frame){
     SessionTrace::camera=camera;

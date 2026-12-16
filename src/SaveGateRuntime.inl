@@ -1,5 +1,6 @@
 #include "SaveGateTrace.h"
 #include "WaterEffects.h"
+#include "QuickCleanup.h"
 
 // Included only in the 32-bit game module. Read native state, never issue or repeat a save.
 namespace SaveGateTrace {
@@ -50,6 +51,7 @@ static Request request{};
 static Submit submit{};
 static unsigned __cdecl observeFrame(unsigned a,unsigned b){
     const unsigned result=drain(a,b);
+    Owner::expire();
     if(quick&&site(_ReturnAddress())==0x6315b6){
         static thread_local History history{};
         static thread_local unsigned epoch{};
@@ -113,15 +115,18 @@ static void __fastcall observeSubmit(void* self,void*,unsigned a,unsigned b,unsi
     if(quick&&snapshot(s))detail("submission-return",s,s.job);
 }
 static unsigned __cdecl observeEvent(unsigned id,unsigned value){
-    if(id<0x1c2||id>0x1c5||!quick)return dispatch(id,value);
+    if(id<0x1c2||id>0x1c5||(!quick&&(!Owner::cleanupAvailable||id>0x1c3)))return dispatch(id,value);
     const auto caller=site(_ReturnAddress());
     State first{},second{};
     const bool valid=snapshot(first);
     const auto identity=Owner::notice(id,caller,uintptr_t(_AddressOfReturnAddress()));
     const auto result=dispatch(id,value);
-    if(valid&&snapshot(second))write(Quick,"event=%x caller=%x counter=%u->%u pending=%u->%u delay=%.3f serial=%u type=%u camera=%d general=%u state=%u",
+    if(valid&&snapshot(second)){
+        if(id==0x1c3&&identity.immediate)Owner::record(identity,first,second);
+        write(Quick,"event=%x caller=%x counter=%u->%u pending=%u->%u delay=%.3f serial=%u type=%u camera=%d general=%u state=%u",
         id,caller,first.counter,second.counter,first.pending,second.pending,second.delay,
         identity.serial,identity.type,camera.load(),first.general,first.state);
+    }
     return result;
 }
 static void install(uintptr_t base){

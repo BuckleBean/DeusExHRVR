@@ -1,4 +1,4 @@
-// Included by SaveGateRuntime.inl. Observe the native controller, never replay its messages.
+// Included by SaveGateRuntime.inl. Never replay messages or change the save counter.
 // Slots are recycled. Correlate snapshots by pool, slot and lifetime serial, not type.
 namespace Owner {
 using Update=void(__cdecl*)(unsigned,unsigned);
@@ -6,10 +6,19 @@ using Message=unsigned(__cdecl*)(unsigned,unsigned);
 static Update update{};
 static Message message{};
 static bool signatures{};
-struct Sample {
-    unsigned serial{},type{},slot{},flags{},pending{},active{},bound{},family{},key{},mode{},paused{},global{},phase{};
-    int refs{};
-    float timer{},duration{},step{};
+using QuickCleanup::Watch;
+using QuickCleanup::Decision;
+using QuickCleanup::Cursor;
+static bool cleanupAvailable{},compatible{};
+static wchar_t ini[MAX_PATH]{};
+static bool enabled(){
+    return cleanupAvailable&&ini[0]&&GetPrivateProfileIntW(L"VR",L"QuickSaveCleanup",0,ini)==1;
+}
+using Queue=void(__thiscall*)(void*);
+static Queue queueRemoval{};
+struct Sample : QuickCleanup::Sample {
+    unsigned serial{},slot{};
+    bool immediate{};
 };
 static Sample read(unsigned p){
     Sample s{};
@@ -44,6 +53,7 @@ static Sample read(unsigned p){
         const auto clock=field<unsigned>(va(0x1c68dd0));
         if(clock>=65536)s.step=field<float>(clock+0x18);
         if(lifetime!=field<unsigned>(p+16)||pool!=field<unsigned>(va(0x1c462a0)))return {};
+        s.id={pool,s.slot,lifetime,c,desc};
         s.serial=lifetime;
     }__except(EXCEPTION_EXECUTE_HANDLER){return {};}
     return s;
@@ -83,11 +93,95 @@ static void report(const char* stage,const Sample& s,unsigned ticks=0){
         stage,s.serial,s.type,s.slot,s.active,s.timer,s.duration,s.refs,s.pending,s.flags,ticks,
         s.bound,s.family,s.key,s.mode,s.paused,s.global,s.phase,s.step,camera.load(),group(s));
 }
-// Count callbacks even when a clock is paused. No game pointers retained between calls.
+// Setup, restore and updates must be on the same thread. Overflow skips cleanup.
+static thread_local Watch watches[16]{};
+static bool tracking(){
+    if(cleanupAvailable)for(const auto& w:watches)if(w.id.serial)return true;
+    return false;
+}
+static void expire(){
+    if(!tracking())return;
+    State now{};
+    const bool ok=snapshot(now);
+    for(auto& w:watches)if(w.id.serial){
+        if(!ok||now.pool!=w.id.pool||now.manager!=w.manager||now.serial<w.next||!now.counter){
+            write(Quick,"cleanup=cancel serial=%u reason=reset",w.id.serial);
+            w={};
+        }else w.next=now.serial;
+    }
+}
+static Watch* findWatch(const Sample& s){
+    if(s.serial)for(auto& w:watches)if(w.id==s.id)return &w;
+    return nullptr;
+}
+static void record(const Sample& s,const State& a,const State& b){
+    if(!cleanupAvailable||!s.immediate||!s.serial||!s.emp()||s.pending||s.active||s.timer!=3.f||
+       !a.manager||a.manager!=b.manager||a.pool!=s.id.pool||b.pool!=a.pool||
+       b.serial<=s.serial||a.counter>=0x7fffffff||b.counter!=a.counter+1||!enabled())return;
+    for(auto& w:watches)if(w.id.serial&&(w.id.pool!=b.pool||w.next>b.serial||
+        w.manager!=b.manager||w.id.slot==s.slot))w={};
+    for(auto& w:watches)if(!w.id.serial){
+        w={s.id,b.manager,b.serial};
+        write(Quick,"cleanup=hold serial=%u",s.serial);
+        return;
+    }
+    write(Quick,"cleanup=capacity serial=%u",s.serial);
+}
+static Cursor cursor(unsigned msg){
+    __try{
+        const auto p=field<unsigned>(msg+4);
+        if(p>=65536&&p<=UINT32_MAX-12)return {p,field<unsigned>(p),field<unsigned>(p+4),field<unsigned>(p+8)};
+    }__except(EXCEPTION_EXECUTE_HANDLER){}
+    return {};
+}
+static const char* verify(unsigned p,const Sample& s,const Watch& w){
+    __try{
+        State now{};
+        if(!snapshot(now)||now.manager!=w.manager||now.pool!=w.id.pool||now.serial<w.next||
+           !now.counter||now.job||now.state||s.global||s.phase)return "state";
+        if(field<unsigned>(p+0x124))return "placed";
+        if(field<unsigned>(p+0x1fc)||field<unsigned>(p+0x200))return "linked";
+        unsigned job=field<unsigned>(va(0x16b6030));
+        for(unsigned i=0;job;++i){
+            if(i>=16384||job<65536||job>UINT32_MAX-16||(job&3))return "invalid-list";
+            if(field<unsigned>(job+8)==p)return "job";
+            job=field<unsigned>(job);
+        }
+        const auto check=read(p);
+        if(check.id!=w.id||!check.stable()||check.active||check.refs||check.paused)return "changed";
+        return nullptr;
+    }__except(EXCEPTION_EXECUTE_HANDLER){return "unreadable";}
+}
+static void consider(unsigned p,const Sample& s){
+    auto* w=findWatch(s);
+    if(!w)return;
+    if(!w->restored){
+        write(Quick,"cleanup=skip serial=%u reason=no-restore-before-update",s.serial);
+        *w={};
+        return;
+    }
+    const auto decision=w->advance(s);
+    if(decision==Decision::Cancel)write(Quick,"cleanup=cancel serial=%u flags=%x active=%u timer=%.4g",s.serial,s.flags,s.active,s.timer);
+    if(decision!=Decision::Check)return;
+    if(!enabled()){
+        *w={};
+        write(Quick,"cleanup=cancel serial=%u reason=disabled",s.serial);
+        return;
+    }
+    if(auto reason=verify(p,s,*w)){
+        write(Quick,"cleanup=defer serial=%u reason=%s",s.serial,reason);
+        w->elapsed=2.5;w->idle=0;
+        return;
+    }
+    *w={}; // consume before entering the game's removal queue, even on reentry
+    queueRemoval(reinterpret_cast<void*>(p));
+    write(Quick,"cleanup=request serial=%u pending=%u",s.serial,read(p).pending);
+}
+// Count callbacks even when a clock is paused.
 struct Count {std::atomic<unsigned> serial{},ticks{};};
 static Count counts[WaterEffects::Capacity]{};
 static void __cdecl tick(unsigned p,unsigned context){
-    if(!quick){update(p,context);return;}
+    if(!quick&&!tracking()){update(p,context);return;}
     const Sample before=read(p);
     update(p,context);
     if(!before.serial)return;
@@ -95,7 +189,9 @@ static void __cdecl tick(unsigned p,unsigned context){
     if(count.serial.load()!=before.serial){count.ticks=0;count.serial=before.serial;}
     unsigned n=++count.ticks;
     const Sample after=read(p);
-    if(after.serial!=before.serial)return;
+    if(after.id!=before.id)return;
+    if(cleanupAvailable)consider(p,after);
+    if(!quick)return;
     if(!before.pending&&after.pending)report("pending",after,n);
     else if(n==1||(before.timer>0&&after.timer<=0))report(n==1?"first-update":"expired",after,n);
 }
@@ -103,11 +199,23 @@ static unsigned codeAt(unsigned msg){
     __try{return field<unsigned>(msg);}__except(EXCEPTION_EXECUTE_HANDLER){return ~0u;}
 }
 static unsigned __cdecl receive(unsigned p,unsigned msg){
-    const auto code=quick?codeAt(msg):0;
-    if(code!=0x40&&code!=0x43&&code!=0x32&&code!=0x34)return message(p,msg);
+    const auto code=(quick||tracking())?codeAt(msg):0;
+    if(code!=0x25&&code!=0x40&&code!=0x43&&code!=0x32&&code!=0x34)return message(p,msg);
     const Sample before=read(p);
+    const auto start=code==0x25?cursor(msg):Cursor{};
     const auto result=message(p,msg);
     const Sample after=read(p);
+    auto* w=findWatch(before);
+    if(code==0x25){
+        const auto finish=cursor(msg);
+        const bool copied=start.copied(finish);
+        const bool armed=w&&w->arm(before,after,copied);
+        write(Quick,"cleanup=restore serial=%u copied=%u tracked=%u armed=%u timer=%.4g->%.4g",
+            before.serial,unsigned(copied),unsigned(w!=nullptr),unsigned(armed),before.timer,after.timer);
+    }else if(w&&w->restored){
+        *w={};
+        write(Quick,"cleanup=cancel serial=%u message=%x",before.serial,code);
+    }
     write(Quick,"owner=message serial=%u type=%u code=%x active=%u->%u flags=%x->%x same=%u",
           before.serial,before.type,code,before.active,after.active,before.flags,after.flags,
           unsigned(before.serial&&before.serial==after.serial));
@@ -115,14 +223,15 @@ static unsigned __cdecl receive(unsigned p,unsigned msg){
 }
 // 6093b0 calls 4ed190, which calls setup. Only label the known frames.
 // The first argument controls whether 6096eb starts the object immediately.
-static void origin(uintptr_t stack,unsigned lifetime){
+static bool origin(uintptr_t stack,unsigned lifetime){
     __try{
-        if(field<unsigned>(stack+36)!=va(0x4ed247)||field<unsigned>(stack+52)!=va(0x6096e0))return;
+        if(field<unsigned>(stack+36)!=va(0x4ed247)||field<unsigned>(stack+52)!=va(0x6096e0))return false;
         const unsigned siteId=field<unsigned>(stack+76)-unsigned(baseAddress)+0x400000;
         if(siteId==0x609cce||siteId==0x60a1aa||siteId==0x60a6cc||siteId==0x60a99a)
             write(Quick,"owner=origin serial=%u caller=%x startNow=%u",lifetime,siteId,
                 unsigned(field<unsigned char>(stack+80)!=0));
-    }__except(EXCEPTION_EXECUTE_HANDLER){}
+        return (siteId==0x609cce||siteId==0x60a1aa)&&field<unsigned char>(stack+80)==1;
+    }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
 // At the two verified cdecl call sites the outer function argument remains on
 // the caller's stack. Setup also has an unpopped duplicate and listener address.
@@ -135,8 +244,9 @@ static Sample notice(unsigned id,unsigned caller,uintptr_t stack){
         if(setup&&(field<unsigned>(stack+12)!=p||field<unsigned>(stack+16)!=va(0x7609d0)))return {};
         auto s=read(p);
         if(s.serial){
-            if(setup){counts[s.slot].ticks=0;counts[s.slot].serial=s.serial;origin(stack,s.serial);}
-            report(setup?"setup":"teardown",s,counts[s.slot].serial==s.serial?counts[s.slot].ticks.load():0);
+            if(setup){counts[s.slot].ticks=0;counts[s.slot].serial=s.serial;s.immediate=origin(stack,s.serial);}
+            for(auto& w:watches)if(w.id.serial&&w.id.slot==s.slot)w={};
+            if(quick)report(setup?"setup":"teardown",s,counts[s.slot].serial==s.serial?counts[s.slot].ticks.load():0);
         }
         return s;
     }__except(EXCEPTION_EXECUTE_HANDLER){return {};}
@@ -217,5 +327,13 @@ static void install(){
     if(matches(0x7609d0,"\x57\x8b\x7c\x24\x08\x8b\x87\xe0\x02\x00\x00\x85\xc0",13)&&
        matches(0x760a48,"\xe8\x43\xfb\xff\xff\x33\xc0\x5f",8))
         add(0x7609d0,(void*)&receive,(void**)&message);
+    compatible=ownerObservers==2&&
+        matches(0x760a02,"\x8b\x40\x04\x50\x57\xe8\x54\xda\xff\xff\x83\xc4\x08",13)&&
+        matches(0x75e4b5,"\xf3\xa5\x81\x40\x08\x8c\x00\x00\x00\x81\x00\x8c\x00\x00\x00",15)&&
+        matches(0x607e60,"\x51\xb8\x01\x00\x00\x00\x84\x41\x70\x75\x21\x8b\x91\x68\x01\x00\x00\x09\x41\x70\xc1\xea\x04\x84\xd0\x75\x11\x8d\x04\x24\x89\x0c\x24\x50\xb9",35)&&
+        field<unsigned>(va(0x607e83))==va(0xe04eb4)&&
+        matches(0x607e87,"\xe8\xb4\x6d\xf4\xff\x59\xc3",7)&&
+        field<unsigned>(va(0x57fba5))==va(0x16b6030);
+    if(compatible)queueRemoval=reinterpret_cast<Queue>(va(0x607e60));
 }
 }

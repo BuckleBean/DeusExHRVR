@@ -43,6 +43,8 @@ WaterCleanupTrial=0
 ; Normal capacity, one verified near-expiry impact visual. One launch only.
 ImpactCleanupTrial=0
 ; Includes F5 detection, save queue, counter transitions and submission status.
+; Optional cleanup of a restored inactive EMP that blocks quicksaving. Independent of logging.
+QuickSaveCleanup=0
 QuickSaveLog=0
 ; Up to 1,200 samples of poses, arm rotation, joint stretch and compression, and per-eye draws.
 FullBodyLog=0

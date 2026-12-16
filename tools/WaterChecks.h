@@ -1,6 +1,7 @@
 #include "ImpactTrial.h"
 #include "EffectLifetime.h"
 #include "SaveGateTrace.h"
+#include "QuickCleanup.h"
 #include "AugView.h"
 namespace WaterTest {
     struct Memory{
@@ -140,6 +141,49 @@ namespace WaterTest {
         st.serial=1;Check(history.sample(st,950,1)&&history.longest==0&&history.generation==2,"history reset");
         Check(!history.sample(st,960,1)&&history.sample(st,970,2),"bounded sampling and absent input edge");
         puts("PASS save key edge, deferred queue, counter timing, reload and no-edge tap");
+    }
+    {
+        using namespace QuickCleanup;
+        Cursor a{0x10000,12,152,0x20000},b{0x10000,152,152,0x2008c};
+        Check(a.copied(b),"complete restore");
+        b.data--;Check(!a.copied(b),"short restore");b.data++;
+        a.used=UINT32_MAX;Check(!a.copied(b),"invalid restore offset");
+        QuickCleanup::Sample s{};
+        s.id={0x10000,781,782,0x20000,0x30000};
+        s.type=562;s.bound=7;s.family=s.key=52;s.flags=0x401;s.duration=s.timer=3.f;
+        auto on=s;on.active=1;
+        Watch first{s.id,1,783};
+        auto w=first;
+        Check(!w.arm(on,s,false),"no restore proof");
+        w=first;Check(!w.arm(s,s,true),"inactive before restore");
+        w=first;Check(!w.arm(on,on,true),"still active after restore");
+        auto other=s;other.type=559;
+        w=first;Check(!w.arm(on,other,true),"unverified type");
+        w=first;Check(w.arm(on,s,true)&&!w.arm(on,s,true),"second restore cancels");
+        for(int hz:{30,60,90,120,144}){
+            w=first;Check(w.arm(on,s,true),"matching restore");
+            s.step=1.f/hz;s.paused=1;
+            for(int i=0;i<4*hz;++i)Check(w.advance(s)==Decision::Wait,"paused");
+            s.paused=0;
+            for(int i=0;i<3*hz-1;++i)Check(w.advance(s)==Decision::Wait,"early expiry");
+            s.refs=3;
+            for(int i=0;i<3*hz;++i)Check(w.advance(s)==Decision::Wait,"outstanding work");
+            s.refs=0;
+            Check(w.advance(s)==Decision::Wait&&w.advance(s)==Decision::Check,"drained");
+            auto expired=w;
+            for(int change=0;change<6;++change){
+                auto x=s;
+                if(change==0)++x.id.serial;
+                if(change==1)x.pending=1;
+                if(change==2)x.active=1;
+                if(change==3)x.flags|=16;
+                if(change==4)x.timer=0;
+                if(change==5)x.id.controller++;
+                w=expired;
+                Check(w.advance(x)==Decision::Cancel&&w.advance(s)==Decision::Ignore,"invalidated");
+            }
+        }
+        puts("PASS quicksave cleanup restore identity, inactive timer, paused, held, recycled and reactivated");
     }
     {
         static unsigned char data[Stride*Capacity+0x200]{};
