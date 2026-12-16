@@ -49,18 +49,17 @@ struct Cuff {
     std::vector<Panel> panels;
     std::vector<Fold> folds;
 };
-// The native hand starts with a circular metal rim 11.4 units behind
-// its pivot. Cover that rim and the end of the rigid forearm with one
-// closed bearing. The hardware rolls with the shaft, independently of
-// the hand. Sample a small patch inside the existing wrist material.
-struct Bearing {
-    static constexpr unsigned sides=20,rows=12,vertices=(rows-1)*sides+2;
-    static constexpr float radius=11.15f,depth=11.4f;
+// Join the two metal rims with a shallow bevel. Cross sections are
+// perpendicular to the bend plane, so the join follows the actual edges
+// instead of adding a sphere around each end.
+struct Collar {
+    static constexpr unsigned sides=6,rows=25,vertices=(rows-1)*sides+2;
+    static constexpr float radius=10.23f,depth=11.4f;
     unsigned first{};
-    std::array<V,vertices> ray;
+    static constexpr float lip=.88f;
 };
 struct Mesh {
-    Bearing bearing[2]{};
+    Collar collar[2]{};
     unsigned mode{},count{},nb{},ng{};
     uintptr_t model{},render{},mesh{},groups{},batches{},table{};
     std::array<V,223> bind{};
@@ -268,14 +267,14 @@ inline bool format(const uint32_t* attrs,unsigned n,unsigned stride){
     }
     return true;
 }
-inline bool addBearings(Mesh& m){
+inline bool addCollars(Mesh& m){
     auto& part=m.part[m.count==223?8:2];
     auto& batch=m.batch[part.batch];
-    if(!part.count||batch.stride!=52||batch.nodes.size()+2*Bearing::vertices>=65536)return false;
+    if(!part.count||batch.stride!=52||batch.nodes.size()+2*Collar::vertices>=65536)return false;
     std::vector<uint16_t> extra;
-    constexpr unsigned n=Bearing::sides,last=Bearing::vertices-1;
+    constexpr unsigned n=Collar::sides,last=Collar::vertices-1;
     for(int side=0;side<2;side++){
-        auto& joint=m.bearing[side];
+        auto& joint=m.collar[side];
         V pivot=m.bind[side?101:130];
         unsigned src[3]{};float best=1.e10f;
         for(unsigned t=0;t<part.count;t++){
@@ -292,10 +291,10 @@ inline bool addBearings(Mesh& m){
         std::memcpy(material,batch.source.data()+src[0]*52,52);
         joint.first=unsigned(m.nodes.size());
         const unsigned base=unsigned(batch.nodes.size());
-        auto vertex=[&](unsigned i,V d){
+        auto vertex=[&](V d){
             Vertex v{};v.cap=true;
             batch.nodes.push_back(unsigned(m.nodes.size()));m.nodes.push_back(v);
-            joint.ray[i]=d;
+            // Retain the cuff material and its small local UV patch.
             int16_t value[4];
             for(int k=0;k<4;k++)value[k]=int16_t(std::lround(
                 uv[0][k]*(.34f+.22f*d.x)+uv[1][k]*(.33f+.22f*d.y)+uv[2][k]*(.33f-.22f*(d.x+d.y))));
@@ -305,19 +304,19 @@ inline bool addBearings(Mesh& m){
         auto face=[&](unsigned a,unsigned b,unsigned c){
             for(unsigned x:{a,b,c})extra.push_back(uint16_t(base+x));
         };
-        vertex(0,{0,0,1});
-        for(unsigned row=1;row<Bearing::rows;row++){
-            const float theta=180*rad*row/Bearing::rows;
+        vertex({0,0,1});
+        for(unsigned row=1;row<Collar::rows;row++){
+            const float theta=180*rad*row/Collar::rows;
             for(unsigned i=0;i<n;i++){
                 const float phi=360*rad*i/n;
                 const unsigned a=1+(row-1)*n+i,b=1+(row-1)*n+(i+1)%n;
-                vertex(a,{std::sin(theta)*std::cos(phi),std::sin(theta)*std::sin(phi),std::cos(theta)});
+                vertex({std::sin(theta)*std::cos(phi),std::sin(theta)*std::sin(phi),std::cos(theta)});
                 if(row==1)face(0,a,b);
-                if(row+1==Bearing::rows)face(a,last,b);
+                if(row+1==Collar::rows)face(a,last,b);
                 else {face(a,a+n,b);face(b,a+n,b+n);}
             }
         }
-        vertex(last,{0,0,-1});
+        vertex({0,0,-1});
     }
     const unsigned insert=part.first+3*part.count;
     m.indices.insert(m.indices.begin()+insert,extra.begin(),extra.end());
@@ -444,7 +443,7 @@ template<class Read> bool prepare(Mesh& out,Read read){
     unsigned total=out.mode==1?(coat?1624:6152):(coat?7507:11247);
     sections(out);
     prepareCuffs(out);
-    return out.indices.size()==3*total&&out.caps.size()==(out.mode==1?2u:0u)&&addBearings(out);
+    return out.indices.size()==3*total&&out.caps.size()==(out.mode==1?2u:0u)&&addCollars(out);
 }
 
 // Keep the original vertex splits for UVs and shading, but solve positions once
@@ -483,7 +482,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         const int h=j?101:130;
         restAxis[j]=unit(m.bind[h]-m.bind[h-2]);
         shaft[j]=unit(arm.wrist-arm.elbow);
-        palmAxis[j]=unit(p.bone[h].rotate(restAxis[j]));
+        palmAxis[j]=unit(p.bone[h-1].rotate(restAxis[j]));
         // Only the fabric extends past the hand at rest. Draw it back
         // for a bent wrist while leaving the inner metal cuff in place.
         retract[j]=15.f*ramp((.85f-dot(shaft[j],palmAxis[j]))/.87f);
@@ -643,27 +642,67 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             }
         }
     }
-    // Cast from the midpoint to a capsule spanning the two rims.
-    // Fixed ray directions avoid a 180 degree flip as the rims coincide.
+    // On the shirt, trying to inflate short folds at the back of the
+    // armhole can keep pulling adjacent seams apart. Give the remaining
+    // long edges priority and leave the anchored cuff and collar alone.
+    if(m.mode==2&&m.count==162&&strained){
+        for(int step=0;step<12;step++){
+            bool finished=true;
+            for(const auto& edge:m.edges){
+                if(edge.length<3)continue;
+                auto a=edge.a,b=edge.b;
+                if(mobility[a]+mobility[b]<.001f)continue;
+                V delta=pos[b]-pos[a];
+                const float limit=1.40f*edge.length;
+                if(dot(delta,delta)<=limit*limit)continue;
+                V correction=delta*((1-limit/len(delta))/(mobility[a]+mobility[b]));
+                pos[a]=pos[a]+correction*mobility[a];
+                pos[b]=pos[b]-correction*mobility[b];
+                finished=false;
+            }
+            if(finished)break;
+        }
+    }
+    // In each slice the two circles project to sloping line segments.
+    // Span their outer and inner endpoints, with a small return lip to
+    // keep both rings inside the join even at the straight pose.
     for(int j=0;j<2;j++){
-        const auto& bearing=m.bearing[j];
-        const V wrist=p.arm[j].wrist;
-        V a=wrist-shaft[j]*Bearing::depth,b=wrist-palmAxis[j]*Bearing::depth;
-        V mid=(a+b)*.5f,half=(b-a)*.5f;
-        const float h=len(half),r=Bearing::radius;
-        V d=unit(half);
-        for(unsigned k=0;k<Bearing::vertices;k++){
-            // The lower bone may include reach scaling in a folded pose.
-            // A unit ray keeps that scale out of the joint radius.
-            const V v=unit(band[j][32].rotate(bearing.ray[k]));
-            float c=std::clamp(dot(v,d),-1.f,1.f),sq=std::max(0.f,1-c*c);
-            const float dist=r*r*c*c<=h*h*sq?r/std::sqrt(std::max(.000001f,sq)):
-                h*std::abs(c)+std::sqrt(std::max(0.f,r*r-h*h*sq));
-            const unsigned slot=bearing.first+k;
-            pos[slot]=mid+v*dist;
-            const V normal=unit(v*dist-d*std::clamp(c*dist,-h,h));
-            V pole=band[j][32].rotate(basis(bearing.ray[k],{0,0,1}).z);
-            s.rotation[slot]=basis(normal,pole);
+        const unsigned first=m.collar[j].first;
+        const V u=shaft[j],v=palmAxis[j];
+        const V y=unit(u+v,basis(u,{0,0,1}).y);
+        const V z=unit(cross(u-v,y),basis(y,{0,0,1}).z);
+        const V x=cross(y,z);
+        const float sn=.5f*len(u-v),cs=.5f*len(u+v);
+        const V mid=p.arm[j].wrist-y*(cs*Collar::depth);
+        constexpr unsigned n=Collar::sides,last=Collar::vertices-1;
+        constexpr float lip=Collar::lip;
+        const float l=sn*Collar::depth;
+        pos[first]=mid+z*(Collar::radius+.08f);
+        pos[first+last]=mid-z*(Collar::radius+.08f);
+        for(unsigned row=1;row<Collar::rows;row++){
+            const float phi=rad*180*(row-.5f)/(Collar::rows-1);
+            const V center=mid+z*(Collar::radius*std::cos(phi));
+            const float r=Collar::radius*std::sin(phi),top=r*sn;
+            const float wide=l+r*cs;
+            const float narrow=std::sqrt((l-r*cs)*(l-r*cs)+.36f)+.67f*sn;
+            const unsigned a=first+1+(row-1)*n;
+            pos[a]=center+x*wide+y*(top+lip);
+            pos[a+1]=center-x*wide+y*(top+lip);
+            pos[a+2]=center-x*(wide+lip)+y*top;
+            pos[a+3]=center-x*narrow-y*(top+lip);
+            pos[a+4]=center+x*narrow-y*(top+lip);
+            pos[a+5]=center+x*(wide+lip)+y*top;
+        }
+        for(unsigned k=0;k<=last;k++){
+            V normal;
+            if(!k||k==last)normal=k?z*(-1.f):z;
+            else{
+                const unsigned a=k-(k-1)%n,i=(k-1)%n;
+                const V tangent=pos[first+a+(i+1)%n]-pos[first+a+(i+n-1)%n];
+                const V along=pos[first+(k<=n?0:k-n)]-pos[first+(k+n>=last?last:k+n)];
+                normal=unit(cross(tangent,along));
+            }
+            s.rotation[first+k]=basis(normal,z);
         }
     }
     for(auto& cap:m.caps){
@@ -713,6 +752,19 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         }
     }
     return true;
+}
+// Height beyond the two nominal metal lips, on the outside of the bend.
+// This is a side-profile measurement. It does not predict eye visibility.
+inline float rimHeight(const Mesh& m,const Pose& p,const Shape& s,int j){
+    const auto& a=p.arm[j];const int h=j?101:130;
+    const V shaft=unit(a.wrist-a.elbow);
+    const V hand=unit(p.bone[h-1].rotate(m.bind[h]-m.bind[h-2]));
+    const V outward=unit(shaft*dot(shaft,hand)-hand,basis(shaft,{0,0,1}).y);
+    float edge=std::max(9.7f,-Collar::depth*dot(hand,outward)+9.85f*len(cross(hand,outward)));
+    float extra=0;
+    for(unsigned k=0;k<Collar::vertices;k++)
+        extra=std::max(extra,dot(s.position[m.collar[j].first+k]-a.wrist,outward)-edge);
+    return extra;
 }
 struct RegionStats {
     unsigned count{},shortened{},lengthened{};

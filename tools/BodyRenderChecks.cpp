@@ -109,7 +109,11 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     HandOnlyGeometry::Activate(palette,54,f.plan,f.data.m[130].m,true);
     Actor actor(in.owner);
     auto submit=[&]{activate(in,ptr(f.model),*f.plan,palette,f.data.m);};
+    // Distinct shader metadata must survive both helper writes.
+    for(int h:{100,129})for(int i:{3,7,11,15})f.data.m[h].m[i]=float(10*h+i);
+    const auto before=f.data;
     f.player[0x228/4]=1;submit();assert(!actor.ticket);
+    assert(!std::memcmp(&before,&f.data,sizeof before));
     f.player[0x228/4]=2;submit();assert(actor.ticket);
     auto& sample=Trace::current();
     assert(sample.bodyCount==2&&sample.bodies[0].stage==Trace::Stage::Flags);
@@ -126,7 +130,11 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         assert(observation.narrowest[j]>.5f&&observation.narrowest[j]<=observation.width[j]);
         assert(observation.tipOffset[j]>=0&&observation.tipOffset[j]<4);
         assert(std::abs(observation.tipSlide[j])<(shirt?2.f:17.f));
-        assert(std::abs(observation.jointSpan[j]-2*Bearing::depth*std::sin(.5f*observation.wrist[j]*rad))<.02f);
+        const float remaining=observation.wrist[j]-observation.wristShare[j];
+        assert(std::abs(observation.jointSpan[j]-2*Collar::depth*std::sin(.5f*remaining*rad))<.025f);
+        assert(observation.wristShare[j]>0&&observation.wristShare[j]<10.01f);
+        assert(observation.rimHeight[j]>=0&&observation.rimHeight[j]<2);
+        assert(observation.knuckleBend[j]>0&&observation.knuckleBend[j]<=180);
         assert((observation.capDistance[j]>0)==(style==1));
         auto& cuff=observation.cuff[j];
         assert(cuff.panels==(shirt?117u:126u)&&cuff.pairs==(shirt?135u:166u));
@@ -147,6 +155,18 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert((observation.nearTorso>0)==(style==2));
     auto& packet=*actor.ticket;
     auto& m=packet.resource->mesh;
+    for(unsigned i=0;i<m.count;i++){
+        if(i!=100&&i!=129){
+            assert(!std::memcmp(&before.m[i],&f.data.m[i],sizeof before.m[i]));
+            continue;
+        }
+        for(int n:{3,7,11,15})assert(f.data.m[i].m[n]==before.m[i].m[n]);
+        const auto helper=skinFrame(f.data.m[i]),palm=skinFrame(f.data.m[i+1]);
+        assert(helper.rigid());
+        assert(len(helper.apply(m.bind[i+1])-palm.apply(m.bind[i+1]))<.002f);
+        const int j=i==100;
+        assert(len(helper.x-packet.wrist[j].x)<.001f);
+    }
     auto right=skinFrame(f.data.m[130]).apply(m.bind[130]);
     auto got=observation.joint[0][2];
     assert(len(right-V{got.x,got.y,got.z})<.01f);
@@ -198,6 +218,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         cmd[5]=m.batches;cmd[6]=m.groups+64;cmd[13]=(m.original[1]+m.original[2])<<8;
         unsigned prior=draws;assert(drawFrame(55)&&draws==prior+2);
     }
+    const auto priorRefused=refused.load();
     unsigned prior=draws;
     assert(drawFrame(56)&&draws==prior);
     f.data.m[130].m[12]++;
@@ -205,7 +226,10 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert(sample.drawCount==3&&sample.draws[2].bodySkipped&&!sample.draws[2].bodyTriangles);
     assert(!sample.lost&&!sample.unknown);
     invalidate(palette);assert(!drawFrame(55));
+    assert(refused.load()==priorRefused+2);
+    const auto off=f.data;
     mode=0;submit();assert(!actor.ticket);
+    assert(!std::memcmp(&off,&f.data,sizeof off));
     Trace::configure(false);
     const auto root=std::filesystem::current_path();
     std::filesystem::current_path("build-current/body-view");

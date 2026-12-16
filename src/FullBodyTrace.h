@@ -160,6 +160,8 @@ struct Generated {
     float low{},height{},look{},stretch{},nearTorso{},front{},peakBend[2]{};
     float elbowGuide[2]{},elbowSwivel[2]{},peakElbow[2]{};
     float tipOffset[2]{},tipSlide[2]{},jointSpan[2]{};
+    float wristShare[2]{},knuckleBend[2]{},rimHeight[2]{};
+    unsigned packets{},groups{},fallbacks{},refusals{};
     float drop[2]{},knee[2]{},give[2]{},relief[2]{},roll[2]{},wrist[2]{},peakRoll[2]{},peakAnkle[2]{};
     EdgeStats elbow,wristBand,other,middle[2];
     float offset[2]{},width[2]{},narrowest[2]{},capGaze[2]{},capDistance[2]{};
@@ -430,6 +432,7 @@ inline void write(FILE* f,const Sample& s){
         constexpr const char* stages[]={"flags","busy","model","solve","shape","buffer","queue","ready"};
         fprintf(f,"body frame=%llu tick=%llu palette=%u mode=%u bones=%u result=%s",
                 b.frame,b.tick,n.id(b.palette),b.mode,b.count,stages[unsigned(b.stage)]);
+        fprintf(f," totals=%u,%u,%u,%u",b.packets,b.groups,b.fallbacks,b.refusals);
         if(b.stage==Stage::Solve||b.stage==Stage::Shape)fprintf(f," height=%.2f",b.height);
         if(b.stage>=Stage::Buffer){
             fprintf(f," height=%.2f low=%.4f look=%.4f origin",b.height,b.low,b.look);
@@ -455,6 +458,7 @@ inline void write(FILE* f,const Sample& s){
             edges("midRight",b.middle[0]);edges("midLeft",b.middle[1]);
             pair("midOffset",b.offset);pair("midWidth",b.width);pair("minWidth",b.narrowest);
             pair("tipOffset",b.tipOffset);pair("tipSlide",b.tipSlide);pair("jointSpan",b.jointSpan);
+            pair("wristShare",b.wristShare);pair("knuckleBend",b.knuckleBend);pair("rimHeight",b.rimHeight);
             for(unsigned j=0;j<2;j++){
                 const auto& c=b.cuff[j];
                 fprintf(f," cuff%s=%u,%u,%u,%u,%.4f,%.4f,%.2f",j?"Left":"Right",
@@ -493,7 +497,7 @@ inline void flush(){
     if(LogState::open(Index,&file,path,"a")){
         configure(false);return;
     }
-    fprintf(file,"# FullBodyLog v7 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=rimCenterDistanceUnits widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
+    fprintf(file,"# FullBodyLog v8 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=rimCenterDistanceUnits wristShareAndKnuckleBend=degrees rimHeight=excessOverNominalRimsUnits totals=packets,groups,fallbacks,refusals widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
             GetCurrentProcessId(),contention.load());
     unsigned count=0;
     do {write(file,s);++count;}while(count<Capacity&&take(s,GetTickCount64()));

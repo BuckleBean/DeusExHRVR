@@ -10,7 +10,8 @@
 #include <wrl/client.h>
 #include <MinHook.h>
 
-// DXHRDC 2.0.66.0. No palette edits, model mutations or device-state bypass.
+// DXHRDC 2.0.66.0. Only the two wrist helpers change on a successful
+// packet. The hand targets, model and device state stay under their owners.
 // Admission happens while the player actor is being submitted. Draws can arrive
 // on a different thread and in the following frame, so keep the actual resources
 // with the palette ticket, never in a global "current eye" buffer.
@@ -28,6 +29,7 @@ struct Resource {
 struct Packet {
     std::shared_ptr<Resource> resource;
     Buffer vertices;
+    Frame wrist[2]{};
     unsigned base[9]{},masks[25]{};
     uint64_t frame{};
     uintptr_t palette{},instance{};
@@ -40,7 +42,7 @@ inline ComPtr<ID3D11Device> gameDevice;
 inline std::array<std::shared_ptr<Packet>,8> queued{};
 inline Gait gait;
 inline uint64_t nextAttempt{};
-inline std::atomic<unsigned> submitted{},drawn{},fallback{};
+inline std::atomic<unsigned> submitted{},drawn{},fallback{},refused{};
 inline void setDevice(ID3D11Device* device){
     std::lock_guard lock(poseGuard);
     if(device!=gameDevice.Get()){cachedResource.reset();gameDevice=device;}
@@ -106,7 +108,15 @@ struct BodyObservation {
         active(FullBodyTrace::sampling(in.frame)){
         value.frame=in.frame;value.tick=in.tick;value.palette=palette;value.mode=mode;value.count=bones;
     }
-    ~BodyObservation(){if(active)FullBodyTrace::generated(value);}
+    ~BodyObservation(){
+        if(!active)return;
+        // Cumulative counts cover the intervals between detailed samples.
+        value.packets=submitted.load(std::memory_order_relaxed);
+        value.groups=drawn.load(std::memory_order_relaxed);
+        value.fallbacks=fallback.load(std::memory_order_relaxed);
+        value.refusals=refused.load(std::memory_order_relaxed);
+        FullBodyTrace::generated(value);
+    }
 };
 // Under poseGuard. Track the largest single-step bend between full samples,
 // in body space so that snap turns do not count as an elbow jump.
@@ -183,8 +193,14 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         b.tipOffset[j]=arm.tipOffset;b.tipSlide[j]=arm.tipSlide;
         const int h=j?101:130;
         V along=unit(p.arm[j].wrist-p.arm[j].elbow);
-        V goal=unit(p.bone[h].rotate(m.bind[h]-m.bind[h-2]));
-        b.jointSpan[j]=Bearing::depth*len(along-goal);
+        const V fore=m.bind[h]-m.bind[h-2];
+        const V goal=unit(p.bone[h].rotate(fore));
+        const V helper=unit(p.bone[h-1].rotate(fore));
+        const V knuckles=(m.bind[h+1]+m.bind[h+4]+m.bind[h+7]+m.bind[h+10])*.25f;
+        b.knuckleBend[j]=angle(along,p.bone[h].rotate(knuckles-m.bind[h]));
+        b.wristShare[j]=angle(goal,helper);
+        b.jointSpan[j]=Collar::depth*len(along-helper);
+        b.rimHeight[j]=rimHeight(m,p,s,j);
         auto cuff=measureCuff(m.cuff[j],s.position);
         b.cuff[j]={cuff.panels,cuff.pairs,cuff.underHalf,cuff.over60,
                    cuff.minimum,cuff.maximum,cuff.crease};
@@ -227,6 +243,12 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
         auto& v=result.vertices[b];packed.insert(packed.end(),v.begin(),v.end());
     }
     if(!immutable(r->device.Get(),q->vertices,D3D11_BIND_VERTEX_BUFFER,packed.data(),packed.size()))return {};
+    for(int j=0;j<2;j++){
+        const auto& local=p.bone[j?100:129];
+        q->wrist[j]={p.world.rotate(local.x),p.world.rotate(local.y),
+                     p.world.rotate(local.z),p.world.apply(local.p)};
+        if(!q->wrist[j].rigid())return {};
+    }
     gait=next;return q;
 }
 static volatile LONG submitting{};
@@ -247,7 +269,7 @@ inline void invalidate(uintptr_t palette){
     for(auto& q:queued)if(q&&q->palette==palette)q.reset();
 }
 inline void activate(Input input,uintptr_t model,const Plan& plan,uintptr_t palette,
-                     const CameraMath::Matrix* skin)noexcept{
+                     CameraMath::Matrix* skin)noexcept{
     const auto sel=mode.load();
     if(!sel||!ready||!currentActor||!input.owner||currentActor->owner!=input.owner)return;
     currentActor->ticket=nullptr;
@@ -262,6 +284,15 @@ inline void activate(Input input,uintptr_t model,const Plan& plan,uintptr_t pale
         for(auto& old:queued)if(old&&old->frame+2<input.frame)old.reset();
         for(auto& old:queued)if(!old){
             if(!currentActor->hold)InterlockedIncrement(&submitting);
+            // Commit only after a queue slot and the immutable buffers exist.
+            // Preserve the four non-spatial shader entries in each matrix.
+            for(int j=0;j<2;j++){
+                const auto& f=q->wrist[j];
+                auto dst=skin[j?100:129].m;
+                for(V v:{f.x,f.y,f.z,f.p}){
+                    dst[0]=v.x;dst[1]=v.y;dst[2]=v.z;dst+=4;
+                }
+            }
             old=q;currentActor->hold=q;currentActor->ticket=q.get();
             trace.value.stage=FullBodyTrace::Stage::Ready;
             return;
@@ -385,12 +416,13 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
     } delivery{FullBodyTrace::incoming(frame,cmd,uintptr_t(state),true,twice),q->frame};
     bool both=false,ride=false;
     // An admitted extra draw must never fall back to the original full mesh.
-    if(frame<q->frame||frame-q->frame>1||HandOnlyGeometry::Match(cmd[8],frame,&both,&ride)!=plan||!both||ride)return true;
+    auto reject=[](){refused.fetch_add(1,std::memory_order_relaxed);return true;};
+    if(frame<q->frame||frame-q->frame>1||HandOnlyGeometry::Match(cmd[8],frame,&both,&ride)!=plan||!both||ride)return reject();
     const unsigned batch=m.part[id].batch;
-    if(cmd[5]!=m.batches+batch*96||!state||!device)return true;
+    if(cmd[5]!=m.batches+batch*96||!state||!device)return reject();
     unsigned remaining=cmd[13]>>8,end=id;
     while(remaining){
-        if(end>=m.ng||m.batchOf[end]!=batch||!m.part[end].count||remaining<m.original[end])return true;
+        if(end>=m.ng||m.batchOf[end]!=batch||!m.part[end].count||remaining<m.original[end])return reject();
         remaining-=m.original[end++];
     }
     alignas(16) uint32_t render[18],localBatch[24],localGroup[16],copy[14];

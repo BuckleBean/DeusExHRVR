@@ -48,7 +48,8 @@ ImpactCleanupTrial=0
 ; Optional cleanup of a restored inactive EMP that blocks quicksaving. Independent of logging.
 QuickSaveCleanup=0
 QuickSaveLog=0
-; Up to 2,400 samples of poses, elbow swivel, forearm shape, wrist joint movement, shoulder ends and per-eye draws.
+; Up to 2,400 samples of poses, elbow swivel, forearm shape, wrist bend and per-eye draws.
+; Also logs wrist joint height above the rims, shoulder ends and running totals for draw failures.
 FullBodyLog=0
 ; Experimental first-person geometry. 0 hands only, 1 add arms, 2 add arms and body.
 ; Requires both tracked model hands. Change in View & HUD and save.
@@ -362,9 +363,8 @@ ControllerHandsModelAlignment=0
 ControllerHandsWeapon=0
 ; Draw the left hand too. Needs the companion that carries its pose.
 ControllerHandsLeft=1
-; Hold the wrist at the model's resting angle instead of letting the game's
-; animation move it, which otherwise wiggles while sprinting and sits at a
-; different angle per weapon.
+; Hold the wrist at its resting angle to remove movement from the game's animation.
+; With + Arms and + Body, the mod then adjusts the wrist bone to follow the bend.
 ControllerHandsNeutralWrist=1
 ; Visual-only finger closing with an empty hand. Uses remapped VR input and only
 ; a fully holstered weapon state. Enabled by default; set 0 to turn it off. Restart

@@ -66,7 +66,27 @@ void testGuide(const Mesh& m){
         prev=p;
     }
 }
+void footTransfer(const Mesh& m){
+    if(m.mode!=2)return;
+    // Hold eye and hand targets still and move the planted foot forward.
+    // The pelvis can yield, but most of its motion should stop below the chest.
+    Gait g{};Input in{};in.height=563;in.owner=2;in.frame=10;in.tick=1000;
+    g.owner=g.posture.owner=in.owner;g.frame=g.posture.frame=in.frame;
+    g.tick=g.posture.tick=in.tick;g.posture.mode=m.mode;
+    for(int j=0;j<2;j++){
+        g.ankle[j]={j?40.f:-40.f,14,38.373f};
+        in.palms[j]=Frame{}.at(m.bind[j?101:130],V{j?60.f:-60.f,-96,465});
+    }
+    Pose a{},b{};
+    assert(solve(m.bind.data(),in,g,m.mode,a));
+    g.ankle[0].y=-100;
+    assert(solve(m.bind.data(),in,g,m.mode,b));
+    const float drop=a.hip[0].z-b.hip[0].z;
+    assert(drop>6&&drop<18);
+    for(int j=0;j<2;j++)assert(std::abs(a.arm[j].shoulder.z-b.arm[j].shoulder.z)<drop*.3f);
+}
 void sweep(const Mesh& m){
+    footTransfer(m);
     // Sweep across the signed half-turn with the wrist position fixed.
     Gait g{};Input in{};in.height=561;in.owner=5;in.tick=1000;
     Pose last{};float moved=0,split=0;

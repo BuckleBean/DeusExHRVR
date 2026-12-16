@@ -33,41 +33,51 @@ static bool between(V eye,V dir,V a,V b,V c){
     if(y<0||x+y>1)return false;
     float t=dot(v,q)/det;return t>0&&t<.999;
 }
-// The old sleeve vertices were pinned to the hand, even on a folded wrist.
-// Check the new moving connection against the two independently computed
-// contact rims. Both rims fit inside a sphere of radius 10 at each end.
-float surfaceDistance(V p,V a,V b,V c){
-    const V n=cross(b-a,c-a);
-    assert(len(n)>.001f);
-    if(dot(cross(b-a,p-a),n)>=0&&dot(cross(c-b,p-b),n)>=0&&dot(cross(a-c,p-c),n)>=0)
-        return std::abs(dot(unit(n),p-a));
-    return std::min({pointSegment(p,a,b),pointSegment(p,b,c),pointSegment(p,c,a)});
-}
-void checkBearing(const Mesh& m,const Input& input,const Pose& p,const Shape& s,int j,float& worst){
+// Probe both lips independently of the join construction. A distance
+// to an enclosing sphere missed the excess height on a bent wrist.
+void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,int j,float& worst){
     const int h=j?101:130;
-    const V axis=unit(m.bind[h]-m.bind[h-2]);
+    const V fore=unit(m.bind[h]-m.bind[h-2]);
     const auto& a=p.arm[j];
-    const V hand=p.world.undo(input.palms[j].apply(m.bind[h]-axis*11.4f));
-    const V sleeve=a.wrist-unit(a.wrist-a.elbow)*11.4f;
+    const auto& helper=p.bone[h-1];
+    const V hand=helper.apply(m.bind[h]-fore*11.4f);
+    const V shaft=unit(a.wrist-a.elbow);
+    const V sleeve=a.wrist-shaft*11.4f;
     const V center=(hand+sleeve)*.5f;
+    assert(len(a.wrist-p.world.undo(input.palms[j].apply(m.bind[h])))<.01f);
+    assert(len(helper.apply(m.bind[h])-a.wrist)<.01f);
+    assert(dot(unit(helper.rotate(fore)),unit(p.bone[h].rotate(fore)))>std::cos(10.02f*rad));
     const auto& part=m.part[m.count==223?8:2];
     const auto& batch=m.batch[part.batch];
-    constexpr unsigned faces=2*Bearing::sides*(Bearing::rows-1);
+    constexpr unsigned faces=2*Collar::sides*(Collar::rows-1);
     assert(part.count>=2*faces);
     const unsigned first=part.first+3*(part.count-(2-j)*faces);
+    V probe[24];unsigned crossings[24]{};
+    for(int side=0;side<2;side++){
+        const V axis=side?shaft:unit(helper.rotate(fore));
+        const auto ring=basis(axis,{0,0,1});
+        for(int k=0;k<12;k++){
+            float theta=rad*(30*k+7.63f);
+            probe[k+12*side]=(side?sleeve:hand)+(ring.y*std::cos(theta)+ring.z*std::sin(theta))*(side?9.70f:9.86f);
+        }
+    }
+    const auto up=unit(shaft+unit(helper.rotate(fore)),basis(shaft,{0,0,1}).y);
     for(unsigned i=0;i<faces;i++){
         V v[3];
         for(int k=0;k<3;k++){
             auto index=batch.nodes[m.indices[first+i*3+k]];
-            assert(index>=m.bearing[j].first&&index<m.bearing[j].first+Bearing::vertices);
+            assert(index>=m.collar[j].first&&index<m.collar[j].first+Collar::vertices);
             v[k]=s.position[index];
-            float miss=std::abs(pointSegment(v[k],hand,sleeve)-Bearing::radius);
-            worst=std::max(worst,miss);
+            assert(len(v[k]-center)<25);
         }
-        const auto [x,y,z]=std::array<V,3>{v[0],v[1],v[2]};
-        assert(dot(cross(y-x,z-x),x-center)>0);
-        assert(surfaceDistance(hand,x,y,z)>10&&surfaceDistance(sleeve,x,y,z)>10);
+        assert(len(cross(v[1]-v[0],v[2]-v[0]))>.001f);
+        for(unsigned t=0;t<24;t++)
+            crossings[t]+=between(probe[t],up*50.f,v[0],v[1],v[2]);
     }
+    for(unsigned count:crossings)assert(count%2==1);
+    const float height=rimHeight(m,p,s,j);
+    assert(std::isfinite(height)&&height<1.8f);
+    worst=std::max(worst,height);
 }
 void test(bool coat,unsigned mode,bool wrist=false){
     Mesh m;load(m,mode,coat);
@@ -154,7 +164,7 @@ void test(bool coat,unsigned mode,bool wrist=false){
             if(!coat&&mode==2&&int(v.sample)==372){
                 assert(a.offset<5&&a.width>.95f&&a.width<1.05f);
             }
-            checkBearing(m,input,p,s,j,maxSeam);
+            checkCollar(m,input,p,s,j,maxSeam);
             assert(a.tipOffset>=0&&a.tipOffset<4&&std::abs(a.tipSlide)<(coat?17.f:2.f));
             if(wrist){
                 report<<v.sample<<','<<v.frame<<','<<j<<','<<cuff.minimum<<','<<cuff.maximum<<','<<cuff.crease<<','
@@ -197,9 +207,9 @@ void test(bool coat,unsigned mode,bool wrist=false){
         }
         pinched+=both;
     }
-    printf("%s %u frames %u failed %u max bearing radius error %.5f units\n",coat?"coat":"shirt",mode,frames,failed,maxSeam);
+    printf("%s %u frames %u failed %u max profile above rims %.5f units\n",coat?"coat":"shirt",mode,frames,failed,maxSeam);
     printf("  broad below half area %u, folds over 60 degrees %u, key wrists %u, expanded %u and %u\n",half,creases,cases,allHalf,allCreases);
-    assert(!failed&&maxSeam<.02f&&pinched<10&&allHalf==0);
+    assert(!failed&&maxSeam<1.8f&&pinched<10&&allHalf==0);
     if(wrist){
         assert(frames==(mode==1?539:647)&&cases==(mode==1?1:3));
         assert(half<5&&creases<(mode==1?1500u:400u));
