@@ -202,10 +202,11 @@ struct State {
         return ((draftPages.flags^originalPages.flags)&PlayerPages::reading)||
             draftPages.device!=originalPages.device||draftPages.news!=originalPages.news;
     }
-    bool RoomChanged()const{return ((draftPages.flags^originalPages.flags)&PlayerPages::room)!=0;}
+    bool RoomChanged()const{return ((draftPages.flags^originalPages.flags)&(PlayerPages::room|PlayerPages::bit(PlayerPages::Crouch)))!=0;}
     bool GesturesChanged()const{return ((draftPages.flags^originalPages.flags)&PlayerPages::gestureMask)!=0;}
     unsigned PageOption(int i)const{
         if(tab==TabReading)return readingRows[i];
+        if(tab==TabRoom&&i==6)return PlayerPages::Crouch;
         return (tab==TabGestures?PlayerPages::AugRight:PlayerPages::Walking)+unsigned(i);
     }
     void ClickPage(){
@@ -217,7 +218,7 @@ struct State {
                 const auto current=PlayerPages::assigned(draftPages.flags,option);
                 const unsigned step=MainMinus(i).Has(x,y)?4:1;
                 draftPages.assign(option,PlayerPages::Action((unsigned(current)+step)%5));
-            }else if(option<PlayerPages::Device)draftPages.flags^=PlayerPages::bit(option);
+            }else if(option<PlayerPages::Device||option==PlayerPages::Crouch)draftPages.flags^=PlayerPages::bit(option);
             else if(MainMinus(i).Has(x,y)||MainPlus(i).Has(x,y)){
                 auto& cm=option==PlayerPages::Device?draftPages.device:draftPages.news;
                 cm=uint8_t(std::clamp(int(cm)+(MainPlus(i).Has(x,y)?1:-1),20,150));
@@ -229,7 +230,7 @@ struct State {
         if(!developer&&tab==TabReading)return 8;
         if(!developer&&tab==TabGestures)return PlayerPages::Device-PlayerPages::AugRight;
         if(!developer&&tab==TabView)return 8;
-        if(!developer&&(tab==TabMovement||tab==TabControls))return 7;
+        if(!developer&&(tab==TabMovement||tab==TabControls||tab==TabRoom))return 7;
         if(developer)return devTab==1?2:std::min(DevRows,int(DeveloperSettings::Count)-devPage*DevRows);
         if(tab==TabImage&&originalImage.scale)return 4;
         return tab==TabPointers?3:tab==TabCamera?6:tab==TabGrenades?2:(tab==TabHands||tab==TabImage)?3:6;

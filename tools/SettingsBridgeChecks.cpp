@@ -686,6 +686,17 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedPages=h.menu.pages;h.menu.requestedPages.flags|=PlayerPages::avatarMask;
             request(19002,30);assert(h.menu.result==2&&!PlayerPages::pending.load().present());
             printf("PASS body appearance save, resume, off and invalid mode rejection\n");
+            for(unsigned value:{1u,0u}){
+                const unsigned id=19004-value;
+                h.menu.requestedPages=h.menu.pages;
+                h.menu.requestedPages.flags^=PlayerPages::bit(PlayerPages::Crouch);
+                request(id,30);
+                for(int n=0;n<200&&h.menu.saved!=id;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+                assert(h.menu.saved==id&&PlayerPages::Read(path.c_str())==h.menu.requestedPages);
+                assert(h.menu.pages.value(PlayerPages::Crouch)==value&&PlayerPages::pending.exchange({})==h.menu.pages);
+                assert(GetPrivateProfileIntW(L"VR",L"PhysicalCrouch",999,path.c_str())==value);
+            }
+            puts("PASS PhysicalCrouch persists on and off, live page delivery");
             const auto beforeGestures=h.menu.pages;
             assert(!(beforeGestures.flags&PlayerPages::gestures));
             h.menu.requestedPages=beforeGestures;

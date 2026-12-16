@@ -22,6 +22,8 @@ BodyDirectionArrow=0
 ; Neutral stick only. Test on level ground. No headset wall collision.
 ; VR Settings > Movement > Roomscale includes walking and rotation.
 PhysicalWalking=1
+; Optional. Recenter upright, lower your head 35 cm to crouch and rise to stand.
+PhysicalCrouch=0
 ; These corrections require PhysicalWalking. Set an individual switch to 0 and restart to disable it.
 ; Resume walking toward the headset after stick input, sprint, interruptions or a blocked step.
 WalkRecovery=1

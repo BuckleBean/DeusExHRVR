@@ -271,6 +271,14 @@ int wmain(int argc,wchar_t** argv) {
             click(990,row);assert(s.draftPages.value(PlayerPages::Avatar)==0);
             click(680,row);assert(s.draftPages.value(PlayerPages::Avatar)==2);
             s.ResetTabDrafts();assert(s.draftPages.value(PlayerPages::Avatar)==0);
+            s.tab=SettingsMenu::TabRoom;
+            assert(s.HelpRows()==7&&s.PageOption(6)==PlayerPages::Crouch);
+            click(990,float(SettingsMenu::MainRowY(6)+20));
+            assert(s.RoomChanged()&&s.Dirty()&&s.draftPages.valid()&&s.draftPages.on(PlayerPages::Crouch));
+            assert(!s.GesturesChanged()&&s.draftPages.value(PlayerPages::Avatar)==0);
+            s.ResetTabDrafts();assert(!s.draftPages.on(PlayerPages::Crouch));
+            s.tab=SettingsMenu::TabView;
+            puts("PASS physical crouch row, change, and discard independent of walking, gestures and body");
             s.originalPages=s.draftPages=original;
             puts("PASS first-person body choices cycle in both directions and discard");
         }

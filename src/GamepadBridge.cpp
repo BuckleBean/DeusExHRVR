@@ -1,6 +1,7 @@
 #include "GamepadBridge.h"
 #include "AugGestures.h"
 #include "AugView.h"
+#include "PhysicalCrouch.h"
 #include "LadderTrace.h"
 #include "LogState.h"
 #include "SessionTrace.h"
@@ -776,6 +777,14 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     if(suppressed)pad={}; // includes physical pad release after closing
     if(playerPages.flags&PlayerPages::augs)
         augDelivery.finish(pad,GetTickCount64(),playerPages.flags,suppressed);
+    static PhysicalCrouch::Input crouch;
+    if(playerPages.on(PlayerPages::Crouch)){
+        const auto tick=GetTickCount64();
+        const bool play=!suppressed&&!menuBlocked&&!inDialogue.load()&&latest.gamepad.valid&&
+            tick>=latest.tick&&tick-latest.tick<150&&!EngineCamera::CurrentScreenReasons()&&GameInForeground();
+        if(crouch.poll(PhysicalCrouch::latest.load(),uint32_t(tick),play,(pad.wButtons&XINPUT_GAMEPAD_LEFT_THUMB)!=0))
+            pad.wButtons|=XINPUT_GAMEPAD_LEFT_THUMB;
+    }else crouch={};
     LogAugGrip(pad.wButtons,suppressed);
     if(latest.gamepad.valid&&(pad.wButtons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_B)))menuABTick=latest.tick;
     EngineCamera::SetGameSprintHeld((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0);

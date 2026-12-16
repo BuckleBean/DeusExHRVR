@@ -17,7 +17,27 @@ bool Near(float a,float b){return std::abs(a-b)<0.0001f;}
 #include "WeaponCalibrationChecks.h"
 #include "SessionTrace.h"
 #include "WaterChecks.h"
+#include "PhysicalCrouch.h"
 int main(int argc,char** argv) {
+    {
+        using namespace PhysicalCrouch;
+        Input input{};
+        auto poll=[&](unsigned t,float d,float eye,bool manual=false,float room=9999){
+            return input.poll({t,1,uint16_t(sense(d,eye,room))},t,true,manual);
+        };
+        Check(!poll(1,0,566)&&!poll(5,.4f,566)&&!poll(60,.3f,566),"short dip");
+        Check(!poll(100,.4f,566)&&poll(180,.4f,566)&&poll(185,.4f,566),"one held crouch click");
+        Check(!poll(300,.5f,410)&&!poll(400,.4f,265)&&!poll(600,.22f,265),"settle below stance threshold");
+        Check(!poll(700,0,265,false,400)&&!poll(900,0,265,false,400),"low passage");
+        Check(!poll(1000,0,265)&&poll(1090,0,265)&&!poll(1210,0,565),"stand when clear");
+        Check(!poll(1300,0,566,true)&&!poll(1450,0,260)&&!poll(1900,0,260),"stick stance retained");
+        Check(!poll(2000,.5f,566)&&!poll(2100,.5f,566,true)&&!poll(2300,.5f,566),"manual override");
+        Check(!poll(2400,0,566)&&!poll(2500,.4f,566)&&!input.poll({2500,1,Valid|Low|Standing},2800,true,false),"stale sample");
+        Check(!poll(2900,.4f,566)&&!input.poll({3000,1,Valid|Low|Standing},3000,false,false),"menu suppression");
+        Check(!poll(3100,.4f,566)&&!input.poll({3200,2,Valid|Low|Standing},3200,true,false),"recenter resets");
+        Check(Near(overlap(.5f,260,300),150)&&Near(overlap(0,260,300),0)&&Near(overlap(.5f,566,300),0),"no double descent");
+        puts("PASS physical crouch thresholds, click ownership, stick override, freshness, ceiling, recenter and shared view height");
+    }
     WaterTest::CheckWaterEffects();
     {
         using namespace SessionTrace;

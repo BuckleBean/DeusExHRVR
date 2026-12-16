@@ -4,13 +4,14 @@
 #include <cstdint>
 #include <cwchar>
 
-// Six Reading switches, six Roomscale switches, then the optional Aug gestures.
+// Keep existing page and gesture indices when adding new switches.
 // Widths distinguish a real all-off selection from an absent request.
 namespace PlayerPages {
 enum Option : unsigned { InHand, Secretary, Loot, Gold, HideGun, HideCrosshair,
     Walking, Rotation, Pivot, Realign, ThirdPerson, Ladder,
-    AugRight, AugLeft, AugSilent, AugTyphoon, AugVibration, Device, News, Avatar, Count };
-constexpr unsigned bit(unsigned i){return 1u<<i;}
+    AugRight, AugLeft, AugSilent, AugTyphoon, AugVibration, Device, News, Avatar, Crouch, Count };
+// Bits 19..28 encode gesture assignments and the body selection.
+constexpr unsigned bit(unsigned i){return 1u<<(i==Crouch?29:i);}
 constexpr unsigned reading=bit(Walking)-1, room=bit(AugRight)-1-reading;
 constexpr unsigned temples=bit(AugRight)|bit(AugLeft), shoulders=bit(AugSilent)|bit(AugTyphoon);
 constexpr unsigned augs=temples|shoulders, gestures=augs|bit(AugVibration);
@@ -31,7 +32,7 @@ inline constexpr const wchar_t* keys[]={
     L"ReaderHidesGun",L"ReaderHidesCrosshair",L"PhysicalWalking",L"PhysicalRotation",L"HeadCenteredTurning",
     L"SnapRealign",L"AlignThirdPerson",L"LeftGripLadder",L"AugGestureRight",L"AugGestureLeft",
     L"AugGestureSilent",L"AugGestureTyphoon",L"AugGestureVibration",
-    L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm",L"BodyView"};
+    L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm",L"BodyView",L"PhysicalCrouch"};
 static_assert(sizeof(keys)/sizeof(*keys)==Count);
 struct Values {
     uint32_t flags{};
@@ -40,7 +41,7 @@ struct Values {
     bool on(unsigned i)const{return (flags&bit(i))!=0;}
     bool present()const{return flags||device||news;}
     bool valid()const{
-        if(flags&~((bit(Device)-1)|assignments|avatarMask) || (flags&avatarMask)==avatarMask)return false;
+        if(flags&~((bit(Device)-1)|assignments|avatarMask|bit(Crouch)) || (flags&avatarMask)==avatarMask)return false;
         for(unsigned i=AugRight;i<AugVibration;++i)
             if(!on(i)&&(flags&(3u<<shift(i))))return false;
         return device>=20&&device<=150&&news>=20&&news<=150;
@@ -58,7 +59,7 @@ struct Values {
     }
     bool enabled(unsigned i)const{
         if(!valid())return false;
-        if(i==Avatar||i==InHand||(i>=Walking&&i<Device))return true;
+        if(i==Avatar||i==Crouch||i==InHand||(i>=Walking&&i<Device))return true;
         if(!on(InHand))return false;
         if(i==Loot||i==Gold)return on(Secretary);
         return i!=HideCrosshair||on(HideGun);
@@ -79,6 +80,7 @@ inline Values Read(const wchar_t* path){
     v.device=width(Device,30);v.news=width(News,42);
     const unsigned body=GetPrivateProfileIntW(L"VR",keys[Avatar],0,path);
     if(body<=2)v.flags|=body<<27;
+    if(GetPrivateProfileIntW(L"VR",keys[Crouch],0,path)==1)v.flags|=bit(Crouch);
     return v;
 }
 struct Edit {

@@ -13,6 +13,7 @@
 #include <cstdarg>
 #include "CeilingGuard.h"
 #include "AugView.h"
+#include "PhysicalCrouch.h"
 #include "TwoHandAttach.h"
 #include "NativeSprint.h"
 #include "SprintDirection.h"
@@ -7556,6 +7557,7 @@ void ApplyPlayerPages(){
         turnPivot.pause();
     }
     physicalWalking=v.on(Walking);
+    PhysicalCrouch::enabled=v.on(Crouch);
     physicalRotation=v.on(Rotation);
     headCenteredTurning=v.on(Pivot);
     snapRealign=v.on(Realign);
@@ -7586,6 +7588,8 @@ void __fastcall UpdateHook(void* self,void*) {
         auto manager=static_cast<unsigned char*>(self);
         auto active=*reinterpret_cast<unsigned char**>(manager+0x30);
         const bool nativeScope=ScreenMode::Scope(base,manager);
+        static PhysicalCrouch::Camera crouchCamera;
+        const bool crouchEnabled=PhysicalCrouch::enabled.load();
         Transport::Tracking scopeTracking{};
         const auto now=GetTickCount64();
         if(twoHandedWeapons||sprintDirectionReady) {
@@ -8054,6 +8058,22 @@ void __fastcall UpdateHook(void* self,void*) {
                             referenceValid&&t.valid&&!gameMenuOpen&&!wheelOpen&&!immersiveScopeActive;
                         AugView::sample(usable?renderBase.m[14]-*reinterpret_cast<const float*>(guardEntity+0x28):0.f,GetTickCount());
                     }
+                    // Read native stance before either vertical correction. The shared
+                    // base moves the hands and eyes together, never the game actor.
+                    float crouchLift=0;
+                    if(crouchEnabled){
+                        const bool normal=guardEntity&&active==manager+0x6f0&&levelRecenter&&
+                            cameraModeIndex.load()==0&&!dialogue&&!coverCamera.held&&!coverCamera.restore&&
+                            !handsSuspendedByMode.load()&&!holdingPlayerBase&&!roomEntry.sequenceUntil&&
+                            referenceValid&&t.valid&&NativeCombatCamera(const_cast<unsigned char*>(guardEntity),uintptr_t(manager));
+                        const float drop=reference.position.y-t.head.position.y;
+                        const float eye=normal?renderBase.m[14]-*reinterpret_cast<const float*>(guardEntity+0x28):0.f;
+                        const bool play=normal&&!gameMenuOpen&&!wheelOpen&&!nativeScope&&!immersiveScopeActive&&
+                            !calibrating&&!readerOpen.load()&&t.tick&&now>=t.tick&&now-t.tick<150;
+                        crouchCamera.publish(uintptr_t(guardEntity),roomReset!=0,
+                            play?PhysicalCrouch::sense(drop,eye,ceilingRoom.load()):0,uint32_t(now));
+                        if(normal)crouchLift=PhysicalCrouch::overlap(drop,eye,worldScale);
+                    }
                     if(!ceilingGuardOn.load()||!guardEntity){ceiling.Reset();ceilingCrouched=false;}
                     else if(coverCamera.held||dialogue||handsSuspendedByMode.load())renderBase.m[14]-=ceiling.Release(ms);
                     else if(!referenceValid||!t.valid||gameMenuOpen||wheelOpen||immersiveScopeActive)renderBase.m[14]-=ceiling.Hold(ms);
@@ -8061,11 +8081,12 @@ void __fastcall UpdateHook(void* self,void*) {
                         const float bodyZ=*reinterpret_cast<const float*>(guardEntity+0x28);
                         const bool crouched=CeilingGuard::Crouched(renderBase.m[14]-bodyZ);
                         ceilingCrouched=crouched;
-                        const float eye=CameraMath::HeadWorld(renderBase,reference,t.head,worldScale).m[14]-bodyZ;
+                        const float eye=CameraMath::HeadWorld(renderBase,reference,t.head,worldScale).m[14]-bodyZ+crouchLift;
                         if(!crouched)renderBase.m[14]-=ceiling.Release(ms);
                         else if(std::isfinite(eye))renderBase.m[14]-=ceiling.Update(eye,ceilingRoom.load(),ceilingMarginMetres*worldScale,.5f*worldScale,ms);
                         else renderBase.m[14]-=ceiling.Hold(ms);
                     }
+                    renderBase.m[14]+=crouchLift;
                 }
                 {
                     // First-person takedown: the animation runs; the view stays at the eyes.
@@ -9403,6 +9424,7 @@ void Install() {
     walkSlideCredit=GetPrivateProfileIntW(L"VR",L"WalkSlideCredit",1,config)!=0;
     snapPositionFollow=GetPrivateProfileIntW(L"VR",L"SnapPositionFollow",1,config)!=0;
     physicalWalking=GetPrivateProfileIntW(L"VR",L"PhysicalWalking",1,config)!=0;
+    PhysicalCrouch::enabled=GetPrivateProfileIntW(L"VR",L"PhysicalCrouch",0,config)==1;
     headCenteredTurning=GetPrivateProfileIntW(L"VR",L"HeadCenteredTurning",1,config)!=0;
     levelRecenter=GetPrivateProfileIntW(L"VR",L"LevelRecenter",1,config)!=0;
     levelMenu=GetPrivateProfileIntW(L"VR",L"LevelMenu",1,config)!=0;
