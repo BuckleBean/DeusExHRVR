@@ -45,9 +45,11 @@ struct Section {
 struct Cuff {
     // Cross product lengths are twice the triangle area in model units.
     struct Panel {unsigned a,b,c;float area,t;V height,normal;};
-    struct Fold {unsigned a,b,c,d;float angle,limit;};
+    struct Fold {unsigned a,b,c,d;float angle,x,y,z,t;V rest;float limit;bool broad;};
     std::vector<Panel> panels;
     std::vector<Fold> folds;
+    struct Tie {unsigned a,b;V rest;};
+    std::vector<Tie> ties;
 };
 struct Mesh {
     unsigned mode{},count{},nb{},ng{};
@@ -67,7 +69,7 @@ struct Mesh {
     unsigned hands()const{return count==223?21:7;}
     bool hand(unsigned id)const{return id>=hands()&&id<hands()+(count==223?2:3);}
 };
-// Select broad, outward-facing triangles of the wrist at rest. Ignore the
+// Select outward-facing triangles of the wrist at rest. Ignore the
 // lining and surfaces covered by another layer along the outward radius.
 inline void prepareCuffs(Mesh& m){
     // Cache taper weights and every edge with a movable endpoint. Leave
@@ -108,7 +110,9 @@ inline void prepareCuffs(Mesh& m){
             V center=(A+B+C)*(1.f/3),d=center-wrist;
             V radial=unit(d-axis*dot(d,axis)),normal=cross(B-A,C-A);
             float area=len(normal);
-            if(area<36||dot(normal,radial)<=.5f*area||blocked(center,radial))continue;
+            // Twice the area, at three units/cm. Include panels down to
+            // 0.25 cm^2, especially the narrow strips on the exposed arm.
+            if(area<4.5f||dot(normal,radial)<=.5f*area||blocked(center,radial))continue;
             // Use the longest side as the base. Preserve winding.
             if(len(C-B)>len(B-A)&&len(C-B)>=len(A-C)){
                 std::swap(a,b);std::swap(b,c);
@@ -123,15 +127,30 @@ inline void prepareCuffs(Mesh& m){
                 if(!fresh&&at->second!=c){
                     unsigned d=at->second;
                     V origin=m.nodes[a].rest,e=m.nodes[b].rest-origin;
-                    V u=unit(cross(e,m.nodes[c].rest-origin)),v=unit(cross(m.nodes[d].rest-origin,e));
-                    float cosine=std::clamp(dot(u,v),-1.f,1.f);
-                    // Distance between unit normals is monotonic in the fold
-                    // angle. Use it for the solver and degrees for the log.
-                    float limit=std::min(1.9f,std::sqrt(2-2*cosine)+.30f);
-                    cuff.folds.push_back({a,b,c,d,std::acos(cosine)/rad,limit});
+                    V p=m.nodes[c].rest-origin,q=m.nodes[d].rest-origin;
+                    const V left=cross(e,p),right=cross(q,e);
+                    const float cosine=std::clamp(dot(unit(left),unit(right)),-1.f,1.f);
+                    // Blend the opposite corners in inverse proportion to
+                    // their heights. Cache the offset from the shared edge.
+                    float x=len(left),y=len(right);
+                    const float z=y/(x+y),t=x/(x+y);
+                    V mid=p*z+q*t;
+                    const float w=dot(mid,e)/dot(e,e);
+                    const bool broad=m.count==162&&x>=36&&y>=36;
+                    float limit=std::min(1.9f,std::sqrt(2-2*cosine)+(broad?.12f:.30f));
+                    cuff.folds.push_back({a,b,c,d,std::acos(cosine)/rad,w-1,-w,z,t,mid-e*w,limit,broad});
                 }
                 std::swap(a,b);std::swap(b,c);
             }
+        }
+        // Guide the close-set strips of the exposed forearm together.
+        // The coat has deliberately overlapping layers.
+        if(m.count!=162)continue;
+        std::set<unsigned> skin;
+        for(const auto& f:cuff.panels)skin.insert({f.a,f.b,f.c});
+        for(unsigned a:skin)for(unsigned b:skin)if(a<b){
+            V rest=m.nodes[b].rest-m.nodes[a].rest;
+            if(dot(rest,rest)<6.25f)cuff.ties.push_back({a,b,rest});
         }
     }
     // Include two rings of neighbours and their boundary edges. All other
@@ -439,7 +458,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         const V hinge=unit(cross(axis,goal),basis(axis,{0,0,1}).z);
         const float angle=std::acos(std::clamp(dot(axis,goal),-1.f,1.f));
         strain[j]=ramp((angle/rad-38)/58);
-        extension[j]=m.count==223?ramp((angle/rad-100)/25):0;
+        extension[j]=ramp((angle/rad-100)/25);
         for(int k=0;k<32;k++){
             float t=k/32.f;
             auto lower=rotateAbout(p.bone[h-2],axis,arm.relief*ramp(1.1f*t));
@@ -543,48 +562,83 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     const unsigned passes=(p.arm[0].fold>.4f||p.arm[1].fold>.4f)?16u:8u;
     // Push opposing points apart without locking the entire cross section.
     // Ease off in the last seam passes so long edges can still relax.
-    auto preserveWidth=[&](float amount){
-        for(int j=0;j<2;j++)if(strain[j]>0)for(auto& ring:m.section[j])for(int k=0;k<16;k++){
+    auto preserveWidth=[&](float amount,const std::vector<float>& weights){
+        for(int j=0;j<2;j++)for(auto& ring:m.section[j])for(int k=0;k<16;k++){
             // A hand bent past a right angle can compress the coat
             // section upstream. Support its width while easing the cuff.
             float size=ring.diameter[k]*(.94f+.085f*extension[j]);
             if(!size)continue;
             auto& a=ring.point[k];auto& b=ring.point[k+16];
             V d=b.sample(pos)-a.sample(pos);float l=len(d);
-            if(l>=size||l<.001f)continue;
-            V correction=d*((size/l-1)*amount*strain[j]);
-            a.move(pos,mobility,correction*(-1));b.move(pos,mobility,correction);
+            if(l<.001f)continue;
+            if(l>1.10f*ring.diameter[k]&&m.count==223)size=1.10f*ring.diameter[k];
+            else if(l>=size)continue;
+            V correction=d*((size/l-1)*amount*(m.count==223?1.f:strain[j]));
+            a.move(pos,weights,correction*(-1));b.move(pos,weights,correction);
         }
     };
-    // Project area error onto all three corners. Even small changes in
-    // edge lengths can flatten a long triangle into a line.
     bool unsettled=false;
-    auto supportCuffs=[&](const std::vector<float>& weights,float bias){
+    // Cache the rotated rest normal of each panel once per pose. Even
+    // small changes in edge lengths can flatten a long triangle.
+    std::vector<V> normals;
+    normals.reserve(m.cuff[0].panels.size()+m.cuff[1].panels.size());
+    for(const auto& cuff:m.cuff)for(const auto& panel:cuff.panels){
+        V n=panel.normal;
+        normals.push_back(unit(s.rotation[panel.a].rotate(n)+s.rotation[panel.b].rotate(n)+s.rotation[panel.c].rotate(n)));
+    }
+    auto supportCuffs=[&](const std::vector<float>& weights,bool orient,bool finish=false){
+        size_t index=0;
         for(const auto& cuff:m.cuff)for(const auto& panel:cuff.panels){
             const auto a=panel.a,b=panel.b,c=panel.c;
             const float area=panel.area;
+            V ref=normals[index++];
             V u=pos[b]-pos[a],v=pos[c]-pos[a],n=cross(u,v);
             float size=len(n);
-            float gap=std::clamp(size,.76f*area,1.34f*area)-size;
+            float signedArea=dot(n,ref);
+            // Blend the orientation correction continuously into the area
+            // constraint. A switch near a half-fold can snap between solutions.
+            const float flex=m.count==162?extension[m.nodes[a].rest.x>0]:0.f;
+            const float guide=orient?ramp((.75f*area-signedArea)/(.34f*area))*(1-flex):0.f;
+            const float scale=finish?std::max(0.f,.65f*area-size):std::clamp(size,.76f*area,1.34f*area)-size;
+            const float gap=scale*(1-guide)+(.75f*area-signedArea)*guide;
             if(gap==0)continue;
+            V target=unit(lerp(unit(n,ref),ref,guide),ref);
             if(std::abs(gap)>.002f*area)unsettled=true;
-            V rest=panel.normal;
-            V ref=unit(s.rotation[a].rotate(rest)+s.rotation[b].rotate(rest)+s.rotation[c].rotate(rest));
-            V target=unit(n+ref*(bias*std::max(0.f,.9f*area-size)),ref);
             V db=cross(v,target),dc=cross(target,u),da=(db+dc)*(-1);
             float w=dot(da,da)*weights[a]+dot(db,db)*weights[b]+dot(dc,dc)*weights[c];
             if(w<.01f)continue;
-            float step=std::clamp(.90f*gap/w,-2.f/std::sqrt(w),2.f/std::sqrt(w));
+            // At extreme bends the narrow strips run out of space. Lower
+            // their correction rate to avoid snapping as the palm turns.
+            const float rate=finish?.70f:.90f-flex*.80f;
+            float step=std::clamp(rate*gap/w,-2.f/std::sqrt(w),2.f/std::sqrt(w));
             pos[a]=pos[a]+da*(step*weights[a]);
             pos[b]=pos[b]+db*(step*weights[b]);
             pos[c]=pos[c]+dc*(step*weights[c]);
         }
     };
+    // Preserve the opposite heights about a shared edge. Project the
+    // weighted sum of both offsets to resist both triangles folding
+    // onto the same side of a thin strip.
+    auto supportStrip=[&](const std::vector<float>& weights,float strength){
+        for(const auto& cuff:m.cuff)for(const auto& h:cuff.folds){
+            const auto& [a,b,c,d,angle,x,y,z,t,rest,limit,broad]=h;
+            float sum=x*x*weights[a]+y*y*weights[b]+z*z*weights[c]+t*t*weights[d];
+            if(sum<.001f)continue;
+            V target=(s.rotation[a].rotate(rest)+s.rotation[b].rotate(rest))*.5f;
+            V diff=(pos[b]-pos[a])*y+(pos[c]-pos[a])*z+(pos[d]-pos[a])*t-target;
+            V delta=diff*(strength/sum);
+            pos[a]=pos[a]-delta*(x*weights[a]);pos[b]=pos[b]-delta*(y*weights[b]);
+            pos[c]=pos[c]-delta*(z*weights[c]);pos[d]=pos[d]-delta*(t*weights[d]);
+        }
+    };
     // Reduce extra bend about a shared edge. Include movement of both
     // endpoints of the edge as well as both opposite corners.
-    auto soften=[&](const std::vector<float>& weights){
+    auto soften=[&](const std::vector<float>& weights,bool broadOnly){
         for(const auto& cuff:m.cuff)for(const auto& h:cuff.folds){
-            const auto [a,b,c,d,angle,limit]=h;
+            if(broadOnly&&!h.broad)continue;
+            const auto a=h.a,b=h.b,c=h.c,d=h.d;const float limit=h.limit;
+            const float fade=m.count==162&&!broadOnly?extension[m.nodes[a].rest.x>0]:0;
+            if(fade>=1.f)continue;
             V e=pos[b]-pos[a],u=pos[c]-pos[a],v=pos[d]-pos[a];
             float sq=dot(e,e);
             if(sq<.01f)continue;
@@ -599,14 +653,15 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             // Fade the torque through zero at a half-turn. A hard sign
             // change here lets the surface jump during slow wrist turns.
             float side=std::clamp(dot(cross(l,r),e)/(.92f*std::sqrt(x*y*sq)),-1.f,1.f);
-            float step=std::min(.52f*err/std::sqrt(sq)/w,2.f/std::sqrt(w))*side;
+            const float strength=broadOnly?.48f:.51f*(1-fade);
+            float step=std::min(strength*err/std::sqrt(sq)/w,2.f/std::sqrt(w))*side;
             pos[a]=pos[a]+da*(step*weights[a]);pos[b]=pos[b]+db*(step*weights[b]);
             pos[c]=pos[c]+dc*(step*weights[c]);pos[d]=pos[d]+dd*(step*weights[d]);
         }
     };
     // Limit bowing as the wrist takes up a large difference in heading.
     auto guideShaft=[&](const std::vector<float>& weights){
-        for(int j=0;j<2;j++)if(strain[j]>0){
+        for(int j=0;j<2;j++){
             for(int i=2;i<=3;i++){
                 const auto& ring=m.section[j][i];
                 V center{};int n=0;
@@ -616,20 +671,32 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 if(n<24)continue;
                 V offset=center*(1.f/n)-p.arm[j].elbow;
                 offset=offset-shaft[j]*dot(offset,shaft[j]);
-                float r=len(offset),limit=i==2?6.5f:9.5f;
+                const float extra=m.count==162?extension[j]:0;
+                float r=len(offset),limit=i==2?6.5f-extra*4.2f:9.5f-extra*2.f;
                 if(r<=limit)continue;
                 unsettled=true;
-                V fix=offset*((limit/r-1)*.16f*strain[j]);
+                V fix=offset*((limit/r-1)*.19f*(m.count==223?.55f+.45f*strain[j]:strain[j]));
                 for(int k=0;k<16;k++)if(ring.diameter[k]>0){
                     ring.point[k].move(pos,weights,fix);ring.point[k+16].move(pos,weights,fix);
                 }
             }
         }
     };
+    auto holdSeams=[&](const std::vector<float>& weights){
+        for(const auto& cuff:m.cuff)for(const auto& edge:cuff.ties){
+            const auto [a,b,rest]=edge;
+            V delta=pos[b]-pos[a]-(s.rotation[a].rotate(rest)+s.rotation[b].rotate(rest))*.5f;
+            V fix=delta*((.72f-.70f*strain[m.nodes[a].rest.x>0])/std::max(.5f,weights[a]+weights[b]));
+            pos[a]=pos[a]+fix*weights[a];pos[b]=pos[b]-fix*weights[b];
+        }
+    };
     bool strained=false;
     for(unsigned iter=0;iter<passes;iter++){
-        preserveWidth(.55f);
+        preserveWidth(.55f,mobility);
         guideShaft(mobility);
+        supportStrip(mobility,m.count==223?.47f:.68f);
+        holdSeams(mobility);
+        supportCuffs(mobility,true);
         // Guide the height of each panel in the local sleeve frame before
         // relaxing edge lengths. This biases a nearly flat fold towards its
         // original side instead of letting it snap between two solutions.
@@ -660,7 +727,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     // Include neighbouring edges as the stress redistributes.
     std::vector<const Edge*> tight;
     for(unsigned round=0;strained&&round<15;round++){
-        if(round<9)preserveWidth(.5f*(1-round*.11f));
+        if(round<9)preserveWidth(.5f*(1-round*.11f),mobility);
         strained=false;
         tight.clear();
         for(auto& edge:m.edges){
@@ -687,17 +754,23 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     // release any remaining edge tension. Never feed these shifts back
     // into the tracked hand, elbow or next frame.
     const auto& weights=m.cuffWeight;
-    for(int pass=0;pass<33;pass++){
+    for(int pass=0;pass<45;pass++){
         unsettled=false;
-        if(pass<20)soften(weights);
-        if(pass<10)guideShaft(weights);
+        if(pass<6)supportStrip(weights,m.count==223?.53f:.32f);
+        if(pass<22)holdSeams(weights);
+        if(pass<23)soften(weights,false);
+        // Stiffen the broad plates of the exposed arm while letting the
+        // smaller panels between them redistribute the remaining bend.
+        if(m.count==162&&pass<32)soften(weights,true);
+        if(pass<10)preserveWidth(.28f,weights);
+        if(pass<13)guideShaft(weights);
         // Ease the edge limits slightly in the last iterations so the
         // thin cuff strips can regain area without a new hard fold.
-        if(pass<30)supportCuffs(weights,pass<20?1.3f:.25f);
+        supportCuffs(weights,pass<14,pass>=30);
         for(const auto& edge:m.cuffEdges){
             const auto [a,b,length]=edge;
             V d=pos[b]-pos[a];float sq=dot(d,d),rr=length*length;
-            const float low=pass<25?.8f:.76f,high=pass<25?1.35f:1.40f;
+            const float low=pass<29?.82f:.79f,high=pass<29?1.35f:1.39f;
             if(sq<1.e-8f||(sq>=low*low*rr&&sq<=high*high*rr))continue;
             if(sq<(low*low-.005f)*rr||sq>(high*high+.005f)*rr)unsettled=true;
             const float target=(sq>rr?high:low)*length;
@@ -705,6 +778,16 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             pos[a]=pos[a]+correct*weights[a];pos[b]=pos[b]-correct*weights[b];
         }
         if(!unsettled)break;
+        // Only pay for extra relaxation if a thin strip is still close
+        // to collapse. Always finish with the neighboring edge limits.
+        if(pass==34){
+            bool narrow=false;
+            for(const auto& cuff:m.cuff)for(const auto& h:cuff.panels){
+                V n=cross(pos[h.b]-pos[h.a],pos[h.c]-pos[h.a]);
+                if(len(n)<.58f*h.area)narrow=true;
+            }
+            if(!narrow)break;
+        }
     }
     for(auto& cap:m.caps){
         V center{},axis{};

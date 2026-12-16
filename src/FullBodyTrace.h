@@ -10,7 +10,7 @@ using CameraMath::Matrix;
 using ModelHandAlignment::V;
 using HandMeshDiagnostic::Read;
 constexpr unsigned Index=DeveloperSettings::FullBodyLog, Bit=1u<<Index;
-constexpr unsigned Limit=1200, Interval=80, Capacity=24, MaxDraws=192, MaxActors=256;
+constexpr unsigned Limit=2400, Interval=80, Capacity=24, MaxDraws=192, MaxActors=256;
 constexpr uint64_t Idle=UINT64_MAX;
 constexpr unsigned joints[]={2,3,4,5,8,9,10,15,96,99,101,125,128,130};
 constexpr unsigned JointCount=sizeof(joints)/sizeof(joints[0]);
@@ -158,6 +158,7 @@ struct Generated {
     Stage stage{};
     Point origin{},axis{},room{},joint[2][6]{},normal[2]{};
     float low{},height{},look{},stretch{},nearTorso{},front{},peakBend[2]{};
+    float elbowGuide[2]{},elbowSwivel[2]{},peakElbow[2]{};
     float drop[2]{},knee[2]{},give[2]{},relief[2]{},roll[2]{},wrist[2]{},peakRoll[2]{},peakAnkle[2]{};
     EdgeStats elbow,wristBand,other,middle[2];
     float offset[2]{},width[2]{},narrowest[2]{},capGaze[2]{},capDistance[2]{};
@@ -443,6 +444,7 @@ inline void write(FILE* f,const Sample& s){
                 fprintf(f," %s=%.2f,%.2f",key,values[0],values[1]);
             };
             pair("drop",b.drop);pair("give",b.give);pair("relief",b.relief);
+            pair("elbowGuide",b.elbowGuide);pair("elbowSwivel",b.elbowSwivel);pair("peakElbow",b.peakElbow);
             pair("roll",b.roll);pair("wristBend",b.wrist);pair("peakRoll",b.peakRoll);
             if(b.mode==2){pair("knee",b.knee);pair("peakAnkle",b.peakAnkle);}
             auto edges=[&](const char* key,const EdgeStats& e){
@@ -489,7 +491,7 @@ inline void flush(){
     if(LogState::open(Index,&file,path,"a")){
         configure(false);return;
     }
-    fprintf(file,"# FullBodyLog v5 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
+    fprintf(file,"# FullBodyLog v6 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
             GetCurrentProcessId(),contention.load());
     unsigned count=0;
     do {write(file,s);++count;}while(count<Capacity&&take(s,GetTickCount64()));

@@ -112,7 +112,8 @@ struct BodyObservation {
 // in body space so that snap turns do not count as an elbow jump.
 inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,const Mesh& m,const Shape& s){
     static V previous[2]{};
-    static V ankle[2]{};
+    static V ankle[2]{},previousElbow[2]{};
+    static float peakElbow[2]{};
     static float peak[2]{},lastRoll[2]{},peakRoll[2]{},peakAnkle[2]{};
     static unsigned steps{},mode{};
     static uint64_t tick{},frame{};
@@ -120,7 +121,7 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
     bool fresh=owner!=in.owner||mode!=m.mode||in.tick<tick||in.tick-tick>200||in.frame<frame;
     if(fresh){
         steps=0;
-        for(int j=0;j<2;j++)peak[j]=peakRoll[j]=peakAnkle[j]=0;
+        for(int j=0;j<2;j++)peak[j]=peakRoll[j]=peakAnkle[j]=peakElbow[j]=0;
     }
     const bool next=!fresh&&frame!=in.frame;
     auto point=[](V v){return FullBodyTrace::Point{v.x,v.y,v.z};};
@@ -137,14 +138,22 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         const float relative=std::atan2(dot(unit(a.wrist-a.elbow),cross(from,to)),dot(from,to));
         if(next){
             peak[j]=std::max(peak[j],angle(previous[j],normal));
+            peakElbow[j]=std::max(peakElbow[j],len(a.elbow-previousElbow[j]));
             peakRoll[j]=std::max(peakRoll[j],std::abs(angleDelta(relative-lastRoll[j]))/rad);
             V step=p.foot[j]-ankle[j];step.z=0;
             peakAnkle[j]=std::max(peakAnkle[j],len(step));
         }
         previous[j]=normal;
+        previousElbow[j]=a.elbow;
         ankle[j]=p.foot[j];lastRoll[j]=relative;
         if(!trace.active)continue;
         b.drop[j]=eye.z-a.shoulder.z;
+        const V axis=unit(a.wrist-a.shoulder,{0,-1,0});
+        const V down=pole(axis,unit({j?.5f:-.5f,.25f,-1}));
+        const V actual=pole(axis,a.elbow-a.shoulder);
+        b.elbowGuide[j]=a.guide/rad;
+        b.elbowSwivel[j]=std::atan2(dot(axis,cross(down,actual)),dot(down,actual))/rad;
+        b.peakElbow[j]=peakElbow[j];peakElbow[j]=0;
         b.give[j]=a.give/rad;b.relief[j]=a.relief/rad;
         b.roll[j]=relative/rad;b.wrist[j]=angle(p.bone[h].rotate(fore),a.wrist-a.elbow);
         if(m.mode==2)b.knee[j]=angle(p.knee[j]-p.hip[j],p.foot[j]-p.knee[j]);

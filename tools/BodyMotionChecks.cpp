@@ -26,6 +26,46 @@ struct Result {
     float roll[2]{};
 };
 float degrees(V a,V b){return std::acos(std::clamp(dot(unit(a),unit(b)),-1.f,1.f))/rad;}
+// Fix both wrists, steer the palms back toward the elbows, then swivel
+// them out. A roll about each hand's long axis should leave its pole alone.
+void testGuide(const Mesh& m){
+    Gait g{};Input in{};in.owner=3;in.height=555;in.world.p={0,-31,0};in.tick=1000;
+    V w[2]={{-55,-101,465},{55,-101,465}},axis[2],fore[2];Frame neutral[2];
+    for(int j=0;j<2;j++)in.palms[j]=Frame{}.at(m.bind[j?101:130],w[j]);
+    Pose first{};
+    assert(solve(m.bind.data(),in,g,m.mode,first));
+    for(int j=0;j<2;j++){
+        int h=j?101:130;
+        const auto& a=first.arm[j];
+        axis[j]=unit(w[j]-a.shoulder);
+        fore[j]=unit(w[j]-a.elbow);
+        neutral[j]=swing(unit(m.bind[h]-m.bind[h-2]),fore[j]);
+    }
+    Pose rest{},bent{},prev=first;
+    for(int i=1;i<=300;i++){
+        ++in.frame;in.tick+=11;
+        for(int j=0;j<2;j++){
+            int h=j?101:130;
+            float swivel=(j?1:-1)*std::clamp((i-60)*1.25f,0.f,110.f)*rad;
+            Frame target=rotateAbout(neutral[j],axis[j],swivel);
+            V hand=unit(target.rotate(m.bind[h]-m.bind[h-2]));
+            in.palms[j]=rotateAbout(target,hand,std::max(i-200,0)*2*rad).at(m.bind[h],w[j]);
+        }
+        Pose p{};assert(solve(m.bind.data(),in,g,m.mode,p));
+        if(i==60)rest=p;
+        if(i==200)bent=p;
+        for(int j=0;j<2;j++){
+            auto& a=p.arm[j];
+            assert(len(a.shoulder-first.arm[j].shoulder)<.005f&&len(a.wrist-w[j])<.005f);
+            assert(len(a.elbow-prev.arm[j].elbow)<2.5f);
+            if(i>=200){
+                assert(len(a.elbow-rest.arm[j].elbow)>21.f);
+                assert(len(a.elbow-bent.arm[j].elbow)<.1f);
+            }
+        }
+        prev=p;
+    }
+}
 void sweep(const Mesh& m){
     // Sweep across the signed half-turn with the wrist position fixed.
     Gait g{};Input in{};in.height=561;in.owner=5;in.tick=1000;
@@ -85,6 +125,7 @@ void run(bool shirt,unsigned mode,const char* label){
         memcpy(dst,blob.data()+addr,n);return true;
     }));
     std::ifstream input("build-current/body-view/movement.bin",std::ios::binary);
+    testGuide(m);
     sweep(m);
     std::ofstream output(std::string("build-current/body-view/")+label+(shirt?"-shirt-":"-coat-")+std::to_string(mode)+".csv");
     output<<"sample,standing,kneeR,kneeL,dropR,dropL,footStep,shoulderStep,near,front,elbowMax,elbowMin,elbowRms,wristMax,wristMin,wristRms,otherMax,otherMin,otherRms,rollR,rollL,wristAngleR,wristAngleL,upperScale,dy,bendStep\n";

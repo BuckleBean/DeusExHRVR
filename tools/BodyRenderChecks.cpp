@@ -126,7 +126,13 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         assert(observation.narrowest[j]>.5f&&observation.narrowest[j]<=observation.width[j]);
         assert((observation.capDistance[j]>0)==(style==1));
         auto& cuff=observation.cuff[j];
-        assert(cuff.panels==(shirt?14u:73u)&&cuff.pairs==(shirt?7u:88u));
+        assert(cuff.panels==(shirt?117u:126u)&&cuff.pairs==(shirt?135u:166u));
+        assert(std::abs(observation.elbowGuide[j])<=59.f&&std::abs(observation.elbowSwivel[j])<=180.f);
+        // The preceding synthetic elbows are at the origin and {1,0,0}.
+        // Check the actual body-space displacement to the first full pose.
+        auto e=observation.joint[j][1],o=observation.origin;
+        V elbow{e.x-o.x,e.y-o.y,e.z-o.z};
+        assert(std::abs(observation.peakElbow[j]-len(elbow-V{j?0.f:1.f,0,0}))<.01f);
         assert(cuff.minimum>0&&cuff.maximum>=cuff.minimum);
         assert(cuff.crease>=0&&cuff.crease<=180);
         assert((cuff.minimum<.50f)==(cuff.underHalf>0));

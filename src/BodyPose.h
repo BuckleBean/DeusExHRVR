@@ -222,7 +222,7 @@ struct Gait {
         }
     }
 };
-struct Arm {V shoulder,elbow,wrist,normal;float fold,give,relief;};
+struct Arm {V shoulder,elbow,wrist,normal;float fold,give,relief,guide;};
 struct Pose {
     Frame world;
     Frame bone[223];
@@ -315,10 +315,26 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         if(!(scale<=1.15f))return false;
         V axis=unit(a.wrist-a.shoulder,{0,-1,0}),down=unit({.5f*sign,.25f,-1});
         V bend=pole(axis,down);
-        // Give a bent wrist a little influence over the elbow. The signed
-        // projection fades when the palm lines up with the reach axis.
+        const float along=.5f*d+(upper*upper-lower*lower)*scale*scale/(2*std::max(d,15.f));
+        const float depth=std::sqrt(std::max(0.f,penalty(upper*scale)-along*along));
+        // The elbow can swivel on a circle about the shoulder-to-wrist line.
+        // Estimate wrist strain with the elbow at its torso-relative rest pole.
+        // A roll about the hand axis does not change the backward direction.
         const V hint=unit(palm.rotate(bind[e]-bind[h]));
-        bend=roll(bend,axis,16*rad*dot(axis,cross(bend,hint)));
+        const V back=unit(bend*depth-axis*(d-along));
+        const float strain=ramp((.80f-dot(back,hint))/1.18f);
+        const float lateral=dot(axis,cross(bend,hint));
+        // Avoid choosing an arbitrary side when the projected hint vanishes
+        // or points exactly opposite. Fade as the arm straightens.
+        const float guide=std::atan2(lateral,std::max(.45f,dot(bend,hint)));
+        float aimAngle=guide*(.18f+.70f*strain)*ramp((depth-8)/22)*ramp((d-28)/43);
+        // Keep an inward swing from tucking the elbow into the ribs.
+        const float center=sign*(a.shoulder.x+axis.x*along);
+        const float start=center+sign*bend.x*depth;
+        const float end=center+sign*roll(bend,axis,aimAngle).x*depth;
+        if(end<start)aimAngle*=std::clamp((start-57)/std::max(.01f,start-end),0.f,1.f);
+        a.guide=aimAngle;
+        bend=roll(bend,axis,aimAngle);
         // Carry the preceding bend around the new shoulder-to-wrist axis.
         // Near a straight downward reach the projected hint can flip by 180
         // degrees. Retain the previous direction there and ease back elsewhere.
@@ -331,8 +347,6 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
             float delta=std::atan2(dot(axis,cross(carried,bend)),dot(carried,bend));
             bend=roll(carried,axis,delta*strength);
         }
-        const float along=.5f*d+(upper*upper-lower*lower)*scale*scale/(2*std::max(d,15.f));
-        const float depth=std::sqrt(std::max(0.f,penalty(upper*scale)-along*along));
         const float blend=ramp((d-8)/28);
         auto direction=[&](float angle0){
             V target=roll(bend,axis,sign*angle0);

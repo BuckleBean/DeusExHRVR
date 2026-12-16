@@ -46,7 +46,7 @@ ImpactCleanupTrial=0
 ; Optional cleanup of a restored inactive EMP that blocks quicksaving. Independent of logging.
 QuickSaveCleanup=0
 QuickSaveLog=0
-; Up to 1,200 samples of poses, arm rotation, forearm shape, shoulder ends and per-eye draws.
+; Up to 2,400 samples of poses, elbow swivel, forearm shape, shoulder ends and per-eye draws.
 FullBodyLog=0
 ; Experimental first-person geometry. 0 hands only, 1 add arms, 2 add arms and body.
 ; Requires both tracked model hands. Change in View & HUD and save.

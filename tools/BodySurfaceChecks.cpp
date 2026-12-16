@@ -38,7 +38,18 @@ void test(bool coat,unsigned mode,bool wrist=false){
     std::string path=wrist?"build-current/body-view/session-9840/poses"+std::to_string(mode)+".bin":folder+"poses.bin";
     std::ifstream records(path,std::ios::binary),view(folder+"view.bin",std::ios::binary);
     std::ofstream report("build-current/body-view/check-"+std::string(wrist?"wrist":coat?"coat":"shirt")+"-"+std::to_string(mode)+".csv");
-    unsigned cases=0,creases=0,half=0;
+    // Retain the original large-panel regression checks alongside the
+    // expanded outer wrist. Test both faces of each fold by rest area.
+    Cuff large[2];
+    for(int side=0;side<2;side++){
+        for(const auto& panel:m.cuff[side].panels)if(panel.area>=36)large[side].panels.push_back(panel);
+        for(const auto& h:m.cuff[side].folds){
+            V a=m.nodes[h.a].rest,e=m.nodes[h.b].rest-a;
+            if(len(cross(e,m.nodes[h.c].rest-a))>=36&&len(cross(e,m.nodes[h.d].rest-a))>=36)
+                large[side].folds.push_back(h);
+        }
+    }
+    unsigned cases=0,creases=0,half=0,allCreases=0,allHalf=0;
     if(wrist)report<<"sample,frame,side,minArea,maxArea,addedFold,underHalf,over60,offset,width,narrowest\n";
     else report<<"sample,frame,side,offset,width,narrowest,midLo,midHi,midRms,capNear,capAngle,capInView,reverse,area,capDepth,worst\n";
     unsigned frames=0,failed=0,pinched=0;float maxSeam=0;
@@ -92,11 +103,14 @@ void test(bool coat,unsigned mode,bool wrist=false){
             if(wrist)assert(a.offset>=0&&a.offset<10.5f&&a.width>.74f&&a.width<1.15f&&a.narrowest>.70f);
             else assert(a.offset>=0&&a.offset<12&&a.width>.8f&&a.width<1.15f&&a.narrowest>.75f);
             auto cuff=measureCuff(m.cuff[j],s.position);
-            assert(cuff.panels==(coat?73u:14u)&&cuff.pairs==(coat?88u:7u));
+            assert(cuff.panels==(coat?126u:117u)&&cuff.pairs==(coat?166u:135u));
             assert(cuff.minimum>=0&&cuff.maximum>=cuff.minimum&&cuff.crease>=0);
-            half+=cuff.underHalf;creases+=cuff.over60;
+            allHalf+=cuff.underHalf;allCreases+=cuff.over60;
+            auto broad=measureCuff(large[j],s.position);
+            assert(broad.panels==(coat?73u:14u)&&broad.pairs==(coat?88u:7u));
+            half+=broad.underHalf;creases+=broad.over60;
             if(wrist&&((v.sample==48&&j==0)||v.sample==846||(v.sample==1010&&j==0))){
-                assert(cuff.minimum>.65f&&cuff.maximum<1.6f);
+                assert(broad.minimum>.65f&&broad.maximum<1.6f);
                 cases++;
             }
             const auto r=d.middle[j];assert(r.count>0);
@@ -154,8 +168,8 @@ void test(bool coat,unsigned mode,bool wrist=false){
         pinched+=both;
     }
     printf("%s %u frames %u failed %u max seam movement %.5f units\n",coat?"coat":"shirt",mode,frames,failed,maxSeam);
-    printf("  below half area %u, folds over 60 degrees %u, key wrists %u\n",half,creases,cases);
-    assert(!failed&&maxSeam<.02f&&pinched<10);
+    printf("  broad below half area %u, folds over 60 degrees %u, key wrists %u, expanded %u and %u\n",half,creases,cases,allHalf,allCreases);
+    assert(!failed&&maxSeam<.02f&&pinched<10&&allHalf==0);
     if(wrist){
         assert(frames==(mode==1?539:647)&&cases==(mode==1?1:3));
         assert(half<5&&creases<(mode==1?1500u:400u));
