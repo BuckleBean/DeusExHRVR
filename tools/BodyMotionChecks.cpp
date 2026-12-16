@@ -1,0 +1,194 @@
+// Offline player replay. The local capture and game meshes are not shipped.
+#include "BodyGeometry.h"
+#include <fstream>
+#include <cstdio>
+#include <cassert>
+#include <iterator>
+#include <string>
+using namespace BodyView;
+namespace {
+struct Record {
+    float id,tick,standing;
+    V player,eye,back,room;
+    float down;
+    V wrist[2],palm[2][3];
+};
+static_assert(sizeof(Record)==40*4);
+struct Region {
+    float high=0,low=100,sq=0;
+    unsigned count=0;
+    void add(float v){
+        ++count;sq+=(v-1)*(v-1);low=std::min(low,v);high=std::max(high,v);
+    }
+};
+struct Result {
+    V shoulder[2],elbow[2],wrist[2],foot[2];
+    float roll[2]{};
+};
+float degrees(V a,V b){return std::acos(std::clamp(dot(unit(a),unit(b)),-1.f,1.f))/rad;}
+void sweep(const Mesh& m){
+    // Sweep across the signed half-turn with the wrist position fixed.
+    Gait g{};Input in{};in.height=561;in.owner=5;in.tick=1000;
+    Pose last{};float moved=0,split=0;
+    for(int i=0;i<=360;i++){
+        in.tick+=11;++in.frame;
+        for(int j=0;j<2;j++){
+            const int h=j?101:130;
+            auto rot=rotateAbout(Frame{},unit(m.bind[h]-m.bind[h-2]),i*rad);
+            in.palms[j]=rot.at(m.bind[h],{j?68.f:-68.f,-95,427});
+        }
+        Pose p{};assert(solve(m.bind.data(),in,g,m.mode,p));
+        for(int j=0;j<2;j++){
+            auto& a=p.arm[j];const int b=j?96:125;
+            const V ref=unit(cross(m.bind[b+3]-m.bind[b],m.bind[b+5]-m.bind[b+3]));
+            split=std::max(split,degrees(p.bone[b].rotate(ref),p.bone[b+1].rotate(ref)));
+            moved=std::max(moved,std::abs(a.give));
+            assert(len(p.bone[b+5].apply(m.bind[b+5])-a.wrist)<.01f);
+            if(i){
+                assert(std::abs(a.give-last.arm[j].give)<1.22f*rad);
+                assert(std::abs(a.relief-last.arm[j].relief)<3.31f*rad);
+            }
+        }
+        last=p;
+    }
+    assert(moved>10*rad&&split>7);
+    if(m.mode!=2)return;
+    // Enter the stop at different points in a stride and continue at 90 Hz.
+    for(int steps:{15,27,43,54,81}){
+        Gait gait{};Input a{};a.owner=1;a.tick=1000;V hip[]={{-25,0,296},{25,0,296}};
+        for(int i=0;i<steps;i++){
+            a.world.p.y=a.player.y-=12;
+            ++a.frame;a.tick+=11;gait.step(a,0,hip);
+        }
+        assert(gait.walking);
+        for(int i=0;i<54;i++){
+            Gait prev=gait;
+            ++a.frame;a.tick+=11;gait.step(a,0,hip);
+            for(int j=0;j<2;j++){
+                assert(len(gait.ankle[j]-prev.ankle[j])<10);
+                if(i==0)assert(len(gait.ankle[j]-prev.ankle[j])<1);
+            }
+            const float elapsed=gait.elapsed;gait.step(a,0,hip);assert(elapsed==gait.elapsed);
+        }
+        assert(!gait.walking&&!gait.settling);
+        for(int j=0;j<2;j++)assert(len(gait.ankle[j]-V{j?40.f:-40.f,14,38.373f})<.01f);
+    }
+}
+void run(bool shirt,unsigned mode,const char* label){
+    std::ifstream mesh(shirt?"2026-10-18-hand-models/mesh-10233.bin":"2026-10-15-hand-mesh-diagnostic/mesh-fixture.bin",std::ios::binary);
+    Bytes blob(std::istreambuf_iterator<char>(mesh),{});
+    Mesh m;m.count=shirt?162:223;m.mode=mode;
+    std::ifstream sk(shirt?"build-current/body-view/bind1.bin":"build-current/body-view/bind0.bin",std::ios::binary);
+    assert(sk.read((char*)m.bind.data(),sizeof(V)*m.count));
+    assert(prepare(m,[&](uintptr_t addr,void* dst,size_t n){
+        if(addr+n>blob.size())return false;
+        memcpy(dst,blob.data()+addr,n);return true;
+    }));
+    std::ifstream input("build-current/body-view/movement.bin",std::ios::binary);
+    sweep(m);
+    std::ofstream output(std::string("build-current/body-view/")+label+(shirt?"-shirt-":"-coat-")+std::to_string(mode)+".csv");
+    output<<"sample,standing,kneeR,kneeL,dropR,dropL,footStep,shoulderStep,near,front,elbowMax,elbowMin,elbowRms,wristMax,wristMin,wristRms,otherMax,otherMin,otherRms,rollR,rollL,wristAngleR,wristAngleL,upperScale,dy,bendStep\n";
+    Record r{};Gait gait{};Result last{};
+    unsigned total=0,rejected=0,prev=0,over=0,sharp=0;
+    std::vector<float> drops,knees,front;
+    float maxError=0,stop=0,turnShift=0,turnStep=0;
+    V reference[2]{};
+    while(input.read(reinterpret_cast<char*>(&r),sizeof r)){
+        ++total;
+        Input in{};in.tick=uint64_t(r.tick);in.frame=unsigned(r.id);in.owner=1;in.player=r.player;
+        in.height=r.eye.z-r.player.z;in.down=r.down;in.roomX=r.room;
+        in.world={V{r.back.y,-r.back.x,0},r.back,V{0,0,1},{r.eye.x,r.eye.y,r.player.z}};
+        in.chest=in.world;
+        for(int j=0;j<2;j++){
+            auto h=r.palm[j];
+            in.palms[j]=Frame{h[0],h[1],h[2],{}}.at(m.bind[j?101:130],r.wrist[j]);
+        }
+        Pose p{};Shape s;Gait next=gait;
+        if(!solve(m.bind.data(),in,next,mode,p)||!shape(m,in,p,s)){
+            if(++rejected<6)printf("Rejected sample %.0f at %.2f\n",r.id,in.height);
+            continue;
+        }
+        gait=next;
+        Result cur{};V eye=p.world.undo(r.eye);
+        float knee[2]{},drop[2]{},wristAngle[2]{},footStep=0,shoulderStep=0,upperScale=0,bendStep=0;
+        for(int j=0;j<2;j++){
+            auto& a=p.arm[j];
+            cur.shoulder[j]=p.world.apply(a.shoulder);
+            cur.elbow[j]=p.world.apply(a.elbow);
+            cur.wrist[j]=p.world.apply(a.wrist);
+            cur.foot[j]=p.world.apply(p.foot[j]);
+            maxError=std::max(maxError,len(cur.wrist[j]-r.wrist[j]));
+            int b=j?96:125;
+            auto u=m.bind[b+3]-m.bind[b],v=m.bind[b+5]-m.bind[b+3];
+            auto n=unit(cross(u,v));
+            cur.roll[j]=degrees(p.bone[b].rotate(n),p.bone[b+3].rotate(n));
+            wristAngle[j]=degrees(p.bone[b+5].rotate(v),a.wrist-a.elbow);
+            upperScale=std::max(upperScale,len(a.elbow-a.shoulder)/len(u));
+            knee[j]=degrees(p.knee[j]-p.hip[j],p.foot[j]-p.knee[j]);
+            drop[j]=(eye.z-a.shoulder.z)/3;
+            if(prev+1==in.frame&&prev){
+                V diff=cur.foot[j]-last.foot[j];diff.z=0;
+                footStep=std::max(footStep,len(diff)/3);
+                shoulderStep=std::max(shoulderStep,len(cur.shoulder[j]-last.shoulder[j])/3);
+                bendStep=std::max(bendStep,degrees(cross(cur.elbow[j]-cur.shoulder[j],cur.wrist[j]-cur.elbow[j]),
+                    cross(last.elbow[j]-last.shoulder[j],last.wrist[j]-last.elbow[j])));
+            }
+            if(in.frame==804)reference[j]=cur.shoulder[j];
+            if(in.frame>804&&in.frame<=811){
+                turnShift=std::max(turnShift,len(cur.shoulder[j]-reference[j])/3);
+                turnStep=std::max(turnStep,bendStep);
+            }
+            if(mode==2){
+                auto leg=j?8:3;
+                assert(std::abs(len(p.knee[j]-p.hip[j])-len(m.bind[leg+1]-m.bind[leg]))<.02f);
+                assert(std::abs(len(p.knee[j]-p.foot[j])-len(m.bind[leg+2]-m.bind[leg+1]))<.02f);
+            }
+        }
+        if(in.frame==382||in.frame==475||in.frame==669||in.frame==961)stop=std::max(stop,footStep);
+        auto d=measure(m,s,eye);
+        if(mode==2){
+            assert(d.nearest>25);
+            if(r.standing){drops.push_back(drop[0]);knees.push_back(knee[0]);front.push_back(d.front/3);}
+        }
+        if(std::max(wristAngle[0],wristAngle[1])>90)++sharp;
+        if(d.stretched)++over;
+        Region range[3]{};
+        for(const auto& e:m.edges)if(e.length>=3){
+            V mid=(m.nodes[e.a].rest+m.nodes[e.b].rest)*.5f;
+            int h=mid.x>0?101:130;
+            int region=len(mid-m.bind[h-2])<=36?0:len(mid-m.bind[h])<=36?1:2;
+            range[region].add(len(s.position[e.a]-s.position[e.b])/e.length);
+        }
+        int region=0;
+        for(auto logged:{d.elbow,d.wrist,d.other}){
+            auto q=range[region++];
+            assert(q.count==logged.count&&q.low==logged.low&&q.high==logged.high);
+            assert(std::abs(std::sqrt(q.sq/q.count)-logged.rms())<.0001f);
+            assert(!logged.shortened&&!logged.lengthened);
+        }
+        assert(std::max(cur.roll[0],cur.roll[1])<120&&upperScale<1.01f);
+        output<<r.id<<','<<r.standing<<','<<knee[0]<<','<<knee[1]<<','<<drop[0]<<','<<drop[1]<<','<<footStep<<','<<shoulderStep<<','<<d.nearest/3<<','<<d.front/3;
+        for(auto q:range)output<<','<<q.high<<','<<q.low<<','<<std::sqrt(q.sq/q.count);
+        output<<','<<cur.roll[0]<<','<<cur.roll[1]<<','<<wristAngle[0]<<','<<wristAngle[1]<<','<<upperScale<<','<<eye.y/3<<','<<bendStep<<'\n';
+        last=cur;prev=unsigned(r.id);
+        for(unsigned k=0;k<m.nodes.size();k++)if(m.nodes[k].leg)assert(s.position[k].z>-.02f);
+    }
+    printf("%s %u, %u inputs, %u rejected, %u >2x, wrist error %.4fu stop %.2fcm turn %.2fcm bend %.2fdeg\n",
+        shirt?"shirt":"coat",mode,total,rejected,over,maxError,stop,turnShift,turnStep);
+    assert(total==1195&&!rejected&&!over&&maxError<.06f&&sharp<45);
+    assert(turnShift<4&&turnStep<5);
+    if(mode==2){
+        auto median=[](std::vector<float>& v){
+            assert(v.size()==120);std::sort(v.begin(),v.end());
+            return (v[59]+v[60])*.5f;
+        };
+        assert(std::abs(median(knees)-16)<1&&std::abs(median(drops)-22.4f)<1&&stop<9);
+        assert(std::abs(median(front)-(shirt?5.08f:8.f))<.2f);
+    }
+}
+}
+int main(int argc,char** argv){
+    setvbuf(stdout,nullptr,_IONBF,0);
+    for(bool shirt:{true,false})for(unsigned mode:{2u,1u})
+        run(shirt,mode,argc>1?argv[1]:"candidate");
+}

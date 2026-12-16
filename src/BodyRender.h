@@ -111,21 +111,44 @@ struct BodyObservation {
 // in body space so that snap turns do not count as an elbow jump.
 inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,const Mesh& m,const Shape& s){
     static V previous[2]{};
-    static float peak[2]{};
+    static V ankle[2]{};
+    static float peak[2]{},lastRoll[2]{},peakRoll[2]{},peakAnkle[2]{};
     static unsigned steps{},mode{};
     static uint64_t tick{},frame{};
     static uintptr_t owner{};
     bool fresh=owner!=in.owner||mode!=m.mode||in.tick<tick||in.tick-tick>200||in.frame<frame;
-    if(fresh){steps=0;peak[0]=peak[1]=0;}
+    if(fresh){
+        steps=0;
+        for(int j=0;j<2;j++)peak[j]=peakRoll[j]=peakAnkle[j]=0;
+    }
     const bool next=!fresh&&frame!=in.frame;
     auto point=[](V v){return FullBodyTrace::Point{v.x,v.y,v.z};};
     auto& b=trace.value;
+    const V eye=p.world.undo(in.world.p+V{0,0,in.height});
+    auto angle=[](V a,V b){return std::acos(std::clamp(dot(unit(a),unit(b)),-1.f,1.f))/rad;};
     for(unsigned j=0;j<2;j++){
         auto& a=p.arm[j];
         const V normal=unit(cross(a.elbow-a.shoulder,a.wrist-a.elbow));
-        if(next)peak[j]=std::max(peak[j],std::acos(std::clamp(dot(previous[j],normal),-1.f,1.f))/rad);
+        const int upper=j?96:125,h=upper+5;
+        const V fore=m.bind[h]-m.bind[h-2];
+        const V ref=unit(cross(m.bind[h-2]-m.bind[upper],fore));
+        const V from=unit(p.bone[upper].rotate(ref)),to=unit(p.bone[h-2].rotate(ref));
+        const float relative=std::atan2(dot(unit(a.wrist-a.elbow),cross(from,to)),dot(from,to));
+        if(next){
+            peak[j]=std::max(peak[j],angle(previous[j],normal));
+            peakRoll[j]=std::max(peakRoll[j],std::abs(angleDelta(relative-lastRoll[j]))/rad);
+            V step=p.foot[j]-ankle[j];step.z=0;
+            peakAnkle[j]=std::max(peakAnkle[j],len(step));
+        }
         previous[j]=normal;
+        ankle[j]=p.foot[j];lastRoll[j]=relative;
         if(!trace.active)continue;
+        b.drop[j]=eye.z-a.shoulder.z;
+        b.give[j]=a.give/rad;b.relief[j]=a.relief/rad;
+        b.roll[j]=relative/rad;b.wrist[j]=angle(p.bone[h].rotate(fore),a.wrist-a.elbow);
+        if(m.mode==2)b.knee[j]=angle(p.knee[j]-p.hip[j],p.foot[j]-p.knee[j]);
+        b.peakRoll[j]=peakRoll[j];b.peakAnkle[j]=peakAnkle[j];
+        peakRoll[j]=peakAnkle[j]=0;
         unsigned k=0;
         for(auto v:{a.shoulder,a.elbow,a.wrist,p.hip[j],p.knee[j],p.foot[j]})
             b.joint[j][k++]=point(p.world.apply(v));
@@ -138,7 +161,11 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
     b.steps=steps;steps=0;
     b.axis=point(p.world.x);b.room=point(in.roomX);b.origin=point(p.world.p);
     b.height=in.height;b.low=p.low;b.look=p.look;
-    const auto stats=measure(m,s,p.world.undo(in.world.p+V{0,0,in.height}));
+    const auto stats=measure(m,s,eye);
+    auto copy=[](const RegionStats& r){
+        return FullBodyTrace::EdgeStats{r.count,r.shortened,r.lengthened,r.low,r.high,r.rms()};
+    };
+    b.elbow=copy(stats.elbow);b.wristBand=copy(stats.wrist);b.other=copy(stats.other);
     b.tested=stats.tested;b.stretched=stats.stretched;b.stretch=stats.worst;
     b.nearTorso=stats.nearest;b.front=stats.front;
 }
@@ -153,6 +180,7 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
     const auto& m=r->mesh;
     input.palms[0]=skinFrame(skin[130]);input.palms[1]=skinFrame(skin[101]);input.chest=skinFrame(skin[15]);
     Gait next=gait;Pose p{};
+    trace.value.height=input.height;
     trace.value.stage=Stage::Solve;
     if(!solve(m.bind.data(),input,next,selection,p))return {};
     Shape result;

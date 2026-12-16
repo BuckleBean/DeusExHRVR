@@ -196,6 +196,23 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     const Frame localChest=p.world.relative(in.chest);
     if(!localChest.rigid())return false;
     float ground[2]={1000,1000};
+    // Recover the palm's roll progressively, then bend toward the palm.
+    // Interpolate nearby rotations so a large bend can't flatten the wrist.
+    Frame band[2][33];
+    for(int j=0;j<2;j++){
+        const auto& arm=p.arm[j];
+        const int h=j?101:130;
+        const V axis=unit(arm.wrist-arm.elbow);
+        const V goal=unit(p.bone[h].rotate(m.bind[h]-m.bind[h-2]));
+        const V hinge=unit(cross(axis,goal),basis(axis,{0,0,1}).z);
+        const float angle=std::acos(std::clamp(dot(axis,goal),-1.f,1.f));
+        for(int k=0;k<32;k++){
+            float t=k/32.f;
+            auto lower=rotateAbout(p.bone[h-2],axis,arm.relief*ramp(1.1f*t));
+            band[j][k]=rotateAbout(lower,hinge,angle*std::log(73/(73-58*t))*.63224f);
+        }
+        band[j][32]=p.bone[h];
+    }
     std::vector<float> mobility(pos.size());
     for(unsigned k=0;k<pos.size();k++){
         const auto& node=m.nodes[k];
@@ -214,16 +231,19 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             float dist=len(v-m.bind[wrist]);
             if(dist<73){
                 // Swing the forearm toward the tracked palm through the wrist band.
-                const auto& lower=p.bone[wrist-2];const auto& palm=p.bone[wrist];
-                const float w=std::log(73/std::max(15.f,dist))*.63224f;
-                const V a=unit(lerp(lower.x,palm.x,w),palm.x),b=lerp(lower.y,palm.y,w);
+                const float t=std::min(32.f,(73-dist)*(32.f/58));
+                const int k=std::min(31,int(t));
+                const auto& lo=band[side][k];const auto& hi=band[side][k+1];
+                const V a=unit(lerp(lo.x,hi.x,t-k)),b=lerp(lo.y,hi.y,t-k);
                 rot=basis(a,cross(a,b));q=arm.wrist+rot.rotate(v-m.bind[wrist]);
             }
             if(m.mode==2&&x<108){
                 const V shoulder=p.bone[15].apply(v);
                 q=lerp(shoulder,q,.42f+.58f*ramp((x-52)/52));
             }
-            mobility[k]=ramp((dist-16)/21)*(node.rim&&m.mode==1?0.f:1.f);
+            // The shoulder cap is rebuilt from the final rim. Let the seam
+            // give a little, keeping the tracked wrist fixed.
+            mobility[k]=ramp((dist-16)/21)*(node.rim&&m.mode==1?.35f:1.f);
             if(arm.fold>0){
                 // Yield the inner sleeve, pin the palm, keep the two sides of
                 // a very tight elbow bend on different sides of the crease.
@@ -249,6 +269,10 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             q=q+p.bone[15].rotate({0,8+27*p.look,-4-3*p.look})*throat;
             if(v.z>400&&x>35)mobility[k]=.35f*ramp((x-35)/20);
         }
+        // Raise the shoulders without lifting the throat and collar into
+        // the view. Taper across the clavicles and down the sternum.
+        if(m.mode==2&&v.z>413&&x<73)
+            q.z-=p.rise*ramp((v.z-413)/120)*(1-ramp((x-28)/45));
         if(!(len(q)<1800))return false;
         s.rotation[k]=rot;pos[k]=q;
     }
@@ -269,34 +293,35 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             const auto a=edge.a,b=edge.b;float weight=mobility[a]+mobility[b];
             if(weight<.001f)continue;
             V d=pos[b]-pos[a];const float sq=dot(d,d),rest=edge.length;
-            if(sq>=.49f*rest*rest&&sq<=2.25f*rest*rest)continue;
+            if(sq>=.6084f*rest*rest&&sq<=1.7689f*rest*rest)continue;
             float l=std::sqrt(sq);
             if(l<.00001f)continue;
-            if(iter+1==passes&&l>1.9f*rest&&l-rest>2)strained=true;
-            V fix=d*((1-std::clamp(l,.70f*rest,1.50f*rest)/l)*(l>rest?1.05f:.55f)/weight);
+            if(iter+1==passes&&l>1.55f*rest&&l-rest>1)strained=true;
+            V fix=d*((1-std::clamp(l,.78f*rest,1.33f*rest)/l)*(l>rest?1.05f:.70f)/weight);
             pos[a]=pos[a]+fix*mobility[a];pos[b]=pos[b]-fix*mobility[b];
         }
     }
-    // A bent coat can have a few short, overstretched seam edges after the
-    // broad pass. Relax just the tension around those edges, leaving the cuff
-    // pinned. Include neighbouring edges as the stress redistributes.
+    // Relax the remaining tight or pinched seams without moving the cuff.
+    // Include neighbouring edges as the stress redistributes.
     std::vector<const Edge*> tight;
-    for(unsigned round=0;strained&&round<3;round++){
+    for(unsigned round=0;strained&&round<10;round++){
         strained=false;
         tight.clear();
         for(auto& edge:m.edges){
             V d=pos[edge.b]-pos[edge.a];
-            if(dot(d,d)>1.69f*edge.length*edge.length&&mobility[edge.a]+mobility[edge.b]>.001f){
+            const float sq=dot(d,d),rest=edge.length*edge.length;
+            if((sq>1.69f*rest||sq<.49f*rest)&&mobility[edge.a]+mobility[edge.b]>.001f){
                 tight.push_back(&edge);
-                if(dot(d,d)>3.42f*edge.length*edge.length&&edge.length>2)strained=true;
+                if((sq>2.25f*rest||sq<.3025f*rest)&&edge.length>2)strained=true;
             }
         }
         if(!strained)break;
         for(unsigned iter=0;iter<10;iter++){
             for(auto edge:tight){
                 const auto a=edge->a,b=edge->b;
-                V d=pos[b]-pos[a];const float target=1.52f*edge->length,sq=dot(d,d);
-                if(sq<=target*target)continue;
+                V d=pos[b]-pos[a];const float sq=dot(d,d),rest=edge->length;
+                if(sq<1e-9f||(sq<=1.8769f*rest*rest&&sq>=.4225f*rest*rest))continue;
+                const float target=(sq>rest*rest?1.37f:.65f)*rest;
                 V fix=d*((1-target/std::sqrt(sq))/(mobility[a]+mobility[b]));
                 pos[a]=pos[a]+fix*mobility[a];pos[b]=pos[b]-fix*mobility[b];
             }
@@ -335,9 +360,23 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     }
     return true;
 }
+struct RegionStats {
+    unsigned count{},shortened{},lengthened{};
+    float low{1},high{},sum{};
+    void add(float ratio){
+        if(!count||ratio<low)low=ratio;
+        high=std::max(high,ratio);
+        sum+=(ratio-1)*(ratio-1);
+        shortened+=ratio<.50f;
+        lengthened+=ratio>1.60f;
+        ++count;
+    }
+    float rms()const{return count?std::sqrt(sum/count):0;}
+};
 struct Deformation {
     unsigned tested{},stretched{};
     float worst{},nearest{-1},front{};
+    RegionStats elbow,wrist,other;
 };
 inline Deformation measure(const Mesh& m,const Shape& s,V eye){
     Deformation r{};
@@ -348,6 +387,12 @@ inline Deformation measure(const Mesh& m,const Shape& s,V eye){
         ++r.tested;
         if(ratio>2)++r.stretched;
         r.worst=std::max(r.worst,ratio);
+        // Assign by rest position, independent of the current bend. Use
+        // the same 36-unit radius as the offline review of the v2 capture.
+        const V mid=(m.nodes[edge.a].rest+m.nodes[edge.b].rest)*.5f;
+        int h=mid.x>0?101:130;
+        auto& region=len(mid-m.bind[h-2])<=36?r.elbow:len(mid-m.bind[h])<=36?r.wrist:r.other;
+        region.add(ratio);
     }
     if(m.mode==2){
         r.front=-10000;

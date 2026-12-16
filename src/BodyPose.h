@@ -56,6 +56,9 @@ inline Frame swing(V a,V b){
 inline V roll(V v,V axis,float a){
     return v*std::cos(a)+cross(axis,v)*std::sin(a)+axis*(dot(axis,v)*(1-std::cos(a)));
 }
+inline Frame rotateAbout(const Frame& f,V axis,float angle){
+    return {roll(f.x,axis,angle),roll(f.y,axis,angle),roll(f.z,axis,angle),{}};
+}
 struct Input {
     Frame world; // eye XY, floor Z and horizontal view, shared by both eyes
     V roomX{1,0,0}; // horizontal tracking-space axis after virtual turning only
@@ -72,7 +75,7 @@ struct Posture {
     unsigned mode{};
     uint64_t tick{},frame{};
     V player{},anchor{},roomX{},bend[2]{};
-    float facing{},dt{};
+    float facing{},dt{},give[2]{},relief[2]{};
     Frame body;
     bool advance(const V* bind,const Input& in,unsigned selection){
         if(!valid(in.roomX)||std::abs(dot(in.roomX,in.roomX)-1)>.01f||std::abs(in.roomX.z)>.01f)return false;
@@ -132,21 +135,52 @@ struct Gait {
     float phase{},speed{};
     V ankle[2]{};
     float rollAngle[2]{};
+    V stoppingFrom[2]{};
+    float stoppingRoll[2]{},elapsed{};
+    int firstFoot{};
+    bool walking{},settling{};
     void step(const Input& in,float low,const V* hip){
         if(in.tick==tick&&owner==in.owner&&frame==in.frame)return;
         const float dt=in.tick>=tick?float(in.tick-tick)*.001f:0;
         V delta=in.player-last;delta.z=0;
         bool reset=owner!=in.owner||dt>.15f||!tick||len(delta)>3200*dt+24||
                    std::abs(last.z-in.player.z)>110;
-        if(reset){speed=phase=0;direction={};}
+        const float observed=dt>0?len(delta)/dt:speed;
+        if(reset){speed=phase=0;direction={};walking=settling=false;}
         else if(dt>0){
             const float rate=std::min(1.f,dt*18);
-            float v=std::min(2700.f,len(delta)/dt);
+            float v=std::min(2700.f,observed);
             speed+=(v-speed)*rate;
             if(v>40)direction=unit(lerp(direction,unit(delta),rate));
         }
         tick=in.tick;frame=in.frame;last=in.player;owner=in.owner;
+        // Preserve the last support point when the stick returns to neutral.
+        // Land the raised foot first, then bring the other one in with a step.
+        if(!reset&&walking&&observed<80){
+            firstFoot=ankle[1].z>ankle[0].z?1:0;
+            for(int j=0;j<2;j++){
+                stoppingFrom[j]=ankle[j];stoppingRoll[j]=rollAngle[j];
+            }
+            elapsed=0;settling=true;walking=false;
+        }
+        if(settling&&observed>145)settling=false;
+        if(settling){
+            elapsed+=dt;
+            speed=0;
+            for(int j=0;j<2;j++){
+                V home{j?40.f:-40.f,14+100*low,38.373f};
+                const float progress=ramp((elapsed-(j==firstFoot?0.f:.24f))/.32f);
+                const float lift=std::min(14.f,len(stoppingFrom[j]-home)*.19f);
+                ankle[j]=lerp(stoppingFrom[j],home,progress);
+                ankle[j].z+=4*progress*(1-progress)*lift;
+                rollAngle[j]=stoppingRoll[j]*(1-progress);
+                foot[j]={in.world.apply(ankle[j]),{},true,0};
+            }
+            if(elapsed>=.56f){settling=false;phase=0;}
+            return;
+        }
         const float moving=ramp((speed-100)/370),fast=ramp((speed-1750)/550);
+        walking=moving>.01f;
         const float period=.67f-.137f*fast;
         phase=std::fmod(phase+dt/period*moving,1.f);
         const V travel=in.world.local(direction);
@@ -188,13 +222,13 @@ struct Gait {
         }
     }
 };
-struct Arm {V shoulder,elbow,wrist,normal;float fold;};
+struct Arm {V shoulder,elbow,wrist,normal;float fold,give,relief;};
 struct Pose {
     Frame world;
     Frame bone[223];
     Arm arm[2];
     V hip[2],knee[2],foot[2];
-    float low{},look{};
+    float low{},look{},rise{};
 };
 inline V pole(V axis,V hint){
     V d=hint-axis*dot(hint,axis);
@@ -220,7 +254,10 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
     in.world=out.world=posture.body;
     const float low=out.low=mode==2?ramp((555-in.height)/296.39f):0;
     out.look=mode==2?ramp((in.down-40)/38)*(1-ramp((low-.17f)/.65f)):0;
-    V core{0,0,in.height-587.326f};
+    // The original skeleton's top reference is above the eyes. In a standing
+    // pose fit the pelvis to the feet instead of pulling it down from there.
+    const float uprightFit=ramp((in.height-430)/115);
+    V core{0,0,in.height-587.326f+26*uprightFit};
     Frame spine[6];
     const V chain[]={{0,4.4386f,330.898f},bind[13],bind[14],bind[15],bind[16],bind[18],{0,0,587.326f}};
     if(mode==2){
@@ -233,13 +270,30 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
             spine[i]=spine[i].at(chain[i],end);
         }
     }else for(auto& s:spine)s.p=core;
+    if(mode==2){
+        for(int j=0;j<2;j++)out.hip[j]=spine[0].apply(bind[3+5*j]);
+        gait.step(in,low,out.hip);
+        // Fit the common pelvis to the shorter available vertical span. Leave
+        // some flexion, preserve both leg lengths and absorb brief camera rises.
+        float ceiling=1000;
+        for(int j=0;j<2;j++){
+            const int leg=3+j*5;
+            const float thigh=len(bind[leg+1]-bind[leg]),shin=len(bind[leg+2]-bind[leg+1]);
+            V delta=out.hip[j]-gait.ankle[j];
+            const float xy=std::min(80.f*80.f,delta.x*delta.x+delta.y*delta.y);
+            float span=std::sqrt(std::max(0.f,thigh*thigh+shin*shin+2*thigh*shin*std::cos(16*rad)-xy));
+            ceiling=std::min(ceiling,span-delta.z);
+        }
+        const float shift=std::min(ceiling,std::min(41.f,ceiling*uprightFit));
+        out.rise=std::max(0.f,shift);
+        for(auto& s:spine)s.p.z+=shift;
+    }
     for(auto& b:out.bone)b=spine[3];
     out.bone[2]=spine[0];out.bone[13]=spine[1];out.bone[14]=spine[2];
     for(int i=16;i<=18;i++)out.bone[i]=spine[4];
     out.bone[18]=spine[5];
     for(int i=162;i<223;i++)out.bone[i]=spine[2];
     for(int j=0;j<2;j++)out.hip[j]=spine[0].apply(bind[3+j*5]);
-    if(mode==2)gait.step(in,low,out.hip);
     for(int j=0;j<2;j++){
         const float sign=j?1.f:-1.f;
         const int s=j?96:125,e=s+3,h=s+5;
@@ -261,6 +315,10 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         if(!(scale<=1.15f))return false;
         V axis=unit(a.wrist-a.shoulder,{0,-1,0}),down=unit({.5f*sign,.25f,-1});
         V bend=pole(axis,down);
+        // Give a bent wrist a little influence over the elbow. The signed
+        // projection fades when the palm lines up with the reach axis.
+        const V hint=unit(palm.rotate(bind[e]-bind[h]));
+        bend=roll(bend,axis,16*rad*dot(axis,cross(bend,hint)));
         // Carry the preceding bend around the new shoulder-to-wrist axis.
         // Near a straight downward reach the projected hint can flip by 180
         // degrees. Retain the previous direction there and ease back elsewhere.
@@ -296,6 +354,8 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
             if(!(u>125&&u<155&&v>140&&v<170))return false;
             const float dz=hip.z-ankle.z;
             if(dz>=u+v-1)return false;
+            const float lateral=std::sqrt(std::max(0.f,penalty(u+v-1)-dz*dz));
+            ankle.x=std::clamp(ankle.x,hip.x-lateral,hip.x+lateral);
             const float dy=std::sqrt(std::max(0.f,penalty(u+v-1)-dz*dz-penalty(std::abs(ankle.x-hip.x))));
             ankle.y=std::clamp(ankle.y,hip.y-dy,hip.y+dy);
             const float dyMin=std::sqrt(std::max(0.f,107.f*107-dz*dz-penalty(std::abs(ankle.x-hip.x))));
@@ -351,7 +411,22 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         Frame turn=swing(palm.rotate(v),v1);
         Frame bottom=Frame{turn.rotate(palm.x),turn.rotate(palm.y),turn.rotate(palm.z),{}}.at(bind[h],a.wrist);
         out.bone[s-1]=swing(bind[s]-bind[s-1],a.shoulder-c).at(bind[s-1],c);
-        for(int m=s;m<e;m++)out.bone[m]=top;
+        // Let the upper arm turn a little and unwind the forearm at the
+        // elbow. Limit change across the signed half-turn boundary.
+        const V ref=unit(cross(u,v)),from=unit(top.rotate(ref)),to=unit(bottom.rotate(ref));
+        const float twist=std::atan2(dot(unit(v1),cross(from,to)),dot(from,to));
+        auto response=[&](float& state,float fraction,float cap,float rate){
+            const float target=std::clamp(twist*fraction,-cap*rad,cap*rad);
+            const float step=posture.dt*rate*rad;
+            return state=history?state+std::clamp(target-state,-step,step):target;
+        };
+        a.give=response(posture.give[j],.20f,15,110);
+        a.relief=response(posture.relief[j],.52f,54,300);
+        for(int m=s;m<e;m++){
+            const float amount=m==s+1?.25f:m==s+2?.85f:1.f;
+            out.bone[m]=rotateAbout(top,unit(u1),amount*a.give).at(bind[s],a.shoulder);
+        }
+        bottom=rotateAbout(bottom,unit(v1),-a.relief).at(bind[h],a.wrist);
         out.bone[e]=bottom;
         for(int m=h-1;m<=h+16;m++)out.bone[m]=palm;
         for(int m=h+17;m<=h+22;m++)out.bone[m]=bottom;

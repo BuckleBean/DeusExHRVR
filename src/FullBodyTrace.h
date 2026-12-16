@@ -147,6 +147,10 @@ struct Draw {
 // A private vertex buffer bypasses the ordinary skin palette and hand draw
 // selector. Correlate it by source frame + palette, including failed attempts.
 enum class Stage { Flags,Busy,Model,Solve,Shape,Buffer,Queue,Ready };
+struct EdgeStats {
+    unsigned count{},shortened{},lengthened{};
+    float low{},high{},rms{};
+};
 struct Generated {
     uintptr_t palette{};
     uint64_t frame{},tick{};
@@ -154,6 +158,8 @@ struct Generated {
     Stage stage{};
     Point origin{},axis{},room{},joint[2][6]{},normal[2]{};
     float low{},height{},look{},stretch{},nearTorso{},front{},peakBend[2]{};
+    float drop[2]{},knee[2]{},give[2]{},relief[2]{},roll[2]{},wrist[2]{},peakRoll[2]{},peakAnkle[2]{};
+    EdgeStats elbow,wristBand,other;
     unsigned tested{},stretched{},steps{};
 };
 struct Sample {
@@ -417,6 +423,7 @@ inline void write(FILE* f,const Sample& s){
         constexpr const char* stages[]={"flags","busy","model","solve","shape","buffer","queue","ready"};
         fprintf(f,"body frame=%llu tick=%llu palette=%u mode=%u bones=%u result=%s",
                 b.frame,b.tick,n.id(b.palette),b.mode,b.count,stages[unsigned(b.stage)]);
+        if(b.stage==Stage::Solve||b.stage==Stage::Shape)fprintf(f," height=%.2f",b.height);
         if(b.stage>=Stage::Buffer){
             fprintf(f," height=%.2f low=%.4f look=%.4f origin",b.height,b.low,b.look);
             point(f,b.origin);fprintf(f," axis");point(f,b.axis);fprintf(f," room");point(f,b.room);
@@ -427,6 +434,16 @@ inline void write(FILE* f,const Sample& s){
             }
             fprintf(f," edges=%u over2=%u maxStretch=%.4f nearTorso=%.2f front=%.2f steps=%u peakBend=%.2f,%.2f",
                 b.tested,b.stretched,b.stretch,b.nearTorso,b.front,b.steps,b.peakBend[0],b.peakBend[1]);
+            auto pair=[&](const char* key,const float* values){
+                fprintf(f," %s=%.2f,%.2f",key,values[0],values[1]);
+            };
+            pair("drop",b.drop);pair("give",b.give);pair("relief",b.relief);
+            pair("roll",b.roll);pair("wristBend",b.wrist);pair("peakRoll",b.peakRoll);
+            if(b.mode==2){pair("knee",b.knee);pair("peakAnkle",b.peakAnkle);}
+            auto edges=[&](const char* key,const EdgeStats& e){
+                fprintf(f," %s=%u,%u,%u,%.4f,%.4f,%.4f",key,e.count,e.shortened,e.lengthened,e.low,e.high,e.rms);
+            };
+            edges("elbowEdges",b.elbow);edges("wristEdges",b.wristBand);edges("otherEdges",b.other);
         }
         fputc('\n',f);
     }
@@ -459,7 +476,7 @@ inline void flush(){
     if(LogState::open(Index,&file,path,"a")){
         configure(false);return;
     }
-    fprintf(file,"# FullBodyLog v2 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal\n",
+    fprintf(file,"# FullBodyLog v3 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation\n",
             GetCurrentProcessId(),contention.load());
     unsigned count=0;
     do {write(file,s);++count;}while(count<Capacity&&take(s,GetTickCount64()));
