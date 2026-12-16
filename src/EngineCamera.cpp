@@ -7557,7 +7557,10 @@ void ApplyPlayerPages(){
         turnPivot.pause();
     }
     physicalWalking=v.on(Walking);
-    PhysicalCrouch::enabled=v.on(Crouch);
+    if(PhysicalCrouch::enabled.exchange(v.on(Crouch))!=v.on(Crouch)){
+        PhysicalCrouch::owned=0;
+        PhysicalCrouch::latest.store({});
+    }
     physicalRotation=v.on(Rotation);
     headCenteredTurning=v.on(Pivot);
     snapRealign=v.on(Realign);
@@ -7590,6 +7593,7 @@ void __fastcall UpdateHook(void* self,void*) {
         const bool nativeScope=ScreenMode::Scope(base,manager);
         static PhysicalCrouch::Camera crouchCamera;
         const bool crouchEnabled=PhysicalCrouch::enabled.load();
+        if(!crouchEnabled&&crouchCamera.actor)crouchCamera.publish(0,true,0,uint32_t(GetTickCount64()));
         Transport::Tracking scopeTracking{};
         const auto now=GetTickCount64();
         if(twoHandedWeapons||sprintDirectionReady) {
@@ -8072,7 +8076,8 @@ void __fastcall UpdateHook(void* self,void*) {
                             !calibrating&&!readerOpen.load()&&t.tick&&now>=t.tick&&now-t.tick<150;
                         crouchCamera.publish(uintptr_t(guardEntity),roomReset!=0,
                             play?PhysicalCrouch::sense(drop,eye,ceilingRoom.load()):0,uint32_t(now));
-                        if(normal)crouchLift=PhysicalCrouch::overlap(drop,eye,worldScale);
+                        if(normal)crouchLift=crouchCamera.height.update(eye,
+                            PhysicalCrouch::owned.load()==1u+crouchCamera.generation,uint32_t(now));
                     }
                     if(!ceilingGuardOn.load()||!guardEntity){ceiling.Reset();ceilingCrouched=false;}
                     else if(coverCamera.held||dialogue||handsSuspendedByMode.load())renderBase.m[14]-=ceiling.Release(ms);
@@ -8083,7 +8088,7 @@ void __fastcall UpdateHook(void* self,void*) {
                         ceilingCrouched=crouched;
                         const float eye=CameraMath::HeadWorld(renderBase,reference,t.head,worldScale).m[14]-bodyZ+crouchLift;
                         if(!crouched)renderBase.m[14]-=ceiling.Release(ms);
-                        else if(std::isfinite(eye))renderBase.m[14]-=ceiling.Update(eye,ceilingRoom.load(),ceilingMarginMetres*worldScale,.5f*worldScale,ms);
+                        else if(std::isfinite(eye))renderBase.m[14]-=ceiling.Update(eye,ceilingRoom.load(),ceilingMarginMetres*worldScale,.5f*worldScale+crouchLift,ms);
                         else renderBase.m[14]-=ceiling.Hold(ms);
                     }
                     renderBase.m[14]+=crouchLift;

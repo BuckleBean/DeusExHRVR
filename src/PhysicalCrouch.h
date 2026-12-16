@@ -13,20 +13,44 @@ inline unsigned sense(float drop,float eye,float room){
     return Valid|(drop>=down?Low:drop<=up?High:0)|
         (eye<350?Crouched:eye>490?Standing:0)|(room<540?Ceiling:0);
 }
-// The headset already lowers the eyes and hands. Count only the larger
-// descent, keeping the native crouch depth available in a low passage.
-inline float overlap(float drop,float eye,float scale){
-    if(!sense(drop,eye,1000)||!(scale>0))return 0;
-    return std::min(std::max(0.f,drop*scale),std::max(0.f,540.f-eye));
-}
+// Input owns the toggle. Publish ownership only for this player / recenter.
+// Zero is reserved for ordinary stick control.
+inline std::atomic<unsigned> owned{};
+struct Height {
+    float standing{},lift{};
+    uint32_t last{},lastOwned{};
+    bool following{};
+    float update(float eye,bool physical,uint32_t now){
+        if(!std::isfinite(eye)||eye<150||eye>700)return 0;
+        const float dt=std::min(now-last,50u)*.001f;
+        last=now;
+        if(physical&&standing>0){
+            // Remove only the game's stance animation. The actor's floor
+            // position and the full HMD displacement still pass through.
+            following=true;
+            lastOwned=now;
+            lift=std::max(0.f,standing-eye);
+        }else if(following){
+            // The stance detector reports standing before the animation
+            // finishes. Keep cancelling its tail, including a manual rise.
+            // Ease out any residual if the animation stops short.
+            const float decay=now-lastOwned>400?120.f*dt:0.f;
+            lift=std::max(0.f,std::min(standing-eye,lift-decay));
+            if(lift==0)following=false;
+        }
+        if(!following&&eye>490)standing=eye;
+        return lift;
+    }
+};
 struct Sample {uint32_t tick;uint16_t generation;uint16_t sense;};
 inline std::atomic<Sample> latest{};
 inline std::atomic<bool> enabled{};
 struct Camera {
+    Height height{};
     uintptr_t actor{};
     uint16_t generation{};
     void publish(uintptr_t player,bool reset,unsigned value,uint32_t now){
-        if(reset||actor!=player){++generation;actor=player;}
+        if(reset||actor!=player){++generation;actor=player;height={};}
         latest.store({now,generation,uint16_t(value)});
     }
 };

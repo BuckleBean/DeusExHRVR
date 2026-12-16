@@ -35,7 +35,15 @@ int main(int argc,char** argv) {
         Check(!poll(2400,0,566)&&!poll(2500,.4f,566)&&!input.poll({2500,1,Valid|Low|Standing},2800,true,false),"stale sample");
         Check(!poll(2900,.4f,566)&&!input.poll({3000,1,Valid|Low|Standing},3000,false,false),"menu suppression");
         Check(!poll(3100,.4f,566)&&!input.poll({3200,2,Valid|Low|Standing},3200,true,false),"recenter resets");
-        Check(Near(overlap(.5f,260,300),150)&&Near(overlap(0,260,300),0)&&Near(overlap(.5f,566,300),0),"no double descent");
+        Height height{};
+        Check(height.update(566,false,0)==0,"upright baseline");
+        for(float eye:{566.f,490.f,350.f,260.f,260.f,360.f,490.f})
+            Check(Near(eye+height.update(eye,true,100),566),"animation does not move physical view");
+        Check(Near(531+height.update(531,false,125),566)&&height.update(566,false,150)==0,"finish rising");
+        Check(height.update(260,false,300)==0,"stick crouch retains native movement");
+        Camera c{};
+        c.publish(1,false,Valid,0);c.height.update(566,false,0);c.height.update(260,true,100);
+        c.publish(1,true,Valid,200);Check(c.height.lift==0&&!c.height.following,"reset clears lift");
         puts("PASS physical crouch thresholds, click ownership, stick override, freshness, ceiling, recenter and shared view height");
     }
     WaterTest::CheckWaterEffects();

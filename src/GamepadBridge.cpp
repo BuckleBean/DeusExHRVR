@@ -784,6 +784,7 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
             tick>=latest.tick&&tick-latest.tick<150&&!EngineCamera::CurrentScreenReasons()&&GameInForeground();
         if(crouch.poll(PhysicalCrouch::latest.load(),uint32_t(tick),play,(pad.wButtons&XINPUT_GAMEPAD_LEFT_THUMB)!=0))
             pad.wButtons|=XINPUT_GAMEPAD_LEFT_THUMB;
+        PhysicalCrouch::owned.store(crouch.phase==PhysicalCrouch::Input::Idle?0u:1u+crouch.generation);
     }else crouch={};
     LogAugGrip(pad.wButtons,suppressed);
     if(latest.gamepad.valid&&(pad.wButtons&(XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_B)))menuABTick=latest.tick;
