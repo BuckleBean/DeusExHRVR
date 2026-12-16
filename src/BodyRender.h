@@ -65,7 +65,7 @@ inline std::shared_ptr<Resource> resource(uintptr_t model,const Plan& plan,unsig
     auto r=std::make_shared<Resource>();auto& m=r->mesh;
     r->device=gameDevice;m.model=model;m.mesh=plan.mesh;m.render=plan.render;m.count=plan.boneCount;
     m.table=header[1];m.mode=selection;
-    if(!prepare(m,HandOnlyGeometry::ReadBlock)||m.groups!=plan.groups)return {};
+    if(m.count!=162&&m.count!=223)return {};
     uint8_t raw[223][64];
     if(!HandOnlyGeometry::ReadBlock(m.table,raw,m.count*64))return {};
     for(unsigned i=0;i<m.count;i++){
@@ -77,6 +77,7 @@ inline std::shared_ptr<Resource> resource(uintptr_t model,const Plan& plan,unsig
         }
         if(!(len(m.bind[i])<2000))return {};
     }
+    if(!prepare(m,HandOnlyGeometry::ReadBlock)||m.groups!=plan.groups)return {};
     if(!immutable(r->device.Get(),r->indices,D3D11_BIND_INDEX_BUFFER,m.indices.data(),2*m.indices.size()))return {};
     cachedResource=r;nextAttempt=0;return r;
 }
@@ -166,6 +167,17 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         return FullBodyTrace::EdgeStats{r.count,r.shortened,r.lengthened,r.low,r.high,r.rms()};
     };
     b.elbow=copy(stats.elbow);b.wristBand=copy(stats.wrist);b.other=copy(stats.other);
+    for(int j=0;j<2;j++){
+        const auto arm=profile(m,s,p.arm[j],j);
+        b.middle[j]=copy(stats.middle[j]);b.offset[j]=arm.offset;
+        b.width[j]=arm.width;b.narrowest[j]=arm.narrowest;
+    }
+    for(const auto& cap:m.caps){
+        int j=m.nodes[cap.rim.front()].rest.x>0;
+        const V to=s.position[cap.center]-eye;
+        const V gaze=in.world.y*(-std::cos(in.down*rad))+V{0,0,-std::sin(in.down*rad)};
+        b.capGaze[j]=angle(to,p.world.local(gaze));b.capDistance[j]=len(to);
+    }
     b.tested=stats.tested;b.stretched=stats.stretched;b.stretch=stats.worst;
     b.nearTorso=stats.nearest;b.front=stats.front;
 }

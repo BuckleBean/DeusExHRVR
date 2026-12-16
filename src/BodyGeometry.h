@@ -19,8 +19,29 @@ struct Batch {
     Bytes source;
     std::vector<unsigned> nodes;
 };
-struct Cap {std::vector<unsigned> rim;unsigned center{};};
+struct Cap {
+    static constexpr unsigned bands=4;
+    std::vector<unsigned> rim;
+    unsigned first{},center{};
+    unsigned node(unsigned row,unsigned k)const{
+        return !row?rim[k]:row>bands?center:first+(row-1)*unsigned(rim.size())+k;
+    }
+};
 struct Edge {unsigned a,b;float length;};
+// Fixed points on the original triangles, followed through skinning. The
+// same cross sections support the sleeve and measure its width in the log.
+struct SurfacePoint {
+    unsigned a{},b{},c{};
+    float x{},y{},z{};
+    V sample(const std::vector<V>& p)const{return p[a]*x+p[b]*y+p[c]*z;}
+    void move(std::vector<V>& p,const std::vector<float>& w,V d)const{
+        p[a]=p[a]+d*(x*w[a]);p[b]=p[b]+d*(y*w[b]);p[c]=p[c]+d*(z*w[c]);
+    }
+};
+struct Section {
+    SurfacePoint point[32]{};
+    float diameter[16]{};
+};
 struct Mesh {
     unsigned mode{},count{},nb{},ng{};
     uintptr_t model{},render{},mesh{},groups{},batches{},table{};
@@ -32,14 +53,105 @@ struct Mesh {
     std::vector<Edge> edges;
     std::vector<uint16_t> indices;
     std::vector<Cap> caps;
+    Section section[2][6]{};
     unsigned hands()const{return count==223?21:7;}
     bool hand(unsigned id)const{return id>=hands()&&id<hands()+(count==223?2:3);}
 };
+inline void sections(Mesh& m){
+    for(int side=0;side<2;side++){
+        int h=side?101:130;
+        const V start=m.bind[h-2],span=m.bind[h]-start,axis=unit(span);
+        V u=unit(cross(axis,{0,0,1})),v=cross(axis,u);
+        V rays[32];
+        for(int k=0;k<32;k++)rays[k]=u*std::cos(k*11.25f*rad)+v*std::sin(k*11.25f*rad);
+        for(int i=0;i<6;i++){
+            auto& ring=m.section[side][i];
+            V center=start+span*(.3f+.1f*i);
+            float depth[32]{};
+            for(auto part:m.part)for(unsigned j=0;j<part.count;j++){
+                const auto& nodes=m.batch[part.batch].nodes;
+                auto ids=m.indices.data()+part.first+j*3;
+                unsigned a=nodes[ids[0]],b=nodes[ids[1]],c=nodes[ids[2]];
+                if(!m.nodes[a].arm||m.nodes[a].cap||m.nodes[b].cap||m.nodes[c].cap)continue;
+                V p=m.nodes[a].rest-center,q=m.nodes[b].rest-center,r=m.nodes[c].rest-center;
+                float f=dot(p,axis),g=dot(q,axis),l=dot(r,axis);
+                if(std::min({f,g,l})>0||std::max({f,g,l})<0)continue;
+                V e=q-p,d=r-p,s=cross(e,p);
+                for(int k=0;k<32;k++){
+                    const V t=cross(rays[k],d);float det=dot(e,t);
+                    if(std::abs(det)<1e-6f)continue;
+                    const float y=-dot(p,t)/det,z=dot(s,rays[k])/det;
+                    if(y<0||z<0||y+z>1)continue;
+                    float radius=dot(s,d)/det;
+                    if(radius>depth[k]&&radius<40){
+                        ring.point[k]={a,b,c,1-y-z,y,z};depth[k]=radius;
+                    }
+                }
+            }
+            for(int k=0;k<16;k++)if(depth[k]&&depth[k+16])ring.diameter[k]=depth[k]+depth[k+16];
+        }
+    }
+}
 inline uint32_t fingerprint(const uint16_t* p,unsigned n){
     auto b=reinterpret_cast<const unsigned char*>(p);
     uint32_t h=2166136261u;
     for(unsigned i=0;i<n*2;i++)h=(h^b[i])*16777619u;
     return h;
+}
+// Keep the original armhole sewn to the new surface. All new UVs lie in
+// one triangle from the same shoulder, away from the texture atlas seams.
+inline bool closeShoulder(Mesh& m,Batch& batch,Part& part,Cap& cap,const unsigned* seam){
+    const unsigned n=unsigned(cap.rim.size()),stride=batch.stride;
+    if(n<3||stride!=52||batch.nodes.size()+(Cap::bands+1)*n+1>=65536)return false;
+    V mid{};
+    for(auto k:cap.rim)mid=mid+m.nodes[k].rest;
+    mid=mid*(1.f/n);
+    const V outside{mid.x<0?-1.f:1.f,0,0};
+    const V patch=mid+outside*13+V{0,0,21};
+    float best=1e10f;
+    unsigned source[3]{};
+    for(unsigned j=0;j<part.count;j++){
+        const auto ids=m.indices.data()+part.first+3*j;
+        if(m.nodes[batch.nodes[ids[0]]].cap||m.nodes[batch.nodes[ids[1]]].cap||
+           m.nodes[batch.nodes[ids[2]]].cap)continue;
+        V p[3];
+        for(int i=0;i<3;i++)p[i]=m.nodes[batch.nodes[ids[i]]].rest;
+        float area=len(cross(p[1]-p[0],p[2]-p[0]));
+        if(area<1)continue;
+        float score=len((p[0]+p[1]+p[2])*(1.f/3)-patch)+80/area;
+        if(score<best){best=score;for(int i=0;i<3;i++)source[i]=ids[i];}
+    }
+    if(best>=1e10f)return false;
+    int16_t uv[3][4];
+    for(int i=0;i<3;i++)std::memcpy(uv[i],batch.source.data()+source[i]*stride+36,8);
+    const unsigned base=unsigned(batch.nodes.size());
+    cap.first=unsigned(m.nodes.size());cap.center=cap.first+Cap::bands*n;
+    for(unsigned row=0;row<=Cap::bands+1;row++)for(unsigned i=0;i<(row>Cap::bands?1u:n);i++){
+        if(row){Vertex v{};v.cap=true;m.nodes.push_back(v);}
+        batch.nodes.push_back(cap.node(row,i));
+        auto offset=batch.source.size();batch.source.resize(offset+stride);
+        auto dst=batch.source.data()+offset;
+        // Duplicate the edge for the UV split only. Match the original
+        // normal and tangent there so lighting does not expose the join.
+        std::memcpy(dst,batch.source.data()+(row?source[0]:seam[i])*stride,stride);
+        const V rel=m.nodes[cap.rim[i]].rest-mid;
+        const float scale=row>Cap::bands?0:std::cos(row*90*rad/(Cap::bands+1))/47;
+        const float u=rel.y*scale,v=rel.z*scale;
+        const float w[]={(1+u)/3,(1-.5f*u+.8660254f*v)/3,(1-.5f*u-.8660254f*v)/3};
+        int16_t coord[4];
+        for(int j=0;j<4;j++)coord[j]=int16_t(std::lround(uv[0][j]*w[0]+uv[1][j]*w[1]+uv[2][j]*w[2]));
+        std::memcpy(dst+36,coord,8);
+    }
+    auto face=[&](unsigned a,unsigned b,unsigned c){
+        for(unsigned x:{a,b,c})m.indices.push_back(uint16_t(base+x));
+        ++part.count;
+    };
+    for(unsigned row=0;row<=Cap::bands;row++)for(unsigned i=0;i<n;i++){
+        const unsigned a=row*n+i,b=row*n+(i+1)%n;
+        if(row==Cap::bands)face(b,a,(row+1)*n);
+        else {face(b,a,a+n);face(b,a+n,b+n);}
+    }
+    return true;
 }
 inline bool format(const uint32_t* attrs,unsigned n,unsigned stride){
     const uint32_t layout[][2]={{0xd2f7d823,0x20000},{0x36f5e414,0x5000c},{0x3e7f6149,0x20010},
@@ -92,6 +204,14 @@ template<class Read> bool prepare(Mesh& out,Read read){
             uint32_t fmt[4]{},attrs[32]{};
             if(!read(s[19],fmt,sizeof fmt)||(fmt[2]&65535)>16||((fmt[2]>>16)&255)!=group.stride||
                !read(s[19]+16,attrs,(fmt[2]&65535)*8)||!format(attrs,fmt[2]&65535,group.stride))return false;
+            if(out.mode==1){
+                bool uv=false,uv2=false;
+                for(unsigned j=0;j<(fmt[2]&65535);j++){
+                    uv|=attrs[2*j]==0x8317902a&&attrs[2*j+1]==0x130024;
+                    uv2|=attrs[2*j]==0x8e54b6f3&&attrs[2*j+1]==0x130028;
+                }
+                if(!uv||!uv2)return false;
+            }
             const unsigned n=s[13]&65535;
             if(!n||n>out.count||!s[14]||!s[15])return false;
             batch.stride=group.stride;raw.resize(s[20]*batch.stride);compact.assign(s[20],-1);bones.resize(n);
@@ -145,27 +265,21 @@ template<class Read> bool prepare(Mesh& out,Read read){
             }
         }
         for(int k=0;k<2;k++)if(rings[k].group==id){
-            auto& ring=rings[k];Cap cap{};
+            auto& ring=rings[k];Cap cap{};unsigned seam[31]{};
             for(unsigned n=0;n<ring.count;n++){
                 if(ring.ids[n]>=compact.size()||compact[ring.ids[n]]<0)return false;
-                auto slot=batch.nodes[compact[ring.ids[n]]];out.nodes[slot].rim=true;
+                seam[n]=unsigned(compact[ring.ids[n]]);
+                auto slot=batch.nodes[seam[n]];out.nodes[slot].rim=true;
                 cap.rim.push_back(slot);
             }
             if(out.mode==1){
-                cap.center=unsigned(out.nodes.size());Vertex v{};v.cap=true;out.nodes.push_back(v);
-                const auto hub=uint16_t(batch.nodes.size());batch.nodes.push_back(cap.center);
-                const auto source=raw.data()+ring.ids[0]*batch.stride;
-                batch.source.insert(batch.source.end(),source,source+batch.stride);
-                for(unsigned n=0;n<ring.count;n++){
-                    out.indices.push_back(uint16_t(compact[ring.ids[(n+1)%ring.count]]));
-                    out.indices.push_back(uint16_t(compact[ring.ids[n]]));out.indices.push_back(hub);
-                    ++part.count;
-                }
+                if(!closeShoulder(out,batch,part,cap,seam))return false;
                 out.caps.push_back(std::move(cap));
             }
         }
     }
-    unsigned total=out.mode==1?(coat?1352:5656):(coat?7507:11247);
+    unsigned total=out.mode==1?(coat?1624:6152):(coat?7507:11247);
+    sections(out);
     return out.indices.size()==3*total&&out.caps.size()==(out.mode==1?2u:0u);
 }
 
@@ -196,20 +310,25 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     const Frame localChest=p.world.relative(in.chest);
     if(!localChest.rigid())return false;
     float ground[2]={1000,1000};
-    // Recover the palm's roll progressively, then bend toward the palm.
-    // Interpolate nearby rotations so a large bend can't flatten the wrist.
+    // Recover palm roll along the shaft. As the palm bends farther away,
+    // confine the bend to the last 26 units before the fixed hand band.
     Frame band[2][33];
+    V restAxis[2],shaft[2],palmAxis[2];float strain[2];
     for(int j=0;j<2;j++){
         const auto& arm=p.arm[j];
         const int h=j?101:130;
-        const V axis=unit(arm.wrist-arm.elbow);
-        const V goal=unit(p.bone[h].rotate(m.bind[h]-m.bind[h-2]));
+        restAxis[j]=unit(m.bind[h]-m.bind[h-2]);
+        const V axis=shaft[j]=unit(arm.wrist-arm.elbow);
+        const V goal=palmAxis[j]=unit(p.bone[h].rotate(restAxis[j]));
         const V hinge=unit(cross(axis,goal),basis(axis,{0,0,1}).z);
         const float angle=std::acos(std::clamp(dot(axis,goal),-1.f,1.f));
+        strain[j]=ramp((angle/rad-38)/58);
         for(int k=0;k<32;k++){
             float t=k/32.f;
             auto lower=rotateAbout(p.bone[h-2],axis,arm.relief*ramp(1.1f*t));
-            band[j][k]=rotateAbout(lower,hinge,angle*std::log(73/(73-58*t))*.63224f);
+            const float flex=std::log(73/(73-57*t))*.65876f;
+            const float tip=ramp((57*t-31)/26);
+            band[j][k]=rotateAbout(lower,hinge,angle*(flex+(tip-flex)*strain[j]));
         }
         band[j][32]=p.bone[h];
     }
@@ -227,24 +346,42 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         Frame rot=blended(node,p);
         if(node.leg){
             if(v.z<75)ground[side]=std::min(ground[side],q.z);
-        }else if(node.arm){
-            float dist=len(v-m.bind[wrist]);
+        }else if(node.arm||m.mode==1){
+            const V delta=v-m.bind[wrist];
+            const float dist=len(delta);
             if(dist<73){
-                // Swing the forearm toward the tracked palm through the wrist band.
-                const float t=std::min(32.f,(73-dist)*(32.f/58));
+                const float z=-dot(delta,restAxis[side]);
+                // The wide coat cuff reaches past the wrist pivot. Its leading
+                // edge belongs to the hand even though it is far off axis.
+                const float along=16+(dist-16)*ramp((z-3)/12);
+                const float t=std::min(32.f,(73-along)*(32.f/57));
                 const int k=std::min(31,int(t));
                 const auto& lo=band[side][k];const auto& hi=band[side][k+1];
                 const V a=unit(lerp(lo.x,hi.x,t-k)),b=lerp(lo.y,hi.y,t-k);
-                rot=basis(a,cross(a,b));q=arm.wrist+rot.rotate(v-m.bind[wrist]);
+                rot=basis(a,cross(a,b));
+                // Both rigs use an 85.7 unit forearm and a cuff about 11.5
+                // units behind the wrist. Guide the centre toward that cuff
+                // and turn each cross section about its own centre.
+                const float reach=11.5f*((85.f-z)/73.5f)*ramp((73-dist)/10);
+                const float shift=reach+(z-reach)*ramp((19-along)/3);
+                const V anchored=(shaft[side]-palmAxis[side])*shift-shaft[side]*z;
+                const float hinge=(1-strain[side])*ramp((69-dist)/45);
+                q=arm.wrist+lerp(anchored,rot.rotate(restAxis[side])*(-z),hinge)+
+                  rot.rotate(delta+restAxis[side]*z);
             }
             if(m.mode==2&&x<108){
                 const V shoulder=p.bone[15].apply(v);
                 q=lerp(shoulder,q,.42f+.58f*ramp((x-52)/52));
+            }else if(m.mode==1&&x<116){
+                const Frame& clavicle=p.bone[wrist-6];
+                const float w=node.rim?0.f:ramp((x-65)/51);
+                q=lerp(clavicle.apply(v),q,w);
+                V n=lerp(clavicle.x,rot.x,w);
+                rot=basis(n,cross(n,lerp(clavicle.y,rot.y,w)));
             }
-            // The shoulder cap is rebuilt from the final rim. Let the seam
-            // give a little, keeping the tracked wrist fixed.
-            mobility[k]=ramp((dist-16)/21)*(node.rim&&m.mode==1?.35f:1.f);
-            if(arm.fold>0){
+            // Pin the contact with the tracked hand and the clavicle rim.
+            mobility[k]=ramp((dist-16)/5)*(node.rim&&m.mode==1?0.f:1.f);
+            if(arm.fold>0&&!(node.rim&&m.mode==1)){
                 // Yield the inner sleeve, pin the palm, keep the two sides of
                 // a very tight elbow bend on different sides of the crease.
                 const float d=dot(q-arm.wrist,arm.normal);
@@ -287,30 +424,45 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     // Bounded edge constraints with fixed cuffs. In-place symmetric corrections
     // converge faster than the offline Jacobi solver at headset frame rates.
     const unsigned passes=(p.arm[0].fold>.4f||p.arm[1].fold>.4f)?16u:8u;
+    // Push opposing points apart without locking the entire cross section.
+    // Ease off in the last seam passes so long edges can still relax.
+    auto preserveWidth=[&](float amount){
+        for(int j=0;j<2;j++)if(strain[j]>0)for(auto& ring:m.section[j])for(int k=0;k<16;k++){
+            float size=ring.diameter[k]*.94f;
+            if(!size)continue;
+            auto& a=ring.point[k];auto& b=ring.point[k+16];
+            V d=b.sample(pos)-a.sample(pos);float l=len(d);
+            if(l>=size||l<.001f)continue;
+            V correction=d*((size/l-1)*amount*strain[j]);
+            a.move(pos,mobility,correction*(-1));b.move(pos,mobility,correction);
+        }
+    };
     bool strained=false;
     for(unsigned iter=0;iter<passes;iter++){
+        preserveWidth(.55f);
         for(const auto& edge:m.edges){
             const auto a=edge.a,b=edge.b;float weight=mobility[a]+mobility[b];
             if(weight<.001f)continue;
             V d=pos[b]-pos[a];const float sq=dot(d,d),rest=edge.length;
-            if(sq>=.6084f*rest*rest&&sq<=1.7689f*rest*rest)continue;
+            if(sq>=.8464f*rest*rest&&sq<=1.5129f*rest*rest)continue;
             float l=std::sqrt(sq);
             if(l<.00001f)continue;
             if(iter+1==passes&&l>1.55f*rest&&l-rest>1)strained=true;
-            V fix=d*((1-std::clamp(l,.78f*rest,1.33f*rest)/l)*(l>rest?1.05f:.70f)/weight);
+            V fix=d*((1-std::clamp(l,.92f*rest,1.23f*rest)/l)*(l>rest?1.05f:.80f)/weight);
             pos[a]=pos[a]+fix*mobility[a];pos[b]=pos[b]-fix*mobility[b];
         }
     }
     // Relax the remaining tight or pinched seams without moving the cuff.
     // Include neighbouring edges as the stress redistributes.
     std::vector<const Edge*> tight;
-    for(unsigned round=0;strained&&round<10;round++){
+    for(unsigned round=0;strained&&round<15;round++){
+        if(round<9)preserveWidth(.5f*(1-round*.11f));
         strained=false;
         tight.clear();
         for(auto& edge:m.edges){
             V d=pos[edge.b]-pos[edge.a];
             const float sq=dot(d,d),rest=edge.length*edge.length;
-            if((sq>1.69f*rest||sq<.49f*rest)&&mobility[edge.a]+mobility[edge.b]>.001f){
+            if((sq>1.69f*rest||sq<.7056f*rest)&&mobility[edge.a]+mobility[edge.b]>.001f){
                 tight.push_back(&edge);
                 if((sq>2.25f*rest||sq<.3025f*rest)&&edge.length>2)strained=true;
             }
@@ -320,8 +472,8 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             for(auto edge:tight){
                 const auto a=edge->a,b=edge->b;
                 V d=pos[b]-pos[a];const float sq=dot(d,d),rest=edge->length;
-                if(sq<1e-9f||(sq<=1.8769f*rest*rest&&sq>=.4225f*rest*rest))continue;
-                const float target=(sq>rest*rest?1.37f:.65f)*rest;
+                if(sq<1e-9f||(sq<=1.8769f*rest*rest&&sq>=.64f*rest*rest))continue;
+                const float target=(sq>rest*rest?1.37f:.80f)*rest;
                 V fix=d*((1-target/std::sqrt(sq))/(mobility[a]+mobility[b]));
                 pos[a]=pos[a]+fix*mobility[a];pos[b]=pos[b]-fix*mobility[b];
             }
@@ -334,8 +486,22 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         for(unsigned i=0;i<cap.rim.size();i++)
             axis=axis+cross(pos[cap.rim[i]]-center,pos[cap.rim[(i+1)%cap.rim.size()]]-center);
         if(!(len(axis)>1))return false;
-        axis=unit(axis);pos[cap.center]=center-axis*6;
-        s.rotation[cap.center]=basis(axis*(-1),{0,0,1});
+        // Round the sleeve inward toward the clavicle. Reduce the original
+        // seam's depth variation as the contour approaches the tip.
+        axis=unit(axis)*(-1);
+        const float depth=m.count==223?29.f:21.f;
+        pos[cap.center]=center+axis*depth;
+        s.rotation[cap.center]=basis(axis,{0,0,1});
+        for(unsigned j=1;j<=Cap::bands;j++){
+            float angle=j*90*rad/(Cap::bands+1),t=std::sin(angle),r=std::cos(angle);
+            for(unsigned i=0;i<cap.rim.size();i++){
+                V d=pos[cap.rim[i]]-center;
+                float z=dot(d,axis);V circle=d-axis*z;
+                unsigned k=cap.node(j,i);
+                pos[k]=center+circle*r+axis*(z*r*r+depth*t);
+                s.rotation[k]=basis(unit(circle)*r+axis*(len(circle)*t/depth),{0,0,1});
+            }
+        }
     }
     for(unsigned ba=0;ba<m.nb;ba++){
         const auto& b=m.batch[ba];if(b.nodes.empty())continue;
@@ -347,9 +513,10 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             if(!(len(loc)<2400))return false;
             V src;std::memcpy(&src,dst+16,12);
             V t=unpack(dst+b.stride-8),bit=unpack(dst+b.stride-4);
-            V n=m.nodes[k].cap?rot.x:rot.rotate(src);
+            const bool cap=m.nodes[k].cap;
+            V n=cap?rot.x:rot.rotate(src);
             n=unit(localChest.local(n));
-            V tangent=localChest.local(rot.rotate(t));
+            V tangent=localChest.local(cap?rot.y:rot.rotate(t));
             tangent=unit(tangent-n*dot(n,tangent),basis(n,{0,1,0}).y);
             if(!valid(n)||!valid(tangent))return false;
             std::memcpy(dst,&loc,12);std::memcpy(dst+16,&n,12);
@@ -376,8 +543,30 @@ struct RegionStats {
 struct Deformation {
     unsigned tested{},stretched{};
     float worst{},nearest{-1},front{};
-    RegionStats elbow,wrist,other;
+    RegionStats elbow,wrist,other,middle[2];
 };
+struct ArmProfile {
+    float offset{-1},width{-1},narrowest{-1};
+};
+inline ArmProfile profile(const Mesh& m,const Shape& s,const Arm& a,int side){
+    ArmProfile out;
+    for(int i=0;i<6;i++){
+        const auto& ring=m.section[side][i];
+        float sum=0;V center{};int count=0;
+        for(int k=0;k<16;k++)if(ring.diameter[k]>0){
+            V u=ring.point[k].sample(s.position),v=ring.point[k+16].sample(s.position);
+            sum+=len(u-v)/ring.diameter[k];center=center+u+v;count++;
+        }
+        if(count<12)continue;
+        const float width=sum/count;
+        if(i==2){
+            out.width=width;
+            out.offset=len(cross(center*(.5f/count)-a.elbow,unit(a.wrist-a.elbow)));
+        }
+        if(out.narrowest<0||width<out.narrowest)out.narrowest=width;
+    }
+    return out;
+}
 inline Deformation measure(const Mesh& m,const Shape& s,V eye){
     Deformation r{};
     // Ignore tiny decorative splits in the ratio. Use the same welded,
@@ -393,6 +582,9 @@ inline Deformation measure(const Mesh& m,const Shape& s,V eye){
         int h=mid.x>0?101:130;
         auto& region=len(mid-m.bind[h-2])<=36?r.elbow:len(mid-m.bind[h])<=36?r.wrist:r.other;
         region.add(ratio);
+        const V axis=m.bind[h]-m.bind[h-2];
+        float along=dot(mid-m.bind[h-2],axis),third=dot(axis,axis)/3;
+        if(along>third&&along<2*third)r.middle[mid.x>0].add(ratio);
     }
     if(m.mode==2){
         r.front=-10000;

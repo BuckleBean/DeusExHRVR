@@ -120,6 +120,12 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert(observation.elbow.count&&observation.wristBand.count);
     assert(observation.elbow.count+observation.wristBand.count+observation.other.count==observation.tested);
     assert(observation.elbow.rms>0&&observation.wristBand.rms>0);
+    for(int j=0;j<2;j++){
+        assert(observation.middle[j].count&&observation.middle[j].rms>0);
+        assert(observation.offset[j]>=0&&observation.width[j]>.5f&&observation.width[j]<1.5f);
+        assert(observation.narrowest[j]>.5f&&observation.narrowest[j]<=observation.width[j]);
+        assert((observation.capDistance[j]>0)==(style==1));
+    }
     assert(observation.drop[0]>0&&std::abs(observation.give[0])<=15.01f&&std::abs(observation.relief[0])<=54.01f);
     assert(observation.wrist[0]>0&&std::abs(observation.roll[0])<=180.01f);
     assert((observation.knee[0]>0)==(style==2));

@@ -159,7 +159,8 @@ struct Generated {
     Point origin{},axis{},room{},joint[2][6]{},normal[2]{};
     float low{},height{},look{},stretch{},nearTorso{},front{},peakBend[2]{};
     float drop[2]{},knee[2]{},give[2]{},relief[2]{},roll[2]{},wrist[2]{},peakRoll[2]{},peakAnkle[2]{};
-    EdgeStats elbow,wristBand,other;
+    EdgeStats elbow,wristBand,other,middle[2];
+    float offset[2]{},width[2]{},narrowest[2]{},capGaze[2]{},capDistance[2]{};
     unsigned tested{},stretched{},steps{};
 };
 struct Sample {
@@ -444,6 +445,9 @@ inline void write(FILE* f,const Sample& s){
                 fprintf(f," %s=%u,%u,%u,%.4f,%.4f,%.4f",key,e.count,e.shortened,e.lengthened,e.low,e.high,e.rms);
             };
             edges("elbowEdges",b.elbow);edges("wristEdges",b.wristBand);edges("otherEdges",b.other);
+            edges("midRight",b.middle[0]);edges("midLeft",b.middle[1]);
+            pair("midOffset",b.offset);pair("midWidth",b.width);pair("minWidth",b.narrowest);
+            if(b.mode==1){pair("capGaze",b.capGaze);pair("capDistance",b.capDistance);}
         }
         fputc('\n',f);
     }
@@ -476,7 +480,7 @@ inline void flush(){
     if(LogState::open(Index,&file,path,"a")){
         configure(false);return;
     }
-    fprintf(file,"# FullBodyLog v3 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation\n",
+    fprintf(file,"# FullBodyLog v4 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation widths=ratioToRest missing=-1\n",
             GetCurrentProcessId(),contention.load());
     unsigned count=0;
     do {write(file,s);++count;}while(count<Capacity&&take(s,GetTickCount64()));
