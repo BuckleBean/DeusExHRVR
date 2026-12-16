@@ -16,6 +16,14 @@ inline unsigned sense(float drop,float eye,float room){
 // Input owns the toggle. Publish ownership only for this player / recenter.
 // Zero is reserved for ordinary stick control.
 inline std::atomic<unsigned> owned{};
+// If the stick lowered the camera first, leave ordinary leaning alone, then
+// compress deeper bends continuously. Never apply this to a physical toggle.
+inline float manualLift(float drop,float eye,float scale){
+    if(!std::isfinite(drop)||!std::isfinite(eye)||drop<=0||scale<=0||eye<=0)return 0;
+    const float weight=std::clamp((490.f-eye)/140.f,0.f,1.f);
+    const float extra=std::max(0.f,drop*scale-eye*.15f);
+    return weight*extra*(extra/(extra+eye*.35f));
+}
 struct Height {
     float standing{},lift{};
     uint32_t last{},lastOwned{};
@@ -58,6 +66,7 @@ struct Input {
     enum Phase { Idle, Lowering, Down, Rising } phase{};
     uint16_t generation{};
     bool armed{},candidate{},pulsing{};
+    bool low{},waitClick{},waitSprint{};
     uint32_t since{},sent{};
     bool poll(Sample sample,uint32_t now,bool gameplay,bool manual){
         if(generation!=sample.generation){*this={};generation=sample.generation;}
@@ -66,8 +75,7 @@ struct Input {
             candidate=pulsing=false;
             return false;
         }
-        // A mapped click or real gamepad always takes control. Never undo a
-        // stick crouch just because the headset is still at standing height.
+        // The caller passes only manual clicks that survive the stance filter.
         if(manual){
             phase=Idle;armed=candidate=pulsing=false;
             return false;
@@ -94,6 +102,31 @@ struct Input {
         phase=phase==Idle?Lowering:Rising;
         armed=candidate=false;pulsing=true;sent=now;
         return true;
+    }
+    // Filter gameplay actions after remapping and real-pad merge. An ignored
+    // held button must not turn into a fresh press when the player rises.
+    unsigned filter(Sample sample,uint32_t now,bool gameplay,unsigned buttons,
+                    unsigned click,unsigned sprint){
+        if(generation!=sample.generation){*this={};generation=sample.generation;}
+        if(!(buttons&click))waitClick=false;
+        if(!(buttons&sprint))waitSprint=false;
+        if(!gameplay){
+            poll(sample,now,false,false);
+            return buttons;
+        }
+        // A missed camera sample cannot establish that the player stood up.
+        if((sample.sense&Valid)&&now-sample.tick<=150){
+            if(sample.sense&Low)low=true;
+            if(sample.sense&High)low=false;
+        }
+        if(low||phase!=Idle){
+            if(buttons&click)waitClick=true;
+            if(buttons&sprint)waitSprint=true;
+        }
+        if(waitClick)buttons&=~click;
+        if(waitSprint)buttons&=~sprint;
+        if(poll(sample,now,true,(buttons&click)!=0))buttons|=click;
+        return buttons;
     }
 };
 }

@@ -8078,6 +8078,8 @@ void __fastcall UpdateHook(void* self,void*) {
                             play?PhysicalCrouch::sense(drop,eye,ceilingRoom.load()):0,uint32_t(now));
                         if(normal)crouchLift=crouchCamera.height.update(eye,
                             PhysicalCrouch::owned.load()==1u+crouchCamera.generation,uint32_t(now));
+                        if(normal&&!crouchCamera.height.following)
+                            crouchLift=PhysicalCrouch::manualLift(drop,eye,worldScale);
                     }
                     if(!ceilingGuardOn.load()||!guardEntity){ceiling.Reset();ceilingCrouched=false;}
                     else if(coverCamera.held||dialogue||handsSuspendedByMode.load())renderBase.m[14]-=ceiling.Release(ms);

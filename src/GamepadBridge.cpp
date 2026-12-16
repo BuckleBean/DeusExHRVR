@@ -780,10 +780,11 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     static PhysicalCrouch::Input crouch;
     if(playerPages.on(PlayerPages::Crouch)){
         const auto tick=GetTickCount64();
-        const bool play=!suppressed&&!menuBlocked&&!inDialogue.load()&&latest.gamepad.valid&&
-            tick>=latest.tick&&tick-latest.tick<150&&!EngineCamera::CurrentScreenReasons()&&GameInForeground();
-        if(crouch.poll(PhysicalCrouch::latest.load(),uint32_t(tick),play,(pad.wButtons&XINPUT_GAMEPAD_LEFT_THUMB)!=0))
-            pad.wButtons|=XINPUT_GAMEPAD_LEFT_THUMB;
+        const bool play=!suppressed&&!menuBlocked&&!inDialogue.load()&&!EngineCamera::CurrentScreenReasons()&&GameInForeground();
+        auto sample=PhysicalCrouch::latest.load();
+        if(!latest.gamepad.valid||tick<latest.tick||tick-latest.tick>=150)sample.sense=0;
+        pad.wButtons=WORD(crouch.filter(sample,uint32_t(tick),play,
+            pad.wButtons,XINPUT_GAMEPAD_LEFT_THUMB,XINPUT_GAMEPAD_LEFT_SHOULDER));
         PhysicalCrouch::owned.store(crouch.phase==PhysicalCrouch::Input::Idle?0u:1u+crouch.generation);
     }else crouch={};
     LogAugGrip(pad.wButtons,suppressed);

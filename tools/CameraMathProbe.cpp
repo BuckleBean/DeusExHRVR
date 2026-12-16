@@ -44,7 +44,27 @@ int main(int argc,char** argv) {
         Camera c{};
         c.publish(1,false,Valid,0);c.height.update(566,false,0);c.height.update(260,true,100);
         c.publish(1,true,Valid,200);Check(c.height.lift==0&&!c.height.following,"reset clears lift");
-        puts("PASS physical crouch thresholds, click ownership, stick override, freshness, ceiling, recenter and shared view height");
+        constexpr unsigned click=0x40,sprint=0x100,use=0x4000,both=click|sprint;
+        Input pad{};
+        auto send=[&](unsigned t,float drop,float eye,unsigned buttons){
+            return pad.filter({t,1,uint16_t(sense(drop,eye,9999))},t,true,buttons,click,sprint);
+        };
+        Check(send(1,0,566,sprint)==sprint&&send(10,.4f,566,both|use)==use,"sprint stops on bend, interaction survives");
+        Check(send(100,.5f,566,both)==click&&send(200,.6f,265,both)==0,"automatic click survives held controls");
+        Check(send(240,.6f,265,0)==0&&send(260,.6f,265,both)==0&&pad.phase==Input::Down,"ignore repeated crouch");
+        Check(pad.filter({260,1,Valid|High},500,true,both,click,sprint)==0,"no leak on stale height");
+        Check(pad.filter({510,1,0},510,false,both,click,sprint)==both,"menu controls unaffected");
+        Check(send(600,0,265,both)==0&&send(700,0,265,both)==click&&send(800,0,566,both)==0,"automatic rise");
+        Check(send(850,0,566,both)==0&&send(860,0,566,0)==0&&send(880,0,566,both)==both,"release to rearm");
+        Check(send(900,.5f,265,0)==0&&send(1000,.8f,265,both)==0&&pad.phase==Input::Idle,"stick first");
+        Check(manualLift(.1f,265,300)==0&&manualLift(.8f,566,300)==0,"shallow lean and standing unaffected");
+        float previous=264;
+        for(int cm=0;cm<=150;++cm){
+            float z=263.7f-3*cm+manualLift(cm*.01f,263.7f,300);
+            Check(z>131.85f&&z<previous,"deep bend above floor, no frozen view");
+            previous=z;
+        }
+        puts("PASS physical crouch, sprint, manual input, freshness, ceiling, recenter and shared view height");
     }
     WaterTest::CheckWaterEffects();
     {

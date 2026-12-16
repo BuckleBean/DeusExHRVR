@@ -118,7 +118,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             {L"Device width",L"Set the width of e-books and pocket secretaries in centimeters."},
             {L"Newspaper width",L"Set the width of newspapers in centimeters."},
             {}, // Body view has its own row under View.
-            {L"Physical crouching",L"Recenter upright. Lower your head 35 cm to crouch. Rise to stand. Stick crouch still works."}
+            {L"Physical crouching",L"Recenter upright. Lower your head 35 cm to crouch. Rise before using Sprint or button crouch."}
         };
         static_assert(sizeof(fields)/sizeof(*fields)==PlayerPages::Count);
         for(int i=0;i<s.HelpRows();++i){
