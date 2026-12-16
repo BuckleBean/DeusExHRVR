@@ -7,7 +7,7 @@ constexpr unsigned Quick=22,Crash=23;
 inline std::atomic<bool> quick{},crash{};
 inline std::atomic<unsigned> lines[2]{};
 inline std::atomic<int> camera{-1};
-inline unsigned observers{},gateObservers{};
+inline unsigned observers{},gateObservers{},ownerObservers{};
 inline std::atomic<unsigned> quickTap{},quickEpoch{};
 inline void write(unsigned id,const char* format,...){
     if(!(id==Quick?quick:crash).load())return;
@@ -79,8 +79,8 @@ inline void configure(unsigned changed,unsigned saved){
     if(changed&(1u<<Quick)){
         quick=(saved&(1u<<Quick))!=0;
         ++quickEpoch;
-        if(quick&&(observers!=4||gateObservers!=6))LogState::error(Quick);
-        write(Quick,"enabled observers=%u/4 gates=%u/6 tick=ms UI events do not confirm disk writes",observers,gateObservers);
+        if(quick&&(observers!=4||gateObservers!=6||ownerObservers!=2))LogState::error(Quick);
+        write(Quick,"enabled observers=%u/4 gates=%u/6 owners=%u/2 tick=ms UI events do not confirm disk writes",observers,gateObservers,ownerObservers);
     }
     if(changed&(1u<<Crash)){
         crash=(saved&(1u<<Crash))!=0;

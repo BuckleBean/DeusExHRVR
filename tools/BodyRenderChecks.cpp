@@ -5,8 +5,27 @@
 #include <iterator>
 #include <cstdio>
 #include <cassert>
+#include <filesystem>
 using namespace BodyView;
+namespace Trace=FullBodyTrace;
 static unsigned ptr(const void* p){return unsigned(uintptr_t(p));}
+static void checkViewAxes(){
+    Transport::Pose reference{{0,0,0,1},{}},head=reference;
+    for(float stick:{-150.f,0.f,30.f,120.f}){
+        auto x=roll({1,0,0},{0,0,1},stick*rad);
+        CameraMath::Matrix base{{-x.x,-x.y,0,0, 0,0,-1,0, x.y,-x.x,0,0, 0,0,0,1}};
+        for(float yaw:{-80.f,0.f,45.f,95.f})for(float pitch:{0.f,60.f,89.f,94.f}){
+            float y=yaw*.5f*rad,a=-pitch*.5f*rad;
+            head.orientation=CameraMath::Multiply(Transport::Quaternion{0,std::sin(y),0,std::cos(y)},{std::sin(a),0,0,std::cos(a)});
+            auto eye=CameraMath::HeadWorld(base,reference,head,300);
+            Input in{};
+            viewAxes(in,base,eye,reference,head);
+            assert(in.world.rigid()&&len(in.roomX-x)<.001f);
+            assert(std::abs(turn(x,in.world.x)-yaw*rad)<.001f);
+        }
+    }
+    puts("PASS virtual heading preserved through 64 physical look and stick combinations including vertical");
+}
 static __declspec(naked) void afterGroup(){
     __asm {
         mov eax,edx
@@ -68,13 +87,42 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     const auto palette=ptr(&f.data);
     Input in{};in.owner=ptr(f.player);in.frame=54;in.tick=17000;in.height=555;
     ready=true;mode=style;
+    unsigned object[128]{},list[]{ptr(f.model)};
+    object[0x5c/4]=ptr(list);f.player[0x21c/4]=ptr(object);
+    f.player[0xb0/4]=ptr(f.data.m);
+    auto camera=[&](Trace::Camera& c){c.actor=in.owner;c.scale=300;};
+    assert(!Trace::start(5000,54,camera));
+    Trace::configure(true);
+    // A brief twist outside the two sampled frames must survive until the
+    // next observation. No edge traversal or log entry for these two poses.
+    for(unsigned frame:{52u,53u}){
+        Input earlier=in;earlier.frame=frame;earlier.tick-=11*(54-frame);
+        BodyObservation observation(earlier,palette,style,f.plan->boneCount);
+        assert(!observation.active);
+        Pose p{};Mesh m{};m.mode=style;
+        p.arm[0].elbow={1,0,0};
+        p.arm[0].wrist={1,frame==52?1.f:-1.f,0};
+        observeShape(observation,earlier,p,m,Shape{});
+    }
+    assert(Trace::start(GetTickCount64()-1000,54,camera));
+    assert(Trace::current().ownerCount==f.plan->boneCount);
     HandOnlyGeometry::Activate(palette,54,f.plan,f.data.m[130].m,true);
     Actor actor(in.owner);
     auto submit=[&]{activate(in,ptr(f.model),*f.plan,palette,f.data.m);};
     f.player[0x228/4]=1;submit();assert(!actor.ticket);
     f.player[0x228/4]=2;submit();assert(actor.ticket);
+    auto& sample=Trace::current();
+    assert(sample.bodyCount==2&&sample.bodies[0].stage==Trace::Stage::Flags);
+    auto& observation=sample.bodies[1];
+    assert(observation.stage==Trace::Stage::Ready&&observation.mode==style&&observation.tested>0);
+    assert(observation.steps==2&&observation.peakBend[0]>179);
+    assert(observation.stretch>1&&observation.height==555&&observation.frame==54);
+    assert((observation.nearTorso>0)==(style==2));
     auto& packet=*actor.ticket;
     auto& m=packet.resource->mesh;
+    auto right=skinFrame(f.data.m[130]).apply(m.bind[130]);
+    auto got=observation.joint[0][2];
+    assert(len(right-V{got.x,got.y,got.z})<.01f);
     unsigned first=shirt?2:1;
     auto attempt=[&](unsigned id,unsigned pose,unsigned mask=0u){return gate(ptr(f.instance),id,m.groups+id*64,pose,mask);};
     assert(!attempt(first,palette+4)&&!packet.submitted);
@@ -100,10 +148,23 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         triangles+=g[5];++draws;
     };
     auto drawFrame=[&](unsigned frame){return draw(cmd,context,context,context,true,frame,emit);};
-    for(unsigned frame:{54u,55u})for(unsigned j=0;j<m.ng;j++)if(m.part[j].count){
-        cmd[5]=m.batches+96*m.part[j].batch;cmd[6]=m.groups+64*j;cmd[13]=m.original[j]<<8;
-        assert(drawFrame(frame));
-        assert(f.live[j][2]==0&&f.render[14]==0);
+    Trace::SceneScope scope;
+    unsigned char device[0x154]{},state[0x5eb]{};
+    unsigned dev=ptr(device),st=ptr(state);
+    memcpy(device+0x150,&st,4);state[0x5e9]=1;
+    for(unsigned frame:{54u,55u}){
+        state[0x5ea]=frame==54;
+        Trace::scene(frame,501,16,200,true,false,40,ptr(&dev));
+        unsigned mask=0;
+        for(unsigned j=0;j<m.ng;j++)if(m.part[j].count){
+            cmd[5]=m.batches+96*m.part[j].batch;cmd[6]=m.groups+64*j;cmd[13]=m.original[j]<<8;
+            assert(drawFrame(frame));mask|=1u<<j;
+            assert(f.live[j][2]==0&&f.render[14]==0);
+        }
+        auto& delivered=sample.draws[frame-54];
+        assert(delivered.view.eye==int(frame-54)&&delivered.bodyFrame==54);
+        assert(delivered.bodyGroups==mask&&delivered.bodyTriangles*3==m.indices.size());
+        assert(!delivered.bodySkipped&&delivered.palette==palette);
     }
     assert(triangles*3==2*m.indices.size());
     if(!shirt&&style==2){
@@ -114,16 +175,26 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert(drawFrame(56)&&draws==prior);
     f.data.m[130].m[12]++;
     assert(drawFrame(55)&&draws==prior);
+    assert(sample.drawCount==3&&sample.draws[2].bodySkipped&&!sample.draws[2].bodyTriangles);
+    assert(!sample.lost&&!sample.unknown);
     invalidate(palette);assert(!drawFrame(55));
     mode=0;submit();assert(!actor.ticket);
+    Trace::configure(false);
+    const auto root=std::filesystem::current_path();
+    std::filesystem::current_path("build-current/body-view");
+    Trace::flush();
+    std::filesystem::current_path(root);
+    assert(!Trace::size&&!Trace::sampling(54)&&!(LogState::errors&Trace::Bit));
     printf("PASS %s mode %u, %u private WARP buffer draws, both eyes, age, camera and stale palette guards\n",
            shirt?"shirt":"coat",style,draws);
 }
 int main(){
+    checkViewAxes();
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> ctx;
     HRESULT hr=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&ctx);
     assert(SUCCEEDED(hr));setDevice(device.Get());
     resumeGroup=reinterpret_cast<void*>(&afterGroup);
     for(bool shirt:{false,true})for(unsigned k:{1,2})exercise(shirt,k,ctx.Get());
     setDevice(nullptr);
+    assert(Trace::issued==4&&Trace::contention==0);
 }

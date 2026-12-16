@@ -141,6 +141,20 @@ struct Draw {
     Tag witness{};
     bool stream{};
     unsigned calls{},runs{},input{},original{},selected{},suppressed{},twice{},repeat{},batches{};
+    uint64_t bodyFrame{};
+    unsigned bodyGroups{},bodyTriangles{},bodySkipped{};
+};
+// A private vertex buffer bypasses the ordinary skin palette and hand draw
+// selector. Correlate it by source frame + palette, including failed attempts.
+enum class Stage { Flags,Busy,Model,Solve,Shape,Buffer,Queue,Ready };
+struct Generated {
+    uintptr_t palette{};
+    uint64_t frame{},tick{};
+    unsigned mode{},count{};
+    Stage stage{};
+    Point origin{},axis{},room{},joint[2][6]{},normal[2]{};
+    float low{},height{},look{},stretch{},nearTorso{},front{},peakBend[2]{};
+    unsigned tested{},stretched{},steps{};
 };
 struct Sample {
     unsigned serial{},lost{},actorCalls{},actorProbes{},poseCount{},drawCount{},groups{},unknown{};
@@ -150,6 +164,8 @@ struct Sample {
     Motion actor{};
     Pose poses[4]{};
     Draw draws[24]{};
+    unsigned bodyCount{};
+    Generated bodies[4]{};
 };
 inline std::atomic<bool> enabled{};
 inline std::atomic<bool> capped{};
@@ -171,6 +187,14 @@ inline void configure(bool on){
     if(on&&issued==Limit)LogState::full.fetch_or(Bit);
 }
 inline Sample& current(){return queue[(first+size-1)%Capacity];}
+inline void generated(const Generated& result){
+    std::unique_lock lock(mutex,std::try_to_lock);
+    if(!lock){++contention;return;}
+    if(!sampling(result.frame))return;
+    auto& s=current();
+    if(s.bodyCount==std::size(s.bodies)){++s.lost;return;}
+    s.bodies[s.bodyCount++]=result;
+}
 template<class Fill> __declspec(noinline) bool start(uint64_t now,uint64_t frame,Fill fill){
     if(!enabled.load(std::memory_order_relaxed)||capped.load(std::memory_order_relaxed))return false;
     std::unique_lock lock(mutex,std::try_to_lock);
@@ -314,7 +338,7 @@ inline Ticket incoming(uint64_t frame,const uint32_t* words,uintptr_t state,bool
     if(twice)d.twice|=mask;
     return {s.serial,i,mask};
 }
-inline void outcome(Ticket t,bool handled,unsigned runs){
+inline void outcome(Ticket t,bool handled,unsigned runs,uint64_t source=0,unsigned groups=0,unsigned triangles=0){
     std::unique_lock lock(mutex,std::try_to_lock);
     if(!lock){++contention;return;}
     if(!size||anchor==Idle||current().serial!=t.serial)return;
@@ -323,6 +347,10 @@ inline void outcome(Ticket t,bool handled,unsigned runs){
     else if(runs)d.selected|=t.mask;
     else d.suppressed|=t.mask;
     d.runs+=runs;
+    if(source){
+        d.bodyFrame=source;d.bodyGroups|=groups;d.bodyTriangles+=triangles;
+        if(!runs)d.bodySkipped|=t.mask;
+    }
 }
 
 // DrawSelected may consume a group without emitting a draw. Count its actual
@@ -384,12 +412,30 @@ inline void write(FILE* f,const Sample& s){
             p.frame,n.id(p.actor),n.id(p.model),n.id(p.render),n.id(p.bones),n.id(p.palette),p.count,p.flags,p.kind,p.complete);
         printMotion(f,"pre",p.before);printMotion(f,"post",p.after);fputc('\n',f);
     }
+    for(unsigned i=0;i<s.bodyCount;++i){
+        const auto& b=s.bodies[i];
+        constexpr const char* stages[]={"flags","busy","model","solve","shape","buffer","queue","ready"};
+        fprintf(f,"body frame=%llu tick=%llu palette=%u mode=%u bones=%u result=%s",
+                b.frame,b.tick,n.id(b.palette),b.mode,b.count,stages[unsigned(b.stage)]);
+        if(b.stage>=Stage::Buffer){
+            fprintf(f," height=%.2f low=%.4f look=%.4f origin",b.height,b.low,b.look);
+            point(f,b.origin);fprintf(f," axis");point(f,b.axis);fprintf(f," room");point(f,b.room);
+            for(unsigned side=0;side<2;++side){
+                fprintf(f," %s",side?"left":"right");
+                for(unsigned j=0;j<(b.mode==2?6u:3u);j++)point(f,b.joint[side][j]);
+                point(f,b.normal[side]);
+            }
+            fprintf(f," edges=%u over2=%u maxStretch=%.4f nearTorso=%.2f front=%.2f steps=%u peakBend=%.2f,%.2f",
+                b.tested,b.stretched,b.stretch,b.nearTorso,b.front,b.steps,b.peakBend[0],b.peakBend[1]);
+        }
+        fputc('\n',f);
+    }
     for(unsigned i=0;i<s.drawCount;++i){
         const auto& d=s.draws[i];const auto& v=d.view;
-        fprintf(f,"draw frame=%llu render=%u palette=%u state=%u scene=%u tracking=%llu pass=%u eye=%d stereo=%d world=%d lens=%d near=%.4f tag=%u stream=%d calls=%u runs=%u batches=%x in=%x original=%x selected=%x suppressed=%x twice=%x repeat=%x\n",
+        fprintf(f,"draw frame=%llu render=%u palette=%u state=%u scene=%u tracking=%llu pass=%u eye=%d stereo=%d world=%d lens=%d near=%.4f tag=%u stream=%d calls=%u runs=%u batches=%x in=%x original=%x selected=%x suppressed=%x twice=%x repeat=%x bodyFrame=%llu bodyGroups=%x bodyTriangles=%u bodySkipped=%x\n",
             d.frame,n.id(d.render),n.id(d.palette),n.id(d.state),n.id(v.scene),v.tracking,v.pass,v.eye,v.stereo,
             v.world,v.lens,v.nearZ,unsigned(d.witness),d.stream,d.calls,d.runs,d.batches,d.input,d.original,
-            d.selected,d.suppressed,d.twice,d.repeat);
+            d.selected,d.suppressed,d.twice,d.repeat,d.bodyFrame,d.bodyGroups,d.bodyTriangles,d.bodySkipped);
     }
 }
 // Only the existing diagnostics worker calls this. Copy one sample under the
@@ -413,7 +459,7 @@ inline void flush(){
     if(LogState::open(Index,&file,path,"a")){
         configure(false);return;
     }
-    fprintf(file,"# FullBodyLog v1 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130\n",
+    fprintf(file,"# FullBodyLog v2 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal\n",
             GetCurrentProcessId(),contention.load());
     unsigned count=0;
     do {write(file,s);++count;}while(count<Capacity&&take(s,GetTickCount64()));

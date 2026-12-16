@@ -6242,11 +6242,10 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
            !handsAsideForScope.load()&&!handsSuspendedByMode.load()&&!handsFarFromBody.load()&&
            !gameMenuOpen&&!immersiveScopeActive&&current.playerInstance){
             const auto& eye=current.world.m;
-            const auto& basis=current.controllerBase.m;
-            const BodyView::V right=BodyView::unit({-basis[9],basis[8],0});
+            BodyView::viewAxes(body,current.controllerBase,current.world,reference,current.tracking.head);
             body.owner=uintptr_t(current.playerInstance);
             if(HandMeshDiagnostic::Read(body.owner+0x20,&body.player,sizeof(body.player))){
-                body.world={right,{-right.y,right.x,0},{0,0,1},{eye[12],eye[13],body.player.z}};
+                body.world.p={eye[12],eye[13],body.player.z};
                 body.height=eye[14]-body.player.z;
                 body.down=-std::asin(std::clamp(eye[10],-1.f,1.f))/BodyView::rad;
                 body.tick=GetTickCount64();body.frame=frameId.load();

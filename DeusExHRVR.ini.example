@@ -44,7 +44,7 @@ WaterCleanupTrial=0
 ImpactCleanupTrial=0
 ; Includes F5 detection, save queue, counter transitions and submission status.
 QuickSaveLog=0
-; Observe player animation and rendering for up to 1,200 samples. No visual changes.
+; Up to 1,200 samples of native poses, generated joints, mesh stretch and per-eye draws.
 FullBodyLog=0
 ; Experimental first-person geometry. 0 hands only, 1 add arms, 2 add arms and body.
 ; Requires both tracked model hands. Change in View & HUD and save.

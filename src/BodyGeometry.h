@@ -193,7 +193,7 @@ inline void packDirection(unsigned char* d,V n){
 inline V unpack(const unsigned char* d){return {d[0]/127.5f-1,d[1]/127.5f-1,d[2]/127.5f-1};}
 inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     auto& pos=s.position;pos.resize(m.nodes.size());s.rotation.resize(pos.size());
-    const Frame localChest=in.world.relative(in.chest);
+    const Frame localChest=p.world.relative(in.chest);
     if(!localChest.rigid())return false;
     float ground[2]={1000,1000};
     std::vector<float> mobility(pos.size());
@@ -262,7 +262,8 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     }
     // Bounded edge constraints with fixed cuffs. In-place symmetric corrections
     // converge faster than the offline Jacobi solver at headset frame rates.
-    const unsigned passes=(p.arm[0].fold>.4f||p.arm[1].fold>.4f)?16u:6u;
+    const unsigned passes=(p.arm[0].fold>.4f||p.arm[1].fold>.4f)?16u:8u;
+    bool strained=false;
     for(unsigned iter=0;iter<passes;iter++){
         for(const auto& edge:m.edges){
             const auto a=edge.a,b=edge.b;float weight=mobility[a]+mobility[b];
@@ -271,8 +272,34 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             if(sq>=.49f*rest*rest&&sq<=2.25f*rest*rest)continue;
             float l=std::sqrt(sq);
             if(l<.00001f)continue;
-            V fix=d*((1-std::clamp(l,.70f*rest,1.50f*rest)/l)*.65f/weight);
+            if(iter+1==passes&&l>1.9f*rest&&l-rest>2)strained=true;
+            V fix=d*((1-std::clamp(l,.70f*rest,1.50f*rest)/l)*(l>rest?1.05f:.55f)/weight);
             pos[a]=pos[a]+fix*mobility[a];pos[b]=pos[b]-fix*mobility[b];
+        }
+    }
+    // A bent coat can have a few short, overstretched seam edges after the
+    // broad pass. Relax just the tension around those edges, leaving the cuff
+    // pinned. Include neighbouring edges as the stress redistributes.
+    std::vector<const Edge*> tight;
+    for(unsigned round=0;strained&&round<3;round++){
+        strained=false;
+        tight.clear();
+        for(auto& edge:m.edges){
+            V d=pos[edge.b]-pos[edge.a];
+            if(dot(d,d)>1.69f*edge.length*edge.length&&mobility[edge.a]+mobility[edge.b]>.001f){
+                tight.push_back(&edge);
+                if(dot(d,d)>3.42f*edge.length*edge.length&&edge.length>2)strained=true;
+            }
+        }
+        if(!strained)break;
+        for(unsigned iter=0;iter<10;iter++){
+            for(auto edge:tight){
+                const auto a=edge->a,b=edge->b;
+                V d=pos[b]-pos[a];const float target=1.52f*edge->length,sq=dot(d,d);
+                if(sq<=target*target)continue;
+                V fix=d*((1-target/std::sqrt(sq))/(mobility[a]+mobility[b]));
+                pos[a]=pos[a]+fix*mobility[a];pos[b]=pos[b]-fix*mobility[b];
+            }
         }
     }
     for(auto& cap:m.caps){
@@ -307,5 +334,29 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         }
     }
     return true;
+}
+struct Deformation {
+    unsigned tested{},stretched{};
+    float worst{},nearest{-1},front{};
+};
+inline Deformation measure(const Mesh& m,const Shape& s,V eye){
+    Deformation r{};
+    // Ignore tiny decorative splits in the ratio. Use the same welded,
+    // post-constraint positions sent to the private buffer.
+    for(const auto& edge:m.edges)if(edge.length>=3){
+        float ratio=len(s.position[edge.a]-s.position[edge.b])/edge.length;
+        ++r.tested;
+        if(ratio>2)++r.stretched;
+        r.worst=std::max(r.worst,ratio);
+    }
+    if(m.mode==2){
+        r.front=-10000;
+        for(unsigned k=0;k<m.nodes.size();k++)if(!m.nodes[k].arm&&!m.nodes[k].leg){
+            V v=s.position[k]-eye;
+            if(r.nearest<0||len(v)<r.nearest)r.nearest=len(v);
+            if(std::abs(v.x)<40&&v.z>-200)r.front=std::max(r.front,-v.y);
+        }
+    }
+    return r;
 }
 }

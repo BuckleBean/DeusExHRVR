@@ -57,15 +57,74 @@ inline V roll(V v,V axis,float a){
     return v*std::cos(a)+cross(axis,v)*std::sin(a)+axis*(dot(axis,v)*(1-std::cos(a)));
 }
 struct Input {
-    Frame world; // eye XY, floor Z and torso yaw, shared by both eyes
+    Frame world; // eye XY, floor Z and horizontal view, shared by both eyes
+    V roomX{1,0,0}; // horizontal tracking-space axis after virtual turning only
     V player;
     float height{},down{};
     uint64_t tick{},frame{};
     uintptr_t owner{};
     Frame palms[2],chest;
 };
+inline float turn(V from,V to){return std::atan2(cross(from,to).z,dot(from,to));}
+inline float angleDelta(float a){return std::atan2(std::sin(a),std::cos(a));}
+struct Posture {
+    uintptr_t owner{};
+    unsigned mode{};
+    uint64_t tick{},frame{};
+    V player{},anchor{},roomX{},bend[2]{};
+    float facing{},dt{};
+    Frame body;
+    bool advance(const V* bind,const Input& in,unsigned selection){
+        if(!valid(in.roomX)||std::abs(dot(in.roomX,in.roomX)-1)>.01f||std::abs(in.roomX.z)>.01f)return false;
+        if(owner==in.owner&&mode==selection&&frame==in.frame&&tick==in.tick){dt=0;return true;}
+        dt=in.tick>=tick?float(in.tick-tick)*.001f:0;
+        const bool reset=owner!=in.owner||mode!=selection||!tick||in.tick<tick||dt>.20f||
+                         len(in.player-player)>3200*dt+110;
+        const V up{0,0,1};
+        const float head=turn(in.roomX,in.world.x);
+        V span=in.palms[1].apply(bind[101])-in.palms[0].apply(bind[130]);
+        float level=std::abs(span.z);span.z=0;
+        const float hands=turn(in.roomX,span);
+        // Separated, roughly level wrists can corroborate a physical turn. A
+        // glance, a crossed hand or a single reach should not steer the hips.
+        const float agree=ramp((len(span)-74)/45)*(1-ramp((level-38)/75))*
+                          (1-ramp((std::abs(angleDelta(hands-head))/rad-10)/25));
+        if(reset){
+            facing=angleDelta(head+agree*angleDelta(hands-head));
+            if(std::abs(head)<65*rad)facing*=1-ramp((65-std::abs(head)/rad)/25);
+            bend[0]=bend[1]={};dt=0;
+        }else{
+            const float gaze=angleDelta(head-facing),arms=angleDelta(hands-facing);
+            float follow=std::copysign(std::max(0.f,std::abs(gaze)-72*rad),gaze);
+            if(arms*gaze>0){
+                float together=std::copysign(std::min(std::abs(gaze),std::abs(arms)),gaze);
+                float bias=agree*ramp((std::abs(together)/rad-5)/13);
+                follow+=(together-follow)*bias;
+            }
+            facing=angleDelta(facing+std::clamp(follow*(1-std::exp(-9*dt)),-dt*180*rad,dt*180*rad));
+        }
+        // Estimate the neck pivot, not the position between the eyes. Keep
+        // small residual tracking motion out of the feet. Follow room walking
+        // in player-relative coordinates without delaying stick locomotion.
+        body.x=roll(in.roomX,up,facing);body.y=cross(up,body.x);
+        // The folded spine already pushes the shoulders rearward. Compensate
+        // along the torso, keeping the neck pivot active during crouched looks.
+        float crouch=selection==2?ramp((555-in.height)/296.39f):0;
+        V target=in.world.p-in.player+(in.world.y-body.y*crouch)*31.f;
+        if(reset||std::abs(turn(roomX,in.roomX))>2*rad)anchor=target;
+        else {
+            V delta=target-anchor;
+            float distance=len(delta);
+            if(distance>4)anchor=anchor+delta*(1-std::min(4.f+(distance-4)*std::exp(-26*dt),10.f)/distance);
+        }
+        body.p=in.player+anchor;
+        player=in.player;owner=in.owner;tick=in.tick;frame=in.frame;roomX=in.roomX;mode=selection;
+        return body.rigid();
+    }
+};
 struct Foot {V world{},from{};bool planted=true;float lift{};};
 struct Gait {
+    Posture posture;
     uintptr_t owner{};
     uint64_t tick{},frame{};
     V last{},direction{};
@@ -131,6 +190,7 @@ struct Gait {
 };
 struct Arm {V shoulder,elbow,wrist,normal;float fold;};
 struct Pose {
+    Frame world;
     Frame bone[223];
     Arm arm[2];
     V hip[2],knee[2],foot[2];
@@ -151,10 +211,13 @@ inline float clearance(V a,V b,V c,V d){
     return pointSegment(c+v*t,a,b);
 }
 inline float penalty(float x){return x>0?x*x:0.f;}
-inline bool solve(const V* bind,const Input& in,Gait& gait,unsigned mode,Pose& out){
+inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
     if(mode<1||mode>2||!in.owner||!in.world.rigid()||!in.chest.rigid()||
        !valid(in.player)||!(in.height>165&&in.height<710)||!std::isfinite(in.down))return false;
     for(auto& m:in.palms)if(!m.rigid())return false;
+    auto& posture=gait.posture;
+    if(!posture.advance(bind,in,mode))return false;
+    in.world=out.world=posture.body;
     const float low=out.low=mode==2?ramp((555-in.height)/296.39f):0;
     out.look=mode==2?ramp((in.down-40)/38)*(1-ramp((low-.17f)/.65f)):0;
     V core{0,0,in.height-587.326f};
@@ -190,17 +253,41 @@ inline bool solve(const V* bind,const Input& in,Gait& gait,unsigned mode,Pose& o
         const float angle=std::acos(std::clamp(dot(unit(base),unit(goal)),-1.f,1.f));
         const float arc=std::acos(std::clamp((g*g+r*r-penalty(upper+lower-5))/std::max(.001f,2*g*r),-1.f,1.f));
         a.shoulder=c+roll(base,unit(cross(base,goal),{0,0,1}),std::clamp(angle-arc,0.f,28*rad));
+        // Let the shoulder slide on the ribcage for the last part of a reach.
+        // Never move the controller target or relax the excessive-reach guard.
+        V reach=a.wrist-a.shoulder;
+        a.shoulder=a.shoulder+unit(reach)*std::clamp((len(reach)-upper-lower+3)*.72f,0.f,13.f);
         const float d=len(a.wrist-a.shoulder),scale=std::max(1.f,d/((upper+lower)*.995f));
         if(!(scale<=1.15f))return false;
         V axis=unit(a.wrist-a.shoulder,{0,-1,0}),down=unit({.5f*sign,.25f,-1});
         V bend=pole(axis,down);
+        // Carry the preceding bend around the new shoulder-to-wrist axis.
+        // Near a straight downward reach the projected hint can flip by 180
+        // degrees. Retain the previous direction there and ease back elsewhere.
+        const V previous=posture.bend[j];
+        V carried=previous-axis*dot(previous,axis);
+        const bool history=len(carried)>.05f;
+        if(history){
+            carried=unit(carried);
+            const float strength=ramp((len(cross(axis,down))-.05f)/.36f);
+            float delta=std::atan2(dot(axis,cross(carried,bend)),dot(carried,bend));
+            bend=roll(carried,axis,delta*strength);
+        }
         const float along=.5f*d+(upper*upper-lower*lower)*scale*scale/(2*std::max(d,15.f));
         const float depth=std::sqrt(std::max(0.f,penalty(upper*scale)-along*along));
         const float blend=ramp((d-8)/28);
+        auto direction=[&](float angle0){
+            V target=roll(bend,axis,sign*angle0);
+            if(!history)return target;
+            float delta=std::atan2(dot(axis,cross(carried,target)),dot(carried,target));
+            float limit=posture.dt*140*rad;
+            return roll(carried,axis,std::clamp(delta*(1-std::exp(-16*posture.dt)),-limit,limit));
+        };
         auto elbow=[&](float angle0){
-            V aim=unit(axis*along+roll(bend,axis,sign*angle0)*depth,down);
+            V aim=unit(axis*along+direction(angle0)*depth,down);
             return a.shoulder+unit(lerp(down,aim,blend),down)*(upper*scale-.5f*(upper-lower)*(1-blend));
         };
+        float swivel=0;
         a.elbow=elbow(0);
         if(mode==2){
             const int leg=3+5*j;
@@ -225,11 +312,17 @@ inline bool solve(const V* bind,const Input& in,Gait& gait,unsigned mode,Pose& o
             // Reproject around the two IK circles. The best poles retain both limb lengths.
             for(int pass=0;pass<2;++pass){
                 float best=1.e10f;
-                for(int off=-36;off<=60;off+=12){
-                    V b=elbow(rad*off);
-                    float cost=.0015f*off*off+.07f*penalty(57-sign*b.x)+
+                auto score=[&](float off){
+                    const V b=elbow(rad*off);
+                    const float cost=.0015f*off*off+.07f*penalty(57-sign*b.x)+
                         .22f*penalty(59-clearance(a.wrist,b,k,hip))+.30f*penalty(62-len(b-k));
-                    if(cost<best){a.elbow=b;best=cost;}
+                    if(cost<best){a.elbow=b;swivel=off;best=cost;}
+                };
+                for(int off=-36;off<=60;off+=12)score(float(off));
+                for(float step:{6.f,3.f,1.5f,.75f}){
+                    const float center=swivel;
+                    if(center-step>=-36)score(center-step);
+                    if(center+step<=60)score(center+step);
                 }
                 best=1.e10f;
                 for(int off=-34;off<=34;off+=2){
@@ -250,6 +343,7 @@ inline bool solve(const V* bind,const Input& in,Gait& gait,unsigned mode,Pose& o
             out.bone[leg+3]=out.bone[leg+2];
             out.bone[leg+4]=out.bone[leg]; // upper-leg helper
         }
+        posture.bend[j]=direction(rad*swivel);
         V u=bind[e]-bind[s],v=bind[h]-bind[e],u1=a.elbow-a.shoulder,v1=a.wrist-a.elbow;
         const V guard=unit(cross(u1,{0,-1,0}));
         V normal=unit(lerp(guard,unit(cross(u1,v1),guard),blend),guard);

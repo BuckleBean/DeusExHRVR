@@ -1,6 +1,7 @@
 #pragma once
 #include "BodyGeometry.h"
 #include "HandOnlyGeometry.h"
+#include "FullBodyTrace.h"
 #include "CameraMath.h"
 #include <atomic>
 #include <memory>
@@ -83,17 +84,83 @@ inline Frame skinFrame(const CameraMath::Matrix& m){
     return {{m.m[0],m.m[1],m.m[2]},{m.m[4],m.m[5],m.m[6]},
             {m.m[8],m.m[9],m.m[10]},{m.m[12],m.m[13],m.m[14]}};
 }
+inline void viewAxes(Input& in,const CameraMath::Matrix& base,const CameraMath::Matrix& eye,
+                     const Transport::Pose& reference,const Transport::Pose& head){
+    // Remove physical head rotation while retaining stick turns and recentering.
+    auto neutral=head;
+    neutral.orientation={0,0,0,1};
+    auto level=CameraMath::HorizontalDirection(CameraMath::HeadWorld(base,reference,neutral,1),base);
+    in.roomX={-level.m[9],level.m[8],0};
+    auto gaze=CameraMath::HorizontalDirection(eye,base);
+    V horizontal{-gaze.m[9],gaze.m[8],0};
+    // The projected forward vector reverses if the player looks past vertical.
+    V lateral=unit({-eye.m[0],-eye.m[1],0},horizontal);
+    in.world.x=unit(lerp(horizontal,lateral,ramp((std::abs(eye.m[10])-.93f)/.06f)),lateral);
+    in.world.y={-in.world.x.y,in.world.x.x,0};
+}
+struct BodyObservation {
+    FullBodyTrace::Generated value;
+    bool active;
+    BodyObservation(const Input& in,uintptr_t palette,unsigned mode,unsigned bones):
+        active(FullBodyTrace::sampling(in.frame)){
+        value.frame=in.frame;value.tick=in.tick;value.palette=palette;value.mode=mode;value.count=bones;
+    }
+    ~BodyObservation(){if(active)FullBodyTrace::generated(value);}
+};
+// Under poseGuard. Track the largest single-step bend between full samples,
+// in body space so that snap turns do not count as an elbow jump.
+inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,const Mesh& m,const Shape& s){
+    static V previous[2]{};
+    static float peak[2]{};
+    static unsigned steps{},mode{};
+    static uint64_t tick{},frame{};
+    static uintptr_t owner{};
+    bool fresh=owner!=in.owner||mode!=m.mode||in.tick<tick||in.tick-tick>200||in.frame<frame;
+    if(fresh){steps=0;peak[0]=peak[1]=0;}
+    const bool next=!fresh&&frame!=in.frame;
+    auto point=[](V v){return FullBodyTrace::Point{v.x,v.y,v.z};};
+    auto& b=trace.value;
+    for(unsigned j=0;j<2;j++){
+        auto& a=p.arm[j];
+        const V normal=unit(cross(a.elbow-a.shoulder,a.wrist-a.elbow));
+        if(next)peak[j]=std::max(peak[j],std::acos(std::clamp(dot(previous[j],normal),-1.f,1.f))/rad);
+        previous[j]=normal;
+        if(!trace.active)continue;
+        unsigned k=0;
+        for(auto v:{a.shoulder,a.elbow,a.wrist,p.hip[j],p.knee[j],p.foot[j]})
+            b.joint[j][k++]=point(p.world.apply(v));
+        b.normal[j]=point(p.world.rotate(normal));
+        b.peakBend[j]=peak[j];peak[j]=0;
+    }
+    owner=in.owner;mode=m.mode;frame=in.frame;tick=in.tick;
+    if(next)++steps;
+    if(!trace.active)return;
+    b.steps=steps;steps=0;
+    b.axis=point(p.world.x);b.room=point(in.roomX);b.origin=point(p.world.p);
+    b.height=in.height;b.low=p.low;b.look=p.look;
+    const auto stats=measure(m,s,p.world.undo(in.world.p+V{0,0,in.height}));
+    b.tested=stats.tested;b.stretched=stats.stretched;b.stretch=stats.worst;
+    b.nearTorso=stats.nearest;b.front=stats.front;
+}
 inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan& plan,uintptr_t palette,
-                                         const CameraMath::Matrix* skin,unsigned selection){
+                                         const CameraMath::Matrix* skin,unsigned selection,BodyObservation& trace){
+    using Stage=FullBodyTrace::Stage;
+    trace.value.stage=Stage::Busy;
     std::unique_lock lock(poseGuard,std::try_to_lock);
     if(!lock.owns_lock())return {};
+    trace.value.stage=Stage::Model;
     auto r=resource(model,plan,selection);if(!r)return {};
     const auto& m=r->mesh;
     input.palms[0]=skinFrame(skin[130]);input.palms[1]=skinFrame(skin[101]);input.chest=skinFrame(skin[15]);
     Gait next=gait;Pose p{};
+    trace.value.stage=Stage::Solve;
     if(!solve(m.bind.data(),input,next,selection,p))return {};
     Shape result;
+    trace.value.stage=Stage::Shape;
     if(!shape(m,input,p,result))return {};
+    if(trace.active||(FullBodyTrace::enabled.load(std::memory_order_relaxed)&&!FullBodyTrace::capped))
+        observeShape(trace,input,p,m,result);
+    trace.value.stage=Stage::Buffer;
     auto q=std::make_shared<Packet>();q->resource=r;q->frame=input.frame;q->palette=palette;
     Bytes packed;packed.reserve(600000);
     for(unsigned b=0;b<m.nb;b++)if(!result.vertices[b].empty()){
@@ -127,16 +194,19 @@ inline void activate(Input input,uintptr_t model,const Plan& plan,uintptr_t pale
     const auto sel=mode.load();
     if(!sel||!ready||!currentActor||!input.owner||currentActor->owner!=input.owner)return;
     currentActor->ticket=nullptr;
+    BodyObservation trace(input,palette,sel,plan.boneCount);
     uint32_t flags[2]{};
     if(!HandMeshDiagnostic::Read(input.owner+0x228,flags,sizeof flags)||(flags[0]|flags[1])!=2)return;
     try{
-        auto q=makePacket(input,model,plan,palette,skin,sel);
+        auto q=makePacket(input,model,plan,palette,skin,sel,trace);
         if(!q){++fallback;return;}
+        trace.value.stage=FullBodyTrace::Stage::Queue;
         std::lock_guard lock(queueGuard);
         for(auto& old:queued)if(old&&old->frame+2<input.frame)old.reset();
         for(auto& old:queued)if(!old){
             if(!currentActor->hold)InterlockedIncrement(&submitting);
             old=q;currentActor->hold=q;currentActor->ticket=q.get();
+            trace.value.stage=FullBodyTrace::Stage::Ready;
             return;
         }
     }catch(...){/* A failed optional allocation leaves tracked hands in charge. */}
@@ -250,6 +320,12 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
     if(!q)return false;
     const auto& m=q->resource->mesh;
     if(id>=m.ng||!m.part[id].count)return false;
+    struct Delivery {
+        FullBodyTrace::Ticket ticket;
+        uint64_t source;
+        unsigned calls{},groups{},triangles{};
+        ~Delivery(){if(ticket.serial)FullBodyTrace::outcome(ticket,true,calls,source,groups,triangles);}
+    } delivery{FullBodyTrace::incoming(frame,cmd,uintptr_t(state),true,twice),q->frame};
     bool both=false,ride=false;
     // An admitted extra draw must never fall back to the original full mesh.
     if(frame<q->frame||frame-q->frame>1||HandOnlyGeometry::Match(cmd[8],frame,&both,&ride)!=plan||!both||ride)return true;
@@ -275,6 +351,9 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
         localGroup[4]=part.first;localGroup[5]=part.count;
         copy[13]=(cmd[13]&255)|(part.count<<8);
         original(copy,device,state,stream,twice);
+        if(delivery.ticket.serial){
+            ++delivery.calls;delivery.groups|=1u<<j;delivery.triangles+=part.count;
+        }
         ++drawn;
     }
     return true;

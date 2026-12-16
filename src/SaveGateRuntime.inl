@@ -1,4 +1,5 @@
 #include "SaveGateTrace.h"
+#include "WaterEffects.h"
 
 // Included only in the 32-bit game module. Read native state, never issue or repeat a save.
 namespace SaveGateTrace {
@@ -33,6 +34,7 @@ static bool snapshot(State& s){
         return true;
     }__except(EXCEPTION_EXECUTE_HANDLER){return false;}
 }
+#include "QuickOwnerTrace.inl"
 static void detail(const char* stage,const State& s,unsigned allow){
     write(Quick,"stage=%s result=%u tap=%u input=%s ready=%u/%u f5=%u/%u state=%u job=%u general=%u pending=%u kind=%u wait=%s list=%u/%u counter=%u override=%u delay=%.3f cancel=%u game=%.3f last=%.3f delta=%.3f",
         stage,allow,quickTap.load(),s.input(),s.ready,s.enabled,s.key,s.previous,s.state,s.job,s.general,s.pending,s.kind,
@@ -59,6 +61,7 @@ static unsigned __cdecl observeFrame(unsigned a,unsigned b){
         }else{
             const auto now=GetTickCount();
             const auto tap=quickTap.load();
+            Owner::frame(s,now,tap);
             if(history.sample(s,now,tap)){
                 write(Quick,"frame generation=%u tap=%u heldMs=%u longestMs=%u",history.generation,tap,
                     s.counter?now-history.since:0,history.longest);
@@ -114,13 +117,16 @@ static unsigned __cdecl observeEvent(unsigned id,unsigned value){
     const auto caller=site(_ReturnAddress());
     State first{},second{};
     const bool valid=snapshot(first);
+    const auto identity=Owner::notice(id,caller,uintptr_t(_AddressOfReturnAddress()));
     const auto result=dispatch(id,value);
-    if(valid&&snapshot(second))write(Quick,"event=%x caller=%x counter=%u->%u pending=%u->%u delay=%.3f",
-        id,caller,first.counter,second.counter,first.pending,second.pending,second.delay);
+    if(valid&&snapshot(second))write(Quick,"event=%x caller=%x counter=%u->%u pending=%u->%u delay=%.3f serial=%u type=%u camera=%d general=%u state=%u",
+        id,caller,first.counter,second.counter,first.pending,second.pending,second.delay,
+        identity.serial,identity.type,camera.load(),first.general,first.state);
     return result;
 }
 static void install(uintptr_t base){
     baseAddress=base;
+    Owner::install();
     auto VA=[base](uintptr_t x){return base+x-0x400000;};
     auto add=[](uintptr_t address,void* hook,void** original){
         auto p=reinterpret_cast<void*>(address);
