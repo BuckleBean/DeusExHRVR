@@ -228,7 +228,8 @@ struct State {
     int HelpRows()const{
         if(!developer&&tab==TabReading)return 8;
         if(!developer&&tab==TabGestures)return PlayerPages::Device-PlayerPages::AugRight;
-        if(!developer&&(tab==TabMovement||tab==TabView||tab==TabControls))return 7;
+        if(!developer&&tab==TabView)return 8;
+        if(!developer&&(tab==TabMovement||tab==TabControls))return 7;
         if(developer)return devTab==1?2:std::min(DevRows,int(DeveloperSettings::Count)-devPage*DevRows);
         if(tab==TabImage&&originalImage.scale)return 4;
         return tab==TabPointers?3:tab==TabCamera?6:tab==TabGrenades?2:(tab==TabHands||tab==TabImage)?3:6;
@@ -471,6 +472,10 @@ struct State {
             else if(!saving&&Discard.Has(x,y)){if(committed){open=false;armed=false;}else ResetDraft();}
             else if(!saving&&game.devEnabled&&DeveloperEntry.Has(x,y)){developer=true;devTab=devPage=0;DevLoad(game);}
             else if(!saving&&tab==TabControls&&Grenades.Has(x,y)){tab=TabGrenades;helpRow=0;}
+            else if(!saving&&tab==TabView&&draftPages.valid()&&MainRow(7).Has(x,y)){
+                const unsigned next=(draftPages.value(PlayerPages::Avatar)+(MainMinus(7).Has(x,y)?2:1))%3;
+                draftPages.flags=(draftPages.flags&~PlayerPages::avatarMask)|(next<<27);
+            }
             else if(!saving&&tab==TabView&&Pointers.Has(x,y)){tab=TabPointers;helpRow=0;}
             else if(!saving&&tab==TabView&&Camera.Has(x,y)){tab=TabCamera;helpRow=0;}
             else if(!saving&&Dirty()&&Save.Has(x,y))Submit();

@@ -42,6 +42,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         s.RoomChanged()||s.draftSnap!=s.originalSnap||s.draft!=s.original||s.draftMovement!=s.originalMovement||s.draftSprint!=s.originalSprint||s.draftResponse!=s.originalResponse||s.draftScale!=s.originalScale,
         s.GesturesChanged()||s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
         s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
+        s.draftPages.value(PlayerPages::Avatar)!=s.originalPages.value(PlayerPages::Avatar)||
         s.ReadingChanged()||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
         s.draftImage.scale!=s.originalImage.scale||s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
     };
@@ -89,6 +90,10 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(5,L"Camera & scope",L"Scope style, zoom, steadying and shadow, cover camera and conversation camera.",s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue);control(Camera,L"CONFIGURE  >");
         row(6,L"Reading",L"Choose how you hold and read books, newspapers and pocket secretaries.",s.ReadingChanged());
         control(PageLink,L"CONFIGURE  >",s.draftPages.valid());
+        constexpr const wchar_t* views[]={L"HANDS ONLY",L"+ ARMS",L"+ BODY"};
+        const unsigned body=s.draftPages.value(PlayerPages::Avatar);
+        row(7,L"First-person body",L"Experimental. Adds arms or a full body to tracked hands. Save and resume to switch.",body!=s.originalPages.value(PlayerPages::Avatar));
+        choice(MainRow(7),s.draftPages.valid()?views[body]:L"UNAVAILABLE",s.draftPages.valid());
     }else if(s.tab==TabRoom||s.tab==TabReading||s.tab==TabGestures){
         using namespace PlayerPages;
         struct Field{const wchar_t* label;const wchar_t* detail;};
@@ -113,7 +118,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             {L"Device width",L"Set the width of e-books and pocket secretaries in centimeters."},
             {L"Newspaper width",L"Set the width of newspapers in centimeters."}
         };
-        static_assert(sizeof(fields)/sizeof(*fields)==PlayerPages::Count);
+        static_assert(sizeof(fields)/sizeof(*fields)==PlayerPages::Avatar);
         for(int i=0;i<s.HelpRows();++i){
             const unsigned k=s.PageOption(i);
             const bool enabled=s.draftPages.enabled(k);

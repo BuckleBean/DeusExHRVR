@@ -672,6 +672,20 @@ int wmain(int argc,wchar_t** argv) {
             assert(GetPrivateProfileIntW(L"VR",L"ReaderNewsWidthCm",999,path.c_str())==999);
             h.menu.requestedPages={};
             printf("PASS player pages reject bad requests and publish only verified settings\n");
+            assert(h.menu.pages.value(PlayerPages::Avatar)==0);
+            for(unsigned value:{1u,2u,0u}){
+                unsigned serial=18999+value;
+                h.menu.requestedPages=h.menu.pages;
+                h.menu.requestedPages.flags=(h.menu.pages.flags&~PlayerPages::avatarMask)|(value<<27);
+                request(serial,30);
+                for(int n=0;n<200&&h.menu.saved!=serial;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+                assert(h.menu.saved==serial&&PlayerPages::Read(path.c_str())==h.menu.requestedPages);
+                assert(h.menu.pages.value(PlayerPages::Avatar)==value&&PlayerPages::pending.exchange({})==h.menu.pages);
+                assert(GetPrivateProfileIntW(L"VR",L"BodyView",999,path.c_str())==value);
+            }
+            h.menu.requestedPages=h.menu.pages;h.menu.requestedPages.flags|=PlayerPages::avatarMask;
+            request(19002,30);assert(h.menu.result==2&&!PlayerPages::pending.load().present());
+            printf("PASS body appearance save, resume, off and invalid mode rejection\n");
             const auto beforeGestures=h.menu.pages;
             assert(!(beforeGestures.flags&PlayerPages::gestures));
             h.menu.requestedPages=beforeGestures;

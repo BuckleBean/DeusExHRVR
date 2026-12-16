@@ -438,6 +438,18 @@ These are new in 0.8.0 and on by default unless noted. Each has an off switch in
 
 **Experimental, off by default:** `FirstPersonTakedowns=1` keeps your view at Jensen's eyes during a takedown, turning with his body and showing only his arms. The game's animation still runs, so kills, knockouts, XP and energy work as normal. It can cause motion sickness, the view can clip through characters, and hands can be missing. Feedback is welcome.
 
+### Experimental first-person body
+
+In **VR Settings > View & HUD > First-person body**, select a row value, save and resume. The setting applies during ordinary first-person play with both tracked model hands. The game keeps control in third-person views.
+
+| Choice | VR section of DeusExHRVR.ini | What you see |
+| --- | --- | --- |
+| Hands only | `BodyView=0` | Default. Turns off the experiment. |
+| + Arms | `BodyView=1` | Adds arms with closed shoulders. |
+| + Body | `BodyView=2` | Adds arms, clothing, torso and legs. Steps are estimated from movement. |
+
+Both Jensen outfits are supported. Requires `ControllerHands=1`, `ControllerHandsLeft=1`, `ControllerHandsMode=15` and `ControllerHandsModelAlignment=1`. Tracking loss, an unsupported model or an unreachable pose can temporarily remove the added geometry. Check for clipping, skating feet and frame rate changes. If needed, select Hands only or set `BodyView=0` with the game closed. The separate `FullBodyLog` diagnostic is optional.
+
 ## Restore the original game
 
 Close the game and run `uninstall.ps1` with the same game path:

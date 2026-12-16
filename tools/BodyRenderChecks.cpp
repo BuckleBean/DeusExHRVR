@@ -1,0 +1,129 @@
+// Win32 standalone, archived local mesh and skeleton fixtures only.
+// Exercise admission, buffer creation and both kinds of renderer dispatch on D3D11 WARP.
+#include "BodyRender.h"
+#include <fstream>
+#include <iterator>
+#include <cstdio>
+#include <cassert>
+using namespace BodyView;
+static unsigned ptr(const void* p){return unsigned(uintptr_t(p));}
+static __declspec(naked) void afterGroup(){
+    __asm {
+        mov eax,edx
+        add esp,96
+        pop esi
+        ret
+    }
+}
+static __declspec(naked) unsigned __cdecl gate(unsigned instance,unsigned index,unsigned group,unsigned pose,unsigned mask){
+    __asm {
+        push esi
+        sub esp,96
+        mov esi,[esp+104]
+        mov eax,[esp+108]
+        mov [esp+16],eax
+        mov eax,[esp+112]
+        mov [esp+80],eax
+        mov eax,[esp+116]
+        mov [esp+84],eax
+        mov edx,[esp+120]
+        jmp groupHook
+    }
+}
+struct Fixture {
+    uint8_t raw[223][64]{};
+    unsigned list[2]{},model[28]{},render[18]{},instance[24]{},player[160]{};
+    unsigned live[25][4]{},source[25][4]{};
+    struct Data {unsigned head[4];CameraMath::Matrix m[223];} data{};
+    Bytes blob;
+    std::shared_ptr<const Plan> plan;
+    Fixture(bool shirt){
+        std::ifstream mesh(shirt?"2026-10-18-hand-models/mesh-10233.bin":"2026-10-15-hand-mesh-diagnostic/mesh-fixture.bin",std::ios::binary);
+        blob.assign(std::istreambuf_iterator<char>(mesh),{});
+        assert(blob.size()>100000);
+        auto h=reinterpret_cast<unsigned*>(blob.data());
+        for(int i:{21,22,24})h[i]+=ptr(h);
+        for(unsigned j=0;j<(h[25]>>16);j++)for(int k:{14,15,19})
+            reinterpret_cast<unsigned*>(h[22]+96*j)[k]+=ptr(h);
+        std::ifstream sk(shirt?"2026-10-18-hand-models/skeleton-87362.bin":"2026-10-16-model-alignment/skeleton.bin",std::ios::binary);
+        for(unsigned i=0;i<h[26];i++){
+            sk.read(reinterpret_cast<char*>(raw[i]+0x20),12);
+            sk.read(reinterpret_cast<char*>(raw[i]+0x38),4);
+            data.m[i]=CameraMath::Rotation({0,0,0,1});
+        }
+        assert(sk);data.head[0]=list[0]=h[26];list[1]=ptr(raw);
+        model[25]=ptr(render);model[26]=ptr(list);render[6]=ptr(h);render[15]=ptr(source);
+        instance[1]=ptr(render);instance[9]=ptr(live);
+        for(unsigned j=0;j<(h[25]&65535);j++){
+            bool fp=reinterpret_cast<unsigned*>(h[21]+64*j)[8]==1;
+            source[j][2]=fp?0xfffffdff:0xffffffff;live[j][2]=fp?source[j][2]:0;
+        }
+        player[0x228/4]=2;
+        plan=HandOnlyGeometry::Prepare(model);assert(plan);
+        data.m[101].m[12]=-48;data.m[130].m[12]=48;
+    }
+};
+static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
+    Fixture f(shirt);
+    const auto palette=ptr(&f.data);
+    Input in{};in.owner=ptr(f.player);in.frame=54;in.tick=17000;in.height=555;
+    ready=true;mode=style;
+    HandOnlyGeometry::Activate(palette,54,f.plan,f.data.m[130].m,true);
+    Actor actor(in.owner);
+    auto submit=[&]{activate(in,ptr(f.model),*f.plan,palette,f.data.m);};
+    f.player[0x228/4]=1;submit();assert(!actor.ticket);
+    f.player[0x228/4]=2;submit();assert(actor.ticket);
+    auto& packet=*actor.ticket;
+    auto& m=packet.resource->mesh;
+    unsigned first=shirt?2:1;
+    auto attempt=[&](unsigned id,unsigned pose,unsigned mask=0u){return gate(ptr(f.instance),id,m.groups+id*64,pose,mask);};
+    assert(!attempt(first,palette+4)&&!packet.submitted);
+    assert(attempt(first,palette,7)==7&&!packet.submitted);
+    for(unsigned i=0;i<m.ng;i++)assert(attempt(i,palette)==(m.part[i].count?0xfffffdff:0));
+    assert(packet.submitted);
+    unsigned draws=0,triangles=0;
+    unsigned cmd[14]{};cmd[3]=m.render;cmd[8]=palette;
+    auto emit=[&](void* temp,void*,void*,void*,bool two){
+        assert(two);
+        auto dc=static_cast<unsigned*>(temp);
+        auto idx=reinterpret_cast<Binding*>(reinterpret_cast<unsigned*>(dc[3])[14]);
+        auto vb=reinterpret_cast<Binding*>(reinterpret_cast<unsigned*>(dc[5])[16]);
+        auto g=reinterpret_cast<unsigned*>(dc[6]);
+        assert(idx->handle()==packet.resource->indices.Get()&&idx->indexOffset==0);
+        assert(vb->handle()==packet.vertices.Get()&&g[5]==dc[13]>>8);
+        assert((g[4]+3*g[5])<=m.indices.size());
+        unsigned size=vb->stride(),offset=vb->offset();ID3D11Buffer* handle=vb->handle();
+        context->IASetVertexBuffers(0,1,&handle,&size,&offset);
+        context->IASetIndexBuffer(idx->handle(),DXGI_FORMAT_R16_UINT,0);
+        D3D11_BUFFER_DESC desc{};handle->GetDesc(&desc);
+        for(unsigned j=g[4];j<g[4]+3*g[5];j++)assert((vb->baseVertex()+m.indices[j]+1)*size<=desc.ByteWidth);
+        triangles+=g[5];++draws;
+    };
+    auto drawFrame=[&](unsigned frame){return draw(cmd,context,context,context,true,frame,emit);};
+    for(unsigned frame:{54u,55u})for(unsigned j=0;j<m.ng;j++)if(m.part[j].count){
+        cmd[5]=m.batches+96*m.part[j].batch;cmd[6]=m.groups+64*j;cmd[13]=m.original[j]<<8;
+        assert(drawFrame(frame));
+        assert(f.live[j][2]==0&&f.render[14]==0);
+    }
+    assert(triangles*3==2*m.indices.size());
+    if(!shirt&&style==2){
+        cmd[5]=m.batches;cmd[6]=m.groups+64;cmd[13]=(m.original[1]+m.original[2])<<8;
+        unsigned prior=draws;assert(drawFrame(55)&&draws==prior+2);
+    }
+    unsigned prior=draws;
+    assert(drawFrame(56)&&draws==prior);
+    f.data.m[130].m[12]++;
+    assert(drawFrame(55)&&draws==prior);
+    invalidate(palette);assert(!drawFrame(55));
+    mode=0;submit();assert(!actor.ticket);
+    printf("PASS %s mode %u, %u private WARP buffer draws, both eyes, age, camera and stale palette guards\n",
+           shirt?"shirt":"coat",style,draws);
+}
+int main(){
+    ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> ctx;
+    HRESULT hr=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&device,nullptr,&ctx);
+    assert(SUCCEEDED(hr));setDevice(device.Get());
+    resumeGroup=reinterpret_cast<void*>(&afterGroup);
+    for(bool shirt:{false,true})for(unsigned k:{1,2})exercise(shirt,k,ctx.Get());
+    setDevice(nullptr);
+}

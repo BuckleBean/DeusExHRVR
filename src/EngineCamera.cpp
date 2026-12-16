@@ -87,6 +87,7 @@
 #include "ModelHandAlignment.h"
 #include "NativeHandWeapon.h"
 #include "FullBodyTrace.h"
+#include "BodyRender.h"
 #include "InteractionCurl.h"
 #include "GamepadBridge.h"
 #include "MuzzleQueryDiagnostic.h"
@@ -6058,6 +6059,9 @@ void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
             if(!handNativeMuzzleValid)if(DiagnosticOptions::hands)handUnarmedDraws.fetch_add(1);
             handDrawScale=pose.scale;
             ++handDraws;handDrawing=true;handPrimIndex=0;
+#if defined(_M_IX86)
+            BodyView::Actor bodyActor(uintptr_t(pose.owner));
+#endif
             originalActorDraw(self,matrix,args);
             handDrawing=false;
             handPrimPieces.store(handPrimIndex);
@@ -6221,6 +6225,9 @@ void LeftHandedSummary() {
 }
 bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n) {
     CameraMath::Matrix target{},leftTarget{};bool leftValid=false;uint32_t gripBits{};
+#if defined(_M_IX86)
+    BodyView::Input body{};
+#endif
     {
         std::lock_guard lock(stateMutex);
         if(!requested || !current.active || !referenceValid || screenReasons || current.scale!=handDrawScale ||
@@ -6230,6 +6237,22 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         if(controllerHandsLeft.load())leftValid=
             ModelHandAlignment::GripTarget(current.tracking,GetTickCount64(),current.controllerBase,reference,current.scale,leftTarget,true);
         gripBits=current.tracking.reserved;
+#if defined(_M_IX86)
+        if(BodyView::mode.load()&&leftValid&&activeCameraIsPlayer.load()&&!holdingPlayerBase&&
+           !handsAsideForScope.load()&&!handsSuspendedByMode.load()&&!handsFarFromBody.load()&&
+           !gameMenuOpen&&!immersiveScopeActive&&current.playerInstance){
+            const auto& eye=current.world.m;
+            const auto& basis=current.controllerBase.m;
+            const BodyView::V right=BodyView::unit({-basis[9],basis[8],0});
+            body.owner=uintptr_t(current.playerInstance);
+            if(HandMeshDiagnostic::Read(body.owner+0x20,&body.player,sizeof(body.player))){
+                body.world={right,{-right.y,right.x,0},{0,0,1},{eye[12],eye[13],body.player.z}};
+                body.height=eye[14]-body.player.z;
+                body.down=-std::asin(std::clamp(eye[10],-1.f,1.f))/BodyView::rad;
+                body.tick=GetTickCount64();body.frame=frameId.load();
+            }else body.owner=0;
+        }
+#endif
     }
     auto plan=(HandDrawDiagnostic::hookStatus.load()==1)?HandOnlyGeometry::Prepare(model):nullptr;
     if(!plan || plan->boneCount!=n){if(DiagnosticOptions::hands)++modelHandBadModel;return false;}
@@ -6353,6 +6376,9 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         if(!mirroredPose){if(DiagnosticOptions::hands)++modelHandBadTransform;return false;}
     }
     HandOnlyGeometry::Activate(uintptr_t(data),frameId.load(),plan,palette[130].m,leftMoved);
+#if defined(_M_IX86)
+    if(leftMoved&&body.owner)BodyView::activate(body,uintptr_t(model),*plan,uintptr_t(data),palette);
+#endif
 
     if(DiagnosticOptions::hands)++modelHandApplied;return true;
 }
@@ -6375,8 +6401,12 @@ void __cdecl SkeletonHook(void* model,void* bones,uint32_t flags,uint32_t count,
     }
     // Every freshly generated palette invalidates any previous VR-only tag,
     // including native third-person draws that bypass handDrawing entirely.
-    if(state && *static_cast<uintptr_t*>(state)==base+0xa97524-0x400000)
+    if(state && *static_cast<uintptr_t*>(state)==base+0xa97524-0x400000){
         HandOnlyGeometry::Invalidate(*reinterpret_cast<uintptr_t*>(static_cast<unsigned char*>(state)+0x10));
+#if defined(_M_IX86)
+        BodyView::invalidate(*reinterpret_cast<uintptr_t*>(static_cast<unsigned char*>(state)+0x10));
+#endif
+    }
     if(takedownRideDrawing) {
         // Tags this palette as arms-only. The palette itself is left exactly as the game made it.
         if(state && *static_cast<uintptr_t*>(state)==base+0xa97524-0x400000) {
@@ -7504,6 +7534,7 @@ void ApplyPlayerPages(){
     const auto v=PlayerPages::pending.exchange(PlayerPages::Values{});
     if(!v.valid())return;
     using namespace PlayerPages;
+    if(BodyView::mode.load()!=v.value(Avatar))BodyView::configure(v.value(Avatar),base);
     readerInHand=v.on(InHand);
     readerHidesGun=v.on(HideGun);
     readerHidesCrosshair=v.on(HideCrosshair);
@@ -8630,6 +8661,9 @@ using ModelDraw=void(__thiscall*)(void*,void*,void*,void*,bool);
 ModelDraw originalModelDraw{};
 void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* stream,bool twice) {
     auto frame=frameId.load();
+#if defined(_M_IX86)
+    if(BodyView::draw(self,device,state,stream,twice,frame,originalModelDraw))return;
+#endif
     if(!FullBodyTrace::select(self,device,state,stream,twice,frame,originalModelDraw)) {
         originalModelDraw(self,device,state,stream,twice);
         if(DiagnosticOptions::hands)HandDrawDiagnostic::Observe(self,stream,twice,frame);
@@ -9648,6 +9682,8 @@ void Install() {
     // Only while the feature is on, so fubar's default build starts no thread.
     if(controllerHands){
         if(enabled)InstallHandDrawDiagnostic();
+        if(HandDrawDiagnostic::hookStatus.load()==1)
+            BodyView::configure(GetPrivateProfileIntW(L"VR",L"BodyView",0,config),base);
         FullBodyTrace::configure(HandDrawDiagnostic::hookStatus.load()==1 &&
             GetPrivateProfileIntW(L"VR",L"FullBodyLog",0,config)!=0);
         handsConfigPath=config;StartHandsConfigWatcher();
@@ -10331,6 +10367,7 @@ void SetQuickBar(bool autoHide) {
 }
 
 void SetShaderSwapDevice(ID3D11Device* device){
+    BodyView::setDevice(device);
     shaderSwap.SetDevice(device);
     HandBand::renderer.SetDevice(device); // used only by the hand HUD test
     // Phase 3: also init the injected-pass subsystem now that the device is

@@ -261,7 +261,19 @@ int wmain(int argc,wchar_t** argv) {
         game.renderPercent=0;s.LoadTabDrafts(game);
         s.tab=SettingsMenu::TabImage;assert(s.HelpRows()==3);
         click(990,430);click(990,490);assert(!s.ImageChanged());
-        s.tab=SettingsMenu::TabView;assert(s.HelpRows()==7);
+        s.tab=SettingsMenu::TabView;assert(s.HelpRows()==8);
+        {
+            auto original=s.originalPages;
+            s.originalPages=s.draftPages=PlayerPages::Values{0,30,42};
+            const float row=float(SettingsMenu::MainRowY(7)+20);
+            click(990,row);assert(s.draftPages.value(PlayerPages::Avatar)==1&&s.Dirty());
+            click(990,row);assert(s.draftPages.value(PlayerPages::Avatar)==2);
+            click(990,row);assert(s.draftPages.value(PlayerPages::Avatar)==0);
+            click(680,row);assert(s.draftPages.value(PlayerPages::Avatar)==2);
+            s.ResetTabDrafts();assert(s.draftPages.value(PlayerPages::Avatar)==0);
+            s.originalPages=s.draftPages=original;
+            puts("PASS first-person body choices cycle in both directions and discard");
+        }
         game.renderPercent=100;s.LoadTabDrafts(game);
         s.tab=SettingsMenu::TabImage;assert(s.HelpRows()==4&&!s.ImageChanged());
         click(990,430);click(990,490);

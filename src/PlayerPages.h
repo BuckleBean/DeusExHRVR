@@ -9,7 +9,7 @@
 namespace PlayerPages {
 enum Option : unsigned { InHand, Secretary, Loot, Gold, HideGun, HideCrosshair,
     Walking, Rotation, Pivot, Realign, ThirdPerson, Ladder,
-    AugRight, AugLeft, AugSilent, AugTyphoon, AugVibration, Device, News, Count };
+    AugRight, AugLeft, AugSilent, AugTyphoon, AugVibration, Device, News, Avatar, Count };
 constexpr unsigned bit(unsigned i){return 1u<<i;}
 constexpr unsigned reading=bit(Walking)-1, room=bit(AugRight)-1-reading;
 constexpr unsigned temples=bit(AugRight)|bit(AugLeft), shoulders=bit(AugSilent)|bit(AugTyphoon);
@@ -18,8 +18,9 @@ constexpr unsigned augs=temples|shoulders, gestures=augs|bit(AugVibration);
 // from its original action, so old enabled flags still mean the same thing.
 enum class Action : unsigned { Off, Vision, Cloak, Silent, Typhoon };
 constexpr bool location(unsigned i){return i>=AugRight&&i<AugVibration;}
-constexpr unsigned shift(unsigned i){return Count+2*(i-AugRight);}
-constexpr unsigned assignments=0xffu<<Count;
+// Preserve the transport 50 gesture layout when adding a page row.
+constexpr unsigned shift(unsigned i){return 19+2*(i-AugRight);}
+constexpr unsigned assignments=0xffu<<19, avatarMask=3u<<27;
 constexpr unsigned gestureMask=gestures|assignments;
 constexpr Action assigned(unsigned flags,unsigned i){
     if(!location(i)||!(flags&bit(i)))return Action::Off;
@@ -30,7 +31,7 @@ inline constexpr const wchar_t* keys[]={
     L"ReaderHidesGun",L"ReaderHidesCrosshair",L"PhysicalWalking",L"PhysicalRotation",L"HeadCenteredTurning",
     L"SnapRealign",L"AlignThirdPerson",L"LeftGripLadder",L"AugGestureRight",L"AugGestureLeft",
     L"AugGestureSilent",L"AugGestureTyphoon",L"AugGestureVibration",
-    L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm"};
+    L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm",L"BodyView"};
 static_assert(sizeof(keys)/sizeof(*keys)==Count);
 struct Values {
     uint32_t flags{};
@@ -39,7 +40,7 @@ struct Values {
     bool on(unsigned i)const{return (flags&bit(i))!=0;}
     bool present()const{return flags||device||news;}
     bool valid()const{
-        if(flags&~((bit(Device)-1)|assignments))return false;
+        if(flags&~((bit(Device)-1)|assignments|avatarMask) || (flags&avatarMask)==avatarMask)return false;
         for(unsigned i=AugRight;i<AugVibration;++i)
             if(!on(i)&&(flags&(3u<<shift(i))))return false;
         return device>=20&&device<=150&&news>=20&&news<=150;
@@ -50,13 +51,14 @@ struct Values {
         if(action!=Action::Off)flags|=bit(i)|(((unsigned(action)-1)^(i-AugRight))<<shift(i));
     }
     unsigned value(unsigned i)const{
+        if(i==Avatar)return (flags&avatarMask)>>27;
         // INI 0 and 1 retain their original meaning. Explicit actions use 2..5.
         if(location(i)&&on(i))return (flags&(3u<<shift(i)))?1+unsigned(assigned(flags,i)):1;
         return i==Device?device:i==News?news:unsigned(on(i));
     }
     bool enabled(unsigned i)const{
         if(!valid())return false;
-        if(i==InHand||(i>=Walking&&i<Device))return true;
+        if(i==Avatar||i==InHand||(i>=Walking&&i<Device))return true;
         if(!on(InHand))return false;
         if(i==Loot||i==Gold)return on(Secretary);
         return i!=HideCrosshair||on(HideGun);
@@ -75,6 +77,8 @@ inline Values Read(const wchar_t* path){
         return uint8_t(n>=20&&n<=150?n:fallback);
     };
     v.device=width(Device,30);v.news=width(News,42);
+    const unsigned body=GetPrivateProfileIntW(L"VR",keys[Avatar],0,path);
+    if(body<=2)v.flags|=body<<27;
     return v;
 }
 struct Edit {

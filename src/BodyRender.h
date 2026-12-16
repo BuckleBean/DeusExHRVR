@@ -1,0 +1,286 @@
+#pragma once
+#include "BodyGeometry.h"
+#include "HandOnlyGeometry.h"
+#include "CameraMath.h"
+#include <atomic>
+#include <memory>
+#include <mutex>
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <MinHook.h>
+
+// DXHRDC 2.0.66.0. No palette edits, model mutations or device-state bypass.
+// Admission happens while the player actor is being submitted. Draws can arrive
+// on a different thread and in the following frame, so keep the actual resources
+// with the palette ticket, never in a global "current eye" buffer.
+namespace BodyView {
+inline std::atomic<unsigned> mode{};
+#if defined(_M_IX86)
+using Microsoft::WRL::ComPtr;
+using Buffer=ComPtr<ID3D11Buffer>;
+using Plan=HandOnlyGeometry::Plan;
+struct Resource {
+    Mesh mesh;
+    ComPtr<ID3D11Device> device;
+    Buffer indices;
+};
+struct Packet {
+    std::shared_ptr<Resource> resource;
+    Buffer vertices;
+    unsigned base[9]{},masks[25]{};
+    uint64_t frame{};
+    uintptr_t palette{},instance{};
+    std::atomic<bool> submitted{};
+};
+inline std::atomic<bool> ready{};
+inline std::mutex poseGuard,queueGuard;
+inline std::shared_ptr<Resource> cachedResource;
+inline ComPtr<ID3D11Device> gameDevice;
+inline std::array<std::shared_ptr<Packet>,8> queued{};
+inline Gait gait;
+inline uint64_t nextAttempt{};
+inline std::atomic<unsigned> submitted{},drawn{},fallback{};
+inline void setDevice(ID3D11Device* device){
+    std::lock_guard lock(poseGuard);
+    if(device!=gameDevice.Get()){cachedResource.reset();gameDevice=device;}
+}
+inline bool immutable(ID3D11Device* device,Buffer& buffer,UINT type,const void* data,size_t size){
+    if(!device||!data||!size||size>1600000)return false;
+    D3D11_BUFFER_DESC desc{};desc.ByteWidth=UINT(size);desc.Usage=D3D11_USAGE_IMMUTABLE;desc.BindFlags=type;
+    D3D11_SUBRESOURCE_DATA initial{};initial.pSysMem=data;
+    return SUCCEEDED(device->CreateBuffer(&desc,&initial,&buffer))&&buffer;
+}
+inline std::shared_ptr<Resource> resource(uintptr_t model,const Plan& plan,unsigned selection){
+    uint32_t list{},header[2]{};
+    if(!HandMeshDiagnostic::Read(model+0x68,&list,4)||!HandMeshDiagnostic::Read(list,header,sizeof header)||
+       header[0]!=plan.boneCount||!header[1]||!gameDevice)return {};
+    if(cachedResource){
+        auto& m=cachedResource->mesh;
+        if(m.mode==selection&&m.model==model&&m.render==plan.render&&m.mesh==plan.mesh&&
+           m.groups==plan.groups&&m.table==header[1]&&m.count==plan.boneCount)return cachedResource;
+    }
+    if(GetTickCount64()<nextAttempt)return {};
+    nextAttempt=GetTickCount64()+1000;
+    auto r=std::make_shared<Resource>();auto& m=r->mesh;
+    r->device=gameDevice;m.model=model;m.mesh=plan.mesh;m.render=plan.render;m.count=plan.boneCount;
+    m.table=header[1];m.mode=selection;
+    if(!prepare(m,HandOnlyGeometry::ReadBlock)||m.groups!=plan.groups)return {};
+    uint8_t raw[223][64];
+    if(!HandOnlyGeometry::ReadBlock(m.table,raw,m.count*64))return {};
+    for(unsigned i=0;i<m.count;i++){
+        unsigned parent{};
+        std::memcpy(&parent,raw[i]+0x38,4);std::memcpy(&m.bind[i],raw[i]+0x20,12);
+        if(i){
+            if(parent>=i)return {};
+            m.bind[i]=m.bind[i]+m.bind[parent];
+        }
+        if(!(len(m.bind[i])<2000))return {};
+    }
+    if(!immutable(r->device.Get(),r->indices,D3D11_BIND_INDEX_BUFFER,m.indices.data(),2*m.indices.size()))return {};
+    cachedResource=r;nextAttempt=0;return r;
+}
+inline Frame skinFrame(const CameraMath::Matrix& m){
+    return {{m.m[0],m.m[1],m.m[2]},{m.m[4],m.m[5],m.m[6]},
+            {m.m[8],m.m[9],m.m[10]},{m.m[12],m.m[13],m.m[14]}};
+}
+inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan& plan,uintptr_t palette,
+                                         const CameraMath::Matrix* skin,unsigned selection){
+    std::unique_lock lock(poseGuard,std::try_to_lock);
+    if(!lock.owns_lock())return {};
+    auto r=resource(model,plan,selection);if(!r)return {};
+    const auto& m=r->mesh;
+    input.palms[0]=skinFrame(skin[130]);input.palms[1]=skinFrame(skin[101]);input.chest=skinFrame(skin[15]);
+    Gait next=gait;Pose p{};
+    if(!solve(m.bind.data(),input,next,selection,p))return {};
+    Shape result;
+    if(!shape(m,input,p,result))return {};
+    auto q=std::make_shared<Packet>();q->resource=r;q->frame=input.frame;q->palette=palette;
+    Bytes packed;packed.reserve(600000);
+    for(unsigned b=0;b<m.nb;b++)if(!result.vertices[b].empty()){
+        auto stride=m.batch[b].stride;
+        q->base[b]=unsigned((packed.size()+stride-1)/stride);
+        packed.resize(q->base[b]*stride);
+        auto& v=result.vertices[b];packed.insert(packed.end(),v.begin(),v.end());
+    }
+    if(!immutable(r->device.Get(),q->vertices,D3D11_BIND_VERTEX_BUFFER,packed.data(),packed.size()))return {};
+    gait=next;return q;
+}
+static volatile LONG submitting{};
+struct Actor;
+inline thread_local Actor* currentActor{};
+struct Actor {
+    Actor* outer{};
+    uintptr_t owner{};
+    Packet* ticket{};
+    std::shared_ptr<Packet> hold;
+    explicit Actor(uintptr_t player):outer(currentActor),owner(player){currentActor=this;}
+    ~Actor(){if(hold)InterlockedDecrement(&submitting);currentActor=outer;}
+};
+inline void invalidate(uintptr_t palette){
+    if(!ready.load(std::memory_order_relaxed))return;
+    if(currentActor&&currentActor->ticket&&currentActor->ticket->palette==palette)currentActor->ticket=nullptr;
+    std::lock_guard lock(queueGuard);
+    for(auto& q:queued)if(q&&q->palette==palette)q.reset();
+}
+inline void activate(Input input,uintptr_t model,const Plan& plan,uintptr_t palette,
+                     const CameraMath::Matrix* skin)noexcept{
+    const auto sel=mode.load();
+    if(!sel||!ready||!currentActor||!input.owner||currentActor->owner!=input.owner)return;
+    currentActor->ticket=nullptr;
+    uint32_t flags[2]{};
+    if(!HandMeshDiagnostic::Read(input.owner+0x228,flags,sizeof flags)||(flags[0]|flags[1])!=2)return;
+    try{
+        auto q=makePacket(input,model,plan,palette,skin,sel);
+        if(!q){++fallback;return;}
+        std::lock_guard lock(queueGuard);
+        for(auto& old:queued)if(old&&old->frame+2<input.frame)old.reset();
+        for(auto& old:queued)if(!old){
+            if(!currentActor->hold)InterlockedIncrement(&submitting);
+            old=q;currentActor->hold=q;currentActor->ticket=q.get();
+            return;
+        }
+    }catch(...){/* A failed optional allocation leaves tracked hands in charge. */}
+    ++fallback;
+}
+inline bool masksFor(Packet& q,uintptr_t instance)noexcept{
+    const auto& m=q.resource->mesh;
+    uint32_t obj[10]{},source{},active[25][4]{},original[25][4]{};
+    auto read=HandMeshDiagnostic::Read;
+    if(!read(instance,obj,sizeof obj)||obj[1]!=m.render||!obj[9]||
+       !read(m.render+0x3c,&source,4)||!source||
+       !read(source,original,m.ng*16)||!read(obj[9],active,m.ng*16))return false;
+    const unsigned hands=original[m.hands()][2];
+    if(!hands)return false;
+    for(unsigned i=0;i<m.ng;i++){
+        if(active[i][2]!=(m.visibility[i]==1?original[i][2]:0u))return false;
+        if(m.hand(i)&&original[i][2]!=hands)return false;
+        if(m.part[i].count){
+            q.masks[i]=hands&original[i][2];
+            if(!q.masks[i])return false;
+        }
+    }
+    q.instance=instance;return true;
+}
+// This point follows the native per-material pass query. The mask is still
+// intersected with both the instance and material masks by the game itself.
+static unsigned __cdecl admission(uintptr_t instance,const uint32_t* stack,unsigned native)noexcept{
+    auto actor=currentActor;
+    if(!actor||!actor->ticket)return native;
+    auto& q=*actor->ticket;
+    const auto& m=q.resource->mesh;
+    unsigned id=stack[0x10/4];
+    if(stack[0x54/4]!=q.palette||id>=m.ng||stack[0x50/4]!=m.groups+64*id||!m.part[id].count)return native;
+    if(!q.instance&&!masksFor(q,instance)){actor->ticket=nullptr;return native;}
+    if(q.instance!=instance)return native;
+    if(!q.submitted.exchange(true))++submitted;
+    return q.masks[id];
+}
+static void* resumeGroup{};
+static __declspec(naked) void groupHook(){
+    // Original instructions start with AND EDX,[ESP+5C], so flags are dead.
+    // Never replace nonzero masks. Preserve the engine's live FP/SIMD state.
+    __asm {
+        cmp dword ptr [submitting],0
+        je unchanged
+        test edx,edx
+        jnz unchanged
+        pushad
+        mov ebp,esp
+        sub esp,528
+        and esp,-16
+        fxsave [esp]
+        lea eax,[ebp+32]
+        push edx
+        push eax
+        push esi
+        call admission
+        add esp,12
+        mov [ebp+20],eax
+        fxrstor [esp]
+        mov esp,ebp
+        popad
+    unchanged:
+        jmp dword ptr [resumeGroup]
+    }
+}
+inline void configure(unsigned setting,uintptr_t base){
+    mode=0;
+    if(!setting||setting>2)return;
+    if(!ready){
+        auto site=reinterpret_cast<void*>(base+0x541656-0x400000);
+        constexpr uint8_t signature[]={0x23,0x54,0x24,0x5c,0x03,0xc8,0x23,0xda,0x80,0x7e,0x54,0x00,0x75,0x40};
+        if(std::memcmp(site,signature,sizeof signature)||
+           MH_CreateHook(site,reinterpret_cast<void*>(&groupHook),&resumeGroup)!=MH_OK)return;
+        if(MH_EnableHook(site)!=MH_OK){MH_RemoveHook(site);return;}
+        ready=true;
+    }
+    mode=setting;
+}
+
+// Only the synchronous indexed draw reads these wrappers. The game's binding
+// cache stores the D3D handles, not the addresses of our stack-local wrappers.
+struct Binding {
+    virtual unsigned unused(){return 0;}
+    virtual unsigned baseVertex(){return base;}
+    virtual ID3D11Buffer* handle(){return buffer;}
+    virtual unsigned unused3(){return 0;}
+    virtual unsigned stride(){return bytes;}
+    virtual unsigned offset(){return 0;}
+    unsigned base{},bytes{};
+    ID3D11Buffer* buffer{};
+    unsigned pad[2]{},indexOffset{};
+};
+static_assert(sizeof(Binding)==28);
+template<class Draw> bool draw(void* drawable,void* device,void* state,void* stream,bool twice,uint64_t frame,Draw original){
+    if(!ready.load(std::memory_order_relaxed)||!stream)return false;
+    const uint32_t* cmd=static_cast<const uint32_t*>(drawable);
+    if(!cmd||!cmd[8]||!cmd[3])return false;
+    auto plan=HandOnlyGeometry::cached.load();
+    if(!plan||cmd[3]!=plan->render||cmd[6]<plan->groups||(cmd[6]-plan->groups)%64)return false;
+    unsigned id=(cmd[6]-plan->groups)/64;
+    if(id>=25||id==plan->hiddenGroups[0]||id==plan->hiddenGroups[1])return false;
+    for(unsigned i=0;i<plan->partCount;i++)if(id==plan->groupIds[i])return false;
+    std::shared_ptr<Packet> q;
+    {
+        std::lock_guard lock(queueGuard);
+        for(auto& t:queued)if(t&&t->palette==cmd[8]&&t->resource->mesh.render==cmd[3]&&t->submitted){
+            q=t;break;
+        }
+    }
+    if(!q)return false;
+    const auto& m=q->resource->mesh;
+    if(id>=m.ng||!m.part[id].count)return false;
+    bool both=false,ride=false;
+    // An admitted extra draw must never fall back to the original full mesh.
+    if(frame<q->frame||frame-q->frame>1||HandOnlyGeometry::Match(cmd[8],frame,&both,&ride)!=plan||!both||ride)return true;
+    const unsigned batch=m.part[id].batch;
+    if(cmd[5]!=m.batches+batch*96||!state||!device)return true;
+    unsigned remaining=cmd[13]>>8,end=id;
+    while(remaining){
+        if(end>=m.ng||m.batchOf[end]!=batch||!m.part[end].count||remaining<m.original[end])return true;
+        remaining-=m.original[end++];
+    }
+    alignas(16) uint32_t render[18],localBatch[24],localGroup[16],copy[14];
+    std::memcpy(render,reinterpret_cast<void*>(cmd[3]),sizeof render);
+    std::memcpy(localBatch,reinterpret_cast<void*>(cmd[5]),sizeof localBatch);
+    std::memcpy(copy,cmd,sizeof copy);
+    Binding vb,ib;
+    vb.base=q->base[batch];vb.bytes=m.batch[batch].stride;vb.buffer=q->vertices.Get();
+    ib.bytes=2;ib.buffer=q->resource->indices.Get();
+    render[0x38/4]=uintptr_t(&ib);localBatch[0x40/4]=uintptr_t(&vb);
+    copy[3]=uintptr_t(render);copy[5]=uintptr_t(localBatch);copy[6]=uintptr_t(localGroup);
+    for(unsigned j=id;j<end;j++){
+        const auto& part=m.part[j];
+        std::memcpy(localGroup,reinterpret_cast<void*>(m.groups+j*64),sizeof localGroup);
+        localGroup[4]=part.first;localGroup[5]=part.count;
+        copy[13]=(cmd[13]&255)|(part.count<<8);
+        original(copy,device,state,stream,twice);
+        ++drawn;
+    }
+    return true;
+}
+#else
+inline void setDevice(ID3D11Device*){}
+inline void configure(unsigned,uintptr_t){}
+#endif
+}
