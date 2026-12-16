@@ -641,7 +641,25 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedHudSize=0;
             assert(h.menu.renderPercent==100);
             const auto defaults=h.menu.pages;
-            assert(defaults.valid()&&defaults.flags==0xffff&&defaults.device==30&&defaults.news==42);
+            assert(defaults.valid()&&defaults.flags==(PlayerPages::reading|PlayerPages::room|PlayerPages::gestures)&&defaults.device==30&&defaults.news==42);
+            for(unsigned swap:{2u,1u}){
+                h.menu.requestedSwapSticks=swap;
+                const unsigned id=8997-swap;
+                request(id,30);
+                for(int n=0;n<200&&h.menu.saved!=id;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+                assert(h.menu.saved==id&&h.menu.swapSticks==swap);
+                for(int v:{-32768,-6000,-5999,0,5999,6000,32767}){
+                    Transport::Gamepad pad{};
+                    pad.leftX=short(v);pad.rightY=short(v);
+                    auto axes=GamepadBridge::MovementStick(pad);
+                    assert(axes.x==(swap==1?v:0)&&axes.y==(swap==2?v:0));
+                    assert(axes.neutral()==(std::abs(v)<6000));
+                    if(swap==1)pad.leftX=0;else pad.rightY=0;
+                    assert(GamepadBridge::MovementStick(pad).neutral());
+                }
+            }
+            h.menu.requestedSwapSticks=0;
+            printf("PASS roomscale follows live movement stick, both layouts, turn-only and dead zone edges\n");
             h.menu.requestedPages=defaults;h.menu.requestedPages.news=151;
             request(8997,30);assert(h.menu.result==2&&!PlayerPages::pending.load().present());
             h.menu.requestedPages=defaults;h.menu.requestedPages.flags=PlayerPages::bit(PlayerPages::Device);

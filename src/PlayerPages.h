@@ -66,7 +66,7 @@ static_assert(sizeof(Values)==8);
 inline Values Read(const wchar_t* path){
     Values v{};
     for(unsigned i=0;i<Device;++i){
-        const unsigned setting=GetPrivateProfileIntW(L"VR",keys[i],i<AugVibration?1:0,path);
+        const unsigned setting=GetPrivateProfileIntW(L"VR",keys[i],1,path);
         if(location(i)&&setting>=2&&setting<=5)v.assign(i,Action(setting-1));
         else if(i<AugRight?setting!=0:setting==1)v.flags|=bit(i);
     }

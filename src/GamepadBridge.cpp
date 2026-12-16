@@ -215,7 +215,7 @@ bool CarrySwap(bool wheel) {
 bool remapActive{};
 // [VR] SwapSticks=1 (default 0): the thumbsticks change roles (move with the right, turn
 // with the left). Only the stick axes swap; the stick clicks keep their own bindings.
-bool swapSticks{};
+std::atomic<bool> swapSticks{}; // Also read on the camera thread for physical walking.
 // [ScreenButtons]: layout for everything that is not gameplay (menus, readers,
 // terminals, hacking, videos, game over, loading screens).
 uint32_t screenTarget[buttonCount]{};uint32_t screenLeftTrigger=TargetLT,screenRightTrigger=TargetRT;
@@ -861,6 +861,9 @@ PageInputCommand TakeIndependentPageCommand(uint64_t token){
     return PageInputCommand::None;
 }
 bool LastInteractWasLeft(){return lastInteractLeft.load();}
+MovementAxes MovementStick(const Transport::Gamepad& pad){
+    return swapSticks.load()?MovementAxes{pad.rightX,pad.rightY}:MovementAxes{pad.leftX,pad.leftY};
+}
 void EnablePickupInputObservation(bool on){pickupObservationRevision.fetch_add(1);pickupInputObservation.store(on);}
 PickupInputDelivery LastPickupInputDelivery(){return pickupInputObservation.load()&&pickupDeliveryRevision==pickupObservationRevision.load()?pickupDelivery:PickupInputDelivery{};}
 bool InteractionHeld(uint64_t now){auto tick=interactionPress.load(std::memory_order_relaxed);return tick&&now>=tick&&now-tick<250;}

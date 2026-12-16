@@ -215,7 +215,8 @@ struct State {
             if(!draftPages.enabled(option))return;
             if(PlayerPages::location(option)){
                 const auto current=PlayerPages::assigned(draftPages.flags,option);
-                draftPages.assign(option,PlayerPages::Action((unsigned(current)+1)%5));
+                const unsigned step=MainMinus(i).Has(x,y)?4:1;
+                draftPages.assign(option,PlayerPages::Action((unsigned(current)+step)%5));
             }else if(option<PlayerPages::Device)draftPages.flags^=PlayerPages::bit(option);
             else if(MainMinus(i).Has(x,y)||MainPlus(i).Has(x,y)){
                 auto& cm=option==PlayerPages::Device?draftPages.device:draftPages.news;

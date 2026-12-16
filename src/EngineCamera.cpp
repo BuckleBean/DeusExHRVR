@@ -8131,8 +8131,7 @@ void __fastcall UpdateHook(void* self,void*) {
                 if((physicalRotation||physicalWalking||snapRealign)&&!screenReasons&&!readerOpen.load()&&SnapForeground()){
                     const auto pos=reinterpret_cast<const float*>(turnActor+0x20);
                     auto body=sample;body.base={pos[0],pos[1],pos[2]};
-                    const bool neutral=t.gamepad.valid&&std::abs(int(t.gamepad.leftX))<6000&&
-                        std::abs(int(t.gamepad.leftY))<6000&&!NativeSprinting();
+                    const bool neutral=t.gamepad.valid&&GamepadBridge::MovementStick(t.gamepad).neutral()&&!NativeSprinting();
                     followBody.update(body,t.id,t.tick,t.head,reference,turnPivot,
                         physicalRotation,physicalWalking&&neutral,feedback,snapRealign,walkSlideCredit,walkRecovery&&physicalWalking);
                 }else followBody.pause();
@@ -8484,7 +8483,8 @@ void __fastcall UpdateHook(void* self,void*) {
                 r.rotate=physicalRotation;r.walk=physicalWalking;r.follow=followBody.actor!=0;
                 r.turnDeg=feedback.turned*RoomscaleTrace::Degrees;r.speed=feedback.speed;
                 r.calls=feedback.calls;r.issued=feedback.issued;r.travelCm=feedback.travel*100;
-                r.blocked=feedback.blocked;r.stickX=t.gamepad.leftX;r.stickY=t.gamepad.leftY;
+                const auto movementStick=GamepadBridge::MovementStick(t.gamepad);
+                r.blocked=feedback.blocked;r.stickX=movementStick.x;r.stickY=movementStick.y;
                 r.pad=t.gamepad.valid!=0;r.age=now>=t.tick?unsigned(now-t.tick):999;
                 float actorYaw{};
                 if(turnActor&&ReadSprintMemory(turnActor+0x38,&actorYaw,4))r.bodyYaw=actorYaw*RoomscaleTrace::Degrees;

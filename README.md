@@ -132,7 +132,7 @@ All four gestures start enabled. Existing explicit assignments take precedence. 
 
 For the shoulder gestures, face forward and reach across your chest to the opposite shoulder. The mod estimates shoulder positions from the headset. Releasing early or moving away cancels Typhoon. Gripping elsewhere keeps its usual action, even if you then raise your hand. The sides stay the same in left-handed mode. You can keep walking, and the usual button shortcuts still work.
 
-Turn on **Live vibration** (`AugGestureVibration=1` under `[VR]`, default `0`) for a short buzz in the hand that sent the command. Typhoon gives feedback only after the hold completes. The buzz confirms the mod sent your command. The game still decides whether the aug can activate. Button shortcuts are unchanged.
+**Gesture vibration** is on by default. A short buzz in the hand you used confirms the mod sent your command. Typhoon gives feedback only after the hold completes. The game still checks energy and unlocks. You can switch the buzz off in Aug gestures or set `AugGestureVibration=0` under `[VR]`.
 
 Changes apply on Save without restarting. The game handles unlocks, energy and aug availability.
 

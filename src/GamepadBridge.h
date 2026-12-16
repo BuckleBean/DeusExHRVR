@@ -8,6 +8,11 @@ bool InteractionVisualHeld(uint64_t now);
 bool InteractionHeld(uint64_t now);
 // The most recent Interact press came from the left grip.
 bool LastInteractWasLeft();
+struct MovementAxes {
+    int x,y;
+    bool neutral()const{return x>-6000&&x<6000&&y>-6000&&y<6000;}
+};
+MovementAxes MovementStick(const Transport::Gamepad& pad);
 // Opt-in observation only. The native input adapter must match output buffer,
 // producer, accepted ring serial and action; this is NOT an admitted pickup.
 struct PickupInputDelivery {

@@ -127,7 +127,7 @@ AugGestureSilent=1
 ; Right hand at left shoulder defaults to Typhoon.
 AugGestureTyphoon=1
 ; Short vibration in the hand that sends an aug command.
-AugGestureVibration=0
+AugGestureVibration=1
 ; Temporary diagnostic, DEV > Diagnostics > Aug gesture grips. Off by default.
 AugGestureLog=0
 ; Raise a scoped gun to your eye to scope in (default 1, on); requires weapon motion. 0 = off.

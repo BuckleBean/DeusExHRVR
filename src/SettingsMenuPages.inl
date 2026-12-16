@@ -109,7 +109,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             {L"Left temple",L"Bring your left hand beside your left temple. Leave space between the controller and headset."},
             {L"Left hand to right shoulder",L"Reach across your chest with your left hand and use the left grip."},
             {L"Right hand to left shoulder",L"Reach across your chest with your right hand and use the right grip."},
-            {L"Live vibration",L"Feel a short buzz when a gesture sends an aug command. The game still checks energy and availability."},
+            {L"Gesture vibration",L"Feel a short buzz when a gesture sends an aug command. The game still checks energy and availability."},
             {L"Device width",L"Set the width of e-books and pocket secretaries in centimeters."},
             {L"Newspaper width",L"Set the width of newspapers in centimeters."}
         };
