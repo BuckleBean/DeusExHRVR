@@ -33,6 +33,42 @@ static bool between(V eye,V dir,V a,V b,V c){
     if(y<0||x+y>1)return false;
     float t=dot(v,q)/det;return t>0&&t<.999;
 }
+// The old sleeve vertices were pinned to the hand, even on a folded wrist.
+// Check the new moving connection against the two independently computed
+// contact rims. Both rims fit inside a sphere of radius 10 at each end.
+float surfaceDistance(V p,V a,V b,V c){
+    const V n=cross(b-a,c-a);
+    assert(len(n)>.001f);
+    if(dot(cross(b-a,p-a),n)>=0&&dot(cross(c-b,p-b),n)>=0&&dot(cross(a-c,p-c),n)>=0)
+        return std::abs(dot(unit(n),p-a));
+    return std::min({pointSegment(p,a,b),pointSegment(p,b,c),pointSegment(p,c,a)});
+}
+void checkBearing(const Mesh& m,const Input& input,const Pose& p,const Shape& s,int j,float& worst){
+    const int h=j?101:130;
+    const V axis=unit(m.bind[h]-m.bind[h-2]);
+    const auto& a=p.arm[j];
+    const V hand=p.world.undo(input.palms[j].apply(m.bind[h]-axis*11.4f));
+    const V sleeve=a.wrist-unit(a.wrist-a.elbow)*11.4f;
+    const V center=(hand+sleeve)*.5f;
+    const auto& part=m.part[m.count==223?8:2];
+    const auto& batch=m.batch[part.batch];
+    constexpr unsigned faces=2*Bearing::sides*(Bearing::rows-1);
+    assert(part.count>=2*faces);
+    const unsigned first=part.first+3*(part.count-(2-j)*faces);
+    for(unsigned i=0;i<faces;i++){
+        V v[3];
+        for(int k=0;k<3;k++){
+            auto index=batch.nodes[m.indices[first+i*3+k]];
+            assert(index>=m.bearing[j].first&&index<m.bearing[j].first+Bearing::vertices);
+            v[k]=s.position[index];
+            float miss=std::abs(pointSegment(v[k],hand,sleeve)-Bearing::radius);
+            worst=std::max(worst,miss);
+        }
+        const auto [x,y,z]=std::array<V,3>{v[0],v[1],v[2]};
+        assert(dot(cross(y-x,z-x),x-center)>0);
+        assert(surfaceDistance(hand,x,y,z)>10&&surfaceDistance(sleeve,x,y,z)>10);
+    }
+}
 void test(bool coat,unsigned mode,bool wrist=false){
     Mesh m;load(m,mode,coat);
     std::string path=wrist?"build-current/body-view/session-9840/poses"+std::to_string(mode)+".bin":folder+"poses.bin";
@@ -98,7 +134,7 @@ void test(bool coat,unsigned mode,bool wrist=false){
         bool both=false;
         assert(d.worst<1.60f&&!d.stretched);
         for(int j=0;j<2;j++){
-            const int h=j?101:130;
+
             auto a=profile(m,s,p.arm[j],j);
             if(wrist)assert(a.offset>=0&&a.offset<10.5f&&a.width>.74f&&a.width<1.15f&&a.narrowest>.70f);
             else assert(a.offset>=0&&a.offset<12&&a.width>.8f&&a.width<1.15f&&a.narrowest>.75f);
@@ -118,14 +154,8 @@ void test(bool coat,unsigned mode,bool wrist=false){
             if(!coat&&mode==2&&int(v.sample)==372){
                 assert(a.offset<5&&a.width>.95f&&a.width<1.05f);
             }
-            for(unsigned k=0;k<m.nodes.size();k++){
-                const auto& node=m.nodes[k];
-                // Verify every contact point in the original fixed hand band.
-                if(node.arm&&len(node.rest-m.bind[h])<=16){
-                    float error=len(s.position[k]-input.palms[j].apply(node.rest));
-                    maxSeam=std::max(maxSeam,error);
-                }
-            }
+            checkBearing(m,input,p,s,j,maxSeam);
+            assert(a.tipOffset>=0&&a.tipOffset<4&&std::abs(a.tipSlide)<(coat?17.f:2.f));
             if(wrist){
                 report<<v.sample<<','<<v.frame<<','<<j<<','<<cuff.minimum<<','<<cuff.maximum<<','<<cuff.crease<<','
                       <<cuff.underHalf<<','<<cuff.over60<<','<<a.offset/3<<','<<a.width<<','<<a.narrowest<<'\n';
@@ -167,7 +197,7 @@ void test(bool coat,unsigned mode,bool wrist=false){
         }
         pinched+=both;
     }
-    printf("%s %u frames %u failed %u max seam movement %.5f units\n",coat?"coat":"shirt",mode,frames,failed,maxSeam);
+    printf("%s %u frames %u failed %u max bearing radius error %.5f units\n",coat?"coat":"shirt",mode,frames,failed,maxSeam);
     printf("  broad below half area %u, folds over 60 degrees %u, key wrists %u, expanded %u and %u\n",half,creases,cases,allHalf,allCreases);
     assert(!failed&&maxSeam<.02f&&pinched<10&&allHalf==0);
     if(wrist){

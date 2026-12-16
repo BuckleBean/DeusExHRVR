@@ -328,11 +328,45 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         // or points exactly opposite. Fade as the arm straightens.
         const float guide=std::atan2(lateral,std::max(.45f,dot(bend,hint)));
         float aimAngle=guide*(.18f+.70f*strain)*ramp((depth-8)/22)*ramp((d-28)/43);
-        // Keep an inward swing from tucking the elbow into the ribs.
+        // Approximate the clothed torso by an oval running down the spine.
+        // Let the elbow pass in front of the chest. Keep the two sides apart.
+        const V ribs=spine[3].apply(bind[15]-V{0,12,0});
+        const V upright=spine[3].z;
+        auto clearanceAt=[&](V b){
+            const V v=b-ribs;
+            const V r=v-upright*std::clamp(dot(v,upright),-132.f,20.f);
+            return len({r.x,r.y*1.25f,r.z})-69.f;
+        };
+        // Follow the hand relative to the reach, so a head turn alone
+        // cannot trigger the tuck. Yield to knee clearance in a deep crouch.
+        const float outward=sign*(axis.y*hint.x-axis.x*hint.y);
+        const float tuck=ramp((outward-.36f)/.36f)*ramp((-sign*hint.x-.29f)/.25f)*
+            ramp((depth-8)/18)*ramp((d-36)/42)*(1-ramp((low-.35f)/.45f));
+        // Retain the relaxed elbow direction for ordinary grips.
         const float center=sign*(a.shoulder.x+axis.x*along);
         const float start=center+sign*bend.x*depth;
         const float end=center+sign*roll(bend,axis,aimAngle).x*depth;
         if(end<start)aimAngle*=std::clamp((start-57)/std::max(.01f,start-end),0.f,1.f);
+        if(tuck>0){
+            // Prefer a tucked upper arm and a straighter wrist. Average nearby
+            // solutions to prevent snapping at a change of preferred angle.
+            float sum=0,weighted=0,minimum=1.e9f;
+            for(int k=-16;k<=16;k++){
+                const float turn=k*6.f*rad;
+                V b=a.shoulder+axis*along+roll(bend,axis,turn)*depth;
+                const float gap=clearanceAt(b);
+                const float cost=.005f*penalty(gap-1)+.08f*penalty(3-gap)+
+                    .15f*penalty(19-sign*b.x)+.0008f*penalty(b.z-a.shoulder.z+10)+
+                    9.f*(1-dot(unit(b-a.wrist),hint))+.14f*turn*turn;
+                if(cost<minimum){
+                    const float r=std::exp(.75f*(cost-minimum));
+                    sum*=r;weighted*=r;minimum=cost;
+                }
+                float w=std::exp(.75f*(minimum-cost));
+                sum+=w;weighted+=turn*w;
+            }
+            aimAngle+=(weighted/sum-aimAngle)*tuck;
+        }
         a.guide=aimAngle;
         bend=roll(bend,axis,aimAngle);
         // Carry the preceding bend around the new shoulder-to-wrist axis.
@@ -388,7 +422,9 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
                 float best=1.e10f;
                 auto score=[&](float off){
                     const V b=elbow(rad*off);
-                    const float cost=.0015f*off*off+.07f*penalty(57-sign*b.x)+
+                    const float sideCost=(1-tuck)*penalty(57-sign*b.x)+
+                        tuck*(penalty(21-sign*b.x)+penalty(-clearanceAt(b)));
+                    const float cost=.0015f*off*off+.07f*sideCost+
                         .22f*penalty(59-clearance(a.wrist,b,k,hip))+.30f*penalty(62-len(b-k));
                     if(cost<best){a.elbow=b;swivel=off;best=cost;}
                 };

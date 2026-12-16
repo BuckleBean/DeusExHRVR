@@ -180,6 +180,11 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         const auto arm=profile(m,s,p.arm[j],j);
         b.middle[j]=copy(stats.middle[j]);b.offset[j]=arm.offset;
         b.width[j]=arm.width;b.narrowest[j]=arm.narrowest;
+        b.tipOffset[j]=arm.tipOffset;b.tipSlide[j]=arm.tipSlide;
+        const int h=j?101:130;
+        V along=unit(p.arm[j].wrist-p.arm[j].elbow);
+        V goal=unit(p.bone[h].rotate(m.bind[h]-m.bind[h-2]));
+        b.jointSpan[j]=Bearing::depth*len(along-goal);
         auto cuff=measureCuff(m.cuff[j],s.position);
         b.cuff[j]={cuff.panels,cuff.pairs,cuff.underHalf,cuff.over60,
                    cuff.minimum,cuff.maximum,cuff.crease};
