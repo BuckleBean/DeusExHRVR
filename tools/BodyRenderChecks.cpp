@@ -125,6 +125,12 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         assert(observation.offset[j]>=0&&observation.width[j]>.5f&&observation.width[j]<1.5f);
         assert(observation.narrowest[j]>.5f&&observation.narrowest[j]<=observation.width[j]);
         assert((observation.capDistance[j]>0)==(style==1));
+        auto& cuff=observation.cuff[j];
+        assert(cuff.panels==(shirt?14u:73u)&&cuff.pairs==(shirt?7u:88u));
+        assert(cuff.minimum>0&&cuff.maximum>=cuff.minimum);
+        assert(cuff.crease>=0&&cuff.crease<=180);
+        assert((cuff.minimum<.50f)==(cuff.underHalf>0));
+        assert((cuff.crease>60)==(cuff.over60>0));
     }
     assert(observation.drop[0]>0&&std::abs(observation.give[0])<=15.01f&&std::abs(observation.relief[0])<=54.01f);
     assert(observation.wrist[0]>0&&std::abs(observation.roll[0])<=180.01f);

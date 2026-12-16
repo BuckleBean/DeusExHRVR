@@ -1,6 +1,5 @@
-// Standalone x86. Session 36080, prepared by the local study. Use the
-// recorded wrist targets and hold the unobserved history at dt=0. Coat
-// and arms-only runs use the same inputs as the recorded shirt + body.
+// Standalone x86. Hold the recorded pose at dt=0. Replay the original shirt
+// input in both outfits and modes, then the recorded coat poses in each mode.
 #include "BodyGeometry.h"
 #include <cstdio>
 #include <string>
@@ -34,11 +33,14 @@ static bool between(V eye,V dir,V a,V b,V c){
     if(y<0||x+y>1)return false;
     float t=dot(v,q)/det;return t>0&&t<.999;
 }
-void test(bool coat,unsigned mode){
+void test(bool coat,unsigned mode,bool wrist=false){
     Mesh m;load(m,mode,coat);
-    std::ifstream records(folder+"poses.bin",std::ios::binary),view(folder+"view.bin",std::ios::binary);
-    std::ofstream report(folder+(coat?"coat":"shirt")+"-surface-"+std::to_string(mode)+".csv");
-    report<<"sample,frame,side,offset,width,narrowest,midLo,midHi,midRms,capNear,capAngle,capInView,reverse,area,capDepth,worst\n";
+    std::string path=wrist?"build-current/body-view/session-9840/poses"+std::to_string(mode)+".bin":folder+"poses.bin";
+    std::ifstream records(path,std::ios::binary),view(folder+"view.bin",std::ios::binary);
+    std::ofstream report("build-current/body-view/check-"+std::string(wrist?"wrist":coat?"coat":"shirt")+"-"+std::to_string(mode)+".csv");
+    unsigned cases=0,creases=0,half=0;
+    if(wrist)report<<"sample,frame,side,minArea,maxArea,addedFold,underHalf,over60,offset,width,narrowest\n";
+    else report<<"sample,frame,side,offset,width,narrowest,midLo,midHi,midRms,capNear,capAngle,capInView,reverse,area,capDepth,worst\n";
     unsigned frames=0,failed=0,pinched=0;float maxSeam=0;
     for(int j=0;j<2;j++)for(auto& ring:m.section[j]){
         unsigned count=0;for(auto d:ring.diameter)count+=d>0;
@@ -47,7 +49,7 @@ void test(bool coat,unsigned mode){
     Record v{};
     assert(records&&view&&report);
     while(records.read((char*)&v,sizeof v)){
-        V eye{},gaze{};assert(view.read((char*)&eye,12)&&view.read((char*)&gaze,12));
+        V eye{},gaze{};if(!wrist)assert(view.read((char*)&eye,12)&&view.read((char*)&gaze,12));
         Input input{};Gait g{};Pose p{};Shape s{};
         input.height=v.height;g.posture.owner=g.owner=input.owner=1;
         g.posture.mode=mode;g.posture.frame=g.frame=input.frame=1;
@@ -74,7 +76,7 @@ void test(bool coat,unsigned mode){
             float err=0;
             for(int j=0;j<2;j++){
                 auto a=v.joints[j];auto& b=q.arm[j];
-                err=std::max({err,len(b.shoulder-a[0]),len(b.elbow-a[1]),len(b.wrist-a[2]),len(q.hip[j]-a[3])});
+                err=std::max({err,len(b.shoulder-a[0]),len(b.elbow-a[1]),len(b.wrist-a[2]),mode==1?0.f:len(q.hip[j]-a[3])});
             }
             if(err<best){p=q;best=err;}
         }
@@ -87,7 +89,16 @@ void test(bool coat,unsigned mode){
         for(int j=0;j<2;j++){
             const int h=j?101:130;
             auto a=profile(m,s,p.arm[j],j);
-            assert(a.offset>=0&&a.offset<12&&a.width>.8f&&a.width<1.15f&&a.narrowest>.75f);
+            if(wrist)assert(a.offset>=0&&a.offset<10.5f&&a.width>.74f&&a.width<1.15f&&a.narrowest>.70f);
+            else assert(a.offset>=0&&a.offset<12&&a.width>.8f&&a.width<1.15f&&a.narrowest>.75f);
+            auto cuff=measureCuff(m.cuff[j],s.position);
+            assert(cuff.panels==(coat?73u:14u)&&cuff.pairs==(coat?88u:7u));
+            assert(cuff.minimum>=0&&cuff.maximum>=cuff.minimum&&cuff.crease>=0);
+            half+=cuff.underHalf;creases+=cuff.over60;
+            if(wrist&&((v.sample==48&&j==0)||v.sample==846||(v.sample==1010&&j==0))){
+                assert(cuff.minimum>.65f&&cuff.maximum<1.6f);
+                cases++;
+            }
             const auto r=d.middle[j];assert(r.count>0);
             both|=r.low<.75f&&r.high>1.25f;
             if(!coat&&mode==2&&int(v.sample)==372){
@@ -96,10 +107,15 @@ void test(bool coat,unsigned mode){
             for(unsigned k=0;k<m.nodes.size();k++){
                 const auto& node=m.nodes[k];
                 // Verify every contact point in the original fixed hand band.
-                if(node.arm&&len(node.rest-m.bind[h])<=15){
+                if(node.arm&&len(node.rest-m.bind[h])<=16){
                     float error=len(s.position[k]-input.palms[j].apply(node.rest));
                     maxSeam=std::max(maxSeam,error);
                 }
+            }
+            if(wrist){
+                report<<v.sample<<','<<v.frame<<','<<j<<','<<cuff.minimum<<','<<cuff.maximum<<','<<cuff.crease<<','
+                      <<cuff.underHalf<<','<<cuff.over60<<','<<a.offset/3<<','<<a.width<<','<<a.narrowest<<'\n';
+                continue;
             }
             float nearEye=999,angle=180,area=999,depth=0;unsigned reverse=0,hits=0;
             for(auto& cap:m.caps)if((m.nodes[cap.rim.front()].rest.x>0)==j){
@@ -138,9 +154,18 @@ void test(bool coat,unsigned mode){
         pinched+=both;
     }
     printf("%s %u frames %u failed %u max seam movement %.5f units\n",coat?"coat":"shirt",mode,frames,failed,maxSeam);
-    assert(frames==1312&&!failed&&maxSeam<.02f&&pinched<10);
+    printf("  below half area %u, folds over 60 degrees %u, key wrists %u\n",half,creases,cases);
+    assert(!failed&&maxSeam<.02f&&pinched<10);
+    if(wrist){
+        assert(frames==(mode==1?539:647)&&cases==(mode==1?1:3));
+        assert(half<5&&creases<(mode==1?1500u:400u));
+    }else{
+        assert(frames==1312);
+        if(!coat)assert(half==0&&creases==0);
+    }
 }
 int main(){
     setvbuf(stdout,nullptr,_IONBF,0);
     for(bool coat:{true,false})for(unsigned mode:{1u,2u})test(coat,mode);
+    for(unsigned mode:{1u,2u})test(true,mode,true);
 }

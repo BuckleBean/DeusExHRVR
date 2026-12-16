@@ -171,6 +171,9 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         const auto arm=profile(m,s,p.arm[j],j);
         b.middle[j]=copy(stats.middle[j]);b.offset[j]=arm.offset;
         b.width[j]=arm.width;b.narrowest[j]=arm.narrowest;
+        auto cuff=measureCuff(m.cuff[j],s.position);
+        b.cuff[j]={cuff.panels,cuff.pairs,cuff.underHalf,cuff.over60,
+                   cuff.minimum,cuff.maximum,cuff.crease};
     }
     for(const auto& cap:m.caps){
         int j=m.nodes[cap.rim.front()].rest.x>0;
