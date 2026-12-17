@@ -408,10 +408,10 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         const float dt=posture.dt;
         const float travel=len(hint-posture.priorHand[j])+len(reach-posture.priorReach[j])/110;
         const float speed=travel/std::max(.004f,dt);
-        const bool hadGuide=len(posture.priorHand[j])>.5f&&dt>0;
+        const bool hadGuide=len(posture.priorHand[j])>.5f&&len(posture.bend[j])>.5f;
         // Two elbow positions can fit the same hand. Discourage switching
         // sides on a small tilt, but release this preference on a fast turn.
-        const float stability=hadGuide?1.5f*(1-ramp((speed-1.f)/2.f)):0.f;
+        const float stability=hadGuide?12.f*(1-ramp((speed-1.f)/4.f)):0.f;
         if(correction>0){
             float sum=0,weighted=0,minimum=1.e9f;
             for(int k=-16;k<=16;k++){
@@ -427,7 +427,7 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
                 const float match=dot(plane,n)-dot(plane,fore)*dot(hint,n)/
                                   std::max(.06f,1+dot(hint,fore));
                 const float cost=24*penalty(-.15f-match)+60*penalty(across-.48f)+
-                    stability*penalty(change-45*rad)+.68f*penalty(std::abs(theta-aimAngle))+
+                    stability*penalty(change-20*rad)+.68f*penalty(std::abs(theta-aimAngle))+
                     (8+8*load)*(1-dot(fore,jointLine))+15*penalty(across-.27f)+
                     .12f*penalty(-clearanceAt(b))+.065f*penalty(21-sign*b.x)+
                     .001f*penalty(b.z-a.shoulder.z+8)+.004f*tuck*penalty(clearanceAt(b)-2);
@@ -443,8 +443,12 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         aimAngle+=(sign*100.f*rad-aimAngle)*around;
         // Keep a pure twist in the forearm. Reconsider the preferred elbow
         // as soon as the hand points elsewhere or the reach changes.
-        if(len(posture.bend[j])>.5f&&hadGuide){
-            aimAngle=posture.priorGuide[j]+(aimAngle-posture.priorGuide[j])*ramp((speed-.025f)/.28f);
+        if(hadGuide){
+            // Limit a change of preferred side to the motion that motivated
+            // it. A few degrees at the hand cannot demand a half-turn.
+            const float delta=(aimAngle-posture.priorGuide[j])*ramp((speed-.025f)/.28f);
+            // A second solve at the same tick cannot advance the swivel.
+            aimAngle=posture.priorGuide[j]+(dt>0?std::clamp(delta,-travel,travel):0.f);
         }
         posture.priorGuide[j]=a.guide=aimAngle;
         posture.priorHand[j]=hint;posture.priorReach[j]=reach;

@@ -49,10 +49,14 @@ struct Cuff {
     std::vector<Panel> panels;
     std::vector<Fold> folds;
 };
-// The two rims meet at the same center. Only the outside arc between
-// the two cross sections can show. Keep it within the cuff diameter.
+// A bevel joins the hand rim and the end of the forearm. Their common
+// tangent limits the exposed face on the outside of a bend.
 struct Collar {
     static constexpr unsigned sides=24,rows=12,vertices=(rows-1)*sides+2;
+    static constexpr unsigned shaftRows=4,shaftVertices=shaftRows*sides;
+    static constexpr unsigned shaftFaces=2*(shaftRows-1)*sides;
+    static constexpr float inset[shaftRows]={0,10,21,37};
+    static float radiusAt(float depth){return 8.7f+ramp((32-depth)/32);}
     static constexpr float radius=10.10f,depth=wristDepth;
     unsigned first{};
 };
@@ -268,7 +272,9 @@ inline bool format(const uint32_t* attrs,unsigned n,unsigned stride){
 inline bool addCollars(Mesh& m){
     auto& part=m.part[m.count==223?8:2];
     auto& batch=m.batch[part.batch];
-    if(!part.count||batch.stride!=52||batch.nodes.size()+2*Collar::vertices>=65536)return false;
+    const bool coat=m.count==223;
+    const unsigned count=Collar::vertices+(coat?Collar::shaftVertices:0);
+    if(!part.count||batch.stride!=52||batch.nodes.size()+2*count>=65536)return false;
     std::vector<uint16_t> extra;
     constexpr unsigned n=Collar::sides,last=Collar::vertices-1;
     for(int side=0;side<2;side++){
@@ -315,6 +321,33 @@ inline bool addCollars(Mesh& m){
             }
         }
         vertex({0,0,-1});
+        // Only a thin strip of the original mechanism extends below the
+        // coat. Continue the metal forearm up inside the shortened sleeve.
+        if(coat){
+            // At 80% of arm length the hem can pull back past the probe.
+            // Follow opposing points of the metal shaft under it instead.
+            const int h=side?101:130;
+            const float depth=.2f*len(m.bind[h]-m.bind[h-2])-wristDepth;
+            const float t=depth/Collar::inset[1];
+            if(t<0||t>1)return false;
+            auto& section=m.section[side][5];section={};
+            const unsigned start=joint.first+Collar::vertices;
+            for(unsigned k=0;k<n/2;k++){
+                for(unsigned offset:{0u,n/2}){
+                    const unsigned a=start+k+offset;
+                    section.point[k+(offset?16:0)]={a,a+n,a,1-t,t,0};
+                }
+                section.diameter[k]=2*((1-t)*Collar::radiusAt(0)+t*Collar::radiusAt(Collar::inset[1]));
+            }
+        }
+        if(coat)for(unsigned row=0;row<Collar::shaftRows;row++){
+            for(unsigned i=0;i<n;i++){
+                const unsigned a=last+1+row*n+i,b=last+1+row*n+(i+1)%n;
+                const float phi=360*rad*i/n;
+                vertex({std::cos(phi),std::sin(phi),0});
+                if(row+1<Collar::shaftRows){face(a,a+n,b);face(b,a+n,b+n);}
+            }
+        }
     }
     const unsigned insert=part.first+3*part.count;
     m.indices.insert(m.indices.begin()+insert,extra.begin(),extra.end());
@@ -438,6 +471,48 @@ template<class Read> bool prepare(Mesh& out,Read read){
             }
         }
     }
+    if(coat){
+        // The projecting right hem is in part 8 with the metal arm. The
+        // left hem is in part 1. Follow the connected fabric on the right
+        // from the far side of the wrist, including the shared seam.
+        const V wrist=out.bind[130],axis=unit(wrist-out.bind[128]);
+        auto atTip=[&](unsigned index){
+            auto& v=out.nodes[index];
+            return v.arm&&len(v.rest-wrist)<55&&dot(v.rest-wrist,axis)>-17;
+        };
+        for(auto& v:out.nodes)
+            if(v.arm&&len(v.rest-wrist)<55&&dot(v.rest-wrist,axis)>2)v.sleeve=true;
+        for(bool changed=true;changed;){
+            changed=false;
+            for(auto edge:out.edges){
+                auto& a=out.nodes[edge.a];auto& b=out.nodes[edge.b];
+                if(a.sleeve==b.sleeve||!(atTip(edge.a)||atTip(edge.b)))continue;
+                a.sleeve=b.sleeve=changed=true;
+            }
+        }
+        // Fit each sleeve to the forearm once. Keep the cloth and its
+        // lining together and keep the metal arm at its original length.
+        for(auto& v:out.nodes)if(v.sleeve){
+            const int h=v.rest.x>0?101:130;
+            V along=unit(out.bind[h]-out.bind[h-2]),delta=v.rest-out.bind[h];
+            if(len(delta)<118)
+                v.rest=v.rest-along*(31.f*std::clamp((dot(delta,along)+90.f)/106.f,0.f,1.f));
+        }
+        // Keep the original metal strip just below the wrist surface.
+        for(auto& v:out.nodes)if(v.arm&&!v.sleeve){
+            const int h=v.rest.x>0?101:130;
+            const V along=unit(out.bind[h]-out.bind[h-2]);
+            const V joint=out.bind[h]-along*wristDepth;
+            const V delta=v.rest-joint;
+            const float depth=-dot(delta,along);
+            const V radial=delta+along*depth;
+            if(len(delta)<60){
+                const float tuck=1-ramp((depth-23)/23);
+                v.rest=v.rest-radial*(.46f*tuck)-along*(10.f*tuck);
+            }
+        }
+        for(auto& edge:out.edges)edge.length=len(out.nodes[edge.a].rest-out.nodes[edge.b].rest);
+    }
     unsigned total=out.mode==1?(coat?1624:6152):(coat?7507:11247);
     sections(out);
     prepareCuffs(out);
@@ -474,6 +549,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     // Let the wrist turn and the forearm roll around its own long axis.
     Frame band[2][33];
     V restAxis[2],shaft[2],palmAxis[2];float retract[2],extension[2];
+    V terminal[2],hinge[2];float share[2];
     for(int j=0;j<2;j++){
         const auto& arm=p.arm[j];
         const int h=j?101:130;
@@ -483,7 +559,11 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         palmAxis[j]=unit(p.bone[h-1].rotate(restAxis[j]));
         // Only the fabric extends past the hand at rest. Draw it back
         // for a bent wrist while leaving the inner metal cuff in place.
-        retract[j]=15.f*ramp((.85f-dot(shaft[j],palmAxis[j]))/.87f);
+        const float bend=std::acos(std::clamp(dot(shaft[j],palmAxis[j]),-1.f,1.f))/rad;
+        retract[j]=std::clamp((bend-25.f)*.23f,0.f,21.f);
+        hinge[j]=unit(cross(shaft[j],palmAxis[j]));
+        share[j]=std::min(30.f,bend*.50f)*rad;
+        terminal[j]=roll(shaft[j],hinge[j],share[j]);
         for(int k=0;k<=32;k++)band[j][k]=rotateAbout(p.bone[h-2],shaft[j],
             arm.relief*ramp(k/25.f));
     }
@@ -518,7 +598,16 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 const float t0=std::clamp((z-wristDepth)/(73-wristDepth),0.f,1.f);
                 const float along=node.sleeve?ramp(t0):t0*(1+.28f*(1-t0));
                 q=q-shaft[side]*(extension[side]*along);
-                if(node.sleeve)q=q-shaft[side]*(retract[side]*std::clamp((54-z)/65,0.f,1.f));
+                if(node.sleeve)q=q-shaft[side]*(retract[side]*std::clamp((66-z)/54,0.f,1.f));
+                else if(z<wristDepth+32){
+                    // Let the last part of the metal arm turn into the hand.
+                    const float depth=z-wristDepth;
+                    const float theta=share[side]*ramp((32-depth)/32);
+                    const V offset=q-arm.joint;
+                    const V center=shaft[side]*dot(offset,shaft[side]);
+                    q=arm.joint+center+roll(offset-center,hinge[side],theta);
+                    rot=rotateAbout(rot,hinge[side],theta);
+                }
             }
             if(m.mode==2&&x<108){
                 const V shoulder=p.bone[15].apply(v);
@@ -578,7 +667,8 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     // Push opposing points apart without locking the entire cross section.
     // Ease off in the last seam passes so long edges can still relax.
     auto preserveWidth=[&](float amount,const std::vector<float>& weights){
-        for(int j=0;j<2;j++)for(auto& ring:m.section[j])for(int k=0;k<16;k++){
+        for(int j=0;j<2;j++)for(int i=0;i<(m.count==223?5:6);i++)for(int k=0;k<16;k++){
+            const auto& ring=m.section[j][i];
             float size=ring.diameter[k]*.94f;
             if(!size)continue;
             auto& a=ring.point[k];auto& b=ring.point[k+16];
@@ -677,12 +767,51 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         }
     }
     for(int j=0;j<2;j++){
-        const int h=j?101:130;
-        const auto& helper=p.bone[h-1];
-        for(unsigned i=m.collar[j].first;i<m.collar[j].first+Collar::vertices;i++){
-            V n=unit(helper.rotate(m.nodes[i].rest));
-            pos[i]=p.arm[j].joint+n*Collar::radius;
-            s.rotation[i]=basis(n,helper.z);
+        const V seam=terminal[j];
+        const V x=unit(seam+palmAxis[j],basis(seam,{0,0,1}).y);
+        const auto flat=basis(x,seam-palmAxis[j]);
+        const V y=flat.y,normal=flat.z;
+        const float half=std::clamp(.5f*std::acos(std::clamp(dot(seam,palmAxis[j]),-1.f,1.f)),
+                                    4.f*rad,84.f*rad);
+        const unsigned first=m.collar[j].first;
+        auto place=[&](unsigned k,V point,V n){
+            pos[first+k]=p.arm[j].joint+point*Collar::radius;
+            s.rotation[first+k]=basis(n,x);
+        };
+        const float w=std::cos(half),d=std::sin(half);
+        // The connecting surface follows straight lines between the two
+        // tilted rims, with a shallow bevel between them.
+        place(0,y,y);
+        for(unsigned row=1;row<Collar::rows;row++){
+            const float t=180*rad*row/Collar::rows;
+            const float c=std::cos(t),r=std::sin(t);
+            for(unsigned i=0;i<Collar::sides;i++){
+                const unsigned k=1+(row-1)*Collar::sides+i;
+                const unsigned face=i/6;
+                const float a=(i%6)/3.f-1;
+                const float round=std::min(.014f,.7f*(1-(face%2?d:w)))*(1-a*a);
+                const float u=face==0?w+round:face==1?-w*a:face==2?-w-round:w*a;
+                const float v=face==0?d*a:face==1?d+round:face==2?-d*a:-d-round;
+                const V point=y*c+(normal*u+x*v)*r;
+                const V side=face==0?normal:face==1?x:face==2?normal*(-1.f):x*(-1.f);
+                V outward=side;
+                if(i%6==0)outward=unit(side+(face==0?x*(-1.f):face==1?normal:face==2?x:normal*(-1.f)));
+                place(k,point,unit(outward*r+y*c));
+            }
+        }
+        place(Collar::vertices-1,y*(-1.f),y*(-1.f));
+        if(m.count==223){
+            const auto frame=basis(shaft[j],p.bone[j?99:128].z);
+            for(unsigned row=0;row<Collar::shaftRows;row++){
+                const float depth=Collar::inset[row],weight=ramp((32-depth)/32);
+                for(unsigned i=0;i<Collar::sides;i++){
+                    const unsigned k=first+Collar::vertices+row*Collar::sides+i;
+                    const V v=m.nodes[k].rest;
+                    const V n=roll(frame.y*v.x+frame.z*v.y,hinge[j],share[j]*weight);
+                    pos[k]=p.arm[j].joint-shaft[j]*depth+n*Collar::radiusAt(depth);
+                    s.rotation[k]=basis(n,shaft[j]);
+                }
+            }
         }
     }
     for(auto& cap:m.caps){

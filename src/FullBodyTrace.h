@@ -159,6 +159,7 @@ struct Generated {
     Point origin{},axis{},room{},joint[2][6]{},normal[2]{};
     float low{},height{},look{},stretch{},nearTorso{},front{},peakBend[2]{};
     float elbowGuide[2]{},elbowSwivel[2]{},peakElbow[2]{};
+    float guideStep[2]{},seamSpan[2]{},cuffSetback[2]{};
     float tipOffset[2]{},tipSlide[2]{},jointSpan[2]{};
     float wristShare[2]{},knuckleBend[2]{},rimHeight[2]{};
     float across[2]{},flex[2]{},shaftLength[2]{},quietElbow[2]{};
@@ -463,6 +464,7 @@ inline void write(FILE* f,const Sample& s){
             pair("wristShare",b.wristShare);pair("knuckleBend",b.knuckleBend);pair("rimHeight",b.rimHeight);
             pair("across",b.across);pair("flex",b.flex);pair("shaftLength",b.shaftLength);
             pair("quietElbow",b.quietElbow);
+            pair("guideStep",b.guideStep);pair("seamSpan",b.seamSpan);pair("cuffSetback",b.cuffSetback);
             fprintf(f," jointCenter");point(f,b.jointCenter[0]);point(f,b.jointCenter[1]);
             for(unsigned j=0;j<2;j++){
                 const auto& c=b.cuff[j];
@@ -502,7 +504,7 @@ inline void flush(){
     if(LogState::open(Index,&file,path,"a")){
         configure(false);return;
     }
-    fprintf(file,"# FullBodyLog v9 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=arcToHandRimCenterUnits wristShareAndKnuckleBend=degrees rimHeight=radialExcessUnits acrossAndFlex=handLocalDegrees shaftLength=elbowToWristCenterUnits quietElbow=pathUnitsDuringHandSpeedBelow15UnitsAnd0.70RadPerSec totals=packets,groups,fallbacks,refusals widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
+    fprintf(file,"# FullBodyLog v10 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=arcToHandRimCenterUnits wristShareAndKnuckleBend=degrees rimHeight=radialExcessUnits acrossAndFlex=handLocalDegrees shaftLength=elbowToWristCenterUnits quietElbow=pathUnitsDuringHandSpeedBelow15UnitsAnd0.70RadPerSec guideStep=peakDegrees seamSpan=outerBridgeUnits cuffSetback=hemBehindPivotUnitsShirtZero totals=packets,groups,fallbacks,refusals widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
             GetCurrentProcessId(),contention.load());
     unsigned count=0;
     do {write(file,s);++count;}while(count<Capacity&&take(s,GetTickCount64()));

@@ -125,6 +125,7 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
     static V ankle[2]{},previousElbow[2]{},previousTarget[2]{};
     static Frame previousPalm[2]{};
     static float quietTravel[2]{};
+    static float lastGuide[2]{},guideStep[2]{};
     static float peakElbow[2]{};
     static float peak[2]{},lastRoll[2]{},peakRoll[2]{},peakAnkle[2]{};
     static unsigned steps{},mode{};
@@ -159,13 +160,15 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
             if(dt>0&&len(a.wrist-previousTarget[j])<=15*dt&&change<=.70f*dt)
                 quietTravel[j]+=travel;
             peakRoll[j]=std::max(peakRoll[j],std::abs(angleDelta(relative-lastRoll[j]))/rad);
+            guideStep[j]=std::max(guideStep[j],std::abs(angleDelta(a.guide-lastGuide[j]))/rad);
             V step=p.foot[j]-ankle[j];step.z=0;
             peakAnkle[j]=std::max(peakAnkle[j],len(step));
         }
         previous[j]=normal;
         previousElbow[j]=a.elbow;
         previousTarget[j]=a.wrist;previousPalm[j]=p.bone[h];
-        if(fresh)quietTravel[j]=0;
+        if(fresh)quietTravel[j]=guideStep[j]=0;
+        lastGuide[j]=a.guide;
         ankle[j]=p.foot[j];lastRoll[j]=relative;
         if(!trace.active)continue;
         b.drop[j]=eye.z-a.shoulder.z;
@@ -176,6 +179,7 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         b.elbowSwivel[j]=std::atan2(dot(axis,cross(down,actual)),dot(down,actual))/rad;
         b.peakElbow[j]=peakElbow[j];peakElbow[j]=0;
         b.quietElbow[j]=quietTravel[j];quietTravel[j]=0;
+        b.guideStep[j]=guideStep[j];guideStep[j]=0;
         b.give[j]=a.give/rad;b.relief[j]=a.relief/rad;
         b.roll[j]=relative/rad;b.wrist[j]=angle(p.bone[h].rotate(fore),a.wrist-a.elbow);
         if(m.mode==2)b.knee[j]=angle(p.knee[j]-p.hip[j],p.foot[j]-p.knee[j]);
@@ -223,6 +227,19 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         b.shaftLength[j]=len(center-p.arm[j].elbow);
         b.jointCenter[j]=point(p.world.apply(center));
         b.rimHeight[j]=rimHeight(m,p,s,j);
+        // The two corners of the outer bridge are opposite ends of the
+        // short side of its middle ring. Measure the actual output vertices.
+        const unsigned rim=first+1+(Collar::rows/2-1)*Collar::sides;
+        b.seamSpan[j]=len(s.position[rim]-s.position[rim+Collar::sides/4]);
+        if(m.count==223){
+            float setback=1000;
+            for(unsigned i=0;i<m.nodes.size();i++){
+                const auto& v=m.nodes[i];
+                if(v.sleeve&&(v.rest.x>0)==j&&len(v.rest-m.bind[h])<60)
+                    setback=std::min(setback,dot(center-s.position[i],shaft));
+            }
+            b.cuffSetback[j]=setback;
+        }
         auto cuff=measureCuff(m.cuff[j],s.position);
         b.cuff[j]={cuff.panels,cuff.pairs,cuff.underHalf,cuff.over60,
                    cuff.minimum,cuff.maximum,cuff.crease};

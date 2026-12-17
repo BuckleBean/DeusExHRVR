@@ -91,9 +91,21 @@ void turnAndHold(const Mesh& m){
             const V x=lerp(a.x,b.x,t-k),y=lerp(a.y,b.y,t-k);
             const V target=lerp(a.wrist,b.wrist,t-k);
             in.palms[1]=basis(x,cross(x,y)).at(m.bind[101],target);
+            const auto before=gait.posture;
             Pose p{};assert(solve(m.bind.data(),in,gait,m.mode,p));
             const auto& arm=p.arm[1];
             assert(len(p.world.apply(arm.wrist)-target)<.01f);
+            if(step){
+                // A tiny change in hand direction or reach must not
+                // switch the elbow to a different solution in one frame.
+                const auto& after=gait.posture;
+                const float travel=len(after.priorHand[1]-before.priorHand[1])+
+                                   len(after.priorReach[1]-before.priorReach[1])/110;
+                assert(std::abs(arm.guide-before.priorGuide[1])<=travel+.0001f);
+                Gait repeat=gait;
+                Pose again{};assert(solve(m.bind.data(),in,repeat,m.mode,again));
+                assert(again.arm[1].guide==arm.guide);
+            }
             if(!step)initial=arm.elbow;
             else assert(len(arm.elbow-last)<1.02f*interval);
             if(t==6){

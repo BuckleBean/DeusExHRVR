@@ -52,11 +52,15 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
     const auto& part=m.part[m.count==223?8:2];
     const auto& batch=m.batch[part.batch];
     constexpr unsigned faces=2*Collar::sides*(Collar::rows-1);
-    assert(part.count>=2*faces);
-    const unsigned first=part.first+3*(part.count-(2-j)*faces);
+    const unsigned total=faces+(m.count==223?Collar::shaftFaces:0);
+    assert(part.count>=2*total);
+    const unsigned first=part.first+3*(part.count-(2-j)*total);
     V probe[24];
     for(int side=0;side<2;side++){
-        const V axis=side?shaft:unit(helper.rotate(fore));
+        const V palm=unit(helper.rotate(fore));
+        const V hinge=unit(cross(shaft,palm));
+        const float angle=std::acos(std::clamp(dot(shaft,palm),-1.f,1.f));
+        const V axis=side?roll(shaft,hinge,std::min(30*rad,angle*.5f)):palm;
         const auto ring=basis(axis,{0,0,1});
         for(int k=0;k<12;k++){
             float theta=rad*(30*k+7.63f);
@@ -76,6 +80,26 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
         const V normal=cross(v[1]-v[0],v[2]-v[0]);
         assert(len(normal)>.001f);
         for(auto point:probe)assert(dot(normal,point-v[0])<0);
+        if(m.count==223)for(unsigned k=0;k<Collar::sides;k++)
+            assert(dot(normal,s.position[firstVertex+Collar::vertices+k]-v[0])<0);
+    }
+    if(m.count==223){
+        const unsigned start=firstVertex+Collar::vertices;
+        for(unsigned i=faces;i<total;i++){
+            V v[3];V outward{};
+            for(unsigned k=0;k<3;k++){
+                auto index=batch.nodes[m.indices[first+i*3+k]];
+                assert(index>=start&&index<start+Collar::shaftVertices);
+                v[k]=s.position[index];
+                outward=outward+s.rotation[index].x;
+            }
+            assert(dot(cross(v[1]-v[0],v[2]-v[0]),outward)>0);
+        }
+        for(unsigned k=0;k<Collar::sides;k++){
+            const auto point=s.position[start+(Collar::shaftRows-1)*Collar::sides+k];
+            assert(dot(center-point,shaft)>36);
+            assert(len(cross(point-center,shaft))>8);
+        }
     }
     const float height=rimHeight(m,p,s,j);
     assert(std::isfinite(height)&&height<.34f);
@@ -151,11 +175,13 @@ void test(bool coat,unsigned mode,bool wrist=false){
             if(wrist)assert(a.offset>=0&&a.offset<10.5f&&a.width>.74f&&a.width<1.15f&&a.narrowest>.70f);
             else assert(a.offset>=0&&a.offset<12&&a.width>.8f&&a.width<1.15f&&a.narrowest>.75f);
             auto cuff=measureCuff(m.cuff[j],s.position);
-            assert(cuff.panels==(coat?126u:117u)&&cuff.pairs==(coat?166u:135u));
+            // The fitted coat hem changes which panels face out, and which
+            // meet the area threshold. Check both exact counts on each arm.
+            assert(cuff.panels==(coat?74u:117u)&&cuff.pairs==(coat?92u:135u));
             assert(cuff.minimum>=0&&cuff.maximum>=cuff.minimum&&cuff.crease>=0);
             allHalf+=cuff.underHalf;allCreases+=cuff.over60;
             auto broad=measureCuff(large[j],s.position);
-            assert(broad.panels==(coat?73u:14u)&&broad.pairs==(coat?88u:7u));
+            assert(broad.panels==(coat?38u:14u)&&broad.pairs==(coat?41u:7u));
             half+=broad.underHalf;creases+=broad.over60;
             if(wrist&&((v.sample==48&&j==0)||v.sample==846||(v.sample==1010&&j==0))){
                 assert(broad.minimum>.65f&&broad.maximum<1.6f);
