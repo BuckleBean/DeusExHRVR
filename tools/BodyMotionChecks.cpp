@@ -210,7 +210,34 @@ void footTransfer(const Mesh& m){
     assert(drop>6&&drop<18);
     for(int j=0;j<2;j++)assert(std::abs(a.arm[j].shoulder.z-b.arm[j].shoulder.z)<drop*.3f);
 }
+void constantTravel(const Mesh& m){
+    if(m.mode!=2)return;
+    // The game can submit several frames in a single GetTickCount64 tick.
+    for(int hz:{90,144})for(float speed:{1500.f,2300.f})for(int repeat:{1,2}){
+        Gait g{};Pose prev{};float peak=0;
+        for(int i=0;i<hz*4;i++){
+            Input in{};in.frame=i+1;in.owner=1;in.height=561;
+            in.motionSeconds=10.+double(i)/hz;
+            in.tick=1000+uint64_t((i*64/hz)*15.625);
+            // Repeated positions model a render rate above the player update rate.
+            in.player.y=-speed*(i/repeat*repeat)/hz;in.world.p=in.player+V{0,-31,0};
+            for(int j=0;j<2;j++)in.palms[j]=Frame{}.at(m.bind[j?101:130],
+                in.player+V{j?55.f:-55.f,-100,465});
+            Pose p{};assert(solve(m.bind.data(),in,g,m.mode,p));
+            if(i>=hz){
+                assert(std::abs(g.speed-speed)<.01f*speed);
+                for(int j=0;j<2;j++){
+                    peak=std::max(peak,len(p.foot[j]-prev.foot[j])/3);
+                    assert(len(p.knee[j]-prev.knee[j])/3<8.f);
+                }
+            }
+            prev=p;
+        }
+        assert(peak>1&&peak<10);
+    }
+}
 void sweep(const Mesh& m){
+    constantTravel(m);
     footTransfer(m);
     // Sweep across the signed half-turn with the wrist position fixed.
     Gait g{};Input in{};in.height=561;in.owner=5;in.tick=1000;

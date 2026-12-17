@@ -4,6 +4,7 @@
 #include "FullBodyTrace.h"
 #include "CameraMath.h"
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <d3d11.h>
@@ -122,19 +123,21 @@ struct BodyObservation {
 // in body space so that snap turns do not count as an elbow jump.
 inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,const Mesh& m,const Shape& s){
     static V previous[2]{};
-    static V ankle[2]{},previousElbow[2]{},previousTarget[2]{};
+    static V previousShoulder[2]{};
+    static float peakShoulder[2]{};
+    static V ankle[2]{},lastKnee[2]{},previousElbow[2]{},previousTarget[2]{};
     static Frame previousPalm[2]{};
     static float quietTravel[2]{};
     static float lastGuide[2]{},guideStep[2]{};
     static float peakElbow[2]{};
-    static float peak[2]{},lastRoll[2]{},peakRoll[2]{},peakAnkle[2]{};
+    static float peak[2]{},lastRoll[2]{},peakRoll[2]{},peakKnee[2]{},peakAnkle[2]{};
     static unsigned steps{},mode{};
     static uint64_t tick{},frame{};
     static uintptr_t owner{};
     bool fresh=owner!=in.owner||mode!=m.mode||in.tick<tick||in.tick-tick>200||in.frame<frame;
     if(fresh){
         steps=0;
-        for(int j=0;j<2;j++)peak[j]=peakRoll[j]=peakAnkle[j]=peakElbow[j]=0;
+        for(int j=0;j<2;j++)peak[j]=peakShoulder[j]=peakRoll[j]=peakKnee[j]=peakAnkle[j]=peakElbow[j]=0;
     }
     const bool next=!fresh&&frame!=in.frame;
     auto point=[](V v){return FullBodyTrace::Point{v.x,v.y,v.z};};
@@ -153,6 +156,7 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
             peak[j]=std::max(peak[j],angle(previous[j],normal));
             const float travel=len(a.elbow-previousElbow[j]);
             peakElbow[j]=std::max(peakElbow[j],travel);
+            peakShoulder[j]=std::max(peakShoulder[j],len(a.shoulder-eye-previousShoulder[j]));
             // Use the full palm orientation so a roll is not a hold.
             const auto& hand=p.bone[h];const auto& old=previousPalm[j];
             const float dt=std::min(.04f,float(in.tick-tick)*.001f);
@@ -163,13 +167,15 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
             guideStep[j]=std::max(guideStep[j],std::abs(angleDelta(a.guide-lastGuide[j]))/rad);
             V step=p.foot[j]-ankle[j];step.z=0;
             peakAnkle[j]=std::max(peakAnkle[j],len(step));
+            peakKnee[j]=std::max(peakKnee[j],len(p.knee[j]-lastKnee[j]));
         }
         previous[j]=normal;
         previousElbow[j]=a.elbow;
+        previousShoulder[j]=a.shoulder-eye;
         previousTarget[j]=a.wrist;previousPalm[j]=p.bone[h];
         if(fresh)quietTravel[j]=guideStep[j]=0;
         lastGuide[j]=a.guide;
-        ankle[j]=p.foot[j];lastRoll[j]=relative;
+        ankle[j]=p.foot[j];lastKnee[j]=p.knee[j];lastRoll[j]=relative;
         if(!trace.active)continue;
         b.drop[j]=eye.z-a.shoulder.z;
         const V axis=unit(a.wrist-a.shoulder,{0,-1,0});
@@ -178,13 +184,15 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         b.elbowGuide[j]=a.guide/rad;
         b.elbowSwivel[j]=std::atan2(dot(axis,cross(down,actual)),dot(down,actual))/rad;
         b.peakElbow[j]=peakElbow[j];peakElbow[j]=0;
+        b.peakShoulder[j]=peakShoulder[j];peakShoulder[j]=0;
         b.quietElbow[j]=quietTravel[j];quietTravel[j]=0;
         b.guideStep[j]=guideStep[j];guideStep[j]=0;
         b.give[j]=a.give/rad;b.relief[j]=a.relief/rad;
         b.roll[j]=relative/rad;b.wrist[j]=angle(p.bone[h].rotate(fore),a.wrist-a.elbow);
         if(m.mode==2)b.knee[j]=angle(p.knee[j]-p.hip[j],p.foot[j]-p.knee[j]);
         b.peakRoll[j]=peakRoll[j];b.peakAnkle[j]=peakAnkle[j];
-        peakRoll[j]=peakAnkle[j]=0;
+        b.peakKnee[j]=peakKnee[j];
+        peakRoll[j]=peakAnkle[j]=peakKnee[j]=0;
         unsigned k=0;
         for(auto v:{a.shoulder,a.elbow,a.wrist,p.hip[j],p.knee[j],p.foot[j]})
             b.joint[j][k++]=point(p.world.apply(v));
@@ -216,7 +224,7 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         b.knuckleBend[j]=angle(along,p.bone[h].rotate(knuckles-m.bind[h]));
         b.wristShare[j]=angle(goal,helper);
         const unsigned first=m.collar[j].first;
-        const V center=(s.position[first]+s.position[first+Collar::vertices-1])*.5f;
+        const V center=(s.position[first]+s.position[first+Collar::core-1])*.5f;
         b.jointSpan[j]=len(center-p.bone[h-1].apply(m.bind[h]));
         b.ridgeError[j]=angle(along,helper);
         const V palmRef=unit(cross(m.bind[h-2]-m.bind[h-5],fore));
@@ -231,10 +239,9 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         b.shaftLength[j]=len(center-p.arm[j].elbow);
         b.jointCenter[j]=point(p.world.apply(center));
         b.rimHeight[j]=rimHeight(m,p,s,j);
-        // The two corners of the outer bridge are opposite ends of the
-        // short side of its middle ring. Measure the actual output vertices.
-        const unsigned rim=first+1+(Collar::rows/2-1)*Collar::sides;
-        b.seamSpan[j]=len(s.position[rim]-s.position[rim+Collar::sides/4]);
+        const unsigned rim=first+Collar::core;
+        b.seamSpan[j]=len(s.position[rim]-s.position[rim+Collar::sides/2]);
+        b.jointStrain[j]=jointStrain(m,s,j);
         if(m.count==223){
             float setback=1000;
             for(unsigned i=0;i<m.nodes.size();i++){
@@ -267,10 +274,14 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
     auto r=resource(model,plan,selection);if(!r)return {};
     const auto& m=r->mesh;
     input.palms[0]=skinFrame(skin[130]);input.palms[1]=skinFrame(skin[101]);input.chest=skinFrame(skin[15]);
+    input.motionSeconds=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     Gait next=gait;Pose p{};
     trace.value.height=input.height;
+    trace.value.gripBlend=input.gripBlend;
     trace.value.stage=Stage::Solve;
     if(!solve(m.bind.data(),input,next,selection,p))return {};
+    trace.value.motionMs=next.stepTime*1000;
+    trace.value.travelSpeed=next.speed;
     Shape result;
     trace.value.stage=Stage::Shape;
     if(!shape(m,input,p,result))return {};

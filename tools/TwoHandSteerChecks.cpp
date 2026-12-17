@@ -180,5 +180,38 @@ int main() {
         }
         Matrix nan=grip;nan.m[0]=nan.m[1]=nan.m[2]=0;Check(!MirrorAcross(nan,r),"a grip without a side axis gives no mirror");
     }
+    {
+        std::array<Matrix,223> skin{};std::array<Matrix,17> placed{};
+        std::array<bool,223> selected{};selected[101]=selected[100]=selected[116]=true;
+        const auto grip=At(216,-12,415),from=YawAt(78,15230,-6010,1100);
+        bool rigid=true,pivot=true,preserved=true;
+        for(float angle:{-179.f,-115.f,-46.f,0.f,60.f,179.f}){
+            const auto to=YawAt(78+angle,15310,-5923,1075);
+            placed[1]=placed[0]=to;placed[16]=CameraMath::Multiply(YawAt(15,0,0,1),to);
+            auto a=CameraMath::Multiply(grip,from),b=CameraMath::Multiply(grip,to);
+            for(int k=0;k<=32;k++){
+                float t=k/32.f;
+                skin[100]=skin[101]=skin[116]=from;
+                for(int j:{3,7,11,15})skin[101].m[j]=j+32.f;
+                rigid&=BlendSupport(skin.data(),selected,placed,grip,t);
+                auto m=ModelHandAlignment::Affine(skin[101]);
+                auto q=CameraMath::Multiply(m,CameraMath::InverseRigid(m));
+                auto p=CameraMath::Multiply(grip,m);
+                for(int j=0;j<3;j++){
+                    pivot&=Near(p.m[12+j],a.m[12+j]+(b.m[12+j]-a.m[12+j])*t,.005f);
+                    for(int i=0;i<3;i++)rigid&=Near(q.m[j*4+i],i==j?1.f:0.f,.00001f);
+                }
+                for(int j:{3,7,11,15})preserved&=skin[101].m[j]==j+32.f;
+                for(int j=0;j<16;j++)if(j%4!=3){
+                    if(k==0)preserved&=skin[116].m[j]==from.m[j];
+                    if(k==32)preserved&=skin[116].m[j]==placed[16].m[j];
+                    preserved&=skin[102].m[j]==0;
+                }
+            }
+        }
+        Check(rigid&&pivot&&preserved,"support hand stays rigid at the grip, retains finger endpoints, shader slots and unselected bones");
+        placed[1]={};
+        Check(!BlendSupport(skin.data(),selected,placed,grip,.5f),"support blend refuses a collapsed palm");
+    }
     return failures?1:0;
 }

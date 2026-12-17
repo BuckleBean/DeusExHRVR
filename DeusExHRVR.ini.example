@@ -50,8 +50,9 @@ QuickSaveCleanup=0
 QuickSaveLog=0
 ; Up to 2,400 samples of poses, elbow swivel, forearm shape, wrist bend and per-eye draws.
 ; Also logs sideways wrist tilt, forearm length, elbow travel while the hand is nearly still,
-; changes in the elbow target angle, wrist seam width, sleeve distance behind the joint,
+; changes in the elbow target angle, wrist ring diameter, sleeve distance behind the joint,
 ; band angle, excess palm rotation, adjusted hand draws, shoulder ends and draw failures.
+; Measures wrist surface stretch, support hand grip, gait timing, speed and knee and ankle steps.
 FullBodyLog=0
 ; Experimental first-person geometry. 0 hands only, 1 add arms, 2 add arms and body.
 ; Requires both tracked model hands. Change in View & HUD and save.

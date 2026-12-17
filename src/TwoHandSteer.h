@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include "CameraMath.h"
@@ -28,6 +29,43 @@ inline bool QuaternionFromRows(const Matrix& m,Transport::Quaternion& q) {
     const float n=std::sqrt(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w);
     if(!std::isfinite(n)||n<.5f)return false;
     q={q.x/n,q.y/n,q.z/n,q.w/n};return true;
+}
+// Interpolate the support hand as one rigid palm plus the finger motion
+// relative to it. Averaging the rows of two rotations shrinks the palm
+// during a grab and makes the body renderer reject the whole pose.
+inline bool BlendSupport(Matrix* skin,const std::array<bool,223>& selected,
+                         const std::array<Matrix,17>& placed,const Matrix& grip,float amount){
+    if(!skin||!selected[101]||!(amount>=0&&amount<=1))return false;
+    if(amount==0)return true;
+    auto affine=[](Matrix m){m.m[3]=m.m[7]=m.m[11]=0;m.m[15]=1;return m;};
+    Matrix from=affine(skin[101]),to=affine(placed[1]);
+    Transport::Quaternion a{},b{};
+    if(!QuaternionFromRows(from,a)||!QuaternionFromRows(to,b))return false;
+    const float sign=a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w<0?-1.f:1.f;
+    const float u=1-amount,v=sign*amount;
+    Transport::Quaternion q{u*a.x+v*b.x,u*a.y+v*b.y,u*a.z+v*b.z,u*a.w+v*b.w};
+    const float n=std::sqrt(q.x*q.x+q.y*q.y+q.z*q.z+q.w*q.w);
+    Matrix palm=CameraMath::Rotation({q.x/n,q.y/n,q.z/n,q.w/n});
+    // Keep the grip centre on the original line between both targets.
+    for(int c=0;c<3;c++){
+        auto blend=[&](int k){return u*from.m[k]+amount*to.m[k];};
+        palm.m[12+c]=blend(12+c);
+        for(int j=0;j<3;j++)palm.m[12+c]+=grip.m[12+j]*(blend(4*j+c)-palm.m[4*j+c]);
+    }
+    const auto relative=CameraMath::InverseRigid(to);
+    for(unsigned i=100;i<=116;i++)if(selected[i]){
+        // RestLeft starts all selected bones at the same palm transform.
+        Matrix result=placed[i-100];
+        if(amount<1){
+            result=palm;
+            if(i!=101){
+                const auto posed=CameraMath::Multiply(CameraMath::Multiply(affine(placed[i-100]),relative),palm);
+                for(int k=0;k<16;k++)result.m[k]+=amount*(posed.m[k]-result.m[k]);
+            }
+        }
+        for(int k=0;k<16;k++)if(k%4!=3)skin[i].m[k]=result.m[k];
+    }
+    return true;
 }
 // visible and real are world frames in the grip's axes. amount 0 is no shift, 1 is all of it.
 inline bool MakeShift(const Matrix& visible,const Matrix& real,float scale,float amount,HudShift& out) {

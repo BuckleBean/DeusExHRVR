@@ -23,6 +23,21 @@ void load(Mesh& m,unsigned mode,bool coat){
         if(addr+n>blob.size())return false;
         memcpy(dst,blob.data()+addr,n);return true;
     }));
+    const auto& part=m.part[coat?8:2];
+    const auto& batch=m.batch[part.batch];
+    const unsigned total=2*(Collar::faces+(coat?Collar::shaftFaces:0));
+    assert(part.count>=total);
+    for(unsigned i=part.count-total;i<part.count;i++){
+        int16_t uv[3][2];
+        for(unsigned v=0;v<3;v++){
+            const auto index=m.indices[part.first+3*i+v];
+            std::memcpy(uv[v],batch.source.data()+52*index+36,4);
+        }
+        // A cylindrical row with identical coordinates to its neighbour
+        // flattens the material to a line despite valid triangle geometry.
+        assert(int64_t(uv[1][0]-uv[0][0])*(uv[2][1]-uv[0][1])!=
+               int64_t(uv[2][0]-uv[0][0])*(uv[1][1]-uv[0][1]));
+    }
 }
 static bool between(V eye,V dir,V a,V b,V c){
     V u=b-a,v=c-a,h=cross(dir,v);
@@ -42,7 +57,7 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
     const V hand=p.bone[h].apply(m.bind[h]);
     const V shaft=unit(p.bone[h-2].rotate(fore));
     const unsigned firstVertex=m.collar[j].first;
-    const V sleeve=(s.position[firstVertex]+s.position[firstVertex+Collar::vertices-1])*.5f;
+    const V sleeve=(s.position[firstVertex]+s.position[firstVertex+Collar::core-1])*.5f;
     const V center=(hand+sleeve)*.5f;
     assert(len(sleeve-hand)<.01f);
     assert(len(cross(unit(center-a.elbow),shaft))<.001f);
@@ -53,33 +68,44 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
     assert(std::abs(len(a.wrist-a.joint)-wristDepth)<.01f);
     const auto& part=m.part[m.count==223?8:2];
     const auto& batch=m.batch[part.batch];
-    constexpr unsigned faces=2*Collar::sides*(Collar::rows-1);
+    constexpr unsigned faces=Collar::faces;
     const unsigned total=faces+(m.count==223?Collar::shaftFaces:0);
     assert(part.count>=2*total);
     const unsigned first=part.first+3*(part.count-(2-j)*total);
-    V probe[24];
-    for(int side=0;side<2;side++){
-        const V axis=side?shaft:unit(p.bone[h].rotate(fore));
-        const auto ring=basis(axis,{0,0,1});
-        for(int k=0;k<12;k++){
-            float theta=rad*(30*k+7.63f);
-            probe[k+12*side]=(side?sleeve:hand)+(ring.y*std::cos(theta)+ring.z*std::sin(theta))*(side?9.70f:9.86f);
-        }
-    }
-    // Every probe must be inside every outward triangle plane. This also
-    // catches reversed normals without counting a shared edge twice.
     for(unsigned i=0;i<faces;i++){
-        V v[3];
-        for(int k=0;k<3;k++){
-            auto index=batch.nodes[m.indices[first+i*3+k]];
-            assert(index>=m.collar[j].first&&index<m.collar[j].first+Collar::vertices);
-            v[k]=s.position[index];
-            assert(len(v[k]-center)<10.18f);
+        V v[3],outward{};
+        unsigned component=0;
+        for(unsigned k=0;k<3;k++){
+            const auto index=batch.nodes[m.indices[first+i*3+k]];
+            assert(index>=firstVertex&&index<firstVertex+Collar::vertices);
+            const unsigned n=index-firstVertex;
+            const unsigned piece=n<Collar::core?0:1+(n-Collar::core)/Collar::lip;
+            if(!k)component=piece;
+            assert(piece==component);
+            v[k]=s.position[index]-center;
+            outward=outward+s.rotation[index].x;
+            assert(len(v[k])<10.18f);
         }
         const V normal=cross(v[1]-v[0],v[2]-v[0]);
-        assert(len(normal)>.001f);
-        for(auto point:probe)assert(dot(normal,point-v[0])<0);
+        assert(len(normal)>.001f&&dot(normal,outward)>0);
+        if(!component)assert(dot(unit(normal),v[0])>8.08f);
     }
+    // Each ring straddles its own cut plane and covers its rim, including
+    // halfway between vertices. Both inner edges stay buried in the core.
+    for(unsigned side=0;side<2;side++){
+        const V axis=side?unit(p.bone[h].rotate(fore))*(-1):shaft;
+        constexpr unsigned n=Collar::sides;
+        const unsigned rim=firstVertex+Collar::core+side*Collar::lip;
+        auto atCut=[&](unsigned k){
+            const V u=s.position[rim+k]-center,v=s.position[rim+k+n]-center;
+            assert(dot(u,axis)<0&&dot(v,axis)>0);
+            assert(len(s.position[rim+k+n*2]-center)<8);
+            return lerp(u,v,-dot(u,axis)/dot(v-u,axis));
+        };
+        for(unsigned k=0;k<n;k++)
+            assert(len((atCut(k)+atCut((k+1)%n))*.5f)>(side?9.70f:9.84f));
+    }
+    assert(jointStrain(m,s,j)<.001f);
     // The metal shaft meets the far end of the band behind the palm pivot.
     if(m.count==223){
         const unsigned start=firstVertex+Collar::vertices;

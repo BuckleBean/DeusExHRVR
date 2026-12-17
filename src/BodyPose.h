@@ -67,6 +67,8 @@ struct Input {
     uint64_t tick{},frame{};
     uintptr_t owner{};
     Frame palms[2],chest;
+    double motionSeconds{}; // Monotonic pose time. The diagnostic tick can repeat across frames.
+    float gripBlend{};
 };
 inline float turn(V from,V to){return std::atan2(cross(from,to).z,dot(from,to));}
 inline float angleDelta(float a){return std::atan2(std::sin(a),std::cos(a));}
@@ -128,14 +130,17 @@ struct Posture {
         return body.rigid();
     }
 };
-struct Foot {V world{},from{};bool planted=true;float lift{};};
+struct Foot {V world{},from{};bool planted=true;float remaining{};};
 struct Gait {
     Posture posture;
     uintptr_t owner{};
     uint64_t tick{},frame{};
     V last{},direction{};
+    double motionSeconds{};
     Foot foot[2];
-    float phase{},speed{};
+    float phase{},speed{},stepTime{};
+    float lastDistance{},lastTime{},paused{};
+    V kneePole[2]{};
     V ankle[2]{};
     float rollAngle[2]{};
     V stoppingFrom[2]{};
@@ -143,33 +148,49 @@ struct Gait {
     int firstFoot{};
     bool walking{},settling{};
     void step(const Input& in,float low,const V* hip){
-        if(in.tick==tick&&owner==in.owner&&frame==in.frame)return;
-        const float dt=in.tick>=tick?float(in.tick-tick)*.001f:0;
+        if(in.tick==tick&&owner==in.owner&&frame==in.frame){stepTime=0;return;}
+        const float dt=in.motionSeconds>0&&motionSeconds>0?float(in.motionSeconds-motionSeconds):
+            (in.tick>=tick?float(in.tick-tick)*.001f:0);
+        // Accumulate distance until the clock actually advances.
+        if(tick&&owner==in.owner&&dt==0&&in.tick>=tick){stepTime=0;return;}
+        motionSeconds=in.motionSeconds;
         V delta=in.player-last;delta.z=0;
-        bool reset=owner!=in.owner||dt>.15f||!tick||len(delta)>3200*dt+24||
+        bool reset=owner!=in.owner||dt<0||dt>.15f||!tick||len(delta)>3200*dt+24||
                    std::abs(last.z-in.player.z)>110;
         const float observed=dt>0?len(delta)/dt:speed;
-        if(reset){speed=phase=0;direction={};walking=settling=false;}
+        stepTime=reset?0.f:dt;
+        if(reset){
+            speed=phase=0;direction={};walking=settling=false;
+            lastDistance=lastTime=paused=0;
+            kneePole[0]=kneePole[1]={};
+        }
         else if(dt>0){
             const float rate=std::min(1.f,dt*18);
-            float v=std::min(2700.f,observed);
-            speed+=(v-speed)*rate;
-            if(v>40)direction=unit(lerp(direction,unit(delta),rate));
+            // Some animations repeat a position, then deliver two frames
+            // of travel at once. Average before clipping the speed.
+            const float v=(lastDistance+len(delta))/(lastTime+dt);
+            lastDistance=len(delta);lastTime=dt;
+            speed+=(std::min(2700.f,v)-speed)*rate;
+            if(observed>40)direction=unit(lerp(direction,unit(delta),rate));
         }
         tick=in.tick;frame=in.frame;last=in.player;owner=in.owner;
         // Preserve the last support point when the stick returns to neutral.
         // Land the raised foot first, then bring the other one in with a step.
-        if(!reset&&walking&&observed<80){
+        const float held=paused;
+        paused=!reset&&walking&&observed<80?paused+dt:0;
+        if(paused>0&&paused<.019f)return;
+        if(paused>0){
             firstFoot=ankle[1].z>ankle[0].z?1:0;
             for(int j=0;j<2;j++){
                 stoppingFrom[j]=ankle[j];stoppingRoll[j]=rollAngle[j];
             }
             elapsed=0;settling=true;walking=false;
         }
-        if(settling&&observed>145)settling=false;
+        // Do not discard a half-finished step on a slow restart.
+        if(settling&&observed>=80&&speed>145)settling=false;
         if(settling){
             elapsed+=dt;
-            speed=0;
+            // Speed continues to decay so the spine can ease out of a sprint.
             for(int j=0;j<2;j++){
                 V home{j?40.f:-40.f,14+100*low,38.373f};
                 const float progress=ramp((elapsed-(j==firstFoot?0.f:.24f))/.32f);
@@ -185,42 +206,58 @@ struct Gait {
         const float moving=ramp((speed-100)/370),fast=ramp((speed-1750)/550);
         walking=moving>.01f;
         const float period=.67f-.137f*fast;
-        phase=std::fmod(phase+dt/period*moving,1.f);
+        const float previous=phase;
+        // Include a held frame here so a landing never gets skipped.
+        phase=std::fmod(phase+(dt+held)/period*moving,1.f);
         const V travel=in.world.local(direction);
+        // Shorten ground contact at running speed. The foot must leave
+        // the floor while the trailing leg can still reach it.
+        const float span=std::min(75.f-22*low,speed*period*.25f);
+        const float contact=std::min(.50f,2*span/std::max(1.f,speed*period));
         for(int j=0;j<2;++j){
             auto& f=foot[j];
             const float sign=j?1.f:-1.f;
-            float t=std::fmod(phase+.5f*j,1.f);
-            V home{40*sign,14+100*low+16*fast,38.373f};
-            const float stride=std::min(118.f-33*low,speed*period*.22f);
-            const float contact=.55f-.17f*fast;
-            if(reset||moving<.01f){
-                f={in.world.apply(home),{},true,0};
-                t=0;
+            const float t=std::fmod(phase+.5f*j,1.f);
+            const bool landing=t<std::fmod(previous+.5f*j,1.f);
+            V home{40*sign,14+100*low,38.373f};
+            if(reset||!walking){
+                if(reset)ankle[j]=home;
+                else ankle[j]=lerp(ankle[j],home,std::min(1.f,dt*9));
+                f={in.world.apply(ankle[j]),{},true,0};
+                rollAngle[j]=reset?0:rollAngle[j]*std::max(0.f,1-dt*12);
+                continue;
             }
-            V next=home+travel*(moving*stride);
-            next.x=sign*std::clamp(sign*next.x,21.f,116.f);
+            V next=home+travel*(moving*span);
+            next.x=sign*std::clamp(sign*next.x,21.f,106.f);
             V a=in.world.undo(f.world);
-            float reach=len(a-hip[j]);
-            const bool released=sign*a.x<19||sign*a.x>136||reach>289||reach<107;
-            if(f.planted&&moving>.01f&&(t>=contact||released)){
-                f.planted=false;f.from=f.world;
+            a.z=home.z;
+            const bool release=sign*a.x<19||sign*a.x>114||len(a-hip[j])>289;
+            if(f.planted&&(t>=contact||release)){
+                // Start at the last actual ankle position, even if the leg
+                // ran out of reach before its normal lift-off phase.
+                f.planted=false;f.from=ankle[j];f.remaining=1-t;
             }
+            float swing=0;
             if(!f.planted){
-                const float w=ramp((t-contact)/(1-contact));
-                if(t<contact){
-                    // Transfer support early on a lateral step instead of crossing the legs.
-                    f.planted=true;a=next;f.world=in.world.apply(a);
-                }else{
-                    a=lerp(in.world.undo(f.from),next,w);
-                    a.z=home.z+4*w*(1-w)*(39-26*low)*moving;
-                }
-            }else a.z=home.z;
-            a.x=sign*std::clamp(sign*a.x,19.f,136.f);
-            a=lerp(home,a,moving);
-            float heel=12*(1-ramp(t/.14f)),toe=(50-23*low)*ramp((t-.12f)/.35f);
-            float angle=(heel-toe)*(1-ramp((t-contact)/(.99f-contact)))+12*ramp((t-.93f)/.07f);
-            rollAngle[j]=rad*angle*moving*(-travel.y);
+                swing=landing?1.f:ramp(1-(1-t)/f.remaining);
+                a=lerp(f.from,next,swing);
+                a.z+=4*swing*(1-swing)*(39-26*low)*moving;
+            }
+            a.x=sign*std::clamp(sign*a.x,19.f,114.f);
+            // A reversal can move the next target by a whole stride.
+            // Land where the foot reached, then keep that contact fixed.
+            const V change=a-ankle[j];
+            const float distance=len(change);
+            const float allowed=std::max(850.f,speed*1.12f)*dt;
+            if(distance>allowed)a=ankle[j]+change*(allowed/distance);
+            if(landing){
+                // Keep the horizontal landing point. A late change of
+                // direction may still leave a little height to descend.
+                f={in.world.apply({a.x,a.y,home.z}),{},true,0};
+            }
+            const float angle=12-58*std::sin(rad*180*swing);
+            const float rollTarget=rad*angle*moving*(-travel.y);
+            rollAngle[j]+=std::clamp(rollTarget-rollAngle[j],-480*rad*dt,480*rad*dt);
             ankle[j]=a;
         }
     }
@@ -505,7 +542,19 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
             float radius=std::sqrt(std::max(0.f,u*u-span*span));
             const float outward=cross(dir,kneeDir).x*sign<0?-1.f:1.f;
             auto knee=[&](float angle0){return mid+roll(kneeDir,dir,outward*angle0)*radius;};
-            V k=knee(rad*26*low);
+            // Deep crouches can have two equally clear knee positions.
+            // Carry the chosen side onto the new circle and turn toward the
+            // target on that circle. Both leg lengths remain exact.
+            const bool priorKnee=len(gait.kneePole[j])>.5f;
+            const V carriedKnee=pole(dir,gait.kneePole[j]);
+            auto followKnee=[&](V q){
+                if(!priorKnee)return q;
+                const V n=unit(q-mid);
+                const float delta=std::atan2(dot(dir,cross(carriedKnee,n)),dot(carriedKnee,n));
+                const float limit=gait.stepTime*300*rad;
+                return mid+roll(carriedKnee,dir,std::clamp(delta,-limit,limit))*radius;
+            };
+            V k=followKnee(knee(rad*26*low));
             // Reproject around the two IK circles. The best poles retain both limb lengths.
             for(int pass=0;pass<2;++pass){
                 float best=1.e10f;
@@ -533,10 +582,13 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
                     float cost=penalty(58-closest)+.95f*penalty(65-len(q-a.elbow))+
                         30*penalty(27-sign*q.x)+30*penalty(sign*q.x-115)+
                         30*penalty(65-q.z)+.035f*off*off;
+                    if(priorKnee)cost+=30*(1-dot(carriedKnee,unit(q-mid)));
                     if(cost<best){k=q;best=cost;}
                 }
+                k=followKnee(k);
             }
             if(sign*k.x<5)return false;
+            gait.kneePole[j]=unit(k-mid);
             out.knee[j]=k;out.foot[j]=ankle;
             const V left{1,0,0};
             out.bone[leg]=align(bind[leg+1]-bind[leg],k-hip,left,left).at(bind[leg],hip);

@@ -6198,9 +6198,9 @@ float TwoHandStep(CameraMath::Matrix* palette,const std::array<bool,223>& select
             TwoHandSteer::MakeShift(visible,leftTarget,scale,amount,shift);
         PublishTwoHandHud(0,made?&shift:nullptr);
     }
-    for(unsigned i=0;i<17;i++)if(selected[100+i])for(int j=0;j<16;j++) {
-        if(j==3||j==7||j==11||j==15)continue; // the shader's fourth column stays as it is
-        palette[100+i].m[j]+=(placed[i].m[j]-palette[100+i].m[j])*amount;
+    if(!TwoHandSteer::BlendSupport(palette,selected,placed,leftFrame,amount)){
+        PublishTwoHandHud(0,nullptr);
+        return 0;
     }
     return amount;
 }
@@ -6377,7 +6377,10 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
     }
     HandOnlyGeometry::Activate(uintptr_t(data),frameId.load(),plan,palette[130].m,leftMoved);
 #if defined(_M_IX86)
-    if(leftMoved&&body.owner)BodyView::activate(body,uintptr_t(model),*plan,uintptr_t(data),palette);
+    if(leftMoved&&body.owner){
+        body.gripBlend=onWeapon;
+        BodyView::activate(body,uintptr_t(model),*plan,uintptr_t(data),palette);
+    }
 #endif
 
     if(DiagnosticOptions::hands)++modelHandApplied;return true;
@@ -8507,7 +8510,7 @@ void __fastcall UpdateHook(void* self,void*) {
                 FullBodyTrace::start(now,frameId.load(),[&](FullBodyTrace::Camera& r){
                     r.actor=uintptr_t(current.playerInstance);r.tracking=t.id;r.mode=cameraModeIndex.load();
                     r.ride=roomRide;r.dialogue=dialogue;r.scope=immersiveScopeActive;r.scale=worldScale;
-                    r.sprint=handPoseSprinting.load();r.pad=t.gamepad.valid!=0;
+                    r.sprint=handPoseSprinting.load();r.nativeSprint=NativeSprinting();r.pad=t.gamepad.valid!=0;
                     r.stickX=t.gamepad.leftX;r.stickY=t.gamepad.leftY;
                     r.nativeHeading=current.nativeHeading;r.heading=RoomscaleTrace::pose(renderBase).yaw;
                     float yaw{};
