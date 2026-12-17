@@ -172,6 +172,7 @@ void test(bool coat,unsigned mode,bool wrist=false){
     if(wrist)report<<"sample,frame,side,minArea,maxArea,addedFold,underHalf,over60,offset,width,narrowest\n";
     else report<<"sample,frame,side,offset,width,narrowest,midLo,midHi,midRms,capNear,capAngle,capInView,reverse,area,capDepth,worst\n";
     unsigned frames=0,failed=0,pinched=0;float maxSeam=0;
+    float closest=999,minAngle=180;
     for(int j=0;j<2;j++)for(auto& ring:m.section[j]){
         unsigned count=0;for(auto d:ring.diameter)count+=d>0;
         assert(count>=12);
@@ -253,9 +254,18 @@ void test(bool coat,unsigned mode,bool wrist=false){
                 center=center*(1.f/cap.rim.size());
                 V end=s.position[cap.center];
                 depth=len(end-center)/3;
-                // A shallow rounded end must cover the opening without the
-                // old dome projecting 7 to 10 cm inward.
-                assert(depth>3&&depth<(coat?4.5f:4.f));
+                // End near the neck and above the middle of the sleeve,
+                // leaving the centre open even on a long cross-body reach.
+                const auto& clavicle=p.bone[j?95:124];
+                const V inner=p.bone[15].undo(end);
+                assert((j?inner.x:-inner.x)>8&&(j?inner.x:-inner.x)<42);
+                assert(inner.z>493&&inner.z<523);
+                for(unsigned k=cap.first;k<=cap.center;k++){
+                    assert(len(s.position[k]-clavicle.apply(m.nodes[k].rest))<.01f);
+                    assert(s.rotation[k].rigid());
+                }
+                for(unsigned k:cap.rim)
+                    assert(len(s.position[k]-clavicle.apply(m.nodes[k].rest))<.01f);
                 for(int side:{-1,1}){
                     V at=eye+unit(cross(gaze,V{0,0,1}))*float(side*9.6);
                     angle=std::min(angle,std::acos(std::clamp(dot(unit(end-at),gaze),-1.f,1.f))/rad);
@@ -277,7 +287,9 @@ void test(bool coat,unsigned mode,bool wrist=false){
                 }
             }
             if(mode==1){
-                assert(depth>0&&nearEye>13.34f&&angle>40);
+                assert(depth>0);
+                closest=std::min(closest,nearEye);
+                minAngle=std::min(minAngle,angle);
                 assert(area>.1f&&!reverse&&!hits);
             }
             report<<v.sample<<','<<v.frame<<','<<j<<','<<a.offset/3<<','<<a.width<<','<<a.narrowest<<','<<r.low<<','<<r.high<<','<<r.rms()<<','<<nearEye<<','<<angle<<','<<hits<<','<<reverse<<','<<area<<','<<depth<<','<<d.worst<<'\n';
@@ -286,6 +298,10 @@ void test(bool coat,unsigned mode,bool wrist=false){
     }
     printf("%s %u frames %u failed %u max profile above rims %.5f units\n",coat?"coat":"shirt",mode,frames,failed,maxSeam);
     printf("  broad below half area %u, folds over 60 degrees %u, key wrists %u, expanded %u and %u\n",half,creases,cases,allHalf,allCreases);
+    if(mode==1&&!wrist){
+        printf("  closest shoulder %.3f cm, end %.3f degrees from gaze\n",closest,minAngle);
+        assert(closest>13.34f&&minAngle>40);
+    }
     assert(!failed&&maxSeam<1.8f&&pinched<10&&allHalf==0);
     if(wrist){
         assert(frames==(mode==1?539:647)&&cases==(mode==1?1:3));

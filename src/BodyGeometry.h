@@ -22,6 +22,7 @@ struct Batch {
 struct Cap {
     static constexpr unsigned bands=4;
     std::vector<unsigned> rim;
+    std::vector<V> normal;
     unsigned first{},center{};
     unsigned node(unsigned row,unsigned k)const{
         return !row?rim[k]:row>bands?center:first+(row-1)*unsigned(rim.size())+k;
@@ -241,16 +242,26 @@ inline bool closeShoulder(Mesh& m,Batch& batch,Part& part,Cap& cap,const unsigne
     for(int i=0;i<3;i++)std::memcpy(uv[i],batch.source.data()+source[i]*stride+36,8);
     const unsigned base=unsigned(batch.nodes.size());
     cap.first=unsigned(m.nodes.size());cap.center=cap.first+Cap::bands*n;
+    // Carry the sleeve up and back to the base of the neck. The two
+    // outfits have different armholes but share the same clavicle.
+    const V neck{outside.x*25,27,502};
+    cap.normal.resize(Cap::bands*n+1);
     for(unsigned row=0;row<=Cap::bands+1;row++)for(unsigned i=0;i<(row>Cap::bands?1u:n);i++){
-        if(row){Vertex v{};v.cap=true;m.nodes.push_back(v);}
+        const V rel=m.nodes[cap.rim[i]].rest-mid;
+        const float angle=row*90*rad/(Cap::bands+1);
+        const float t=std::sin(angle),r=row>Cap::bands?0.f:std::cos(angle)*(1-.25f*t);
+        if(row){
+            Vertex v{};v.cap=true;
+            v.rest=lerp(mid,neck,t)+V{rel.x*r*r,rel.y*r,rel.z*r};
+            m.nodes.push_back(v);
+        }
         batch.nodes.push_back(cap.node(row,i));
         auto offset=batch.source.size();batch.source.resize(offset+stride);
         auto dst=batch.source.data()+offset;
         // Duplicate the edge for the UV split only. Match the original
         // normal and tangent there so lighting does not expose the join.
         std::memcpy(dst,batch.source.data()+(row?source[0]:seam[i])*stride,stride);
-        const V rel=m.nodes[cap.rim[i]].rest-mid;
-        const float scale=row>Cap::bands?0:std::cos(row*90*rad/(Cap::bands+1))/47;
+        const float scale=r/47;
         const float u=rel.y*scale,v=rel.z*scale;
         const float w[]={(1+u)/3,(1-.5f*u+.8660254f*v)/3,(1-.5f*u-.8660254f*v)/3};
         int16_t coord[4];
@@ -258,7 +269,12 @@ inline bool closeShoulder(Mesh& m,Batch& batch,Part& part,Cap& cap,const unsigne
         std::memcpy(dst+36,coord,8);
     }
     auto face=[&](unsigned a,unsigned b,unsigned c){
-        for(unsigned x:{a,b,c})m.indices.push_back(uint16_t(base+x));
+        auto point=[&](unsigned x){return m.nodes[batch.nodes[base+x]].rest;};
+        const V normal=cross(point(b)-point(a),point(c)-point(a));
+        for(unsigned x:{a,b,c}){
+            m.indices.push_back(uint16_t(base+x));
+            if(x>=n)cap.normal[x-n]=cap.normal[x-n]+normal;
+        }
         ++part.count;
     };
     for(unsigned row=0;row<=Cap::bands;row++)for(unsigned i=0;i<n;i++){
@@ -986,30 +1002,15 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             }
         }
     }
-    for(auto& cap:m.caps){
-        V center{},axis{};
-        for(auto a:cap.rim)center=center+pos[a];
-        center=center*(1.f/float(cap.rim.size()));
-        for(unsigned i=0;i<cap.rim.size();i++)
-            axis=axis+cross(pos[cap.rim[i]]-center,pos[cap.rim[(i+1)%cap.rim.size()]]-center);
-        if(!(len(axis)>1))return false;
-        // Round the sleeve inward toward the clavicle. Reduce the original
-        // seam's depth variation as the contour approaches the tip.
-        axis=unit(axis)*(-1);
-        // Stop just inside the armhole. A full hemisphere projects like
-        // a second shoulder when viewed from above.
-        const float depth=m.count==223?13.f:11.f;
-        pos[cap.center]=center+axis*depth;
-        s.rotation[cap.center]=basis(axis,{0,0,1});
-        for(unsigned j=1;j<=Cap::bands;j++){
-            float angle=j*90*rad/(Cap::bands+1),t=std::sin(angle),r=std::cos(angle);
-            for(unsigned i=0;i<cap.rim.size();i++){
-                V d=pos[cap.rim[i]]-center;
-                float z=dot(d,axis);V circle=d-axis*z;
-                unsigned k=cap.node(j,i);
-                pos[k]=center+circle*r+axis*(z*r*r+depth*t);
-                s.rotation[k]=basis(unit(circle)*r+axis*(len(circle)*t/depth),{0,0,1});
-            }
+    // The entire new surface moves with the original fixed sleeve seam.
+    for(const auto& cap:m.caps){
+        const auto& clavicle=p.bone[m.nodes[cap.rim.front()].rest.x>0?95:124];
+        // A long reach can lengthen the clavicle. Transform surface normals
+        // with its cofactor matrix to keep them perpendicular to the cloth.
+        const Frame normals{cross(clavicle.y,clavicle.z),cross(clavicle.z,clavicle.x),cross(clavicle.x,clavicle.y),{}};
+        for(unsigned k=cap.first;k<=cap.center;k++){
+            pos[k]=clavicle.apply(m.nodes[k].rest);
+            s.rotation[k]=basis(normals.rotate(cap.normal[k-cap.first]),clavicle.z);
         }
     }
     for(unsigned ba=0;ba<m.nb;ba++){

@@ -294,7 +294,36 @@ void constantTravel(const Mesh& m){
         assert(peak>1&&peak<10);
     }
 }
+// Lower and raise the eyes and both controller targets together. With no
+// floor constraints, crouching alone should not change the arm pose.
+void armsCrouch(const Mesh& m){
+    if(m.mode!=1)return;
+    for(float grip:{0.f,1.f}){
+        Input in{};in.owner=5;in.gripBlend=grip;
+        Pose standing{};Gait gait{};
+        for(int f=0;f<=180;f++){
+            in.frame=100+f;in.tick=1000+11*f;
+            float dz=-320.f*ramp(1-std::abs(f-90)/90.f);
+            in.height=561+dz;
+            V shift{0,0,dz};
+            for(int j=0;j<2;j++){
+                V target=grip?V{9,j?-159.f:-99.f,469}:V{j?68.f:-68.f,-95,427};
+                in.palms[j]=Frame{}.at(m.bind[j?101:130],target+shift);
+            }
+            Pose p{};assert(solve(m.bind.data(),in,gait,1,p));
+            if(!f)standing=p;
+            for(int j=0;j<2;j++){
+                const auto& a=p.arm[j];const auto& b=standing.arm[j];
+                if(!grip)assert(std::abs(in.height-a.shoulder.z-64)<.01f);
+                assert(len(a.shoulder-b.shoulder-shift)<.01f);
+                assert(len(a.elbow-b.elbow-shift)<.05f);
+                assert(len(a.wrist-b.wrist-shift)<.01f);
+            }
+        }
+    }
+}
 void sweep(const Mesh& m){
+    armsCrouch(m);
     samePresentation(m);
     supportTurns(m);
     constantTravel(m);

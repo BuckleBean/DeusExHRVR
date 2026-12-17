@@ -310,7 +310,7 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
     // The original skeleton's top reference is above the eyes. In a standing
     // pose fit the pelvis to the feet instead of pulling it down from there.
     const float uprightFit=ramp((in.height-430)/115);
-    V core{0,0,in.height-587.326f+26*uprightFit};
+
     Frame spine[6];
     const V chain[]={{0,4.4386f,330.898f},bind[13],bind[14],bind[15],bind[16],bind[18],{0,0,587.326f}};
     if(mode==2){
@@ -326,7 +326,11 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
             end=end-spine[i].rotate(chain[i+1]-chain[i]);
             spine[i]=spine[i].at(chain[i],end);
         }
-    }else for(auto& s:spine)s.p=core;
+    }else{
+        // Arms alone have no feet to fit. Keep the standing eye-to-shoulder
+        // offset as the camera descends, including during a physical crouch.
+        for(auto& s:spine)s.p={0,0,in.height-587.326f+26.f};
+    }
     if(mode==2){
         for(int j=0;j<2;j++)out.hip[j]=spine[0].apply(bind[3+5*j]);
         gait.step(in,low,out.hip);
