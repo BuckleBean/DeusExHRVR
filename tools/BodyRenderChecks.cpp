@@ -86,6 +86,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     Fixture f(shirt);
     const auto palette=ptr(&f.data);
     Input in{};in.owner=ptr(f.player);in.frame=54;in.tick=17000;in.height=555;
+    in.motionSeconds=17;
     ready=true;mode=style;
     unsigned object[128]{},list[]{ptr(f.model)};
     object[0x5c/4]=ptr(list);f.player[0x21c/4]=ptr(object);
@@ -96,7 +97,8 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     // A brief twist outside the two sampled frames must survive until the
     // next observation. No edge traversal or log entry for these two poses.
     for(unsigned frame:{52u,53u}){
-        Input earlier=in;earlier.frame=frame;earlier.tick-=11*(54-frame);
+        Input earlier=in;earlier.frame=52;earlier.tick-=11;
+        earlier.motionSeconds-=.007*(54-frame);
         BodyObservation observation(earlier,palette,style,f.plan->boneCount);
         assert(!observation.active);
         Pose p{};Mesh m{};m.mode=style;
@@ -120,7 +122,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert(sample.bodyCount==2&&sample.bodies[0].stage==Trace::Stage::Flags);
     auto& observation=sample.bodies[1];
     assert(observation.stage==Trace::Stage::Ready&&observation.mode==style&&observation.tested>0);
-    assert(observation.steps==2&&observation.peakBend[0]>179);
+    assert(observation.steps==2&&observation.sameFrameSteps==1&&observation.peakBend[0]>179);
     assert(observation.peakShoulder[0]>=3&&sample.camera.nativeSprint==(style==2));
     assert(observation.stretch>1&&observation.height==555&&observation.frame==54);
     assert(observation.elbow.count&&observation.wristBand.count);
@@ -141,7 +143,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         assert(observation.ridgeError[j]<.05f);
         assert(observation.rimHeight[j]>=0&&observation.rimHeight[j]<2);
         assert(observation.guideStep[j]>=0&&observation.guideStep[j]<=180);
-        assert(std::abs(observation.seamSpan[j]-20.16f)<.01f);
+        assert(observation.seamSpan[j]>18.9f&&observation.seamSpan[j]<19.8f);
         assert(observation.jointStrain[j]<.001f);
         assert(shirt?observation.cuffSetback[j]==0:observation.cuffSetback[j]>0);
         assert(observation.knuckleBend[j]>0&&observation.knuckleBend[j]<=180);

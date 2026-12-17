@@ -53,20 +53,17 @@ struct Cuff {
 // the joint independently. No triangle spans the rotating parts.
 struct Collar {
     static constexpr unsigned sides=24,rows=8,core=(rows-1)*sides+2;
-    static constexpr unsigned lipRows=3,lip=lipRows*sides,vertices=core+2*lip;
-    static constexpr unsigned faces=2*(rows-1)*sides+4*(lipRows-1)*sides;
+    static constexpr unsigned band=20,palm=21,vertices=core+2*(band+palm);
+    static constexpr unsigned faces=2*(rows-1)*sides+2*(band+palm);
     static constexpr float jointRadius=8.42f;
-    static constexpr float lipRadius[lipRows]={10.08f,9.97f,7.30f};
-    static constexpr float lipDepth[lipRows]={-.65f,.40f,2.25f};
+    static constexpr unsigned start(unsigned half){return core+(half?2*band:0);}
+    static constexpr unsigned points(unsigned half){return half?palm:band;}
+    std::vector<V> rim[2];
     static constexpr unsigned shaftRows=4,shaftVertices=shaftRows*sides;
     static constexpr unsigned shaftFaces=2*(shaftRows-1)*sides;
     static constexpr float inset[shaftRows]={0,10,21,37};
     static float radiusAt(float depth){return 8.7f+ramp((32-depth)/32);}
-    static V local(unsigned i,V v){
-        if(i<core)return v*jointRadius;
-        const unsigned half=(i-core)/lip,row=(i-core)%lip/sides;
-        return v*(lipRadius[row]-.14f*half)+V{0,0,lipDepth[row]};
-    }
+    static V local(unsigned i,V v){return i<core?v*jointRadius:v;}
     unsigned first{};
 };
 struct Mesh {
@@ -342,13 +339,17 @@ inline bool addCollars(Mesh& m){
             }
         }
         vertex({0,0,-1});
-        for(unsigned half=0;half<2;half++)for(unsigned row=0;row<Collar::lipRows;row++){
-            for(unsigned i=0;i<n;i++){
-                const unsigned start=Collar::core+half*Collar::lip+row*n;
-                const unsigned a=start+i,b=start+(i+1)%n;
-                const float phi=360*rad*i/n;
-                vertex({std::cos(phi),std::sin(phi),0},1-.22f*row);
-                if(row+1<Collar::lipRows){face(a,b,a+n);face(b,b+n,a+n);}
+        // Continue the original outlines into the recessed center. Each
+        // transition stays rigidly attached to its own side of the joint.
+        for(unsigned half=0;half<2;half++){
+            const unsigned count=Collar::points(half),start=Collar::start(half);
+            for(unsigned row=0;row<2;row++)for(unsigned i=0;i<count;i++){
+                const V point=joint.rim[half][i];
+                vertex(row?V{point.x*.74f,point.y*.74f,2.22f}:point,.1f);
+                if(!row){
+                    const unsigned a=start+i,b=start+(i+1)%count;
+                    face(a,b,a+count);face(b,b+count,a+count);
+                }
             }
         }
         // Only a thin strip of the original mechanism extends below the
@@ -437,12 +438,28 @@ template<class Read> bool prepareHands(Mesh& m,const uint32_t g[][16],const uint
                     if(side){
                         for(int r=0;r<4;r++)if(v[28+r]&&v[32+r]!=palm[j])return false;
                         m.ridges[j].push_back(idx);
+                        pos=pos+axis*wristAdvance;
+                        std::memcpy(v,&pos,12);
+                    }
+                    const float z=dot(delta,axis);
+                    if(std::abs(z)<.25f){
+                        const auto rest=basis(axis,{0,0,1});
+                        const float sign=side?1.f:-1.f;
+                        const V point{dot(delta,rest.y),dot(delta,rest.z)*sign,sign*(z+(side?wristAdvance:0))};
+                        auto& rim=m.collar[j].rim[side?0:1];
+                        if(std::none_of(rim.begin(),rim.end(),[&](V p){return len(p-point)<.001f;}))
+                            rim.push_back(point);
                     }
                 }
                 if(face>=0&&side!=face)return false;
                 face=side;
             }
         }
+    }
+    for(auto& joint:m.collar)for(unsigned half=0;half<2;half++){
+        auto& rim=joint.rim[half];
+        if(rim.size()!=Collar::points(half))return false;
+        std::sort(rim.begin(),rim.end(),[](V a,V b){return std::atan2(a.y,a.x)<std::atan2(b.y,b.x);});
     }
     return changed==2020&&m.ridges[0].size()==712&&m.ridges[1].size()==706;
 }
@@ -709,6 +726,9 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 const float t0=std::clamp((z-wristDepth)/(73-wristDepth),0.f,1.f);
                 const float along=node.sleeve?ramp(t0):t0*(1+.28f*(1-t0));
                 q=q-shaft[side]*(extension[side]*along);
+                // The exposed shaft has an uneven edge. Tuck it just inside
+                // the shifted band, tapering the adjustment before the elbow.
+                if(m.count==162)q=q+shaft[side]*((wristAdvance+.55f)*(1-ramp((z-13)/34)));
                 if(node.sleeve)q=q-shaft[side]*(retract[side]*std::clamp((66-z)/54,0.f,1.f));
 
             }
@@ -887,18 +907,15 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 pos[k]=center+n*Collar::jointRadius;
                 s.rotation[k]={n,t,cross(n,t),{}};
             }
-            for(unsigned row=0;row<Collar::lipRows;row++){
-                const unsigned start=first+Collar::core+half*Collar::lip+row*Collar::sides;
-                for(unsigned i=0;i<Collar::sides;i++){
-                    const unsigned k=start+i;
-                    const V v=ring.rotate(m.nodes[k].rest);
-                    // The inner lip ends inside the recessed joint. A slight
-                    // radial step keeps the lips distinct when nearly aligned.
-                    pos[k]=center+v*(Collar::lipRadius[row]-.14f*half)+ring.z*Collar::lipDepth[row];
-                    const V n=unit(v+ring.z*(row==0?.10f:row==1?.55f:1.50f));
-                    const V t=cross(ring.z,v);
-                    s.rotation[k]={n,t,cross(n,t),{}};
-                }
+            const unsigned count=Collar::points(half);
+            for(unsigned i=0;i<2*count;i++){
+                const unsigned k=first+Collar::start(half)+i;
+                const V d=m.nodes[k].rest;
+                const V v=unit(ring.rotate({d.x,d.y,0}));
+                pos[k]=center+ring.rotate(d);
+                const V n=unit(v+ring.z*(i<count?.65f:1.5f));
+                const V t=cross(ring.z,v);
+                s.rotation[k]={n,t,cross(n,t),{}};
             }
         }
         if(m.count==223){

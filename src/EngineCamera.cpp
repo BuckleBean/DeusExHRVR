@@ -1758,6 +1758,10 @@ struct Snapshot {
     float scale=LiveWorldScale::Default;
     CameraMath::Matrix originalWorld,world,view,manager;
     CameraMath::Matrix controllerBase; // Same post-comfort-filter base used for headset and weapon targets.
+#if defined(_M_IX86)
+    BodyView::V bodyPlayer{};
+    double bodySeconds{};
+#endif
     Transport::Tracking tracking{};
     Transport::Tracking presentationTracking{};
     bool immersiveScoped{};
@@ -6245,7 +6249,9 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
             const auto& eye=current.world.m;
             BodyView::viewAxes(body,current.controllerBase,current.world,reference,current.tracking.head);
             body.owner=uintptr_t(current.playerInstance);
-            if(HandMeshDiagnostic::Read(body.owner+0x20,&body.player,sizeof(body.player))){
+            if(current.bodySeconds>0){
+                body.player=current.bodyPlayer;
+                body.motionSeconds=current.bodySeconds;
                 body.world.p={eye[12],eye[13],body.player.z};
                 body.height=eye[14]-body.player.z;
                 body.down=-std::asin(std::clamp(eye[10],-1.f,1.f))/BodyView::rad;
@@ -8506,6 +8512,14 @@ void __fastcall UpdateHook(void* self,void*) {
             current.tracking=immersiveScopeActive?ImmersiveScope::Zoom(t,scopeMagnification.load()):t;
             current.active=true;current.managerAddress=reinterpret_cast<uintptr_t>(self);
             current.playerInstance=active==manager+0x6f0?*reinterpret_cast<void**>(active+0xaa0):nullptr;
+#if defined(_M_IX86)
+            // Keep the feet and torso on the camera update used for the
+            // hands. Presentation may repeat its frame number or skip one.
+            current.bodySeconds=0;
+            if(current.playerInstance&&BodyView::mode.load(std::memory_order_relaxed)&&
+               HandMeshDiagnostic::Read(uintptr_t(current.playerInstance)+0x20,&current.bodyPlayer,sizeof(current.bodyPlayer)))
+                current.bodySeconds=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+#endif
             if(FullBodyTrace::enabled.load(std::memory_order_relaxed)&&current.playerInstance&&!gameMenuOpen){
                 FullBodyTrace::start(now,frameId.load(),[&](FullBodyTrace::Camera& r){
                     r.actor=uintptr_t(current.playerInstance);r.tracking=t.id;r.mode=cameraModeIndex.load();

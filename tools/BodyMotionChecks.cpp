@@ -210,6 +210,64 @@ void footTransfer(const Mesh& m){
     assert(drop>6&&drop<18);
     for(int j=0;j<2;j++)assert(std::abs(a.arm[j].shoulder.z-b.arm[j].shoulder.z)<drop*.3f);
 }
+void samePresentation(const Mesh& m){
+    for(int hz:{90,144}){
+        Gait g{};int repeats=0;
+        for(int i=0;i<2*hz;i++){
+            Input in{};in.owner=7;in.height=561;
+            in.motionSeconds=10.+double(i)/hz;
+            in.tick=2000+uint64_t((i*64/hz)*15.625);
+            in.frame=100+i-(i%7==0);
+            in.player.y=-2300.f*i/hz;in.world.p=in.player+V{0,-31,0};
+            for(int j=0;j<2;j++)in.palms[j]=Frame{}.at(m.bind[j?101:130],
+                in.player+V{j?64.f:-64.f,-121,465});
+            if(in.frame==g.posture.frame&&in.tick==g.posture.tick)repeats++;
+            Pose p{};assert(solve(m.bind.data(),in,g,m.mode,p));
+            assert(len(p.world.p-in.player)<.01f);
+            if(i&&m.mode==2)assert(g.stepTime>0);
+            auto again=g;Pose twice{};++in.frame;
+            assert(solve(m.bind.data(),in,again,m.mode,twice));
+            assert(again.phase==g.phase&&again.stepTime==0&&again.posture.dt==0);
+            for(int j=0;j<2;j++)assert(len(p.arm[j].shoulder-twice.arm[j].shoulder)<.001f);
+        }
+        assert(repeats>0);
+    }
+}
+void supportTurns(const Mesh& m){
+    for(float height:{561.f,330.f})for(float spread:{12.f,72.f}){
+        Gait g{};Pose prior{};float peak=0;
+        for(int i=0;i<=600;i++){
+            Input in{};in.owner=1;in.height=height;in.tick=1000+i*7;
+            in.frame=100+i;in.motionSeconds=10.+double(i)/144;
+            in.world.p={0,-31,0};
+            in.gripBlend=i>=570?0.f:ramp(i/30.f);
+            const float yaw=70*rad*std::sin(i*rad*1.5f);
+            const float reach=120-50*ramp((i-220.f)/80)+50*ramp((i-340.f)/80);
+            const Frame aim=rotateAbout(Frame{},{0,0,1},yaw);
+            for(int j=0;j<2;j++){
+                const int h=j?101:130;
+                V target=aim.rotate({j?7.f:-7.f,-reach-spread*j,height-64+35*std::sin(i*rad*3)});
+                in.palms[j]=aim.at(m.bind[h],target);
+            }
+            Pose p{};assert(solve(m.bind.data(),in,g,m.mode,p));
+            auto again=g;Pose twice{};assert(solve(m.bind.data(),in,again,m.mode,twice));
+            for(int j=0;j<2;j++){
+                const auto& a=p.arm[j];
+                assert(len(a.elbow-twice.arm[j].elbow)<.01f);
+                const int h=j?101:130;
+                assert(len(p.world.apply(a.wrist)-in.palms[j].apply(m.bind[h]))<.01f);
+                if(in.gripBlend==1){
+                    V ray=a.wrist-a.shoulder;
+                    V outside=unit({-ray.y,ray.x,0})*(j?1.f:-1.f);
+                    assert(dot(a.elbow-a.shoulder,outside)>-.1f);
+                    peak=std::max(peak,len(a.elbow-prior.arm[j].elbow)/3);
+                }
+            }
+            prior=p;
+        }
+        assert(peak<5);
+    }
+}
 void constantTravel(const Mesh& m){
     if(m.mode!=2)return;
     // The game can submit several frames in a single GetTickCount64 tick.
@@ -237,6 +295,8 @@ void constantTravel(const Mesh& m){
     }
 }
 void sweep(const Mesh& m){
+    samePresentation(m);
+    supportTurns(m);
     constantTravel(m);
     footTransfer(m);
     // Sweep across the signed half-turn with the wrist position fixed.

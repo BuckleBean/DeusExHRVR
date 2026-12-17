@@ -23,6 +23,19 @@ void load(Mesh& m,unsigned mode,bool coat){
         if(addr+n>blob.size())return false;
         memcpy(dst,blob.data()+addr,n);return true;
     }));
+    for(int j=0;j<2;j++)for(unsigned half=0;half<2;half++){
+        const int h=j?101:130;
+        const auto rest=basis(m.bind[h]-m.bind[h-2],{0,0,1});
+        for(V d:m.collar[j].rim[half]){
+            const V target=m.bind[h]+rest.y*d.x+(rest.z*d.y+rest.x*d.z)*(half?-1.f:1.f);
+            bool found=false;
+            for(unsigned i=0;i<m.handSource.size();i+=52){
+                V v;std::memcpy(&v,m.handSource.data()+i,12);
+                if(len(target-v)<.001f){found=true;break;}
+            }
+            assert(found);
+        }
+    }
     const auto& part=m.part[coat?8:2];
     const auto& batch=m.batch[part.batch];
     const unsigned total=2*(Collar::faces+(coat?Collar::shaftFaces:0));
@@ -79,7 +92,7 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
             const auto index=batch.nodes[m.indices[first+i*3+k]];
             assert(index>=firstVertex&&index<firstVertex+Collar::vertices);
             const unsigned n=index-firstVertex;
-            const unsigned piece=n<Collar::core?0:1+(n-Collar::core)/Collar::lip;
+            const unsigned piece=n<Collar::core?0:n<Collar::start(1)?1:2;
             if(!k)component=piece;
             assert(piece==component);
             v[k]=s.position[index]-center;
@@ -90,20 +103,18 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
         assert(len(normal)>.001f&&dot(normal,outward)>0);
         if(!component)assert(dot(unit(normal),v[0])>8.08f);
     }
-    // Each ring straddles its own cut plane and covers its rim, including
-    // halfway between vertices. Both inner edges stay buried in the core.
+    // Every outer edge follows its own hand mesh exactly. Both inner
+    // edges stay beneath the joint even at extreme wrist angles.
     for(unsigned side=0;side<2;side++){
-        const V axis=side?unit(p.bone[h].rotate(fore))*(-1):shaft;
-        constexpr unsigned n=Collar::sides;
-        const unsigned rim=firstVertex+Collar::core+side*Collar::lip;
-        auto atCut=[&](unsigned k){
-            const V u=s.position[rim+k]-center,v=s.position[rim+k+n]-center;
-            assert(dot(u,axis)<0&&dot(v,axis)>0);
-            assert(len(s.position[rim+k+n*2]-center)<8);
-            return lerp(u,v,-dot(u,axis)/dot(v-u,axis));
-        };
-        for(unsigned k=0;k<n;k++)
-            assert(len((atCut(k)+atCut((k+1)%n))*.5f)>(side?9.70f:9.84f));
+        const unsigned n=Collar::points(side),rim=firstVertex+Collar::start(side);
+        const auto& f=p.bone[side?h:h-1];
+        const auto rest=basis(fore,{0,0,1});
+        for(unsigned k=0;k<n;k++){
+            const V d=m.collar[j].rim[side][k];
+            const V orig=m.bind[h]+rest.y*d.x+(rest.z*d.y+fore*d.z)*(side?-1.f:1.f);
+            assert(len(f.apply(orig)-s.position[rim+k])<.001f);
+            assert(len(s.position[rim+k+n]-center)<8);
+        }
     }
     assert(jointStrain(m,s,j)<.001f);
     // The metal shaft meets the far end of the band behind the palm pivot.
