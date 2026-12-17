@@ -77,7 +77,8 @@ struct Posture {
     V player{},anchor{},roomX{},bend[2]{};
     V priorHand[2]{},priorReach[2]{};
     float priorGuide[2]{},momentum[2]{};
-    float facing{},dt{},give[2]{},relief[2]{};
+    float facing{},dt{},palmRoll[2]{},shaftRoll[2]{};
+    bool hasRoll[2]{};
     Frame body;
     bool advance(const V* bind,const Input& in,unsigned selection){
         if(!valid(in.roomX)||std::abs(dot(in.roomX,in.roomX)-1)>.01f||std::abs(in.roomX.z)>.01f)return false;
@@ -370,26 +371,6 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         const float start=center+sign*bend.x*depth;
         const float end=center+sign*roll(bend,axis,aimAngle).x*depth;
         if(end<start)aimAngle*=std::clamp((start-57)/std::max(.01f,start-end),0.f,1.f);
-        if(tuck>0){
-            // Prefer a tucked upper arm and a straighter wrist. Average nearby
-            // solutions to prevent snapping at a change of preferred angle.
-            float sum=0,weighted=0,minimum=1.e9f;
-            for(int k=-16;k<=16;k++){
-                const float turn=k*6.f*rad;
-                V b=a.shoulder+axis*along+roll(bend,axis,turn)*depth;
-                const float gap=clearanceAt(b);
-                const float cost=.005f*penalty(gap-1)+.08f*penalty(3-gap)+
-                    .15f*penalty(19-sign*b.x)+.0008f*penalty(b.z-a.shoulder.z+10)+
-                    9.f*(1-dot(unit(b-a.wrist),hint))+.14f*turn*turn;
-                if(cost<minimum){
-                    const float r=std::exp(.75f*(cost-minimum));
-                    sum*=r;weighted*=r;minimum=cost;
-                }
-                float w=std::exp(.75f*(minimum-cost));
-                sum+=w;weighted+=turn*w;
-            }
-            aimAngle+=(weighted/sum-aimAngle)*tuck;
-        }
         // Use the two hand landmarks separately. The hand can turn palm up
         // around the shaft, but has less freedom to bend across the knuckles
         // than to bend toward or away from the palm.
@@ -406,12 +387,15 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         const float load=ramp((.94f-dot(back,hint))/.72f);
         const float correction=available*(.45f+.55f*load)*(1-.5f*ramp(low*2));
         const float dt=posture.dt;
-        const float travel=len(hint-posture.priorHand[j])+len(reach-posture.priorReach[j])/110;
+        const float reachStep=len(reach-posture.priorReach[j])/110;
+        const float handStep=len(hint-posture.priorHand[j]);
+        const float travel=handStep+reachStep;
         const float speed=travel/std::max(.004f,dt);
         const bool hadGuide=len(posture.priorHand[j])>.5f&&len(posture.bend[j])>.5f;
         // Two elbow positions can fit the same hand. Discourage switching
         // sides on a small tilt, but release this preference on a fast turn.
         const float stability=hadGuide?12.f*(1-ramp((speed-1.f)/4.f)):0.f;
+        // Score tuck, wrist angle and torso clearance in one pass.
         if(correction>0){
             float sum=0,weighted=0,minimum=1.e9f;
             for(int k=-16;k<=16;k++){
@@ -430,7 +414,7 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
                     stability*penalty(change-20*rad)+.68f*penalty(std::abs(theta-aimAngle))+
                     (8+8*load)*(1-dot(fore,jointLine))+15*penalty(across-.27f)+
                     .12f*penalty(-clearanceAt(b))+.065f*penalty(21-sign*b.x)+
-                    .001f*penalty(b.z-a.shoulder.z+8)+.004f*tuck*penalty(clearanceAt(b)-2);
+                    .001f*penalty(b.z-a.shoulder.z+8)+.035f*tuck*penalty(clearanceAt(b)-2);
                 if(cost<minimum){
                     const float weight=std::exp(cost-minimum);
                     sum*=weight;weighted*=weight;minimum=cost;
@@ -474,17 +458,23 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         if(history)fast=std::max(fast,posture.momentum[j]*std::exp(-9*dt));
         posture.momentum[j]=fast;
         const float limit=dt*rad*(140+450*fast);
+        // Estimate how much bend would remain with the previous elbow.
+        // An ordinary bend can stay at the palm. A reach can move the
+        // elbow right away. Give a deep or sideways bend help gradually.
+        const V fixed=unit(axis*(d-along)-unit(carried)*depth);
+        const float bendAngle=std::acos(std::clamp(dot(fixed,line),-1.f,1.f))/rad;
+        const float tilt=std::abs(std::asin(std::clamp(dot(fixed,sideAxis),-1.f,1.f)))/rad;
+        const float follow=std::max(ramp((bendAngle-44)/24),ramp((tilt-27)/18));
+        const float moving=ramp((speed-.25f)/1.1f);
+        const float swivelStep=moving*(2*reachStep+follow*(1.5f*handStep+.8f*limit*fast));
+
         auto direction=[&](float angle0){
             V target=roll(bend,axis,sign*angle0);
             if(!history)return target;
             float delta=std::atan2(dot(axis,cross(carried,target)),dot(carried,target));
-            // Small tilts can stay at the wrist without pulling the elbow
-            // after them. Allow the collision pass to move it immediately.
-            const float active=std::max({ramp((std::abs(delta)/rad-9)/12),ramp((speed-.85f)/1.55f),
-                                         ramp(std::abs(angle0)/.15f),fast});
-            const float rate=28+8*active+42*fast;
-            if(speed<.025f&&fast<.01f&&angle0==0&&std::abs(delta)<12*rad)return carried;
-            const float step=std::min(limit,.29f*travel+active*limit);
+            const float rate=30+48*fast;
+            // Retain the knee clearance correction when crouching.
+            const float step=std::min(limit,swivelStep+low*std::abs(angle0));
             return roll(carried,axis,std::clamp(delta*(1-std::exp(-rate*dt)),-step,step));
         };
         auto elbow=[&](float angle0,bool candidate=false){
@@ -557,33 +547,10 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         }
         posture.bend[j]=direction(rad*swivel);
         V u=bind[e]-bind[s],v=bind[h]-bind[e],u1=a.elbow-a.shoulder,v1=a.wrist-a.elbow;
-        // Keep the palm pose intact. Bring the forearm up to the moving
-        // hand rim, so that both sides bend around the same point.
+        // The bend is at the base of the palm. The original wrist rim
+        // stays on the shaft, a fixed distance back from the hand target.
         const V handLine=unit(palm.rotate(v)),shaft=unit(v1);
-        const V hinge=cross(handLine,shaft);
-        const float angleAtHand=std::atan2(len(hinge),dot(handLine,shaft));
-        const float share=std::min(.40f*angleAtHand,10*rad)*(1-ramp((angleAtHand/rad-155)/25));
-        out.bone[h-1]=rotateAbout(palm,unit(hinge),share).at(bind[h],a.wrist);
-        a.joint=a.wrist-unit(out.bone[h-1].rotate(v))*wristDepth;
-        // The hand bone sits inside the palm. Refit the elbow to the
-        // actual joint while retaining the upper arm radius. Taper off
-        // at a straight reach and around the knee clearance solution.
-        const V toJoint=a.joint-a.shoulder;
-        const V directionToJoint=unit(toJoint);
-        const float upperSq=dot(u1,u1);
-        const float projection=dot(u1,directionToJoint);
-        const V away=u1-directionToJoint*projection;
-        const float span=len(toJoint);
-        const float foreLength=lower-wristDepth;
-        const float exact=(upperSq+span*span-foreLength*foreLength)/(2*std::max(1.f,span));
-        const float adjust=.63f*ramp((len(away)-5)/30)*ramp((span-30)/45)*(1-ramp(low*3))*
-                           (.16f+.84f*ramp((-reach.y-110)/40));
-        const float next=projection+adjust*std::max(0.f,std::min(exact,std::sqrt(upperSq)*.996f)-projection);
-        if(next>projection){
-            u1=directionToJoint*next+unit(away)*std::sqrt(std::max(0.f,upperSq-next*next));
-            a.elbow=a.shoulder+u1;
-            v1=a.wrist-a.elbow;
-        }
+        a.joint=a.wrist-shaft*wristDepth;
         const V guard=unit(cross(u1,{0,-1,0}));
         V normal=unit(lerp(guard,unit(cross(u1,v1),guard),blend),guard);
         Frame top=align(u,u1,cross(u,v),normal).at(bind[s],a.shoulder);
@@ -591,17 +558,26 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         Frame turn=swing(handLine,lowerAxis);
         Frame bottom=Frame{turn.rotate(palm.x),turn.rotate(palm.y),turn.rotate(palm.z),{}}.at(bind[h],a.wrist);
         out.bone[s-1]=swing(bind[s]-bind[s-1],a.shoulder-c).at(bind[s-1],c);
-        // Let the upper arm turn a little and unwind the forearm at the
-        // elbow. Limit change across the signed half-turn boundary.
+        // Follow one continuous turn through the signed half-turn boundary.
+        // Keep the tracked palm free to turn beyond the shaft's range.
         const V ref=unit(cross(u,v)),from=unit(top.rotate(ref)),to=unit(bottom.rotate(ref));
         const float twist=std::atan2(dot(lowerAxis,cross(from,to)),dot(from,to));
-        auto response=[&](float& state,float fraction,float cap,float rate){
-            const float target=std::clamp(twist*fraction,-cap*rad,cap*rad);
-            const float step=posture.dt*rate*rad;
-            return state=history?state+std::clamp(target-state,-step,step):target;
-        };
-        a.give=response(posture.give[j],.20f,15,110);
-        a.relief=response(posture.relief[j],.52f,54,300);
+        float rollAngle=twist;
+        if(history&&posture.hasRoll[j]){
+            const float last=posture.shaftRoll[j];
+            const float motion=std::abs(angleDelta(twist-posture.palmRoll[j]));
+            // Take the nearest equivalent angle at the limit. If the hand
+            // completes a full turn, return to neutral with the hand.
+            const float turnBy=std::abs(twist)>110*rad?angleDelta(twist-last):twist-last;
+            rollAngle=last+std::clamp(turnBy,-1.5f*motion,1.5f*motion);
+        }
+        posture.hasRoll[j]=true;
+        posture.palmRoll[j]=twist;
+        posture.shaftRoll[j]=rollAngle=std::clamp(rollAngle,-140*rad,140*rad);
+        bottom=rotateAbout(bottom,lowerAxis,rollAngle-twist).at(bind[h],a.wrist);
+        out.bone[h-1]=bottom;
+        a.give=std::clamp(.20f*rollAngle,-15*rad,15*rad);
+        a.relief=std::clamp(.52f*rollAngle,-54*rad,54*rad);
         for(int m=s;m<e;m++){
             const float amount=m==s+1?.25f:m==s+2?.85f:1.f;
             out.bone[m]=rotateAbout(top,unit(u1),amount*a.give).at(bind[s],a.shoulder);

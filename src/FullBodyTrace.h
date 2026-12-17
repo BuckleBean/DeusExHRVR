@@ -143,6 +143,7 @@ struct Draw {
     unsigned calls{},runs{},input{},original{},selected{},suppressed{},twice{},repeat{},batches{};
     uint64_t bodyFrame{};
     unsigned bodyGroups{},bodyTriangles{},bodySkipped{};
+    unsigned wristGroups{};
 };
 // A private vertex buffer bypasses the ordinary skin palette and hand draw
 // selector. Correlate it by source frame + palette, including failed attempts.
@@ -161,7 +162,7 @@ struct Generated {
     float elbowGuide[2]{},elbowSwivel[2]{},peakElbow[2]{};
     float guideStep[2]{},seamSpan[2]{},cuffSetback[2]{};
     float tipOffset[2]{},tipSlide[2]{},jointSpan[2]{};
-    float wristShare[2]{},knuckleBend[2]{},rimHeight[2]{};
+    float wristShare[2]{},knuckleBend[2]{},rimHeight[2]{},ridgeError[2]{},palmRollGap[2]{};
     float across[2]{},flex[2]{},shaftLength[2]{},quietElbow[2]{};
     Point jointCenter[2]{};
     unsigned packets{},groups{},fallbacks{},refusals{};
@@ -356,7 +357,7 @@ inline Ticket incoming(uint64_t frame,const uint32_t* words,uintptr_t state,bool
     if(twice)d.twice|=mask;
     return {s.serial,i,mask};
 }
-inline void outcome(Ticket t,bool handled,unsigned runs,uint64_t source=0,unsigned groups=0,unsigned triangles=0){
+inline void outcome(Ticket t,bool handled,unsigned runs,uint64_t source=0,unsigned groups=0,unsigned triangles=0,bool wrist=false){
     std::unique_lock lock(mutex,std::try_to_lock);
     if(!lock){++contention;return;}
     if(!size||anchor==Idle||current().serial!=t.serial)return;
@@ -365,6 +366,7 @@ inline void outcome(Ticket t,bool handled,unsigned runs,uint64_t source=0,unsign
     else if(runs)d.selected|=t.mask;
     else d.suppressed|=t.mask;
     d.runs+=runs;
+    if(wrist&&runs)d.wristGroups|=t.mask;
     if(source){
         d.bodyFrame=source;d.bodyGroups|=groups;d.bodyTriangles+=triangles;
         if(!runs)d.bodySkipped|=t.mask;
@@ -374,7 +376,7 @@ inline void outcome(Ticket t,bool handled,unsigned runs,uint64_t source=0,unsign
 // DrawSelected may consume a group without emitting a draw. Count its actual
 // forwards, without duplicating selection rules or calling the selector twice.
 template<class DrawFn> inline bool select(void* self,void* device,void* state,void* stream,
-                                          bool twice,uint64_t frame,DrawFn original){
+                                          bool twice,uint64_t frame,DrawFn original,bool wrist=false){
     if(sampling(frame)){
         const auto t=incoming(frame,static_cast<const uint32_t*>(self),uintptr_t(state),stream!=nullptr,twice);
         if(t.serial){
@@ -383,7 +385,7 @@ template<class DrawFn> inline bool select(void* self,void* device,void* state,vo
                 ++runs;original(item,dev,st,data,two);
             };
             bool handled=HandOnlyGeometry::DrawSelected(self,device,state,stream,twice,frame,emit);
-            outcome(t,handled,runs);
+            outcome(t,handled,runs,0,0,0,wrist);
             return handled;
         }
     }
@@ -462,6 +464,7 @@ inline void write(FILE* f,const Sample& s){
             pair("midOffset",b.offset);pair("midWidth",b.width);pair("minWidth",b.narrowest);
             pair("tipOffset",b.tipOffset);pair("tipSlide",b.tipSlide);pair("jointSpan",b.jointSpan);
             pair("wristShare",b.wristShare);pair("knuckleBend",b.knuckleBend);pair("rimHeight",b.rimHeight);
+            pair("ridgeError",b.ridgeError);pair("palmRollGap",b.palmRollGap);
             pair("across",b.across);pair("flex",b.flex);pair("shaftLength",b.shaftLength);
             pair("quietElbow",b.quietElbow);
             pair("guideStep",b.guideStep);pair("seamSpan",b.seamSpan);pair("cuffSetback",b.cuffSetback);
@@ -477,10 +480,10 @@ inline void write(FILE* f,const Sample& s){
     }
     for(unsigned i=0;i<s.drawCount;++i){
         const auto& d=s.draws[i];const auto& v=d.view;
-        fprintf(f,"draw frame=%llu render=%u palette=%u state=%u scene=%u tracking=%llu pass=%u eye=%d stereo=%d world=%d lens=%d near=%.4f tag=%u stream=%d calls=%u runs=%u batches=%x in=%x original=%x selected=%x suppressed=%x twice=%x repeat=%x bodyFrame=%llu bodyGroups=%x bodyTriangles=%u bodySkipped=%x\n",
+        fprintf(f,"draw frame=%llu render=%u palette=%u state=%u scene=%u tracking=%llu pass=%u eye=%d stereo=%d world=%d lens=%d near=%.4f tag=%u stream=%d calls=%u runs=%u batches=%x in=%x original=%x selected=%x suppressed=%x twice=%x repeat=%x bodyFrame=%llu bodyGroups=%x bodyTriangles=%u bodySkipped=%x wristGroups=%x\n",
             d.frame,n.id(d.render),n.id(d.palette),n.id(d.state),n.id(v.scene),v.tracking,v.pass,v.eye,v.stereo,
             v.world,v.lens,v.nearZ,unsigned(d.witness),d.stream,d.calls,d.runs,d.batches,d.input,d.original,
-            d.selected,d.suppressed,d.twice,d.repeat,d.bodyFrame,d.bodyGroups,d.bodyTriangles,d.bodySkipped);
+            d.selected,d.suppressed,d.twice,d.repeat,d.bodyFrame,d.bodyGroups,d.bodyTriangles,d.bodySkipped,d.wristGroups);
     }
 }
 // Only the existing diagnostics worker calls this. Copy one sample under the
@@ -504,7 +507,7 @@ inline void flush(){
     if(LogState::open(Index,&file,path,"a")){
         configure(false);return;
     }
-    fprintf(file,"# FullBodyLog v10 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=arcToHandRimCenterUnits wristShareAndKnuckleBend=degrees rimHeight=radialExcessUnits acrossAndFlex=handLocalDegrees shaftLength=elbowToWristCenterUnits quietElbow=pathUnitsDuringHandSpeedBelow15UnitsAnd0.70RadPerSec guideStep=peakDegrees seamSpan=outerBridgeUnits cuffSetback=hemBehindPivotUnitsShirtZero totals=packets,groups,fallbacks,refusals widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
+    fprintf(file,"# FullBodyLog v11 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=bridgeToPalmPivotUnits ridgeError=bandOffShaftDegrees palmRollGap=handBeyondBandDegrees wristGroups=privateHandMask wristShareAndKnuckleBend=degrees rimHeight=radialExcessUnits acrossAndFlex=handLocalDegrees shaftLength=elbowToPalmPivotUnits quietElbow=pathUnitsDuringHandSpeedBelow15UnitsAnd0.70RadPerSec guideStep=peakDegrees seamSpan=outerBridgeUnits cuffSetback=hemBehindPivotUnitsShirtZero totals=packets,groups,fallbacks,refusals widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
             GetCurrentProcessId(),contention.load());
     unsigned count=0;
     do {write(file,s);++count;}while(count<Capacity&&take(s,GetTickCount64()));

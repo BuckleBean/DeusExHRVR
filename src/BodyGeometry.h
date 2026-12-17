@@ -62,6 +62,8 @@ struct Collar {
 };
 struct Mesh {
     Collar collar[2]{};
+    Bytes handSource;
+    std::vector<unsigned> ridges[2];
     unsigned mode{},count{},nb{},ng{};
     uintptr_t model{},render{},mesh{},groups{},batches{},table{};
     std::array<V,223> bind{};
@@ -355,6 +357,67 @@ inline bool addCollars(Mesh& m){
     part.count+=unsigned(extra.size()/3);
     return true;
 }
+// The last ridged band and the palm already have separate triangles
+// near the hand bone. Reweight our private copy only. Leave every finger
+// influence intact and use the game's hand transform to carry both parts.
+template<class Read> bool prepareHands(Mesh& m,const uint32_t g[][16],const uint32_t b[][24],
+                                       const std::vector<uint16_t>& indices,Read read){
+    const bool coat=m.count==223;
+    const unsigned batch=coat?7:1,first=m.hands();
+    const auto data=b[batch];
+    const unsigned vertices=data[20],n=data[13]&65535;
+    if(vertices!=(coat?9158u:9359u)||!n||n>m.count||!data[14]||!data[15]||!data[19])return false;
+    uint32_t fmt[4]{},attrs[32]{};
+    if(!read(data[19],fmt,sizeof fmt)||(fmt[2]&65535)>16||((fmt[2]>>16)&255)!=52||
+       !read(data[19]+16,attrs,(fmt[2]&65535)*8)||!format(attrs,fmt[2]&65535,52))return false;
+    std::vector<unsigned> bones(n);
+    m.handSource.resize(vertices*52);
+    if(!read(data[14],bones.data(),n*4)||!read(data[15],m.handSource.data(),m.handSource.size()))return false;
+    unsigned palm[2]{};
+    for(unsigned j=0;j<2;j++){
+        auto it=std::find(bones.begin(),bones.end(),j?101u:130u);
+        if(it==bones.end())return false;
+        palm[j]=unsigned(it-bones.begin());
+    }
+    std::vector<int> region(vertices,-1);
+    unsigned changed=0;
+    for(unsigned group=first;group<first+2;group++){
+        const auto t=g[group];
+        const unsigned hash=coat?(group==first?0xa5a9c92eu:0xb4fb14a3u):(group==first?0x785a4cb9u:0x40ba674cu);
+        if(m.batchOf[group]!=batch||fingerprint(indices.data()+t[4],3*t[5])!=hash)return false;
+        for(unsigned i=0;i<t[5];i++){
+            int face=-1;
+            for(unsigned k=0;k<3;k++){
+                const unsigned idx=indices[t[4]+3*i+k];
+                if(idx>=vertices)return false;
+                int& side=region[idx];
+                if(side<0){
+                    auto v=m.handSource.data()+52*idx;
+                    V pos;std::memcpy(&pos,v,12);
+                    const int j=pos.x>0,h=j?101:130;
+                    const V delta=pos-m.bind[h],axis=unit(m.bind[h]-m.bind[h-2]);
+                    side=0;
+                    for(int r=0;r<4;r++)if(v[28+r]){
+                        const unsigned local=v[32+r];
+                        if(local>=n)return false;
+                        if(bones[local]!=unsigned(h-1))continue;
+                        // The second material has a final lip 0.19 units
+                        // ahead of the pivot. Keep it with its own band.
+                        if(dot(delta,axis)<(group==first?0.f:.5f))side=j+1;
+                        v[32+r]=uint8_t(palm[j]);++changed;
+                    }
+                    if(side){
+                        for(int r=0;r<4;r++)if(v[28+r]&&v[32+r]!=palm[j])return false;
+                        m.ridges[j].push_back(idx);
+                    }
+                }
+                if(face>=0&&side!=face)return false;
+                face=side;
+            }
+        }
+    }
+    return changed==2020&&m.ridges[0].size()==712&&m.ridges[1].size()==706;
+}
 // All addresses here are game pointers on x86 and fixture offsets in the offline test.
 template<class Read> bool prepare(Mesh& out,Read read){
     uint32_t h[27]{},g[25][16]{},b[9][24]{};
@@ -376,7 +439,7 @@ template<class Read> bool prepare(Mesh& out,Read read){
             if(g[gi][8]!=(fp?1u:2u))return false;
         }
     }
-    if(gi!=out.ng)return false;
+    if(gi!=out.ng||!prepareHands(out,g,b,index,read))return false;
     const std::span<const Group> groups=coat?std::span<const Group>(groupsCoat):std::span<const Group>(groupsShirt);
     const std::span<const Run> runs=coat?std::span<const Run>(runsCoat):std::span<const Run>(runsShirt);
     const Ring* rings=coat?ringsCoat:ringsShirt;
@@ -520,7 +583,7 @@ template<class Read> bool prepare(Mesh& out,Read read){
 }
 
 // Keep the original vertex splits for UVs and shading, but solve positions once
-// per welded node. Physical hand geometry is never put in these buffers.
+// per welded node. The tracked hands use their original indices and draws.
 struct Shape {
     std::vector<V> position;
     std::vector<Frame> rotation;
@@ -541,6 +604,28 @@ inline void packDirection(unsigned char* d,V n){
     d[0]=byte(n.x);d[1]=byte(n.y);d[2]=byte(n.z);
 }
 inline V unpack(const unsigned char* d){return {d[0]/127.5f-1,d[1]/127.5f-1,d[2]/127.5f-1};}
+// Transform only the rigid band into palm space. The game's normal hand
+// draw supplies the final palm and finger motion. No shared palette writes.
+inline bool handVertices(const Mesh& m,const Pose& p,Bytes& bytes){
+    bytes=m.handSource;
+    for(int j=0;j<2;j++){
+        const int h=j?101:130;
+        const Frame f=p.bone[h].relative(p.bone[h-1]);
+        if(!f.rigid())return false;
+        for(unsigned i:m.ridges[j]){
+            auto v=bytes.data()+52*i;
+            V pos,n;
+            std::memcpy(&pos,v,12);std::memcpy(&n,v+16,12);
+            pos=f.apply(pos);n=f.rotate(n);
+            if(!valid(pos)||!valid(n))return false;
+            std::memcpy(v,&pos,12);std::memcpy(v+16,&n,12);
+            packDirection(v+12,n);
+            packDirection(v+44,f.rotate(unpack(v+44)));
+            packDirection(v+48,f.rotate(unpack(v+48)));
+        }
+    }
+    return true;
+}
 inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     auto& pos=s.position;pos.resize(m.nodes.size());s.rotation.resize(pos.size());
     const Frame localChest=p.world.relative(in.chest);
@@ -549,21 +634,19 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     // Let the wrist turn and the forearm roll around its own long axis.
     Frame band[2][33];
     V restAxis[2],shaft[2],palmAxis[2];float retract[2],extension[2];
-    V terminal[2],hinge[2];float share[2];
+
     for(int j=0;j<2;j++){
         const auto& arm=p.arm[j];
         const int h=j?101:130;
         restAxis[j]=unit(m.bind[h]-m.bind[h-2]);
         shaft[j]=unit(arm.joint-arm.elbow);
         extension[j]=len(arm.joint-arm.elbow)+wristDepth-len(m.bind[h]-m.bind[h-2]);
-        palmAxis[j]=unit(p.bone[h-1].rotate(restAxis[j]));
+        palmAxis[j]=unit(p.bone[h].rotate(restAxis[j]));
         // Only the fabric extends past the hand at rest. Draw it back
         // for a bent wrist while leaving the inner metal cuff in place.
         const float bend=std::acos(std::clamp(dot(shaft[j],palmAxis[j]),-1.f,1.f))/rad;
-        retract[j]=std::clamp((bend-25.f)*.23f,0.f,21.f);
-        hinge[j]=unit(cross(shaft[j],palmAxis[j]));
-        share[j]=std::min(30.f,bend*.50f)*rad;
-        terminal[j]=roll(shaft[j],hinge[j],share[j]);
+        retract[j]=std::clamp((bend-35.f)*.16f,0.f,14.f);
+
         for(int k=0;k<=32;k++)band[j][k]=rotateAbout(p.bone[h-2],shaft[j],
             arm.relief*ramp(k/25.f));
     }
@@ -599,15 +682,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 const float along=node.sleeve?ramp(t0):t0*(1+.28f*(1-t0));
                 q=q-shaft[side]*(extension[side]*along);
                 if(node.sleeve)q=q-shaft[side]*(retract[side]*std::clamp((66-z)/54,0.f,1.f));
-                else if(z<wristDepth+32){
-                    // Let the last part of the metal arm turn into the hand.
-                    const float depth=z-wristDepth;
-                    const float theta=share[side]*ramp((32-depth)/32);
-                    const V offset=q-arm.joint;
-                    const V center=shaft[side]*dot(offset,shaft[side]);
-                    q=arm.joint+center+roll(offset-center,hinge[side],theta);
-                    rot=rotateAbout(rot,hinge[side],theta);
-                }
+
             }
             if(m.mode==2&&x<108){
                 const V shoulder=p.bone[15].apply(v);
@@ -767,7 +842,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         }
     }
     for(int j=0;j<2;j++){
-        const V seam=terminal[j];
+        const V seam=shaft[j];
         const V x=unit(seam+palmAxis[j],basis(seam,{0,0,1}).y);
         const auto flat=basis(x,seam-palmAxis[j]);
         const V y=flat.y,normal=flat.z;
@@ -775,7 +850,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                                     4.f*rad,84.f*rad);
         const unsigned first=m.collar[j].first;
         auto place=[&](unsigned k,V point,V n){
-            pos[first+k]=p.arm[j].joint+point*Collar::radius;
+            pos[first+k]=p.arm[j].wrist+point*Collar::radius;
             s.rotation[first+k]=basis(n,x);
         };
         const float w=std::cos(half),d=std::sin(half);
@@ -803,11 +878,11 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         if(m.count==223){
             const auto frame=basis(shaft[j],p.bone[j?99:128].z);
             for(unsigned row=0;row<Collar::shaftRows;row++){
-                const float depth=Collar::inset[row],weight=ramp((32-depth)/32);
+                const float depth=Collar::inset[row];
                 for(unsigned i=0;i<Collar::sides;i++){
                     const unsigned k=first+Collar::vertices+row*Collar::sides+i;
                     const V v=m.nodes[k].rest;
-                    const V n=roll(frame.y*v.x+frame.z*v.y,hinge[j],share[j]*weight);
+                    const V n=frame.y*v.x+frame.z*v.y;
                     pos[k]=p.arm[j].joint-shaft[j]*depth+n*Collar::radiusAt(depth);
                     s.rotation[k]=basis(n,shaft[j]);
                 }
@@ -867,7 +942,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
 inline float rimHeight(const Mesh& m,const Pose& p,const Shape& s,int j){
     float extra=0;
     for(unsigned k=0;k<Collar::vertices;k++)
-        extra=std::max(extra,len(s.position[m.collar[j].first+k]-p.arm[j].joint)-9.85f);
+        extra=std::max(extra,len(s.position[m.collar[j].first+k]-p.arm[j].wrist)-9.85f);
     return extra;
 }
 struct RegionStats {

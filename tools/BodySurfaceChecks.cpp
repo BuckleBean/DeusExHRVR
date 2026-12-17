@@ -39,7 +39,7 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
     const V fore=unit(m.bind[h]-m.bind[h-2]);
     const auto& a=p.arm[j];
     const auto& helper=p.bone[h-1];
-    const V hand=helper.apply(m.bind[h]-fore*11.4f);
+    const V hand=p.bone[h].apply(m.bind[h]);
     const V shaft=unit(p.bone[h-2].rotate(fore));
     const unsigned firstVertex=m.collar[j].first;
     const V sleeve=(s.position[firstVertex]+s.position[firstVertex+Collar::vertices-1])*.5f;
@@ -48,7 +48,9 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
     assert(len(cross(unit(center-a.elbow),shaft))<.001f);
     assert(len(a.wrist-p.world.undo(input.palms[j].apply(m.bind[h])))<.01f);
     assert(len(helper.apply(m.bind[h])-a.wrist)<.01f);
-    assert(dot(unit(helper.rotate(fore)),unit(p.bone[h].rotate(fore)))>std::cos(10.02f*rad));
+    assert(len(unit(helper.rotate(fore))-shaft)<.001f);
+    assert(len(helper.apply(m.bind[h]-fore*wristDepth)-a.joint)<.01f);
+    assert(std::abs(len(a.wrist-a.joint)-wristDepth)<.01f);
     const auto& part=m.part[m.count==223?8:2];
     const auto& batch=m.batch[part.batch];
     constexpr unsigned faces=2*Collar::sides*(Collar::rows-1);
@@ -57,10 +59,7 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
     const unsigned first=part.first+3*(part.count-(2-j)*total);
     V probe[24];
     for(int side=0;side<2;side++){
-        const V palm=unit(helper.rotate(fore));
-        const V hinge=unit(cross(shaft,palm));
-        const float angle=std::acos(std::clamp(dot(shaft,palm),-1.f,1.f));
-        const V axis=side?roll(shaft,hinge,std::min(30*rad,angle*.5f)):palm;
+        const V axis=side?shaft:unit(p.bone[h].rotate(fore));
         const auto ring=basis(axis,{0,0,1});
         for(int k=0;k<12;k++){
             float theta=rad*(30*k+7.63f);
@@ -80,9 +79,8 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
         const V normal=cross(v[1]-v[0],v[2]-v[0]);
         assert(len(normal)>.001f);
         for(auto point:probe)assert(dot(normal,point-v[0])<0);
-        if(m.count==223)for(unsigned k=0;k<Collar::sides;k++)
-            assert(dot(normal,s.position[firstVertex+Collar::vertices+k]-v[0])<0);
     }
+    // The metal shaft meets the far end of the band behind the palm pivot.
     if(m.count==223){
         const unsigned start=firstVertex+Collar::vertices;
         for(unsigned i=faces;i<total;i++){
@@ -97,7 +95,9 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
         }
         for(unsigned k=0;k<Collar::sides;k++){
             const auto point=s.position[start+(Collar::shaftRows-1)*Collar::sides+k];
-            assert(dot(center-point,shaft)>36);
+            const V seam=s.position[start+k]-a.joint;
+            assert(std::abs(dot(seam,shaft))<.01f&&std::abs(len(seam)-9.7f)<.01f);
+            assert(dot(a.joint-point,shaft)>36);
             assert(len(cross(point-center,shaft))>8);
         }
     }
@@ -148,7 +148,7 @@ void test(bool coat,unsigned mode,bool wrist=false){
             const auto a=v.joints[j],h=v.palm[j];
             input.palms[j]=Frame{h[0],h[1],h[2],{}}.at(m.bind[j?101:130],a[2]);
             g.posture.bend[j]=pole(unit(a[2]-a[0]),a[1]-a[0]);
-            g.posture.give[j]=v.give[j]*rad;g.posture.relief[j]=v.relief[j]*rad;
+            // The recording contains the old wrist fit. Derive roll from the palm.
             g.ankle[j]=a[5];
         }
         float best=1e8f;

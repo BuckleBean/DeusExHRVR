@@ -10,8 +10,8 @@
 #include <wrl/client.h>
 #include <MinHook.h>
 
-// DXHRDC 2.0.66.0. Only the two wrist helpers change on a successful
-// packet. The hand targets, model and device state stay under their owners.
+// DXHRDC 2.0.66.0. Keep the game's palette intact. The private hand
+// stream repositions just the wrist band relative to the tracked palm.
 // Admission happens while the player actor is being submitted. Draws can arrive
 // on a different thread and in the following frame, so keep the actual resources
 // with the palette ticket, never in a global "current eye" buffer.
@@ -29,7 +29,7 @@ struct Resource {
 struct Packet {
     std::shared_ptr<Resource> resource;
     Buffer vertices;
-    Frame wrist[2]{};
+    unsigned handBase{};
     unsigned base[9]{},masks[25]{};
     uint64_t frame{};
     uintptr_t palette{},instance{};
@@ -217,7 +217,11 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         b.wristShare[j]=angle(goal,helper);
         const unsigned first=m.collar[j].first;
         const V center=(s.position[first]+s.position[first+Collar::vertices-1])*.5f;
-        b.jointSpan[j]=len(center-p.bone[h-1].apply(m.bind[h]-unit(fore)*wristDepth));
+        b.jointSpan[j]=len(center-p.bone[h-1].apply(m.bind[h]));
+        b.ridgeError[j]=angle(along,helper);
+        const V palmRef=unit(cross(m.bind[h-2]-m.bind[h-5],fore));
+        b.palmRollGap[j]=angle(swing(goal,helper).rotate(p.bone[h].rotate(palmRef)),
+                               p.bone[h-1].rotate(palmRef));
         const V shaft=unit(center-p.arm[j].elbow);
         const V line=unit(p.bone[h].rotate(knuckles-m.bind[h]));
         const V edge=p.bone[h].rotate(m.bind[h+1]-m.bind[h+10]);
@@ -274,20 +278,19 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
         observeShape(trace,input,p,m,result);
     trace.value.stage=Stage::Buffer;
     auto q=std::make_shared<Packet>();q->resource=r;q->frame=input.frame;q->palette=palette;
-    Bytes packed;packed.reserve(600000);
+    Bytes packed;packed.reserve(1100000);
     for(unsigned b=0;b<m.nb;b++)if(!result.vertices[b].empty()){
         auto stride=m.batch[b].stride;
         q->base[b]=unsigned((packed.size()+stride-1)/stride);
         packed.resize(q->base[b]*stride);
         auto& v=result.vertices[b];packed.insert(packed.end(),v.begin(),v.end());
     }
+    q->handBase=unsigned((packed.size()+51)/52);
+    packed.resize(q->handBase*52);
+    Bytes hands;
+    if(!handVertices(m,p,hands))return {};
+    packed.insert(packed.end(),hands.begin(),hands.end());
     if(!immutable(r->device.Get(),q->vertices,D3D11_BIND_VERTEX_BUFFER,packed.data(),packed.size()))return {};
-    for(int j=0;j<2;j++){
-        const auto& local=p.bone[j?100:129];
-        q->wrist[j]={p.world.rotate(local.x),p.world.rotate(local.y),
-                     p.world.rotate(local.z),p.world.apply(local.p)};
-        if(!q->wrist[j].rigid())return {};
-    }
     gait=next;return q;
 }
 static volatile LONG submitting{};
@@ -323,15 +326,7 @@ inline void activate(Input input,uintptr_t model,const Plan& plan,uintptr_t pale
         for(auto& old:queued)if(old&&old->frame+2<input.frame)old.reset();
         for(auto& old:queued)if(!old){
             if(!currentActor->hold)InterlockedIncrement(&submitting);
-            // Commit only after a queue slot and the immutable buffers exist.
-            // Preserve the four non-spatial shader entries in each matrix.
-            for(int j=0;j<2;j++){
-                const auto& f=q->wrist[j];
-                auto dst=skin[j?100:129].m;
-                for(V v:{f.x,f.y,f.z,f.p}){
-                    dst[0]=v.x;dst[1]=v.y;dst[2]=v.z;dst+=4;
-                }
-            }
+
             old=q;currentActor->hold=q;currentActor->ticket=q.get();
             trace.value.stage=FullBodyTrace::Stage::Ready;
             return;
@@ -436,7 +431,8 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
     if(!plan||cmd[3]!=plan->render||cmd[6]<plan->groups||(cmd[6]-plan->groups)%64)return false;
     unsigned id=(cmd[6]-plan->groups)/64;
     if(id>=25||id==plan->hiddenGroups[0]||id==plan->hiddenGroups[1])return false;
-    for(unsigned i=0;i<plan->partCount;i++)if(id==plan->groupIds[i])return false;
+    const bool hand=id==plan->groupIds[0]||id==plan->groupIds[1];
+    if(!hand&&plan->partCount==3&&id==plan->groupIds[2])return false;
     std::shared_ptr<Packet> q;
     {
         std::lock_guard lock(queueGuard);
@@ -446,7 +442,26 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
     }
     if(!q)return false;
     const auto& m=q->resource->mesh;
-    if(id>=m.ng||!m.part[id].count)return false;
+    if(id>=m.ng)return false;
+    if(hand){
+        // Keep the stock hand selector, index buffer, draw ranges and
+        // materials. Substitute a vertex stream only on matched hand draws.
+        bool both=false,ride=false;
+        if(!device||!state||frame<q->frame||frame-q->frame>1||
+           HandOnlyGeometry::Match(cmd[8],frame,&both,&ride)!=plan||!both||ride||
+           cmd[5]!=m.batches+96*m.batchOf[id]||(cmd[13]>>8)!=m.original[id])return false;
+        Binding vb;vb.base=q->handBase;vb.bytes=52;vb.buffer=q->vertices.Get();
+        alignas(16) uint32_t batch[24];
+        std::memcpy(batch,reinterpret_cast<void*>(cmd[5]),sizeof batch);
+        batch[16]=uintptr_t(&vb);
+        auto emit=[&](void* item,void* dev,void* st,void* data,bool two){
+            alignas(16) uint32_t copy[14];
+            std::memcpy(copy,item,sizeof copy);copy[5]=uintptr_t(batch);
+            original(copy,dev,st,data,two);
+        };
+        return FullBodyTrace::select(drawable,device,state,stream,twice,frame,emit,true);
+    }
+    if(!m.part[id].count)return false;
     struct Delivery {
         FullBodyTrace::Ticket ticket;
         uint64_t source;

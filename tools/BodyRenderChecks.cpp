@@ -109,7 +109,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     HandOnlyGeometry::Activate(palette,54,f.plan,f.data.m[130].m,true);
     Actor actor(in.owner);
     auto submit=[&]{activate(in,ptr(f.model),*f.plan,palette,f.data.m);};
-    // Distinct shader metadata must survive both helper writes.
+    // The whole palette must survive a private wrist draw unchanged.
     for(int h:{100,129})for(int i:{3,7,11,15})f.data.m[h].m[i]=float(10*h+i);
     const auto before=f.data;
     f.player[0x228/4]=1;submit();assert(!actor.ticket);
@@ -134,7 +134,9 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         assert(std::abs(observation.flex[j])<=180&&std::abs(observation.across[j])<=90);
         assert(observation.shaftLength[j]>70&&observation.shaftLength[j]<110);
         assert(observation.quietElbow[j]>=0);
-        assert(observation.wristShare[j]>0&&observation.wristShare[j]<10.01f);
+        assert(observation.wristShare[j]>0&&observation.wristShare[j]<=180);
+        assert(std::abs(observation.wristShare[j]-observation.wrist[j])<.05f);
+        assert(observation.ridgeError[j]<.05f);
         assert(observation.rimHeight[j]>=0&&observation.rimHeight[j]<2);
         assert(observation.guideStep[j]>=0&&observation.guideStep[j]<=180);
         assert(observation.seamSpan[j]>0&&observation.seamSpan[j]<30);
@@ -160,18 +162,38 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert((observation.nearTorso>0)==(style==2));
     auto& packet=*actor.ticket;
     auto& m=packet.resource->mesh;
-    for(unsigned i=0;i<m.count;i++){
-        if(i!=100&&i!=129){
-            assert(!std::memcmp(&before.m[i],&f.data.m[i],sizeof before.m[i]));
-            continue;
+    assert(!std::memcmp(&before,&f.data,sizeof before));
+    assert(m.ridges[0].size()==712&&m.ridges[1].size()==706);
+    D3D11_BUFFER_DESC readDesc{};packet.vertices->GetDesc(&readDesc);
+    readDesc.Usage=D3D11_USAGE_STAGING;readDesc.BindFlags=0;
+    readDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    Buffer copy;assert(SUCCEEDED(packet.resource->device->CreateBuffer(&readDesc,nullptr,&copy)));
+    context->CopyResource(copy.Get(),packet.vertices.Get());
+    D3D11_MAPPED_SUBRESOURCE map{};
+    assert(SUCCEEDED(context->Map(copy.Get(),0,D3D11_MAP_READ,0,&map)));
+    const auto data=static_cast<const uint8_t*>(map.pData)+52*packet.handBase;
+    assert(readDesc.ByteWidth==packet.handBase*52+m.handSource.size());
+    std::vector<bool> turned(m.handSource.size()/52);
+    for(int j=0;j<2;j++){
+        const int h=j?101:130;
+        const auto palm=skinFrame(f.data.m[h]);
+        const V from=unit(m.bind[h]-m.bind[h-2]);
+        const auto e=observation.joint[j][1];
+        const V at=palm.apply(m.bind[h]),axis=unit(at-V{e.x,e.y,e.z});
+        for(unsigned i:m.ridges[j]){
+            V p0,p1;
+            std::memcpy(&p0,m.handSource.data()+52*i,12);
+            std::memcpy(&p1,data+52*i,12);
+            const auto v0=p0-m.bind[h],v1=palm.apply(p1)-at;
+            assert(std::abs(len(v0)-len(v1))<.02f);
+            assert(std::abs(dot(from,v0)-dot(axis,v1))<.02f);
+            assert(!std::memcmp(m.handSource.data()+52*i+28,data+52*i+28,16));
+            turned[i]=true;
         }
-        for(int n:{3,7,11,15})assert(f.data.m[i].m[n]==before.m[i].m[n]);
-        const auto helper=skinFrame(f.data.m[i]),palm=skinFrame(f.data.m[i+1]);
-        assert(helper.rigid());
-        assert(len(helper.apply(m.bind[i+1])-palm.apply(m.bind[i+1]))<.002f);
-        const int j=i==100;
-        assert(len(helper.x-packet.wrist[j].x)<.001f);
     }
+    for(unsigned i=0;i<turned.size();i++)if(!turned[i])
+        assert(!std::memcmp(m.handSource.data()+52*i,data+52*i,52));
+    context->Unmap(copy.Get(),0);
     auto right=skinFrame(f.data.m[130]).apply(m.bind[130]);
     auto got=observation.joint[0][2];
     assert(len(right-V{got.x,got.y,got.z})<.01f);
@@ -213,7 +235,25 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
             assert(drawFrame(frame));mask|=1u<<j;
             assert(f.live[j][2]==0&&f.render[14]==0);
         }
+        unsigned handMask=0;
+        for(unsigned j=m.hands();j<m.hands()+2;j++){
+            cmd[5]=m.batches+96*m.batchOf[j];cmd[6]=m.groups+64*j;cmd[13]=m.original[j]<<8;
+            unsigned count=0;
+            auto handDraw=[&](void* item,void*,void*,void*,bool two){
+                const auto words=static_cast<unsigned*>(item);
+                assert(two&&words[3]==m.render&&words[8]==palette);
+                const auto vb=reinterpret_cast<Binding*>(reinterpret_cast<unsigned*>(words[5])[16]);
+                assert(vb->handle()==packet.vertices.Get()&&vb->baseVertex()==packet.handBase&&vb->stride()==52);
+                const auto group=reinterpret_cast<unsigned*>(words[6]);
+                assert(group[5]==words[13]>>8);
+                count+=group[5];
+            };
+            assert(draw(cmd,context,context,context,true,frame,handDraw));
+            assert(count==m.original[j]);handMask|=1u<<j;
+        }
+        cmd[5]=m.batches+96*m.part[first].batch;cmd[6]=m.groups+64*first;cmd[13]=m.original[first]<<8;
         auto& delivered=sample.draws[frame-54];
+        assert(delivered.wristGroups==handMask);
         assert(delivered.view.eye==int(frame-54)&&delivered.bodyFrame==54);
         assert(delivered.bodyGroups==mask&&delivered.bodyTriangles*3==m.indices.size());
         assert(!delivered.bodySkipped&&delivered.palette==palette);

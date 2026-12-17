@@ -52,8 +52,37 @@ void testGuide(const Mesh& m){
             in.palms[j]=rotateAbout(target,hand,std::max(i-200,0)*2*rad).at(m.bind[h],w[j]);
         }
         Pose p{};assert(solve(m.bind.data(),in,g,m.mode,p));
-        if(i==60)rest=p;
+        if(i==60){
+            rest=p;
+            // Flex and return at a fixed palm base before the larger sweep.
+            Gait check=g;Input small=in;
+            for(int t=1;t<=40;t++){
+                ++small.frame;small.tick+=11;
+                const float angle=(20-std::abs(20-t))*.75f*rad;
+                for(int j=0;j<2;j++){
+                    int h=j?101:130;
+                    small.palms[j]=rotateAbout(neutral[j],axis[j],(j?1:-1)*angle).at(m.bind[h],w[j]);
+                }
+                Pose turn{};assert(solve(m.bind.data(),small,check,m.mode,turn));
+                for(int j=0;j<2;j++){
+                    assert(len(turn.arm[j].elbow-rest.arm[j].elbow)<.1f);
+                    assert(len(turn.arm[j].wrist-w[j])<.005f);
+                }
+            }
+        }
         if(i==200)bent=p;
+        if(i>200){
+            // A continuous palm roll through +/-180 degrees must not unwind
+            // the forearm the opposite way or drive an elbow reversal.
+            for(int j=0;j<2;j++){
+                int h=j?101:130;
+                V n=unit(cross(m.bind[h-2]-m.bind[h-5],m.bind[h]-m.bind[h-2]));
+                V from=prev.bone[h-1].rotate(n),to=p.bone[h-1].rotate(n);
+                assert(degrees(from,to)<3.1f);
+                assert(std::abs(g.posture.shaftRoll[j])<=140*rad);
+                assert(std::abs(g.posture.shaftRoll[j]-p.arm[j].relief)<90*rad);
+            }
+        }
         for(int j=0;j<2;j++){
             auto& a=p.arm[j];
             assert(len(a.shoulder-first.arm[j].shoulder)<.005f&&len(a.wrist-w[j])<.005f);
