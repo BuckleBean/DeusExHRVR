@@ -144,6 +144,16 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
 }
 void test(bool coat,unsigned mode,bool wrist=false){
     Mesh m;load(m,mode,coat);
+    assert(m.mobility.size()==m.nodes.size());
+    assert(!m.hem.empty()==(coat&&mode==2));
+    for(const auto& edge:m.hem)for(auto k:{edge.a,edge.b})
+        assert(!m.nodes[k].arm&&!m.nodes[k].leg&&!m.nodes[k].cap);
+    unsigned active=0;
+    for(const auto& edge:m.edges)if(m.mobility[edge.a]+m.mobility[edge.b]>=.001f){
+        const auto& live=m.flexible.at(active++);
+        assert(live.a==edge.a&&live.b==edge.b&&live.length==edge.length);
+    }
+    assert(active==m.flexible.size()&&active<m.edges.size());
     std::string path=wrist?"build-current/body-view/session-9840/poses"+std::to_string(mode)+".bin":folder+"poses.bin";
     std::ifstream records(path,std::ios::binary),view(folder+"view.bin",std::ios::binary);
     std::ofstream report("build-current/body-view/check-"+std::string(wrist?"wrist":coat?"coat":"shirt")+"-"+std::to_string(mode)+".csv");
@@ -243,7 +253,9 @@ void test(bool coat,unsigned mode,bool wrist=false){
                 center=center*(1.f/cap.rim.size());
                 V end=s.position[cap.center];
                 depth=len(end-center)/3;
-                assert(depth>6&&depth<10);
+                // A shallow rounded end must cover the opening without the
+                // old dome projecting 7 to 10 cm inward.
+                assert(depth>3&&depth<(coat?4.5f:4.f));
                 for(int side:{-1,1}){
                     V at=eye+unit(cross(gaze,V{0,0,1}))*float(side*9.6);
                     angle=std::min(angle,std::acos(std::clamp(dot(unit(end-at),gaze),-1.f,1.f))/rad);

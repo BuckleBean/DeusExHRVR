@@ -4,6 +4,7 @@
 #include "FullBodyTrace.h"
 #include "CameraMath.h"
 #include <atomic>
+#include <chrono>
 
 #include <memory>
 #include <mutex>
@@ -275,6 +276,8 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
     trace.value.stage=Stage::Busy;
     std::unique_lock lock(poseGuard,std::try_to_lock);
     if(!lock.owns_lock())return {};
+    using Clock=std::chrono::steady_clock;
+    const auto start=trace.active?Clock::now():Clock::time_point{};
     trace.value.stage=Stage::Model;
     auto r=resource(model,plan,selection);if(!r)return {};
     const auto& m=r->mesh;
@@ -291,8 +294,11 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
     Shape result;
     trace.value.stage=Stage::Shape;
     if(!shape(m,input,p,result))return {};
+    // Time only sampled poses. Exclude the extra diagnostic surface scan.
+    const auto shaped=trace.active?Clock::now():Clock::time_point{};
     if(trace.active||(FullBodyTrace::enabled.load(std::memory_order_relaxed)&&!FullBodyTrace::capped))
         observeShape(trace,input,p,m,result);
+    const auto packing=trace.active?Clock::now():Clock::time_point{};
     trace.value.stage=Stage::Buffer;
     auto q=std::make_shared<Packet>();q->resource=r;q->frame=input.frame;q->palette=palette;
     Bytes packed;packed.reserve(1100000);
@@ -308,6 +314,11 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
     if(!handVertices(m,p,hands))return {};
     packed.insert(packed.end(),hands.begin(),hands.end());
     if(!immutable(r->device.Get(),q->vertices,D3D11_BIND_VERTEX_BUFFER,packed.data(),packed.size()))return {};
+    if(trace.active){
+        const auto elapsed=(shaped-start)+(Clock::now()-packing);
+        trace.value.prepareUs=std::chrono::duration<float,std::micro>(elapsed).count();
+        trace.value.vertexBytes=unsigned(packed.size());
+    }
     gait=next;return q;
 }
 static volatile LONG submitting{};

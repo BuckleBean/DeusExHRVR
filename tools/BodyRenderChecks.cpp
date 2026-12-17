@@ -170,6 +170,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert(!std::memcmp(&before,&f.data,sizeof before));
     assert(m.ridges[0].size()==712&&m.ridges[1].size()==706);
     D3D11_BUFFER_DESC readDesc{};packet.vertices->GetDesc(&readDesc);
+    assert(observation.prepareUs>0&&observation.vertexBytes==readDesc.ByteWidth);
     readDesc.Usage=D3D11_USAGE_STAGING;readDesc.BindFlags=0;
     readDesc.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
     Buffer copy;assert(SUCCEEDED(packet.resource->device->CreateBuffer(&readDesc,nullptr,&copy)));
@@ -281,6 +282,21 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     mode=0;submit();assert(!actor.ticket);
     assert(!std::memcmp(&off,&f.data,sizeof off));
     Trace::configure(false);
+    // The game can recycle the same palette through several switches to
+    // cover or a conversation. Native views must never inherit a VR ticket.
+    mode=style;
+    for(unsigned cycle=0;cycle<4;cycle++){
+        ++in.frame;in.tick+=10;in.motionSeconds+=.01;
+        invalidate(palette);HandOnlyGeometry::Invalidate(palette);
+        f.player[0x228/4]=1;
+        submit();assert(!actor.ticket&&!drawFrame(in.frame));
+        f.player[0x228/4]=2;
+        HandOnlyGeometry::Activate(palette,in.frame,f.plan,f.data.m[130].m,true);
+        submit();assert(actor.ticket&&actor.ticket->frame==in.frame);
+        invalidate(palette);HandOnlyGeometry::Invalidate(palette);
+        assert(!actor.ticket&&!drawFrame(in.frame));
+        assert(!std::memcmp(&off,&f.data,sizeof off));
+    }
     const auto root=std::filesystem::current_path();
     std::filesystem::current_path("build-current/body-view");
     Trace::flush();

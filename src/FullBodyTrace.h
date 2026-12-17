@@ -165,6 +165,8 @@ struct Generated {
     float gripBlend{},motionMs{},travelSpeed{},peakKnee[2]{},jointStrain[2]{};
     unsigned sameFrameSteps{};
     float chestTurn{},elbowOut[2]{};
+    float prepareUs{};
+    unsigned vertexBytes{};
     float tipOffset[2]{},tipSlide[2]{},jointSpan[2]{};
     float wristShare[2]{},knuckleBend[2]{},rimHeight[2]{},ridgeError[2]{},palmRollGap[2]{};
     float across[2]{},flex[2]{},shaftLength[2]{},quietElbow[2]{};
@@ -446,6 +448,7 @@ inline void write(FILE* f,const Sample& s){
         if(b.stage>=Stage::Shape)fprintf(f," motionMs=%.3f travelSpeed=%.2f chestTurn=%.2f",
                                         b.motionMs,b.travelSpeed,b.chestTurn);
         if(b.stage==Stage::Solve||b.stage==Stage::Shape)fprintf(f," height=%.2f",b.height);
+        if(b.stage>=Stage::Queue)fprintf(f," prepareUs=%.1f vertexBytes=%u",b.prepareUs,b.vertexBytes);
         if(b.stage>=Stage::Buffer){
             fprintf(f," height=%.2f low=%.4f look=%.4f origin",b.height,b.low,b.look);
             point(f,b.origin);fprintf(f," axis");point(f,b.axis);fprintf(f," room");point(f,b.room);
@@ -518,7 +521,7 @@ inline void flush(){
     if(LogState::open(Index,&file,path,"a")){
         configure(false);return;
     }
-    fprintf(file,"# FullBodyLog v13 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=coreToPalmPivotUnits jointStrain=maxFractionalEdgeChange gripBlend=leftSupportWeight chestTurn=degrees elbowOut=signedOutsideReachUnits sameFrameSteps=newCameraSameFrameAndTick travelSpeed=unitsPerSec peakShoulder=eyeRelativeStepUnits peakKnee=bodyLocalStepUnits peakAnkle=bodyLocalXYStepUnits sprintInputSource=rawButton ridgeError=bandOffShaftDegrees palmRollGap=handBeyondBandDegrees wristGroups=privateHandMask wristShareAndKnuckleBend=degrees rimHeight=radialExcessUnits acrossAndFlex=handLocalDegrees shaftLength=elbowToPalmPivotUnits quietElbow=pathUnitsDuringHandSpeedBelow15UnitsAnd0.70RadPerSec guideStep=peakDegrees seamSpan=bandChordUnits cuffSetback=hemBehindPivotUnitsShirtZero totals=packets,groups,fallbacks,refusals widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
+    fprintf(file,"# FullBodyLog v14 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=coreToPalmPivotUnits jointStrain=maxFractionalEdgeChange prepareUs=cpuModelSolveShapeAndPrivateBuffer vertexBytes=privateVertexBufferSize gripBlend=supportWeight chestTurn=degrees elbowOut=signedOutsideReachUnits sameFrameSteps=newCameraSameFrameAndTick travelSpeed=unitsPerSec peakShoulder=eyeRelativeStepUnits peakKnee=bodyLocalStepUnits peakAnkle=bodyLocalXYStepUnits sprintInputSource=rawButton ridgeError=bandOffShaftDegrees palmRollGap=handBeyondBandDegrees wristGroups=privateHandMask wristShareAndKnuckleBend=degrees rimHeight=radialExcessUnits acrossAndFlex=handLocalDegrees shaftLength=elbowToPalmPivotUnits quietElbow=pathUnitsDuringHandSpeedBelow15UnitsAnd0.70RadPerSec guideStep=peakDegrees seamSpan=bandChordUnits cuffSetback=hemBehindPivotUnitsShirtZero totals=packets,groups,fallbacks,refusals widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
             GetCurrentProcessId(),contention.load());
     unsigned count=0;
     do {write(file,s);++count;}while(count<Capacity&&take(s,GetTickCount64()));

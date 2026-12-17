@@ -77,7 +77,8 @@ struct Mesh {
     Part part[25]{};
     unsigned original[25]{},batchOf[25]{},visibility[25]{};
     std::vector<Vertex> nodes;
-    std::vector<Edge> edges;
+    std::vector<Edge> edges,hem,flexible;
+    std::vector<float> mobility;
     std::vector<uint16_t> indices;
     std::vector<Cap> caps;
     Cuff cuff[2];
@@ -560,6 +561,12 @@ template<class Read> bool prepare(Mesh& out,Read read){
         for(unsigned k=0;k<part.count;k++)for(unsigned l=0;l<3;l++){
             unsigned a=batch.nodes[out.indices[part.first+k*3+l]],d=batch.nodes[out.indices[part.first+k*3+(l+1)%3]];
             if(a>d)std::swap(a,d);
+            if(coat&&out.mode==2&&!out.nodes[a].leg&&!out.nodes[d].leg&&
+               !out.nodes[a].arm&&!out.nodes[d].arm&&
+               std::min(out.nodes[a].rest.z,out.nodes[d].rest.z)<358&&edges.emplace(a,d).second){
+                float length=len(out.nodes[a].rest-out.nodes[d].rest);
+                if(length>.05f)out.hem.push_back({a,d,length});
+            }
             if((out.nodes[a].arm||out.nodes[d].arm)&&edges.emplace(a,d).second){
                 float distance=len(out.nodes[a].rest-out.nodes[d].rest);
                 if(distance>.05f)out.edges.push_back({a,d,distance});
@@ -624,7 +631,22 @@ template<class Read> bool prepare(Mesh& out,Read read){
     unsigned total=out.mode==1?(coat?1624:6152):(coat?7507:11247);
     sections(out);
     prepareCuffs(out);
-    return out.indices.size()==3*total&&out.caps.size()==(out.mode==1?2u:0u)&&addCollars(out);
+    if(out.indices.size()!=3*total||out.caps.size()!=(out.mode==1?2u:0u)||!addCollars(out))return false;
+    // Mobility depends only on the fitted mesh. Keep fixed edges in
+    // the diagnostic surface, but skip them in every relaxation pass.
+    out.mobility.resize(out.nodes.size());
+    for(unsigned k=0;k<out.nodes.size();++k){
+        const auto& node=out.nodes[k];
+        if(node.cap||node.leg||(node.rim&&out.mode==1))continue;
+        const V v=node.rest;
+        if(node.arm||out.mode==1){
+            const float distance=len(v-out.bind[v.x>0?101:130]);
+            out.mobility[k]=ramp((distance-35)/20);
+        }else if(v.z>400)out.mobility[k]=.35f*ramp((std::abs(v.x)-35)/20);
+    }
+    for(const auto& edge:out.edges)
+        if(out.mobility[edge.a]+out.mobility[edge.b]>=.001f)out.flexible.push_back(edge);
+    return true;
 }
 
 // Keep the original vertex splits for UVs and shading, but solve positions once
@@ -695,7 +717,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         for(int k=0;k<=32;k++)band[j][k]=rotateAbout(p.bone[h-2],shaft[j],
             arm.relief*ramp(k/25.f));
     }
-    std::vector<float> mobility(pos.size());
+    const auto& mobility=m.mobility;
     for(unsigned k=0;k<pos.size();k++){
         const auto& node=m.nodes[k];
         if(node.cap)continue;
@@ -742,8 +764,6 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 V n=lerp(clavicle.x,rot.x,w);
                 rot=basis(n,cross(n,lerp(clavicle.y,rot.y,w)));
             }
-            // Hold the rigid tip and the clavicle rim.
-            mobility[k]=ramp((dist-35)/20)*(node.rim&&m.mode==1?0.f:1.f);
             if(arm.fold>0&&!(node.rim&&m.mode==1)){
                 // Yield the inner sleeve and keep the two sides of
                 // a very tight elbow bend on different sides of the crease.
@@ -760,14 +780,41 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 V drape=lerp(p.bone[2].apply(v),leg.apply(v),.45f);
                 drape.x+=sign*(9+10*ramp((v.y+25)/65));drape.z-=6;
                 q=lerp(q,drape,w);
+                // Carry the front panels with the corresponding thigh through
+                // each stride. Leave the waist attached and the back hanging.
+                if(m.count==223){
+                    const float front=ramp((19-v.y)/62);
+                    // At the bottom of a squat the thighs fold back under
+                    // the torso. Return the panel to the pelvis drape there.
+                    const float sweep=ramp((360-v.z)/76)*front*(1-ramp((p.low-.65f)/.34f));
+                    const V lap=leg.apply(v+V{sign*4,-8,0});
+                    q=lerp(q,lap,sweep);
+                }
             }else if(v.z<471){
                 float w=ramp((v.z-348)/38)*ramp((471-v.z)/31);
                 V torso=lerp(p.bone[2].apply(v),p.bone[15].apply(v),ramp((v.z-358)/108));
                 q=lerp(q,torso,w);
+                // Take in the sides of the waist between raised knees.
+                q=q-p.bone[14].x*(v.x*.23f*w*ramp((p.low-.36f)/.54f));
             }
             float throat=ramp((v.z-496+46*p.look)/(58+35*p.look))*ramp((62+12*p.look-x)/36);
             q=q+p.bone[15].rotate({0,8+27*p.look,-4-3*p.look})*throat;
-            if(v.z>400&&x>35)mobility[k]=.35f*ramp((x-35)/20);
+            // Looking down at full crouch still needs collar clearance
+            // even though spine pitch has taken over from the neck.
+            const float tilt=p.low*ramp((in.down-37)/38);
+            const float fold=tilt*ramp((v.z-477)/77)*ramp((74-x)/40);
+            q=q+V{0,26,-15}*fold;
+        }
+        // Compress only the front fabric near a crossing forearm. The
+        // two sides of the coat opening are too stiff to bend separately.
+        if(m.mode==2&&v.z>366&&v.z<546&&v.y<8&&x<64){
+            float distance=1000;
+            for(const auto& a:p.arm)
+                distance=std::min(distance,pointSegment(q,a.elbow,a.wrist));
+            const float give=ramp((42-distance)/30)*ramp((8-v.y)/35)*ramp((v.z-366)/48)*
+                ramp((546-v.z)/32)*ramp((64-x)/26);
+            const float lapel=m.count==223?ramp((v.z-447)/46)*ramp((44-x)/24):0;
+            q=q+p.bone[15].y*(14*give*(1-lapel));
         }
         // Raise the shoulders without lifting the throat and collar into
         // the view. Taper across the clavicles and down the sternum.
@@ -775,6 +822,15 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             q.z-=p.rise*ramp((v.z-413)/120)*(1-ramp((x-28)/45));
         if(!(len(q)<1800))return false;
         s.rotation[k]=rot;pos[k]=q;
+    }
+    // Limit tension between adjacent panels before fitting the sleeves.
+    for(unsigned pass=0;pass<8;++pass)for(const auto& edge:m.hem){
+        const auto a=edge.a,b=edge.b;
+        const V d=pos[b]-pos[a];const float sq=dot(d,d);
+        const float limit=edge.length*1.13f;
+        if(sq<=limit*limit)continue;
+        const V adjust=d*((1-limit/std::sqrt(sq))*.55f);
+        pos[a]=pos[a]+adjust;pos[b]=pos[b]-adjust;
     }
     if(m.mode==2)for(unsigned k=0;k<pos.size();++k){
         const auto& v=m.nodes[k];if(!v.leg||v.rest.z>=145)continue;
@@ -820,9 +876,8 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             pos[a]=pos[a]+delta*((1-t)*mobility[a]);pos[b]=pos[b]+delta*(t*mobility[b]);
             pos[c]=pos[c]-delta*mobility[c];
         }
-        for(const auto& edge:m.edges){
+        for(const auto& edge:m.flexible){
             const auto a=edge.a,b=edge.b;float weight=mobility[a]+mobility[b];
-            if(weight<.001f)continue;
             V d=pos[b]-pos[a];const float sq=dot(d,d),rest=edge.length;
             if(sq>=.8464f*rest*rest&&sq<=1.5129f*rest*rest)continue;
             float l=std::sqrt(sq);
@@ -839,7 +894,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         if(round<9)preserveWidth(.5f*(1-round*.11f),mobility);
         strained=false;
         tight.clear();
-        for(auto& edge:m.edges){
+        for(auto& edge:m.flexible){
             V d=pos[edge.b]-pos[edge.a];
             const float sq=dot(d,d),rest=edge.length*edge.length;
             if((sq>1.69f*rest||sq<.7056f*rest)&&mobility[edge.a]+mobility[edge.b]>.001f){
@@ -867,7 +922,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             // Only the few seams still carrying tension need repeated passes.
             if(step%8==0){
                 tight.clear();
-                for(const auto& edge:m.edges){
+                for(const auto& edge:m.flexible){
                     if(edge.length<3)continue;
                     const V d=pos[edge.b]-pos[edge.a];
                     if(dot(d,d)>1.44f*edge.length*edge.length)tight.push_back(&edge);
@@ -877,7 +932,6 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             for(const auto* item:tight){
                 const auto& edge=*item;
                 auto a=edge.a,b=edge.b;
-                if(mobility[a]+mobility[b]<.001f)continue;
                 V delta=pos[b]-pos[a];
                 const float limit=1.40f*edge.length;
                 if(dot(delta,delta)<=limit*limit)continue;
@@ -942,7 +996,9 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         // Round the sleeve inward toward the clavicle. Reduce the original
         // seam's depth variation as the contour approaches the tip.
         axis=unit(axis)*(-1);
-        const float depth=m.count==223?29.f:21.f;
+        // Stop just inside the armhole. A full hemisphere projects like
+        // a second shoulder when viewed from above.
+        const float depth=m.count==223?13.f:11.f;
         pos[cap.center]=center+axis*depth;
         s.rotation[cap.center]=basis(axis,{0,0,1});
         for(unsigned j=1;j<=Cap::bands;j++){

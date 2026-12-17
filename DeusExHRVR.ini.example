@@ -54,6 +54,7 @@ QuickSaveLog=0
 ; band angle, excess palm rotation, adjusted hand draws, shoulder ends and draw failures.
 ; Measures wrist surface stretch, support hand grip, gait timing, speed and knee and ankle steps.
 ; Includes chest turn, outward elbow distance and camera updates sharing a frame and tick.
+; Records mesh preparation time and vertex buffer size for sampled arm and body poses.
 FullBodyLog=0
 ; Experimental first-person geometry. 0 hands only, 1 add arms, 2 add arms and body.
 ; Requires both tracked model hands. Change in View & HUD and save.
