@@ -49,14 +49,12 @@ struct Cuff {
     std::vector<Panel> panels;
     std::vector<Fold> folds;
 };
-// Join the two metal rims with a shallow bevel. Cross sections are
-// perpendicular to the bend plane, so the join follows the actual edges
-// instead of adding a sphere around each end.
+// The two rims meet at the same center. Only the outside arc between
+// the two cross sections can show. Keep it within the cuff diameter.
 struct Collar {
-    static constexpr unsigned sides=6,rows=25,vertices=(rows-1)*sides+2;
-    static constexpr float radius=10.23f,depth=11.4f;
+    static constexpr unsigned sides=24,rows=12,vertices=(rows-1)*sides+2;
+    static constexpr float radius=10.10f,depth=wristDepth;
     unsigned first{};
-    static constexpr float lip=.88f;
 };
 struct Mesh {
     Collar collar[2]{};
@@ -292,7 +290,7 @@ inline bool addCollars(Mesh& m){
         joint.first=unsigned(m.nodes.size());
         const unsigned base=unsigned(batch.nodes.size());
         auto vertex=[&](V d){
-            Vertex v{};v.cap=true;
+            Vertex v{};v.cap=true;v.rest=d;
             batch.nodes.push_back(unsigned(m.nodes.size()));m.nodes.push_back(v);
             // Retain the cuff material and its small local UV patch.
             int16_t value[4];
@@ -473,15 +471,15 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     const Frame localChest=p.world.relative(in.chest);
     if(!localChest.rigid())return false;
     float ground[2]={1000,1000};
-    // Roll the forearm around its long axis. Bending belongs to the
-    // articulated connection, never to the shaft or its armor plates.
+    // Let the wrist turn and the forearm roll around its own long axis.
     Frame band[2][33];
-    V restAxis[2],shaft[2],palmAxis[2];float retract[2];
+    V restAxis[2],shaft[2],palmAxis[2];float retract[2],extension[2];
     for(int j=0;j<2;j++){
         const auto& arm=p.arm[j];
         const int h=j?101:130;
         restAxis[j]=unit(m.bind[h]-m.bind[h-2]);
-        shaft[j]=unit(arm.wrist-arm.elbow);
+        shaft[j]=unit(arm.joint-arm.elbow);
+        extension[j]=len(arm.joint-arm.elbow)+wristDepth-len(m.bind[h]-m.bind[h-2]);
         palmAxis[j]=unit(p.bone[h-1].rotate(restAxis[j]));
         // Only the fabric extends past the hand at rest. Draw it back
         // for a bent wrist while leaving the inner metal cuff in place.
@@ -513,7 +511,13 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 const auto& lo=band[side][k];const auto& hi=band[side][k+1];
                 V a=unit(lerp(lo.x,hi.x,t-k)),b=lerp(lo.y,hi.y,t-k);
                 rot=basis(a,cross(a,b));
-                q=arm.wrist+rot.rotate(delta);
+                q=arm.joint+rot.rotate(delta+restAxis[side]*wristDepth);
+                // Distribute extension from the joint toward the elbow.
+                // The fabric extends beyond the wrist and needs room to
+                // retract. Its exposed hem follows the shaft as one piece.
+                const float t0=std::clamp((z-wristDepth)/(73-wristDepth),0.f,1.f);
+                const float along=node.sleeve?ramp(t0):t0*(1+.28f*(1-t0));
+                q=q-shaft[side]*(extension[side]*along);
                 if(node.sleeve)q=q-shaft[side]*(retract[side]*std::clamp((54-z)/65,0.f,1.f));
             }
             if(m.mode==2&&x<108){
@@ -646,63 +650,39 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     // armhole can keep pulling adjacent seams apart. Give the remaining
     // long edges priority and leave the anchored cuff and collar alone.
     if(m.mode==2&&m.count==162&&strained){
-        for(int step=0;step<12;step++){
+        for(int step=0;step<64;step++){
+            // Only the few seams still carrying tension need repeated passes.
+            if(step%8==0){
+                tight.clear();
+                for(const auto& edge:m.edges){
+                    if(edge.length<3)continue;
+                    const V d=pos[edge.b]-pos[edge.a];
+                    if(dot(d,d)>1.44f*edge.length*edge.length)tight.push_back(&edge);
+                }
+            }
             bool finished=true;
-            for(const auto& edge:m.edges){
-                if(edge.length<3)continue;
+            for(const auto* item:tight){
+                const auto& edge=*item;
                 auto a=edge.a,b=edge.b;
                 if(mobility[a]+mobility[b]<.001f)continue;
                 V delta=pos[b]-pos[a];
                 const float limit=1.40f*edge.length;
                 if(dot(delta,delta)<=limit*limit)continue;
-                V correction=delta*((1-limit/len(delta))/(mobility[a]+mobility[b]));
+                V correction=delta*((1-limit/len(delta))*1.28f/(mobility[a]+mobility[b]));
                 pos[a]=pos[a]+correction*mobility[a];
                 pos[b]=pos[b]-correction*mobility[b];
                 finished=false;
             }
-            if(finished)break;
+            if(finished&&step%8==0)break;
         }
     }
-    // In each slice the two circles project to sloping line segments.
-    // Span their outer and inner endpoints, with a small return lip to
-    // keep both rings inside the join even at the straight pose.
     for(int j=0;j<2;j++){
-        const unsigned first=m.collar[j].first;
-        const V u=shaft[j],v=palmAxis[j];
-        const V y=unit(u+v,basis(u,{0,0,1}).y);
-        const V z=unit(cross(u-v,y),basis(y,{0,0,1}).z);
-        const V x=cross(y,z);
-        const float sn=.5f*len(u-v),cs=.5f*len(u+v);
-        const V mid=p.arm[j].wrist-y*(cs*Collar::depth);
-        constexpr unsigned n=Collar::sides,last=Collar::vertices-1;
-        constexpr float lip=Collar::lip;
-        const float l=sn*Collar::depth;
-        pos[first]=mid+z*(Collar::radius+.08f);
-        pos[first+last]=mid-z*(Collar::radius+.08f);
-        for(unsigned row=1;row<Collar::rows;row++){
-            const float phi=rad*180*(row-.5f)/(Collar::rows-1);
-            const V center=mid+z*(Collar::radius*std::cos(phi));
-            const float r=Collar::radius*std::sin(phi),top=r*sn;
-            const float wide=l+r*cs;
-            const float narrow=std::sqrt((l-r*cs)*(l-r*cs)+.36f)+.67f*sn;
-            const unsigned a=first+1+(row-1)*n;
-            pos[a]=center+x*wide+y*(top+lip);
-            pos[a+1]=center-x*wide+y*(top+lip);
-            pos[a+2]=center-x*(wide+lip)+y*top;
-            pos[a+3]=center-x*narrow-y*(top+lip);
-            pos[a+4]=center+x*narrow-y*(top+lip);
-            pos[a+5]=center+x*(wide+lip)+y*top;
-        }
-        for(unsigned k=0;k<=last;k++){
-            V normal;
-            if(!k||k==last)normal=k?z*(-1.f):z;
-            else{
-                const unsigned a=k-(k-1)%n,i=(k-1)%n;
-                const V tangent=pos[first+a+(i+1)%n]-pos[first+a+(i+n-1)%n];
-                const V along=pos[first+(k<=n?0:k-n)]-pos[first+(k+n>=last?last:k+n)];
-                normal=unit(cross(tangent,along));
-            }
-            s.rotation[first+k]=basis(normal,z);
+        const int h=j?101:130;
+        const auto& helper=p.bone[h-1];
+        for(unsigned i=m.collar[j].first;i<m.collar[j].first+Collar::vertices;i++){
+            V n=unit(helper.rotate(m.nodes[i].rest));
+            pos[i]=p.arm[j].joint+n*Collar::radius;
+            s.rotation[i]=basis(n,helper.z);
         }
     }
     for(auto& cap:m.caps){
@@ -753,17 +733,12 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     }
     return true;
 }
-// Height beyond the two nominal metal lips, on the outside of the bend.
-// This is a side-profile measurement. It does not predict eye visibility.
+// Compare the generated arc with the widest hand rim, in any direction.
+// Use the actual vertices instead of predicting height from the bend angle.
 inline float rimHeight(const Mesh& m,const Pose& p,const Shape& s,int j){
-    const auto& a=p.arm[j];const int h=j?101:130;
-    const V shaft=unit(a.wrist-a.elbow);
-    const V hand=unit(p.bone[h-1].rotate(m.bind[h]-m.bind[h-2]));
-    const V outward=unit(shaft*dot(shaft,hand)-hand,basis(shaft,{0,0,1}).y);
-    float edge=std::max(9.7f,-Collar::depth*dot(hand,outward)+9.85f*len(cross(hand,outward)));
     float extra=0;
     for(unsigned k=0;k<Collar::vertices;k++)
-        extra=std::max(extra,dot(s.position[m.collar[j].first+k]-a.wrist,outward)-edge);
+        extra=std::max(extra,len(s.position[m.collar[j].first+k]-p.arm[j].joint)-9.85f);
     return extra;
 }
 struct RegionStats {
@@ -800,12 +775,12 @@ inline ArmProfile profile(const Mesh& m,const Shape& s,const Arm& a,int side){
         const float width=sum/count;
         if(i==2){
             out.width=width;
-            out.offset=len(cross(center*(.5f/count)-a.elbow,unit(a.wrist-a.elbow)));
+            out.offset=len(cross(center*(.5f/count)-a.elbow,unit(a.joint-a.elbow)));
         }
         if(i==5){
-            const V v=center*(.5f/count)-a.elbow,axis=unit(a.wrist-a.elbow);
+            const V v=center*(.5f/count)-a.elbow,axis=unit(a.joint-a.elbow);
             out.tipOffset=len(cross(v,axis));
-            out.tipSlide=dot(v,axis)-.8f*len(a.wrist-a.elbow);
+            out.tipSlide=dot(v,axis)-.8f*(len(a.joint-a.elbow)+wristDepth);
         }
         if(out.narrowest<0||width<out.narrowest)out.narrowest=width;
     }

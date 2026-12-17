@@ -66,6 +66,90 @@ void testGuide(const Mesh& m){
         prev=p;
     }
 }
+// Reverse the hand, ease to a stop and hold it there. A constant elbow
+// speed cap used to leave over 20 cm of movement after the stop.
+void turnAndHold(const Mesh& m){
+    struct Key {V wrist,x,y;};
+    constexpr Key path[]={
+        {{52,-139,454},{.906f,.419f,.055f},{.213f,-.342f,-.915f}},
+        {{51,-133,454},{.989f,-.117f,.095f},{.058f,-.286f,-.956f}},
+        {{59,-122,456},{.155f,-.984f,-.086f},{.143f,.108f,-.984f}},
+        {{66,-117,461},{-.516f,-.681f,-.521f},{.641f,.097f,-.761f}},
+        {{64,-115,462},{-.534f,-.614f,-.582f},{.729f,.014f,-.684f}},
+        {{63,-114,463},{-.521f,-.572f,-.633f},{.787f,-.035f,-.616f}},
+        {{64,-113,464},{-.509f,-.566f,-.649f},{.808f,-.053f,-.587f}}
+    };
+    for(unsigned interval:{8u,11u,14u}){
+        Gait gait{};Input in{};in.height=559;in.world.p={0,-31,0};
+        in.owner=1;in.palms[0]=Frame{}.at(m.bind[130],{-64,-113,464});
+        V initial{},stop{},last{};
+        for(unsigned step=0;step*interval<=1400;step++){
+            in.frame=step+1;in.tick=1000+step*interval;
+            const float t=std::min(6.f,step*interval/94.f);
+            const int k=std::min(5,int(t));
+            const auto& a=path[k];const auto& b=path[k+1];
+            const V x=lerp(a.x,b.x,t-k),y=lerp(a.y,b.y,t-k);
+            const V target=lerp(a.wrist,b.wrist,t-k);
+            in.palms[1]=basis(x,cross(x,y)).at(m.bind[101],target);
+            Pose p{};assert(solve(m.bind.data(),in,gait,m.mode,p));
+            const auto& arm=p.arm[1];
+            assert(len(p.world.apply(arm.wrist)-target)<.01f);
+            if(!step)initial=arm.elbow;
+            else assert(len(arm.elbow-last)<1.02f*interval);
+            if(t==6){
+                if(!len(stop))stop=arm.elbow;
+                assert(len(arm.elbow-stop)<7.5f);
+                assert(len(arm.elbow-initial)>60);
+            }
+            last=arm.elbow;
+        }
+    }
+}
+// Sparse captures can miss an elbow twist between two good poses. Rebuild
+// the intervening hand targets and check both arms throughout the turn.
+void movingRoll(const Mesh& m){
+    for(int interval:{8,11,14}){
+        std::ifstream records("build-current/body-view/movement.bin",std::ios::binary);
+        Gait gait{};
+        Record r{},old{};
+        unsigned frame=0;
+        float peak=0;
+        while(records.read(reinterpret_cast<char*>(&r),sizeof r)){
+            const int elapsed=int(r.tick-old.tick);
+            const int count=old.id>0&&elapsed>0&&elapsed<180?
+                std::max(1,(elapsed+interval/2)/interval):1;
+            for(int i=1;i<=count;i++){
+                float t=float(i)/count;
+                Input in{};in.owner=1;in.frame=++frame;
+                in.tick=uint64_t(r.tick)-elapsed*(count-i)/count;
+                in.player=lerp(old.player,r.player,t);
+                V eye=lerp(old.eye,r.eye,t),back=unit(lerp(old.back,r.back,t));
+                in.height=eye.z-in.player.z;in.down=old.down+(r.down-old.down)*t;
+                in.roomX=unit(lerp(old.room,r.room,t));
+                in.world={V{back.y,-back.x,0},back,V{0,0,1},{eye.x,eye.y,in.player.z}};
+                in.chest=in.world;
+                for(int j=0;j<2;j++){
+                    auto h=r.palm[j];
+                    Frame hand{h[0],h[1],h[2],{}};
+                    if(i<count){
+                        V x=unit(lerp(old.palm[j][0],h[0],t)),y=lerp(old.palm[j][1],h[1],t);
+                        hand=basis(x,cross(x,y));
+                    }
+                    in.palms[j]=hand.at(m.bind[j?101:130],lerp(old.wrist[j],r.wrist[j],t));
+                }
+                Pose p{};assert(solve(m.bind.data(),in,gait,m.mode,p));
+                for(int j=0;j<2;j++){
+                    const int b=j?96:125;
+                    V n=unit(cross(m.bind[b+3]-m.bind[b],m.bind[b+5]-m.bind[b+3]));
+                    peak=std::max(peak,degrees(p.bone[b].rotate(n),p.bone[b+3].rotate(n)));
+                }
+            }
+            old=r;
+        }
+        printf("moving roll, mode %u, %d ms, %u frames, peak %.2f degrees\n",m.mode,interval,frame,peak);
+        assert(frame>8000&&peak<120);
+    }
+}
 void footTransfer(const Mesh& m){
     if(m.mode!=2)return;
     // Hold eye and hand targets still and move the planted foot forward.
@@ -146,6 +230,8 @@ void run(bool shirt,unsigned mode,const char* label){
     }));
     std::ifstream input("build-current/body-view/movement.bin",std::ios::binary);
     testGuide(m);
+    turnAndHold(m);
+    movingRoll(m);
     sweep(m);
     std::ofstream output(std::string("build-current/body-view/")+label+(shirt?"-shirt-":"-coat-")+std::to_string(mode)+".csv");
     output<<"sample,standing,kneeR,kneeL,dropR,dropL,footStep,shoulderStep,near,front,elbowMax,elbowMin,elbowRms,wristMax,wristMin,wristRms,otherMax,otherMin,otherRms,rollR,rollL,wristAngleR,wristAngleL,upperScale,dy,bendStep\n";

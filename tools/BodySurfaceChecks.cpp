@@ -33,17 +33,19 @@ static bool between(V eye,V dir,V a,V b,V c){
     if(y<0||x+y>1)return false;
     float t=dot(v,q)/det;return t>0&&t<.999;
 }
-// Probe both lips independently of the join construction. A distance
-// to an enclosing sphere missed the excess height on a bent wrist.
+// Check both rims against the generated surface in their own planes.
 void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,int j,float& worst){
     const int h=j?101:130;
     const V fore=unit(m.bind[h]-m.bind[h-2]);
     const auto& a=p.arm[j];
     const auto& helper=p.bone[h-1];
     const V hand=helper.apply(m.bind[h]-fore*11.4f);
-    const V shaft=unit(a.wrist-a.elbow);
-    const V sleeve=a.wrist-shaft*11.4f;
+    const V shaft=unit(p.bone[h-2].rotate(fore));
+    const unsigned firstVertex=m.collar[j].first;
+    const V sleeve=(s.position[firstVertex]+s.position[firstVertex+Collar::vertices-1])*.5f;
     const V center=(hand+sleeve)*.5f;
+    assert(len(sleeve-hand)<.01f);
+    assert(len(cross(unit(center-a.elbow),shaft))<.001f);
     assert(len(a.wrist-p.world.undo(input.palms[j].apply(m.bind[h])))<.01f);
     assert(len(helper.apply(m.bind[h])-a.wrist)<.01f);
     assert(dot(unit(helper.rotate(fore)),unit(p.bone[h].rotate(fore)))>std::cos(10.02f*rad));
@@ -52,7 +54,7 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
     constexpr unsigned faces=2*Collar::sides*(Collar::rows-1);
     assert(part.count>=2*faces);
     const unsigned first=part.first+3*(part.count-(2-j)*faces);
-    V probe[24];unsigned crossings[24]{};
+    V probe[24];
     for(int side=0;side<2;side++){
         const V axis=side?shaft:unit(helper.rotate(fore));
         const auto ring=basis(axis,{0,0,1});
@@ -61,22 +63,22 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
             probe[k+12*side]=(side?sleeve:hand)+(ring.y*std::cos(theta)+ring.z*std::sin(theta))*(side?9.70f:9.86f);
         }
     }
-    const auto up=unit(shaft+unit(helper.rotate(fore)),basis(shaft,{0,0,1}).y);
+    // Every probe must be inside every outward triangle plane. This also
+    // catches reversed normals without counting a shared edge twice.
     for(unsigned i=0;i<faces;i++){
         V v[3];
         for(int k=0;k<3;k++){
             auto index=batch.nodes[m.indices[first+i*3+k]];
             assert(index>=m.collar[j].first&&index<m.collar[j].first+Collar::vertices);
             v[k]=s.position[index];
-            assert(len(v[k]-center)<25);
+            assert(len(v[k]-center)<10.18f);
         }
-        assert(len(cross(v[1]-v[0],v[2]-v[0]))>.001f);
-        for(unsigned t=0;t<24;t++)
-            crossings[t]+=between(probe[t],up*50.f,v[0],v[1],v[2]);
+        const V normal=cross(v[1]-v[0],v[2]-v[0]);
+        assert(len(normal)>.001f);
+        for(auto point:probe)assert(dot(normal,point-v[0])<0);
     }
-    for(unsigned count:crossings)assert(count%2==1);
     const float height=rimHeight(m,p,s,j);
-    assert(std::isfinite(height)&&height<1.8f);
+    assert(std::isfinite(height)&&height<.34f);
     worst=std::max(worst,height);
 }
 void test(bool coat,unsigned mode,bool wrist=false){

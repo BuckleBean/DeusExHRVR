@@ -49,7 +49,8 @@ ImpactCleanupTrial=0
 QuickSaveCleanup=0
 QuickSaveLog=0
 ; Up to 2,400 samples of poses, elbow swivel, forearm shape, wrist bend and per-eye draws.
-; Also logs wrist joint height above the rims, shoulder ends and running totals for draw failures.
+; Also logs sideways wrist tilt, forearm length, elbow travel while the hand is nearly still,
+; wrist shape, shoulder ends and running totals for draw failures.
 FullBodyLog=0
 ; Experimental first-person geometry. 0 hands only, 1 add arms, 2 add arms and body.
 ; Requires both tracked model hands. Change in View & HUD and save.

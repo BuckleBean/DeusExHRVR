@@ -130,8 +130,10 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         assert(observation.narrowest[j]>.5f&&observation.narrowest[j]<=observation.width[j]);
         assert(observation.tipOffset[j]>=0&&observation.tipOffset[j]<4);
         assert(std::abs(observation.tipSlide[j])<(shirt?2.f:17.f));
-        const float remaining=observation.wrist[j]-observation.wristShare[j];
-        assert(std::abs(observation.jointSpan[j]-2*Collar::depth*std::sin(.5f*remaining*rad))<.025f);
+        assert(observation.jointSpan[j]<.01f);
+        assert(std::abs(observation.flex[j])<=180&&std::abs(observation.across[j])<=90);
+        assert(observation.shaftLength[j]>70&&observation.shaftLength[j]<110);
+        assert(observation.quietElbow[j]>=0);
         assert(observation.wristShare[j]>0&&observation.wristShare[j]<10.01f);
         assert(observation.rimHeight[j]>=0&&observation.rimHeight[j]<2);
         assert(observation.knuckleBend[j]>0&&observation.knuckleBend[j]<=180);

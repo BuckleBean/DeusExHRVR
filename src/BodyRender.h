@@ -122,7 +122,9 @@ struct BodyObservation {
 // in body space so that snap turns do not count as an elbow jump.
 inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,const Mesh& m,const Shape& s){
     static V previous[2]{};
-    static V ankle[2]{},previousElbow[2]{};
+    static V ankle[2]{},previousElbow[2]{},previousTarget[2]{};
+    static Frame previousPalm[2]{};
+    static float quietTravel[2]{};
     static float peakElbow[2]{};
     static float peak[2]{},lastRoll[2]{},peakRoll[2]{},peakAnkle[2]{};
     static unsigned steps{},mode{};
@@ -148,13 +150,22 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         const float relative=std::atan2(dot(unit(a.wrist-a.elbow),cross(from,to)),dot(from,to));
         if(next){
             peak[j]=std::max(peak[j],angle(previous[j],normal));
-            peakElbow[j]=std::max(peakElbow[j],len(a.elbow-previousElbow[j]));
+            const float travel=len(a.elbow-previousElbow[j]);
+            peakElbow[j]=std::max(peakElbow[j],travel);
+            // Use the full palm orientation so a roll is not a hold.
+            const auto& hand=p.bone[h];const auto& old=previousPalm[j];
+            const float dt=std::min(.04f,float(in.tick-tick)*.001f);
+            const float change=std::max({len(hand.x-old.x),len(hand.y-old.y),len(hand.z-old.z)});
+            if(dt>0&&len(a.wrist-previousTarget[j])<=15*dt&&change<=.70f*dt)
+                quietTravel[j]+=travel;
             peakRoll[j]=std::max(peakRoll[j],std::abs(angleDelta(relative-lastRoll[j]))/rad);
             V step=p.foot[j]-ankle[j];step.z=0;
             peakAnkle[j]=std::max(peakAnkle[j],len(step));
         }
         previous[j]=normal;
         previousElbow[j]=a.elbow;
+        previousTarget[j]=a.wrist;previousPalm[j]=p.bone[h];
+        if(fresh)quietTravel[j]=0;
         ankle[j]=p.foot[j];lastRoll[j]=relative;
         if(!trace.active)continue;
         b.drop[j]=eye.z-a.shoulder.z;
@@ -164,6 +175,7 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         b.elbowGuide[j]=a.guide/rad;
         b.elbowSwivel[j]=std::atan2(dot(axis,cross(down,actual)),dot(down,actual))/rad;
         b.peakElbow[j]=peakElbow[j];peakElbow[j]=0;
+        b.quietElbow[j]=quietTravel[j];quietTravel[j]=0;
         b.give[j]=a.give/rad;b.relief[j]=a.relief/rad;
         b.roll[j]=relative/rad;b.wrist[j]=angle(p.bone[h].rotate(fore),a.wrist-a.elbow);
         if(m.mode==2)b.knee[j]=angle(p.knee[j]-p.hip[j],p.foot[j]-p.knee[j]);
@@ -199,7 +211,17 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         const V knuckles=(m.bind[h+1]+m.bind[h+4]+m.bind[h+7]+m.bind[h+10])*.25f;
         b.knuckleBend[j]=angle(along,p.bone[h].rotate(knuckles-m.bind[h]));
         b.wristShare[j]=angle(goal,helper);
-        b.jointSpan[j]=Collar::depth*len(along-helper);
+        const unsigned first=m.collar[j].first;
+        const V center=(s.position[first]+s.position[first+Collar::vertices-1])*.5f;
+        b.jointSpan[j]=len(center-p.bone[h-1].apply(m.bind[h]-unit(fore)*wristDepth));
+        const V shaft=unit(center-p.arm[j].elbow);
+        const V line=unit(p.bone[h].rotate(knuckles-m.bind[h]));
+        const V edge=p.bone[h].rotate(m.bind[h+1]-m.bind[h+10]);
+        const V across=unit(edge-line*dot(edge,line));
+        b.across[j]=std::asin(std::clamp(dot(shaft,across),-1.f,1.f))/rad;
+        b.flex[j]=std::atan2(dot(shaft,cross(line,across)),dot(shaft,line))/rad;
+        b.shaftLength[j]=len(center-p.arm[j].elbow);
+        b.jointCenter[j]=point(p.world.apply(center));
         b.rimHeight[j]=rimHeight(m,p,s,j);
         auto cuff=measureCuff(m.cuff[j],s.position);
         b.cuff[j]={cuff.panels,cuff.pairs,cuff.underHalf,cuff.over60,
