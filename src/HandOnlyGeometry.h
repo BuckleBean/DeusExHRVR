@@ -10,8 +10,10 @@
 namespace HandOnlyGeometry {
 struct Run {uint32_t start{},triangles{};};
 inline bool rideArmsEnabled=false; // set once at startup when FirstPersonTakedowns=1
+inline std::atomic<bool> humanEnabled{true};
 struct ArmPart {unsigned group{},triangles{};uintptr_t batch{};std::vector<Run> runs[2];};
 struct Plan {
+    bool human{};
     std::vector<ArmPart> arms;bool armsReady{};
     uintptr_t render{},mesh{},groups{},batch{};
     std::vector<Run> runs[3],leftRuns[3];
@@ -199,19 +201,25 @@ inline std::shared_ptr<const Plan> Prepare(void* model) {
         if(!result)return fail();
         cached.store(result);retryAfter=0;rejectionStage=0;return result;
     }
-    if(h[25]!=0x00090019 || h[26]!=223 || h[3]!=76857)return fail();
+    // Pre-surgery Jensen (render 33105) shares the wrist and finger rig,
+    // but the hands are a single group with a different vertex layout.
+    const bool human=h[25]==0x0008000f && h[3]==69957 && humanEnabled.load();
+    if(h[26]!=223 || (!human && (h[25]!=0x00090019 || h[3]!=76857)))return fail();
     stage=2;
-    if(!HandMeshDiagnostic::Read(h[21],g,sizeof(g)) ||
+    if(!HandMeshDiagnostic::Read(h[21],g,(human?15u:25u)*sizeof(g[0])) ||
        !HandMeshDiagnostic::Read(h[22]+7*96,b,sizeof(b)))return fail();
     stage=3;
-    if(g[21][4]!=49485 || g[21][5]!=6594 || g[22][4]!=69267 || g[22][5]!=1222 ||
+    if(human){
+        if(g[13][4]!=42327 || g[13][5]!=2462 || g[14][4]!=49713 || g[14][5]!=6748 ||
+           b[20]!=5720 || b[12]!=2 || uint16_t(b[13])!=42)return fail();
+    }else if(g[21][4]!=49485 || g[21][5]!=6594 || g[22][4]!=69267 || g[22][5]!=1222 ||
        g[23][4]!=72933 || g[23][5]!=1036 || g[24][4]!=76041 || g[24][5]!=272 ||
        b[20]!=9158 || b[12]!=2 || uint16_t(b[13])!=34)return fail();
     stage=4;
     if(!HandMeshDiagnostic::Read(b[19],fmt,sizeof(fmt)))return fail();
     unsigned stride=(fmt[2]>>16)&255,attrs=fmt[2]&65535;
     observedStride=stride;stage=5;
-    if(stride!=52 || attrs>16)return fail();
+    if(stride!=(human?48u:52u) || attrs>16)return fail();
     uint32_t attr[32]{};bool position=false,weights=false,boneIndices=false;
     stage=6;
     if(!HandMeshDiagnostic::Read(b[19]+16,attr,attrs*8))return fail();
@@ -224,23 +232,29 @@ inline std::shared_ptr<const Plan> Prepare(void* model) {
     stage=7;
     if(!position || !weights || !boneIndices)return fail();
     std::vector<unsigned char> vertices(size_t(b[20])*stride);
-    std::vector<uint16_t> indices(h[3]);std::vector<uint32_t> gather(34);
+    std::vector<uint16_t> indices(h[3]);std::vector<uint32_t> gather(human?42u:34u);
     stage=8;
     if(!ReadBlock(b[15],vertices.data(),vertices.size()) || !ReadBlock(h[24],indices.data(),indices.size()*2) ||
        !ReadBlock(b[14],gather.data(),gather.size()*4))return fail();
     auto p=std::make_shared<Plan>();p->render=render;p->mesh=mesh;p->groups=h[21];p->batch=h[22]+7*96;p->partBatches[0]=p->partBatches[1]=p->batch;
-    for(unsigned i=0;i<2;i++) {
+    if(human){
+        p->human=true;p->partCount=1;p->groupIds[0]=14;p->triangleCounts[0]=6748;
+        p->hiddenGroups[0]=12;p->hiddenGroups[1]=13;
+    }
+    for(unsigned i=0;i<p->partCount;i++) {
+        const auto* group=g[p->groupIds[i]];
+        const unsigned expected=p->triangleCounts[i]/2;
         stage=9;
-        if(!Select(*p,vertices,stride,indices,gather,i,g[21+i][4],g[21+i][5]))return fail();
+        if(!Select(*p,vertices,stride,indices,gather,i,group[4],group[5]))return fail();
         stage=10;
-        if(!Select(*p,vertices,stride,indices,gather,i,g[21+i][4],g[21+i][5],true))return fail();
+        if(!Select(*p,vertices,stride,indices,gather,i,group[4],group[5],true))return fail();
         stage=11;
         unsigned leftTotal=0;for(auto r:p->leftRuns[i])leftTotal+=r.triangles;
-        if(leftTotal!=(i?611u:3297u))return fail();
+        if(leftTotal!=expected)return fail();
         unsigned total=0;for(auto r:p->runs[i])total+=r.triangles;
-        if(total!=(i?611u:3297u))return fail();
+        if(total!=expected)return fail();
     }
-    PrepareRideArms(*p,h);
+    if(!human)PrepareRideArms(*p,h);
     std::shared_ptr<const Plan> result=p;cached.store(result);retryAfter=0;rejectionStage=0;return result;
 }
 struct Tag {bool left{},hidden{},arms{};uintptr_t render{};unsigned witnessBone=130;uintptr_t pose{};uint64_t frame{};std::shared_ptr<const Plan> plan;std::array<unsigned char,64> wrist{};};
@@ -309,8 +323,8 @@ template<class Draw> inline bool DrawSelected(void* drawable,void* device,void* 
     if(group==p->hiddenGroups[0] || group==p->hiddenGroups[1]){if(DiagnosticOptions::hands)++sleevesSkipped;return true;}
     unsigned slot=0;while(slot<p->partCount && p->groupIds[slot]!=group)++slot;
     // In the ride-along everything that is not an arm or hand stays undrawn.
-    if(slot==p->partCount || words[5]!=p->partBatches[slot])return arms;
-    if((words[13]>>8)!=p->triangleCounts[slot])return arms;
+    if(slot==p->partCount || words[5]!=p->partBatches[slot])return arms||p->human;
+    if((words[13]>>8)!=p->triangleCounts[slot])return arms||p->human;
     alignas(16) uint32_t localDrawable[14],localGroup[16];
     if(!HandMeshDiagnostic::Read(gp,localGroup,sizeof(localGroup)))return arms;
     std::memcpy(localDrawable,drawable,sizeof(localDrawable));localDrawable[6]=uint32_t(uintptr_t(localGroup));

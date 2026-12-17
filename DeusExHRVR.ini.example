@@ -378,6 +378,8 @@ ControllerHandsInteractCurl=1
 ; Without a weapon the hands follow the controllers anyway. 0 restores the old behaviour:
 ; no weapon, no hands (the game's own arms at his sides). Default 1. Restart after changing.
 ControllerHandsUnarmed=1
+; Use Jensen's human hands before surgery. Set to 0 to skip this model.
+ControllerHandsHuman=1
 ; Fingers on both hands follow how far you squeeze the grip. 0 returns to the
 ; earlier gentle right-hand curl on Interact. Restart after editing.
 HandGripClose=1
