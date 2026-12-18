@@ -5998,6 +5998,7 @@ void NoteWheel(bool open,void* self=nullptr){
         PublishTwoHandHud(0,nullptr);PublishTwoHandHud(1,nullptr);
         if(wheelHeadPending){
             wheelMovie.owner=self;wheelMovie.left=leftHanded;
+            wheelMovie.clearBackground=GetPrivateProfileIntW(L"VR",L"HandWheelNoBlur",1,handsConfigPath.c_str())!=0;
             const auto now=GetTickCount64();
             HandWheel::Anchor anchor{};anchor.left=leftHanded;
             std::unique_lock lock(stateMutex,std::try_to_lock);
@@ -9552,6 +9553,7 @@ void __cdecl NoteScreen(int index,void* self) {
                 s.layout.weapons,s.layout.total,100*s.reach.peak,s.reach.sent,int(s.reach.stick),wheelMovie.selected,wheelMovie.axisX,wheelMovie.axisY);
             fprintf(f," initial=%s views=%u legend=%u,%u backgroundSkipped=%u anchorMs=%llu path=%d",
                 s.initial,s.views,s.labels[0],s.labels[1],s.backgrounds,s.started-s.opened,int(wheelMovie.pathSeen));
+            fprintf(f," blurSkipped=%u",wheelMovie.blurSkipped);
         }
         fprintf(f,"\n");fclose(f);
     }
@@ -9562,6 +9564,52 @@ void __cdecl NoteScreen(int index,void* self) {
 SCREEN_STUB(0) SCREEN_STUB(1) SCREEN_STUB(2) SCREEN_STUB(3) SCREEN_STUB(4) SCREEN_STUB(5)
 SCREEN_STUB(6) SCREEN_STUB(7)
 #undef SCREEN_STUB
+
+// Only the QuickSelector update loads gamemenu here. Do not intercept
+// the shared effect manager or change the effect used by other screens.
+void* originalWheelEffectLoad{};
+uintptr_t wheelEffectTest{};
+bool __cdecl SkipWheelBlur(void* self){
+    if(!wheelMovie.SkipBlur(self,wheelOpen&&wheelHeadPending&&!gameMenuOpen&&!readerOpen))return false;
+    if(DiagnosticOptions::hands)++wheelMovie.blurSkipped;
+    return true;
+}
+// ESI is the opening controller. Replace just MOV EAX,[EAX+19Ch] with
+// a null result. The original TEST/JZ continues to the normal movie and
+// selection update, with no change to the stack or floating-point state.
+__declspec(naked) void WheelEffectLoadStub(){
+    __asm {
+        pushad
+        pushfd
+        push esi
+        call SkipWheelBlur
+        add esp,4
+        test al,al
+        jnz clearEffect
+        popfd
+        popad
+        jmp dword ptr [originalWheelEffectLoad]
+    clearEffect:
+        popfd
+        popad
+        xor eax,eax
+        jmp dword ptr [wheelEffectTest]
+    }
+}
+bool InstallWheelEffectLoad(){
+    // Check both sides of the loader-relocated manager address, including
+    // the null branch destination, effect call and following movie update.
+    const uintptr_t manager=VA(0x1c90258);
+    if(memcmp((void*)VA(0x7fe910),"\x56\x6a\x01\x8b\xf1\xe8\x46\x02\x02\x00\x83\xc4\x04\x85\xc0\x74\x1c\x8b\x80\x9c\x01\x00\x00\x85\xc0\x74\x12\xd9\xe8\x51\x8b\x0d",32)||
+       memcmp((void*)VA(0x7fe930),&manager,sizeof(manager))||
+       memcmp((void*)VA(0x7fe934),"\xd9\x1c\x24\x50\xe8\x33\x70\xf2\xff\xd9\x44\x24\x08\x51\x8b\xce\xd9\x1c\x24\xe8\x74\x1d\xfc\xff",24))return false;
+    auto wheelLoad=reinterpret_cast<void*>(VA(0x7fe921));
+    wheelEffectTest=VA(0x7fe927);
+    if(MH_CreateHook(wheelLoad,(void*)&WheelEffectLoadStub,&originalWheelEffectLoad)!=MH_OK)return false;
+    if(MH_EnableHook(wheelLoad)==MH_OK)return true;
+    MH_RemoveHook(wheelLoad);
+    return false;
+}
 void InstallScreenHooks() {
     void* stubs[]={(void*)&ScreenStub0,(void*)&ScreenStub1,(void*)&ScreenStub2,(void*)&ScreenStub3,
                    (void*)&ScreenStub4,(void*)&ScreenStub5,(void*)&ScreenStub6,(void*)&ScreenStub7};
@@ -9572,9 +9620,11 @@ void InstallScreenHooks() {
         const char* result="hooked";
         if(memcmp(target,h.bytes,h.length))result="skipped: unexpected bytes";
         else if(MH_CreateHook(target,stubs[i],&screenOriginals[i])!=MH_OK)result="skipped: create failed";
-        else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);result="skipped: enable failed";}
+        else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);screenOriginals[i]=nullptr;result="skipped: enable failed";}
         if(f)fprintf(f,"screen hook %s %s at 0x%x: %s\n",h.name,h.event,unsigned(h.address),result);
     }
+    const bool wheelEffect=screenOriginals[6]&&screenOriginals[7]&&InstallWheelEffectLoad();
+    if(f&&DiagnosticOptions::hands)fprintf(f,"QuickSelector blur hook: %s\n",wheelEffect?"hooked":"skipped");
     if(f)fclose(f);
 }
 #endif

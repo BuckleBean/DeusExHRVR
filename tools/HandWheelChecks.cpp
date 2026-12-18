@@ -82,6 +82,9 @@ static void interaction(const Anchor& a,Tracking t){
     p[root+"legend_mc._width"]=1087.7;p[root+"legend_mc._height"]=81.8;
     const auto saved=p;
     Open(a,100);
+    assert(!m.SkipBlur(&m,true));
+    m.clearBackground=true;
+    assert(m.SkipBlur(&m,true)&&!m.SkipBlur(&p,true)&&!m.SkipBlur(&m,false));
     m.Update(&p,readValue,writeValue,110,true,true);
     m.Update(&p,readValue,writeValue,120,true,true);
     assert(active&&p[m.parentY.path]==-12065.25&&p[m.y.path]==5335.25&&p[m.center.path]==20);
@@ -113,6 +116,7 @@ static void interaction(const Anchor& a,Tracking t){
     x=9000;y=-333;Poll(t,145,true,false,x,y);assert(x==9000&&y==-333);
     x=y=0;Poll(t,155,true,false,x,y);assert(!x&&!y);
     m.Finish(&p,readValue,writeValue,170);assert(!active&&p==saved);
+    assert(!m.SkipBlur(&m,true));
     assert(Recognise(-120000,0,310,d)&&!Recognise(-120000,0,600,d));
     assert(m.stats.reach.stick&&m.stats.labels[0]&&m.stats.backgrounds==1);
     Open(a,600);m={};m.owner=&m;
@@ -129,6 +133,15 @@ static void interaction(const Anchor& a,Tracking t){
         return !strstr(key,"legend_mc._y")&&writeValue(obj,key,v);
     };
     m.Update(&p,readValue,reject,1501,true,false);assert(!active&&p==saved);
+    m={};m.owner=&m;m.clearBackground=true;
+    Anchor missing{};missing.left=a.left;
+    Open(missing,100,"busy");assert(!m.SkipBlur(&m,true));
+    Observe(t,101);assert(m.SkipBlur(&m,true));
+    Placed(session.draw,0,false);assert(!m.SkipBlur(&m,true));
+    Close(102);assert(!m.SkipBlur(&m,true));
+    Open(a,103);assert(m.SkipBlur(&m,true));
+    Close(104);assert(!m.SkipBlur(&m,true));
+    printf("PASS %s wheel blur opt-out, ownership, first frame, busy grip, failure, close and reopen\n",a.left?"left":"right");
     Reach clear;clear.Poll(a,t,120,true,true,x,y);assert(clear.stick&&!x&&!y);
 }
 int main(){

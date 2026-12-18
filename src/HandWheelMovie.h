@@ -41,7 +41,17 @@ struct Movie {
     double axisX{},axisY{};
     unsigned updates{};
     bool pathSeen{};
+    bool clearBackground{};
+    unsigned blurSkipped{};
     Session stats{};
+
+    // QuickSelector requests its blur before the movie update. An opening
+    // grip is enough on frame one. A pending grip or failed mapping is not.
+    bool SkipBlur(void* self,bool eligible)const{
+        if(!clearBackground||!eligible||!self||self!=owner)return false;
+        std::lock_guard lock(guard);
+        return session.running&&session.draw.anchor.diameter>0&&!session.failed;
+    }
 
     void Finish(void* live,Read read,Write write,uint64_t now,const char* fallback=nullptr){
         if(!owner)return;

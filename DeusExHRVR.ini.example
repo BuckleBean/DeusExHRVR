@@ -393,6 +393,9 @@ HandWheel=1
 ; in steps of 2. The prompts scale with the ring. Hand travel stays the same.
 ; Applies the next time the wheel opens. Invalid sizes fall back to 18.
 HandWheelSizeInches=18
+; Keep the scene clear while the hand-centered weapon wheel is open.
+; Set to 0 to restore the game's blur on the next opening.
+HandWheelNoBlur=1
 ; Fingers on both hands follow how far you squeeze the grip. 0 returns to the
 ; earlier gentle right-hand curl on Interact. Restart after editing.
 HandGripClose=1
