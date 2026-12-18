@@ -255,6 +255,32 @@ int wmain(int argc,wchar_t** argv) {
         puts("PASS Interaction method: Both, Head, Right, Both, discard and custom labels");
     }
     // Edits stay local, including rapid clicks, until explicit save.
+    {
+        using namespace SettingsMenu;
+        State ui;Transport::MenuState live{};GamepadMapping::Input input{};input.active=true;
+        live.wheel={2,18};live.degrees=30;live.worldScale=live.activeWorldScale=300;
+        auto pressWheel=[&](Rect r){
+            input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,live);
+            input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,live);
+        };
+        pressWheel(Entry);pressWheel(Tab(TabControls));pressWheel(MainRow(7));
+        assert(ui.tab==TabWheel&&ui.HelpRows()==2&&!ui.Dirty());
+        pressWheel(MainRow(0));pressWheel(MainPlus(1));
+        assert(ui.Changes()==1&&ui.draftImage.wheel.mode==1&&ui.draftImage.wheel.inches==18);
+        pressWheel(Back);assert(ui.tab==TabControls&&ui.WheelChanged());
+        pressWheel(MainRow(7));pressWheel(MainRow(0));assert(!ui.Dirty());
+        for(int i=0;i<10;++i)pressWheel(MainPlus(1));
+        assert(ui.draftImage.wheel.inches==30);
+        for(int i=0;i<10;++i)pressWheel(MainMinus(1));
+        assert(ui.draftImage.wheel.inches==14);
+        pressWheel(MainRow(0));assert(ui.Changes()==2);
+        pressWheel(Discard);assert(!ui.Dirty()&&ui.draftImage.wheel==live.wheel);
+        for(int i=0;i<3;++i)pressWheel(MainPlus(1));
+        pressWheel(Tab(TabView));assert(ui.Changes()==1&&!ui.ImageChanged());
+        pressWheel(Save);assert(ui.saving&&ui.requestedImage.wheel.mode==0&&ui.requestedImage.wheel.inches==24);
+        assert(!ui.requestedImage.scale&&!ui.requestedPages.present()&&live.wheel.inches==18);
+        puts("PASS weapon wheel navigation, disabled sizing, limits, discard and size-only save");
+    }
     auto click=[&](float px,float py){in.rightTrigger=0;update(px,py);in.rightTrigger=.8f;update(px,py);};
     {
         auto before=s;const auto oldInput=in;
@@ -719,7 +745,11 @@ int wmain(int argc,wchar_t** argv) {
         preview.devTab=1;preview.helpRow=1;assert(draw.Save((out/L"menu-developer-sound.bmp").c_str(),preview,live));
         preview.developer=false;preview.tab=SettingsMenu::TabControls;preview.leftHandedAvailable=preview.swapSticksAvailable=true;preview.helpRow=0;
         preview.draftPages=preview.originalPages=live.pages={0xfff,30,42};
+        preview.draftImage.wheel=preview.originalImage.wheel=live.wheel={2,24};
         assert(draw.Save((out/L"menu-player-controls.bmp").c_str(),preview,live));
+        preview.tab=SettingsMenu::TabWheel;preview.helpRow=1;
+        assert(draw.Save((out/L"menu-weapon-wheel.bmp").c_str(),preview,live));
+        preview.tab=SettingsMenu::TabControls;preview.helpRow=0;
         preview.exitConfirm=true;assert(draw.Save((out/L"menu-unsaved-exit.bmp").c_str(),preview,live));
     }
     {

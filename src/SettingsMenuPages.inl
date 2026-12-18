@@ -30,17 +30,18 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     auto control=[&](Rect r,const wchar_t* value,bool enabled=true){Flat(r,value,!s.saving&&enabled&&hover(r),enabled&&!s.saving);};
     auto choice=[&](Rect r,const wchar_t* value,bool enabled=true){Choice(r,value,!s.saving&&enabled&&hover(r),enabled&&!s.saving);};
     const wchar_t* help=L"Select a setting to see what it changes.";
+    std::wstring weaponHelp;
     const wchar_t* heading=L"SELECTED SETTING";const wchar_t* timing=L"APPLIES AFTER SAVE";
-    Text(s.tab==TabGestures?L"CONTROLS / AUG GESTURES":s.tab==TabReading?L"VIEW & HUD / READING":s.tab==TabRoom?L"MOVEMENT / ROOMSCALE":s.tab==TabPointers?L"VIEW & HUD / POINTERS & MENUS":s.tab==TabGrenades?L"CONTROLS / GRENADES":s.tab==TabCamera?L"VIEW & HUD / CAMERA & SCOPE":L"VR SETTINGS",240,60,760,55,true,true);
+    Text(s.tab==TabWheel?L"CONTROLS / WEAPON WHEEL":s.tab==TabGestures?L"CONTROLS / AUG GESTURES":s.tab==TabReading?L"VIEW & HUD / READING":s.tab==TabRoom?L"MOVEMENT / ROOMSCALE":s.tab==TabPointers?L"VIEW & HUD / POINTERS & MENUS":s.tab==TabGrenades?L"CONTROLS / GRENADES":s.tab==TabCamera?L"VIEW & HUD / CAMERA & SCOPE":L"VR SETTINGS",240,60,760,55,true,true);
     if(s.tab<Tabs)Flat(CaptureF8,s.captureF8.expires?L"CANCEL F8":L"F8 CAPTURE",hover(CaptureF8)&&!s.saving,!s.saving);
     Flat(Recenter,L"RECENTER",hover(Recenter)&&!s.saving,!s.saving);
     if(game.devEnabled)Flat(DeveloperEntry,L"DEV >",hover(DeveloperEntry)&&!s.saving,!s.saving);
     const wchar_t* names[]={L"MOVEMENT",L"CONTROLS",L"COMBAT",L"VIEW & HUD",L"IMAGE"};
-    int active=s.tab==TabRoom?TabMovement:(s.tab==TabCamera||s.tab==TabPointers||s.tab==TabReading)?TabView:(s.tab==TabGrenades||s.tab==TabGestures)?TabControls:s.tab;
+    int active=s.tab==TabRoom?TabMovement:(s.tab==TabCamera||s.tab==TabPointers||s.tab==TabReading)?TabView:(s.tab==TabGrenades||s.tab==TabGestures||s.tab==TabWheel)?TabControls:s.tab;
     for(int i=0;i<Tabs;++i){const auto r=Tab(i);Flat(r,names[i],active==i||(!s.saving&&hover(r)));if(active==i)Accent(r,names[i]);}
     const bool changedTabs[]={
         s.RoomChanged()||s.draftSnap!=s.originalSnap||s.draft!=s.original||s.draftMovement!=s.originalMovement||s.draftSprint!=s.originalSprint||s.draftResponse!=s.originalResponse||s.draftScale!=s.originalScale,
-        s.GesturesChanged()||s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
+        s.WheelChanged()||s.GesturesChanged()||s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
         s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
         s.draftPages.value(PlayerPages::Avatar)!=s.originalPages.value(PlayerPages::Avatar)||
         s.ReadingChanged()||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
@@ -65,7 +66,9 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(6,L"Roomscale",L"Choose how Jensen follows physical steps, turns and ladder interactions.",s.RoomChanged());
         control(PageLink,L"CONFIGURE  >",s.draftPages.valid());
     }else if(s.tab==TabControls){
-        row(0,L"Weapon hand",L"Changes weapon handedness. Plain trigger bindings follow it; custom bindings are retained.",s.draftLeftHanded!=s.originalLeftHanded);choice(LeftHandedRow,s.leftHandedAvailable?(s.draftLeftHanded?L"LEFT":L"RIGHT"):L"UNAVAILABLE",s.leftHandedAvailable);
+        weaponHelp=L"Fire: "+Assigned(TriggerRT,s.draftBindings,game)+L"\nAim: "+Assigned(TriggerLT,s.draftBindings,game)+
+            L"\n\nTrigger bindings follow your weapon hand. Custom bindings stay as set.";
+        row(0,L"Weapon hand",weaponHelp.c_str(),s.draftLeftHanded!=s.originalLeftHanded);choice(LeftHandedRow,s.leftHandedAvailable?(s.draftLeftHanded?L"LEFT":L"RIGHT"):L"UNAVAILABLE",s.leftHandedAvailable);
         row(1,L"Swap move / turn sticks",L"Swaps the stick axes. Stick-click assignments stay unchanged.",s.draftSwapSticks!=s.originalSwapSticks);choice(SwapSticksRow,s.swapSticksAvailable?(s.draftSwapSticks?L"ON":L"OFF"):L"UNAVAILABLE",s.swapSticksAvailable);
         row(2,L"Button mapping",L"Assign gameplay actions to controller buttons, including tap and hold actions.",s.draftBindings!=s.originalBindings);control(Remap,L"CONFIGURE  >");
         row(3,L"Tap / hold delays",L"Choose how long a button must be held. Configure its tap action in Button mapping.",s.draftHold!=s.originalHold);control(HoldDelaysRow,L"ADJUST  >");
@@ -74,6 +77,19 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(5,L"Grenades",L"Choose throw direction and whether to show the landing ring.",s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker);control(Grenades,L"CONFIGURE  >");
         row(6,L"Aug gestures",L"Use the side grips near your temples or opposite shoulders. Choose each aug separately. Button shortcuts still work.",s.GesturesChanged());
         control(PageLink,L"CONFIGURE  >",s.draftPages.valid());
+        const bool available=s.draftImage.wheel.available();
+        row(7,L"Weapon wheel",available?L"Choose where the wheel opens and adjust its size. The stick works in both modes.":L"Requires WheelHands in the VR settings file.",s.WheelChanged());
+        control(MainRow(7),available?L"CONFIGURE  >":L"UNAVAILABLE",available);
+    }else if(s.tab==TabWheel){
+        const auto wheel=s.draftImage.wheel;
+        const bool on=wheel.mode==WheelSettings::Values::on;
+        row(0,L"Hand-centered wheel",L"Open at your weapon hand. Move your hand or the stick to select. Turn off for the original wheel and stick controls.",
+            wheel.mode!=s.originalImage.wheel.mode,L"NEXT WHEEL OPEN");
+        choice(MainRow(0),on?L"ON":L"OFF");
+        row(1,L"Wheel size",on?L"Changes the diameter of the ring and scales the prompts. Hand travel stays the same. Default is 18 inches.":L"Turn on Hand-centered wheel to adjust the size.",
+            wheel.inches!=s.originalImage.wheel.inches,on?L"NEXT WHEEL OPEN":L"INACTIVE");
+        swprintf_s(value,L"%u in",unsigned(wheel.inches));
+        number(MainMinus(1),MainPlus(1),value,on);
     }else if(s.tab==TabGrenades){
         row(0,L"Grenade aim",L"Choose which direction steers grenade throws. Default uses the game's own aim.",s.draftThrowAim!=s.originalThrowAim);choice(ThrowAimRow,s.originalThrowAim?(s.draftThrowAim==2?L"HEAD":s.draftThrowAim==3?L"RIGHT HAND":s.draftThrowAim==4?L"LEFT HAND":L"DEFAULT"):L"UNAVAILABLE",s.originalThrowAim!=0);
         row(1,L"Grenade landing ring",s.draftThrowAim==1?L"Inactive with Default grenade aim. Select Head or a hand to use the landing ring.":L"Hold the throw button to preview the grenade's first landing point.",s.draftThrowMarker!=s.originalThrowMarker);choice(ThrowMarkerRow,s.throwMarkerAvailable?(s.draftThrowMarker?L"ON":L"OFF"):L"UNAVAILABLE",s.throwMarkerAvailable&&s.draftThrowAim!=1);
@@ -166,17 +182,17 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         }
     }
     Fill(1080,216,300,480,RGB(25,29,22));Paragraph(heading,1100,236,260,85,RGB(233,185,79));Paragraph(help,1100,330,260,275);Paragraph(timing,1100,625,260,65,RGB(233,185,79));
-    if(s.tab==TabControls&&s.helpRow==0){auto fire=Assigned(TriggerRT,s.draftBindings,game),aim=Assigned(TriggerLT,s.draftBindings,game);Paragraph((L"Fire: "+fire+L"    Aim: "+aim).c_str(),240,674,800,64);}
+
     const wchar_t* status=L"Select a value to change it.";
     if(s.saving)status=L"Saving...";
-    else if(s.committed&&(s.ImageChanged()||s.draftPages!=s.originalPages)&&game.result==3)status=L"Save failed. Check settings and retry.";
+    else if(s.committed&&(s.ImageChanged()||s.WheelChanged()||s.draftPages!=s.originalPages)&&game.result==3)status=L"Save failed. Check settings and retry.";
     else if(s.committed)status=game.result==3?L"Applied; save failed. Retry Save, or Close to leave.":L"Change refused. Retry Save, or Close to leave.";
     else if(s.captureF8.expires)status=L"F8 armed. Resume gameplay to capture both eyes after 1 second.";
     else if(s.Dirty()){swprintf_s(value,L"%d unsaved changes across all player tabs",s.Changes());status=value;}
     else if(game.worldScale!=game.activeWorldScale)status=L"World scale saved. Resume to apply it.";
     else if(game.handHud&&game.activeHandHud&&game.handHud!=game.activeHandHud)status=L"HUD saved; not active. Restart the game to retry.";
     Text(status,240,StatusY,1120,40,false,true);
-    const wchar_t* backLabel=s.tab==TabRoom?L"MOVEMENT":(s.tab==TabGrenades||s.tab==TabGestures)?L"CONTROLS":(s.tab==TabCamera||s.tab==TabPointers||s.tab==TabReading)?L"VIEW & HUD":L"CLOSE";
+    const wchar_t* backLabel=s.tab==TabRoom?L"MOVEMENT":(s.tab==TabGrenades||s.tab==TabGestures||s.tab==TabWheel)?L"CONTROLS":(s.tab==TabCamera||s.tab==TabPointers||s.tab==TabReading)?L"VIEW & HUD":L"CLOSE";
     Flat(Back,backLabel,hover(Back)&&!s.saving,!s.saving);
     Flat(Discard,s.committed?L"CLOSE":L"DISCARD CHANGES",hover(Discard)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);
     Flat(SettingsMenu::Save,s.saving?L"SAVING...":L"SAVE & BACK",hover(SettingsMenu::Save)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);

@@ -137,6 +137,22 @@ int main(){
         Place(t,left,350,a);assert(!a.diameter);
         Place(t,left,100,a);assert(a.diameter==.46f);
         geometry(a,t);directions(a,t);interaction(a,t);
+        for(unsigned inches=14;inches<=30;inches+=2){
+            float size=WheelSettings::meters(inches);
+            assert(std::abs(size-.0254f*inches)<.0051f);
+            Open(a,100,"anchored",size);
+            const auto fixed=session.draw.anchor;
+            assert(fixed.diameter==size&&fixed.origin.x==a.origin.x);
+            geometry(fixed,t);directions(fixed,t);
+            Close(101);
+            Anchor waiting{};waiting.left=left;
+            Open(waiting,100,"busy",size);
+            assert(!session.draw.anchor.diameter);
+            Observe(t,101);
+            assert(session.draw.anchor.diameter==size&&session.draw.anchor.left==left);
+            Close(102);
+        }
+        printf("PASS %s hand, all nine wheel diameters, both opening paths, stereo prompts and fixed hand travel\n",left?"left":"right");
         for(Vector side:{Vector{0,-.8f,0},Vector{left?-.27f:.27f,-.80f,.05f}}){
             auto hip=t;(left?hip.leftGrip:hip.rightGrip).pose.position=side;
             Anchor b{};Place(hip,left,100,b);

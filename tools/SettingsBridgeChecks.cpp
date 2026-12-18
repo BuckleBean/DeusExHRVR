@@ -716,6 +716,35 @@ int wmain(int argc,wchar_t** argv) {
                 assert(GetPrivateProfileIntW(L"VR",key,1,path.c_str())==0);
             h.menu.requestedPages={};PlayerPages::pending.store({});
             printf("PASS Aug gestures: default assignments, verified live remap and return to off\n");
+            {
+                const auto originalPages=h.menu.pages;
+                auto saveWheel=[&](unsigned id,WheelSettings::Values edit){
+                    h.menu.requestedWheel=edit;request(id,30);
+                    for(int n=0;n<200&&h.menu.saved!=id;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+                    assert(h.menu.saved==id&&h.menu.wheel==WheelSettings::Read(path.c_str()));
+                    assert(h.menu.pages==originalPages&&!PlayerPages::pending.load().present());
+                };
+                assert(h.menu.wheel.mode==2&&h.menu.wheel.inches==18);
+                h.menu.requestedWheel={3,0};request(19100,30);assert(h.menu.result==2);
+                for(unsigned size:{12u,17u,32u,255u}){
+                    h.menu.requestedWheel={0,uint8_t(size)};
+                    request(19101+size,30);assert(h.menu.result==2&&h.menu.wheel.inches==18);
+                }
+                saveWheel(19400,{0,24});
+                assert(h.menu.wheel.mode==2&&h.menu.wheel.inches==24);
+                assert(GetPrivateProfileIntW(L"VR",L"HandWheel",999,path.c_str())==999);
+                saveWheel(19401,{1,0});assert(h.menu.wheel.mode==1&&h.menu.wheel.inches==24);
+                saveWheel(19402,{2,30});assert(h.menu.wheel.mode==2&&h.menu.wheel.inches==30);
+                h.menu.requestedWheel={};
+                assert(WritePrivateProfileStringW(L"VR",WheelSettings::sizeKey,L"65560",path.c_str()));
+                assert(WheelSettings::Read(path.c_str()).inches==18);
+                assert(WritePrivateProfileStringW(L"VR",L"WheelHands",L"0",path.c_str()));
+                assert(!WheelSettings::Read(path.c_str()).available());
+                assert(!ImagePresets::Save(path.c_str(),{0,{},{2,24}}));
+                for(auto key:{L"WheelHands",L"HandWheel",WheelSettings::sizeKey})
+                    assert(WritePrivateProfileStringW(L"VR",key,nullptr,path.c_str()));
+                puts("PASS weapon wheel defaults, bounds, saved size, toggle, original controls and master override");
+            }
             assert(WritePrivateProfileStringW(L"VR",L"ExperimentalImageControls",L"0",path.c_str()));
             GamepadBridge::imageNext=ImagePresets::Read(path.c_str());
             assert(GamepadBridge::imageNext.scale==100);

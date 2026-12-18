@@ -5985,9 +5985,10 @@ void NoteWheel(bool open,void* self=nullptr){
     }
     if(!open)return;
     wheelMovie={};
-    const bool live=controllerHands && controllerHandsMode==15 && controllerHandsModelAlignment &&
-        !handsConfigPath.empty() && GetPrivateProfileIntW(L"VR",L"WheelHands",1,handsConfigPath.c_str())!=0;
-    wheelHeadPending=live&&self&&GetPrivateProfileIntW(L"VR",L"HandWheel",1,handsConfigPath.c_str());
+    const auto wheel=controllerHands&&controllerHandsMode==15&&controllerHandsModelAlignment&&!handsConfigPath.empty()
+        ?WheelSettings::Read(handsConfigPath.c_str()):WheelSettings::Values{};
+    const bool live=wheel.available();
+    wheelHeadPending=live&&self&&wheel.mode==WheelSettings::Values::on;
     wheelHandsPending=live;
     if(live){
         if(DiagnosticOptions::hands){wheelHandPoses=0;wheelGunHidden=0;wheelSamples=0;}
@@ -6007,7 +6008,7 @@ void NoteWheel(bool open,void* self=nullptr){
                 wheelMovie.mode=HandWheel::Place(t,leftHanded,now,anchor);
             }
             // A busy camera may retry on the first fresh paused sample.
-            HandWheel::Open(anchor,now,wheelMovie.mode);
+            HandWheel::Open(anchor,now,wheelMovie.mode,WheelSettings::meters(wheel.inches));
         }
     }
 }

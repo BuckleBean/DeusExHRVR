@@ -1,5 +1,6 @@
 #pragma once
 #include "CameraMath.h"
+#include "WheelSettings.h"
 #include <atomic>
 #include <mutex>
 
@@ -35,7 +36,7 @@ inline bool Project(const Matrix& m,Vector v,float& x,float& y){
     x=component(0)/w;y=component(1)/w;
     return std::isfinite(x)&&std::isfinite(y);
 }
-inline constexpr float diameter=.46f;
+inline constexpr float diameter=WheelSettings::meters(WheelSettings::defaultInches);
 inline constexpr float fullThrow=.10f;
 inline const char* Place(const Tracking& t,bool left,uint64_t now,Anchor& out){
     // A grip can still have a valid inferred position at the player's side.
@@ -127,14 +128,18 @@ struct Session {
     unsigned labels[2]{},backgrounds{},views{};
     const char* initial="anchored";
     uint64_t opened{};
+    float targetDiameter=diameter;
 };
 inline std::mutex guard;
 inline Session session;
 inline std::atomic<bool> active{},tagged{};
-inline void Open(const Anchor& a,uint64_t now,const char* initial="anchored"){
+inline void Open(const Anchor& a,uint64_t now,const char* initial="anchored",float size=diameter){
     std::lock_guard lock(guard);
     unsigned next=session.draw.generation+1;
     session={};session.draw={a,{},next};session.started=now;
+    // Keep zero as the missing-pose marker until the first usable grip.
+    session.targetDiameter=size;
+    if(a.diameter)session.draw.anchor.diameter=size;
     session.initial=initial;session.opened=now;
     session.running=true;tagged=false;active=true;
 }
@@ -146,7 +151,7 @@ inline void Observe(const Tracking& live,uint64_t now){
     if(live.valid)++s.views;
     if(s.draw.anchor.diameter||now<s.opened||now-s.opened>250||live.tick<s.opened)return;
     Place(live,s.draw.anchor.left,now,s.draw.anchor);
-    if(s.draw.anchor.diameter)s.started=now;
+    if(s.draw.anchor.diameter){s.draw.anchor.diameter=s.targetDiameter;s.started=now;}
 }
 inline Session Close(uint64_t now){
     std::lock_guard lock(guard);

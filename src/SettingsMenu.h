@@ -27,7 +27,7 @@ inline constexpr Rect Entry{1250,30,320,56},Panel{180,40,1240,830};
 inline constexpr Rect ListPanel=Panel;
 inline constexpr Rect ListSave{940,790,420,60},ListDiscard{490,790,420,60},ListBack{220,790,240,60};
 // Five player categories. Camera and grenade controls are child pages.
-inline constexpr int Tabs=5,TabMovement=0,TabControls=1,TabHands=2,TabView=3,TabImage=4,TabCamera=5,TabGrenades=6,TabPointers=7,TabReading=8,TabRoom=9,TabGestures=10;
+inline constexpr int Tabs=5,TabMovement=0,TabControls=1,TabHands=2,TabView=3,TabImage=4,TabCamera=5,TabGrenades=6,TabPointers=7,TabReading=8,TabRoom=9,TabGestures=10,TabWheel=11;
 inline constexpr Rect Tab(int i){return {240+i*228,128,216,56};}
 inline int TabAt(float x,float y){for(int i=0;i<Tabs;++i)if(Tab(i).Has(x,y))return i;return -1;}
 inline constexpr int MainRowY(int i){return 216+i*66;}
@@ -196,6 +196,7 @@ struct State {
     uint32_t devDraft{},devOriginal{},devRequest{},devMask{},devValues{},devHit{},devHitOriginal{},devObject{},devObjectOriginal{},devHitRequest{},devObjectRequest{};
     bool DevDirty()const{return devDraft!=devOriginal||devHit!=devHitOriginal||devObject!=devObjectOriginal;}
     ImagePresets::Options originalImage{},draftImage{},requestedImage{};
+    bool WheelChanged()const{return draftImage.wheel!=originalImage.wheel;}
     bool ImageChanged()const{return draftImage.scale!=originalImage.scale;}
     PlayerPages::Values originalPages{},draftPages{},requestedPages{};
     bool ReadingChanged()const{
@@ -229,8 +230,9 @@ struct State {
     int HelpRows()const{
         if(!developer&&tab==TabReading)return 8;
         if(!developer&&tab==TabGestures)return PlayerPages::Device-PlayerPages::AugRight;
-        if(!developer&&tab==TabView)return 8;
-        if(!developer&&(tab==TabMovement||tab==TabControls||tab==TabRoom))return 7;
+        if(!developer&&(tab==TabView||tab==TabControls))return 8;
+        if(!developer&&tab==TabWheel)return 2;
+        if(!developer&&(tab==TabMovement||tab==TabRoom))return 7;
         if(developer)return devTab==1?2:std::min(DevRows,int(DeveloperSettings::Count)-devPage*DevRows);
         if(tab==TabImage&&originalImage.scale)return 4;
         return tab==TabPointers?3:tab==TabCamera?6:tab==TabGrenades?2:(tab==TabHands||tab==TabImage)?3:6;
@@ -275,7 +277,7 @@ struct State {
     bool holdPage{};std::array<uint32_t,8> draftHold{},originalHold{},requestedHold{};uint32_t requestedHoldMask{};
     std::array<uint32_t,8> HoldBase() const {return draftReset?std::array<uint32_t,8>{}:originalHold;}
     void ResetTabDrafts(){draftPages=originalPages;draftImage=originalImage;draftMenuPointer=originalMenuPointer;draftMenuScroll=originalMenuScroll;draftLeftHanded=originalLeftHanded;draftSwapSticks=originalSwapSticks;draftHold=originalHold;holdPage=false;draftThrowAim=originalThrowAim;draftThrowMarker=originalThrowMarker;draftCoverFollow=originalCoverFollow;draftScope=originalScope;draftLens=originalLens;draftSteady=originalSteady;draftShadow=originalShadow;draftCrosshair=originalCrosshair;draftHandPointers=originalHandPointers;draftQuickBar=originalQuickBar;draftBrightness=originalBrightness;draftContrast=originalContrast;draftHudSize=originalHudSize;draftSprint=originalSprint;draftHandHit=originalHandHit;draftWeaponHit=originalWeaponHit;draftHitSpeed=originalHitSpeed;draftHitSound=originalHitSound;draftObjectSound=originalObjectSound;}
-    bool TabDirty() const {return draftPages!=originalPages||ImageChanged()||draftMenuPointer!=originalMenuPointer||draftMenuScroll!=originalMenuScroll||draftLeftHanded!=originalLeftHanded||draftSwapSticks!=originalSwapSticks||draftHold!=HoldBase()||draftThrowAim!=originalThrowAim||draftThrowMarker!=originalThrowMarker||draftCoverFollow!=originalCoverFollow||draftScope!=originalScope||draftLens!=originalLens||draftSteady!=originalSteady||draftShadow!=originalShadow||draftCrosshair!=originalCrosshair||draftHandPointers!=originalHandPointers||draftQuickBar!=originalQuickBar||draftBrightness!=originalBrightness||draftContrast!=originalContrast||draftHudSize!=originalHudSize||draftSprint!=originalSprint||draftHandHit!=originalHandHit||draftWeaponHit!=originalWeaponHit||draftHitSpeed!=originalHitSpeed;}
+    bool TabDirty() const {return WheelChanged()||draftPages!=originalPages||ImageChanged()||draftMenuPointer!=originalMenuPointer||draftMenuScroll!=originalMenuScroll||draftLeftHanded!=originalLeftHanded||draftSwapSticks!=originalSwapSticks||draftHold!=HoldBase()||draftThrowAim!=originalThrowAim||draftThrowMarker!=originalThrowMarker||draftCoverFollow!=originalCoverFollow||draftScope!=originalScope||draftLens!=originalLens||draftSteady!=originalSteady||draftShadow!=originalShadow||draftCrosshair!=originalCrosshair||draftHandPointers!=originalHandPointers||draftQuickBar!=originalQuickBar||draftBrightness!=originalBrightness||draftContrast!=originalContrast||draftHudSize!=originalHudSize||draftSprint!=originalSprint||draftHandHit!=originalHandHit||draftWeaponHit!=originalWeaponHit||draftHitSpeed!=originalHitSpeed;}
     void LoadTabDrafts(const Transport::MenuState& game){
         draftMenuPointer=originalMenuPointer=game.menuPointer;draftMenuScroll=originalMenuScroll=game.menuScroll;
         leftHandedAvailable=game.leftHanded==1||game.leftHanded==2;draftLeftHanded=originalLeftHanded=game.leftHanded==2;
@@ -294,7 +296,7 @@ struct State {
         imageAvailable=game.brightness&&game.contrast&&ImageAdjust::ValidWire(game.brightness)&&ImageAdjust::ValidWire(game.contrast);
         draftBrightness=originalBrightness=imageAvailable?ImageAdjust::Decode(game.brightness):0;
         draftContrast=originalContrast=imageAvailable?ImageAdjust::Decode(game.contrast):0;
-        draftImage=originalImage={game.renderPercent};
+        draftImage=originalImage={game.renderPercent,{},game.wheel};
         draftPages=originalPages=game.pages;
         draftHudSize=originalHudSize=game.hudSize>=HudSizeMin&&game.hudSize<=HudSizeMax?game.hudSize:0;
         draftHandHit=originalHandHit=game.handHit<=2?game.handHit:0;
@@ -314,6 +316,8 @@ struct State {
         requestedPages=draftPages==originalPages?PlayerPages::Values{}:draftPages;
         requestedImage=draftImage;
         if(draftImage.scale==originalImage.scale)requestedImage.scale=0;
+        if(draftImage.wheel.mode==originalImage.wheel.mode)requestedImage.wheel.mode=0;
+        if(draftImage.wheel.inches==originalImage.wheel.inches)requestedImage.wheel.inches=0;
         requestedMenuPointer=originalMenuPointer&&draftMenuPointer!=originalMenuPointer?draftMenuPointer:0u;requestedMenuScroll=originalMenuScroll&&draftMenuScroll!=originalMenuScroll?draftMenuScroll:0u;requestedObjectSound=0;requestedHitSound=0;requestedHandHit=originalHandHit&&draftHandHit!=originalHandHit?draftHandHit:0u;requestedWeaponHit=originalWeaponHit&&draftWeaponHit!=originalWeaponHit?draftWeaponHit:0u;requestedHitSpeed=originalHitSpeed&&draftHitSpeed!=originalHitSpeed?draftHitSpeed:0u;requestedSprint=originalSprint&&draftSprint!=originalSprint?draftSprint:0u;requestedHudSize=originalHudSize&&draftHudSize!=originalHudSize?draftHudSize:0u;requestedLeftHanded=leftHandedAvailable&&draftLeftHanded!=originalLeftHanded?(draftLeftHanded?2u:1u):0u;requestedSwapSticks=swapSticksAvailable&&draftSwapSticks!=originalSwapSticks?(draftSwapSticks?2u:1u):0u;{const auto base=HoldBase();requestedHoldMask=0;for(size_t i=0;i<8;++i)if(draftHold[i]!=base[i])requestedHoldMask|=1u<<i;requestedHold=draftHold;}requestedBrightness=imageAvailable&&draftBrightness!=originalBrightness?ImageAdjust::Encode(draftBrightness):0u;requestedContrast=imageAvailable&&draftContrast!=originalContrast?ImageAdjust::Encode(draftContrast):0u;requestedQuickBar=originalQuickBar&&draftQuickBar!=originalQuickBar?draftQuickBar:0u;requestedCrosshair=originalCrosshair&&draftCrosshair!=originalCrosshair?draftCrosshair:0u;requestedHandPointers=originalHandPointers&&draftHandPointers!=originalHandPointers?draftHandPointers:0u;requestedThrowAim=originalThrowAim&&draftThrowAim!=originalThrowAim?draftThrowAim:0u;requestedThrowMarker=throwMarkerAvailable&&draftThrowMarker!=originalThrowMarker?(draftThrowMarker?2u:1u):0u;requestedCoverFollow=coverFollowAvailable&&draftCoverFollow!=originalCoverFollow?(draftCoverFollow?2u:1u):0u;requestedImmersiveScope=scopeAvailable&&draftScope!=originalScope?(draftScope?2u:1u):0u;requestedScopeStyle=lensAvailable&&draftLens!=originalLens?(draftLens?2u:1u):0u;requestedSteady=steadyAvailable&&draftSteady!=originalSteady?draftSteady/5u+1u:0u;requestedShadow=shadowAvailable&&draftShadow!=originalShadow?draftShadow+1u:0u;requestedHandHud=handHudAvailable&&draftHandHud!=originalHandHud?(draftHandHud?2u:1u):0u;requestedZoom=draftZoom!=originalZoom?draftZoom:0.f;requestedDialogue=draftDialogue;requestedScale=draftScale;requestedInteraction=draftInteraction;requestedReset=draftReset;requestedResponse=draftResponse;requested=draft;requestedSnap=draftSnap;requestedMovement=draftMovement;requestedBindings=draftBindings;if(draftReset)requestedBindingMask=(1u<<ButtonBindings::Count)-1;requestedBindingMask|=ButtonBindings::Changes(draftBindings,originalBindings);++request;saving=true;committed=true;}
     void Assign(){
         const auto target=ButtonBindings::Targets[selected].value;
@@ -326,6 +330,7 @@ struct State {
     void ResetDraft(){const bool wasHold=holdPage;ResetTabDrafts();holdPage=wasHold;draftHandHud=originalHandHud;draftZoom=originalZoom;draftDialogue=originalDialogue;draftScale=originalScale;draftReset=false;draftInteraction=originalInteraction;draftResponse=originalResponse;draft=original;draftSnap=originalSnap;draftMovement=originalMovement;draftBindings=originalBindings;requestedBindingMask=0;committed=false;}
     int Changes()const{
         int n=0;auto add=[&](bool v){n+=int(v);};
+        add(draftImage.wheel.mode!=originalImage.wheel.mode);add(draftImage.wheel.inches!=originalImage.wheel.inches);
         for(unsigned i=0;i<PlayerPages::Count;++i)add(draftPages.value(i)!=originalPages.value(i));
         add(draftLeftHanded!=originalLeftHanded);add(draftSwapSticks!=originalSwapSticks);add(draftHold!=originalHold);add(draftBindings!=originalBindings||draftReset);
         add(draftMenuPointer!=originalMenuPointer);add(draftMenuScroll!=originalMenuScroll);add(draftThrowAim!=originalThrowAim);add(draftThrowMarker!=originalThrowMarker);add(draftCoverFollow!=originalCoverFollow);add(draftScope!=originalScope);add(draftLens!=originalLens);add(draftSteady!=originalSteady);add(draftShadow!=originalShadow);add(draftCrosshair!=originalCrosshair);add(draftHandPointers!=originalHandPointers);add(draftQuickBar!=originalQuickBar);add(draftBrightness!=originalBrightness);add(draftContrast!=originalContrast);add(draftImage.scale!=originalImage.scale);add(draftHudSize!=originalHudSize);add(draftSprint!=originalSprint);add(draftHandHit!=originalHandHit);add(draftWeaponHit!=originalWeaponHit);add(draftHitSpeed!=originalHitSpeed);add(draftHandHud!=originalHandHud);add(draftZoom!=originalZoom);add(draftDialogue!=originalDialogue);add(draftScale!=originalScale);add(draftInteraction!=originalInteraction);add(draftResponse!=originalResponse);add(draft!=original);add(draftSnap!=originalSnap);add(draftMovement!=originalMovement);return n;
@@ -466,12 +471,22 @@ struct State {
             else if(!saving&&Back.Has(x,y)){
                 if(tab==TabCamera||tab==TabPointers||tab==TabReading){tab=TabView;helpRow=0;}
                 else if(tab==TabRoom){tab=TabMovement;helpRow=0;}
-                else if(tab==TabGrenades||tab==TabGestures){tab=TabControls;helpRow=0;}
+                else if(tab==TabGrenades||tab==TabGestures||tab==TabWheel){tab=TabControls;helpRow=0;}
                 else if(Dirty()&&!committed)exitConfirm=true;
                 else {open=false;armed=false;}
             }
             else if(!saving&&Discard.Has(x,y)){if(committed){open=false;armed=false;}else ResetDraft();}
             else if(!saving&&game.devEnabled&&DeveloperEntry.Has(x,y)){developer=true;devTab=devPage=0;DevLoad(game);}
+            else if(!saving&&tab==TabControls&&draftImage.wheel.available()&&MainRow(7).Has(x,y)){tab=TabWheel;helpRow=0;}
+            else if(!saving&&tab==TabWheel&&draftImage.wheel.available()&&MainRow(0).Has(x,y)){
+                auto& mode=draftImage.wheel.mode;
+                mode=mode==WheelSettings::Values::on?WheelSettings::Values::off:WheelSettings::Values::on;
+            }
+            else if(!saving&&tab==TabWheel&&draftImage.wheel.mode==WheelSettings::Values::on&&(MainMinus(1).Has(x,y)||MainPlus(1).Has(x,y))){
+                auto& inches=draftImage.wheel.inches;
+                int delta=MainPlus(1).Has(x,y)?WheelSettings::step:-WheelSettings::step;
+                inches=uint8_t(std::clamp(inches+delta,WheelSettings::minInches,WheelSettings::maxInches));
+            }
             else if(!saving&&tab==TabControls&&Grenades.Has(x,y)){tab=TabGrenades;helpRow=0;}
             else if(!saving&&tab==TabView&&draftPages.valid()&&MainRow(7).Has(x,y)){
                 const unsigned next=(draftPages.value(PlayerPages::Avatar)+(MainMinus(7).Has(x,y)?2:1))%3;

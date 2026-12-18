@@ -33,7 +33,9 @@
             input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
             input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
         };
-        click(Entry);click(Tab(TabControls));assert(ui.HelpRows()==7);click(PageLink);
+        click(Entry);click(Tab(TabControls));assert(ui.HelpRows()==8);
+        click(MainRow(7));assert(ui.tab==TabControls&&!ui.Dirty()); // No wheel data from an older DLL.
+        click(PageLink);
         assert(ui.tab==TabGestures&&ui.HelpRows()==5&&!ui.Dirty());
         click(MainRow(0));click(MainRow(2));click(MainRow(4));
         assert(ui.Changes()==3&&ui.GesturesChanged()&&!ui.ReadingChanged()&&!ui.RoomChanged());

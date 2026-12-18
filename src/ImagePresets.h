@@ -4,6 +4,7 @@
 #include <cstdint>
 #include "RenderScale.h"
 #include "PlayerPages.h"
+#include "WheelSettings.h"
 
 // Optional render scale, in percent. 0 keeps the current setting.
 // Preserve any custom INI value that cannot be represented in this menu.
@@ -12,10 +13,11 @@ inline constexpr uint8_t Custom=255;
 struct Options {
     uint8_t scale{};
     PlayerPages::Edit pages{};
-    bool Changed()const{return scale!=0||pages.after.present();}
-    bool Valid()const{return pages.valid()&&(!scale||(scale>=100&&scale<=125&&scale%5==0));}
+    WheelSettings::Values wheel{};
+    bool Changed()const{return scale!=0||pages.after.present()||wheel.present();}
+    bool Valid()const{return pages.valid()&&wheel.validRequest()&&(!scale||(scale>=100&&scale<=125&&scale%5==0));}
     bool Allows(Options change)const{
-        return change.Valid()&&(!change.scale||(scale&&scale!=Custom));
+        return change.Valid()&&(!change.wheel.present()||wheel.available())&&(!change.scale||(scale&&scale!=Custom));
     }
 };
 inline Options Read(const wchar_t* path) {
@@ -23,13 +25,15 @@ inline Options Read(const wchar_t* path) {
     GetPrivateProfileStringW(L"VR",L"ExperimentalRenderScale",L"1",text,64,path);
     wchar_t* end{};
     const auto scale=wcstof(text,&end);
-    if(end!=text&&!*end)for(int p=100;p<=125;p+=5)if(scale==p/100.f)return {uint8_t(p)};
-    return {Custom};
+    Options result{Custom,{},WheelSettings::Read(path)};
+    if(end!=text&&!*end)for(int p=100;p<=125;p+=5)if(scale==p/100.f)result.scale=uint8_t(p);
+    return result;
 }
 inline bool Save(const wchar_t* path,Options next) {
     if(!next.Valid())return false;
     if(!Read(path).Allows(next))return false;
     if(!next.pages.save(path))return false;
+    if(!WheelSettings::Save(path,next.wheel))return false;
     if(!next.scale)return true;
     wchar_t text[16]{};
     swprintf_s(text,L"1.%02d",int(next.scale)-100);
