@@ -268,8 +268,23 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     }
     assert(triangles*3==2*m.indices.size());
     if(!shirt){
+        // The underarm cut removes coat group 2 completely. It must not
+        // be admitted, even in a stale combined command with group 1.
         cmd[5]=m.batches;cmd[6]=m.groups+64;cmd[13]=(m.original[1]+m.original[2])<<8;
-        unsigned prior=draws;assert(drawFrame(55)&&draws==prior+2);
+        const auto prior=draws,priorTriangles=triangles;
+        const auto rejected=refused.load();
+        if(style==1){
+            assert(m.part[1].count&&!m.part[2].count&&!attempt(2,palette));
+            assert(drawFrame(55)&&draws==prior&&triangles==priorTriangles);
+            assert(refused.load()==rejected+1);
+            cmd[13]=m.original[1]<<8;
+            assert(drawFrame(55)&&draws==prior+1&&triangles==priorTriangles+m.part[1].count);
+        }else{
+            assert(m.part[1].count&&m.part[2].count);
+            assert(drawFrame(55)&&draws==prior+2);
+            assert(triangles==priorTriangles+m.part[1].count+m.part[2].count);
+            assert(refused.load()==rejected);
+        }
     }
     const auto priorRefused=refused.load();
     unsigned prior=draws;

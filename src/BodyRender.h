@@ -276,6 +276,7 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         float best[2]={-1,-1};
         b.edgeDistance[0]=b.edgeDistance[1]=1.e6f;
         for(unsigned k=unsigned(m.nodes.size()-m.trim.size());k<m.nodes.size();k++){
+            if(m.nodes[k].hidden)continue;
             int j=m.nodes[k].rest.x>0;
             V to=s.position[k]-eye;
             b.edgeDistance[j]=std::min(b.edgeDistance[j],len(to));

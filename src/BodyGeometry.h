@@ -12,7 +12,7 @@ using Bytes=std::vector<unsigned char>;
 struct Part {unsigned first{},count{},batch{};};
 struct Vertex {
     V rest;unsigned char bone[4]{},weight[4]{};
-    bool arm{},leg{},rim{},cap{},sleeve{};
+    bool arm{},leg{},rim{},cap{},sleeve{},hidden{};
 };
 struct Batch {
     unsigned stride{},chest{};
@@ -206,9 +206,9 @@ inline uint32_t fingerprint(const uint16_t* p,unsigned n){
     for(unsigned i=0;i<n*2;i++)h=(h^b[i])*16777619u;
     return h;
 }
-// Both views fit the same clothing. Clip the private triangles in bind space
-// once, after building the complete sleeve and cloth constraints. Each new
-// edge point follows its two posed endpoints, including during crouches.
+// Both views fit the same clothing. Cut the private triangles when the mesh
+// is prepared, after building the complete sleeve and cloth constraints.
+// Each new edge point follows its two posed endpoints during movement.
 // The undersides of the sleeves meet the torso at Z 461.65 (coat) and
 // 475.21 (shirt). Stay just below that join in each original model.
 inline float underarmHeight(const Mesh& m){return m.count==223?460.f:474.f;}
@@ -223,13 +223,25 @@ inline float chestMargin(const Mesh& m,V rest){
     const float rise=(coat?62.f:60.f)-14.f*back;
     return rest.z-(underarmHeight(m)+taper*rise);
 }
-inline bool trimChest(Mesh& m){
+// Looking down an outstretched arm exposes the front of the chest even
+// above the hem. Cut back in depth between the shoulders, keeping the
+// strip across the back. All dimensions are in the original bind pose.
+inline float underarmMargin(const Mesh& m,V rest){
+    const float x=std::abs(rest.x);
+    const float side=ramp(((m.count==223?82.f:76.f)-x)/18.f);
+    const float front=-40.f+50.f*side-8.f*ramp((43.f-x)/23.f);
+    return std::max(rest.y-front,455.f-rest.z);
+}
+enum class ChestCut { Height, Depth };
+inline bool clipChest(Mesh& m,ChestCut cut){
     // Some chest vertices share upper arm weights. Below the armpit the
     // open gap separates the hanging sleeve from those chest vertices.
     const float gap=m.count==223?75.f:69.f;
     auto visiblePoint=[&](const Vertex& v,float margin){
-        return v.cap||margin>=0||(v.arm&&std::abs(v.rest.x)>gap);
+        return v.cap||margin>=0||(cut==ChestCut::Height&&v.arm&&std::abs(v.rest.x)>gap);
     };
+    const auto margin=cut==ChestCut::Height?chestMargin:underarmMargin;
+    const auto initial=m.trim.size();
     std::vector<uint16_t> visible;
     // Keep texture and tangent splits across materials, even at welded seams.
     std::map<std::array<unsigned,3>,uint16_t> split;
@@ -247,7 +259,7 @@ inline bool trimChest(Mesh& m){
                 const auto& v=m.nodes[batch.nodes[a]];
                 const auto& w=m.nodes[batch.nodes[b]];
                 // Hands and sleeves reach below the chest in the bind pose.
-                const float va=chestMargin(m,v.rest),vb=chestMargin(m,w.rest);
+                const float va=margin(m,v.rest),vb=margin(m,w.rest);
                 const bool keep=visiblePoint(v,va);
                 if(keep)polygon[n++]=uint16_t(a);
                 if(keep==visiblePoint(w,vb))continue;
@@ -292,7 +304,20 @@ inline bool trimChest(Mesh& m){
         part.first=start;part.count=(unsigned(visible.size())-start)/3;
     }
     m.indices.swap(visible);
-    return !m.trim.empty()&&!m.indices.empty();
+    return m.trim.size()>initial&&!m.indices.empty();
+}
+inline bool trimChest(Mesh& m){
+    // The preview clipped the existing + Arms surface. Use the same order
+    // so the second cut can only remove fabric. Keep intermediate points
+    // for interpolation, but exclude undrawn points from the diagnostics.
+    if(!clipChest(m,ChestCut::Height)||!clipChest(m,ChestCut::Depth))return false;
+    for(auto& v:m.nodes)v.hidden=true;
+    for(const auto& part:m.part){
+        const auto& batch=m.batch[part.batch];
+        for(unsigned i=0;i<3*part.count;i++)
+            m.nodes[batch.nodes[m.indices[part.first+i]]].hidden=false;
+    }
+    return true;
 }
 inline bool format(const uint32_t* attrs,unsigned n,unsigned stride){
     const uint32_t layout[][2]={{0xd2f7d823,0x20000},{0x36f5e414,0x5000c},{0x3e7f6149,0x20010},
@@ -1122,7 +1147,7 @@ inline Deformation measure(const Mesh& m,const Shape& s,V eye){
     r.front=-10000;
     for(unsigned k=0;k<m.nodes.size();k++){
         const auto& node=m.nodes[k];
-        if(node.cap||node.arm||node.leg||(m.mode==1&&!node.rim&&chestMargin(m,node.rest)<0))continue;
+        if(node.cap||node.arm||node.leg||node.hidden)continue;
         V v=s.position[k]-eye;
         if(r.nearest<0||len(v)<r.nearest)r.nearest=len(v);
         if(std::abs(v.x)<40&&v.z>-200)r.front=std::max(r.front,-v.y);
