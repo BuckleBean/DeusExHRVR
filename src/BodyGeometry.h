@@ -12,7 +12,7 @@ using Bytes=std::vector<unsigned char>;
 struct Part {unsigned first{},count{},batch{};};
 struct Vertex {
     V rest;unsigned char bone[4]{},weight[4]{};
-    bool arm{},leg{},rim{},cap{},sleeve{},hidden{};
+    bool arm{},leg{},rim{},cap{},sleeve{};
 };
 struct Batch {
     unsigned stride{},chest{};
@@ -212,38 +212,24 @@ inline uint32_t fingerprint(const uint16_t* p,unsigned n){
 // The undersides of the sleeves meet the torso at Z 461.65 (coat) and
 // 475.21 (shirt). Stay just below that join in each original model.
 inline float underarmHeight(const Mesh& m){return m.count==223?460.f:474.f;}
-// Raise the front and sides together, leaving a continuous shoulder strip
-// behind the collar. The coat needs a wider high section to clear both
-// corners of the inner shirt. Start tapering earlier on the narrower shirt
-// so the edge meets each sleeve smoothly. The cut stays fixed in bind space.
+// The underarms rise with the sleeves. A horizontal cut in the unposed
+// mesh hangs much lower across the chest after posing. Raise the centre
+// more at the front than the back and taper to zero at both armholes.
+// Evaluate on the original vertices so the hem never tracks the camera.
 inline float chestMargin(const Mesh& m,V rest){
     const bool coat=m.count==223;
-    const float taper=ramp(((coat?74.f:65.f)-std::abs(rest.x))/(coat?27.f:28.f));
-    const float back=ramp((rest.y+20.f)/38.f);
-    const float rise=(coat?62.f:60.f)-14.f*back;
-    return rest.z-(underarmHeight(m)+taper*rise);
+    const float centre=ramp(((coat?74.f:68.f)-std::abs(rest.x))/(coat?47.f:40.f));
+    const float front=ramp((6-rest.y)/(coat?46.f:38.f));
+    const float rise=coat?19+25*front:21+21*front;
+    return rest.z-(underarmHeight(m)+centre*rise);
 }
-// Only shave the two front corners of the connected chest. Evaluate on
-// the existing hem as well as the original vertices, so the small taper
-// follows the same triangles as the preview without moving the sleeves.
-inline float cornerMargin(const Mesh& m,const Vertex& v){
-    const bool coat=m.count==223;
-    const float x=std::abs(v.rest.x);
-    if(v.cap||x>(coat?75.f:69.f))return 50.f;
-    const float margin=v.rim?0.f:std::max(0.f,chestMargin(m,v.rest));
-    const float taper=ramp((x-(coat?30.f:24.f))/12.f)*ramp(((coat?53.f:48.f)-x)/8.f)
-                     *ramp((2.f-v.rest.y)/15.f);
-    return margin-(coat?3.24f:4.5f)*taper;
-}
-enum class ChestCut { Hem, Corners };
-inline bool clipChest(Mesh& m,ChestCut cut){
-    const bool hem=cut==ChestCut::Hem;
+inline bool trimChest(Mesh& m){
+    // Some chest vertices share upper arm weights. Below the armpit the
+    // open gap separates the hanging sleeve from those chest vertices.
     const float gap=m.count==223?75.f:69.f;
-    auto margin=[&](const Vertex& v){return hem?chestMargin(m,v.rest):cornerMargin(m,v);};
-    auto visiblePoint=[&](const Vertex& v,float d){
-        return d>=0||v.cap||(hem&&v.arm&&std::abs(v.rest.x)>gap);
+    auto visiblePoint=[&](const Vertex& v,float margin){
+        return v.cap||margin>=0||(v.arm&&std::abs(v.rest.x)>gap);
     };
-    const auto initial=m.trim.size();
     std::vector<uint16_t> visible;
     // Keep texture and tangent splits across materials, even at welded seams.
     std::map<std::array<unsigned,3>,uint16_t> split;
@@ -261,12 +247,10 @@ inline bool clipChest(Mesh& m,ChestCut cut){
                 const auto& v=m.nodes[batch.nodes[a]];
                 const auto& w=m.nodes[batch.nodes[b]];
                 // Hands and sleeves reach below the chest in the bind pose.
-                const float va=margin(v),vb=margin(w);
+                const float va=chestMargin(m,v.rest),vb=chestMargin(m,w.rest);
                 const bool keep=visiblePoint(v,va);
                 if(keep)polygon[n++]=uint16_t(a);
                 if(keep==visiblePoint(w,vb))continue;
-                // An endpoint exactly on the edge is already emitted once.
-                if(va==0||vb==0)continue;
                 if(v.cap||w.cap||v.leg||w.leg||(va>=0)==(vb>=0))return false;
                 // Always interpolate from the lower end for identical rounding.
                 if(keep)std::swap(a,b);
@@ -308,19 +292,7 @@ inline bool clipChest(Mesh& m,ChestCut cut){
         part.first=start;part.count=(unsigned(visible.size())-start)/3;
     }
     m.indices.swap(visible);
-    return m.trim.size()>initial&&!m.indices.empty();
-}
-inline bool trimChest(Mesh& m){
-    if(!clipChest(m,ChestCut::Hem)||!clipChest(m,ChestCut::Corners))return false;
-    // Keep the hidden torso as support for the original clothing constraints.
-    // Diagnostics should measure only the points used by the remaining panels.
-    for(auto& v:m.nodes)v.hidden=true;
-    for(const auto& part:m.part){
-        const auto& batch=m.batch[part.batch];
-        for(unsigned i=0;i<3*part.count;i++)
-            m.nodes[batch.nodes[m.indices[part.first+i]]].hidden=false;
-    }
-    return true;
+    return !m.trim.empty()&&!m.indices.empty();
 }
 inline bool format(const uint32_t* attrs,unsigned n,unsigned stride){
     const uint32_t layout[][2]={{0xd2f7d823,0x20000},{0x36f5e414,0x5000c},{0x3e7f6149,0x20010},
@@ -1150,7 +1122,7 @@ inline Deformation measure(const Mesh& m,const Shape& s,V eye){
     r.front=-10000;
     for(unsigned k=0;k<m.nodes.size();k++){
         const auto& node=m.nodes[k];
-        if(node.cap||node.arm||node.leg||node.hidden)continue;
+        if(node.cap||node.arm||node.leg||(m.mode==1&&!node.rim&&chestMargin(m,node.rest)<0))continue;
         V v=s.position[k]-eye;
         if(r.nearest<0||len(v)<r.nearest)r.nearest=len(v);
         if(std::abs(v.x)<40&&v.z>-200)r.front=std::max(r.front,-v.y);
