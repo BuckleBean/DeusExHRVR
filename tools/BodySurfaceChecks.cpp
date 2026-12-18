@@ -6,6 +6,7 @@
 #include <cassert>
 #include <fstream>
 #include <iterator>
+#include <set>
 using namespace BodyView;
 const std::string folder="build-current/body-view/session-36080/";
 struct Record {
@@ -52,33 +53,83 @@ void load(Mesh& m,unsigned mode,bool coat){
                int64_t(uv[2][0]-uv[0][0])*(uv[1][1]-uv[0][1]));
     }
 }
-// The depth cut follows the height cut. Check the original hem, the new
-// boundary and the continuous path between the two sleeves across the back.
+// Check the actual outward-facing triangles against + Body. Mere connectivity
+// across the back did not catch a missing front on either sleeve.
 void checkChest(const Mesh& m){
     assert(m.trim.empty()==(m.mode==2));
     if(m.mode==2){
         for(const auto& v:m.nodes)assert(!v.hidden&&!v.rim);
         return;
     }
-    // Keep the cut within 2 model units below the original underarm join.
     const bool coat=m.count==223;
-    const float underarm=coat?461.65f:475.21f;
-    assert(underarmHeight(m)<underarm&&underarmHeight(m)>underarm-2);
-    // Counts from the original height-only + Arms fixtures.
-    const unsigned first=unsigned(m.nodes.size()-m.trim.size());
-    const unsigned second=first+(coat?221u:179u);
-    assert(second<m.nodes.size()&&m.indices.size()==3*(coat?3196u:6848u));
+    Mesh full;load(full,2,coat);
+    const unsigned first=unsigned(full.nodes.size());
+    assert(m.nodes.size()==first+m.trim.size());
+    assert(m.indices.size()==3*(coat?3702u:7038u));
     std::vector<std::vector<unsigned>> adj(m.nodes.size());
-    for(const auto& part:m.part)for(unsigned f=0;f<part.count;f++){
-        auto index=[&](unsigned k){return m.batch[part.batch].nodes[m.indices[part.first+3*f+k]];};
-        for(unsigned k=0;k<3;k++){
-            const unsigned a=index(k),b=index((k+1)%3);
-            const auto& v=m.nodes[a];
-            assert(!v.leg&&!v.hidden);
-            if(a<second)assert(underarmMargin(m,v.rest)>=0);
-            if(!v.rim&&chestMargin(m,v.rest)<0)
-                assert(v.cap||(v.arm&&std::abs(v.rest.x)>(coat?75.f:69.f)));
-            adj[a].push_back(b);adj[b].push_back(a);
+    using Face=std::array<unsigned,3>;
+    auto face=[](const Mesh& mesh,const Part& part,unsigned f){
+        Face tri{};
+        for(unsigned j=0;j<3;j++)tri[j]=mesh.batch[part.batch].nodes[mesh.indices[part.first+3*f+j]];
+        return tri;
+    };
+    for(unsigned group=0;group<m.ng;group++){
+        const auto& part=m.part[group];
+        const auto& base=full.part[group];
+        std::set<Face> faces;
+        const bool shirtSleeve=!coat&&(group==2||group==5);
+        if(shirtSleeve)assert(part.count==base.count&&part.count>1800);
+        for(unsigned f=0;f<part.count;f++){
+            const auto tri=face(m,part,f);
+            if(shirtSleeve)assert(tri==face(full,base,f));
+            faces.insert(tri);
+            for(unsigned j=0;j<3;j++){
+                const unsigned a=tri[j],b=tri[(j+1)%3];
+                const auto& v=m.nodes[a];
+                assert(!v.leg&&!v.hidden);
+                if(a<first)assert(chestMargin(coat,group,v)>=0);
+                else{
+                    const auto& cut=m.trim[a-first];
+                    const float lo=chestMargin(coat,group,m.nodes[cut.lo]);
+                    const float hi=chestMargin(coat,group,m.nodes[cut.hi]);
+                    assert(lo<0&&hi>0&&std::abs(lo+(hi-lo)*cut.t)<.001f);
+                }
+                adj[a].push_back(b);adj[b].push_back(a);
+            }
+        }
+        if(coat&&(group==1||group==8)){
+            unsigned retained=0;
+            for(unsigned f=0;f<base.count;f++){
+                auto tri=face(full,base,f);
+                bool sleeve=true;
+                for(unsigned a:tri){
+                    const auto& v=full.nodes[a];
+                    const float x=std::abs(v.rest.x),z=v.rest.z;
+                    const bool shoulder=x>=65||(x>=57&&z>=480)||(x>=45&&z>=500);
+                    const bool protect=v.cap||(v.arm&&(group==8||shoulder));
+                    if(protect)assert(!m.nodes[a].hidden&&len(m.nodes[a].rest-v.rest)<.001f);
+                    sleeve&=protect;
+                }
+                if(sleeve){assert(faces.count(tri));++retained;}
+            }
+            assert(retained>300);
+            if(group==1){
+                // Each lapel must still meet its lining along an original edge.
+                const auto& lining=m.part[2];
+                std::set<std::array<unsigned,2>> edges;
+                for(const auto& tri:faces)for(int i=0;i<3;i++)
+                    edges.insert({tri[i],tri[(i+1)%3]});
+                bool joined[2]{};
+                for(unsigned j=0;j<lining.count;j++){
+                    const auto tri=face(m,lining,j);
+                    for(int i=0;i<3;i++){
+                        unsigned a=tri[i],b=tri[(i+1)%3];
+                        if(a<first&&b<first&&(edges.count({b,a})||edges.count({a,b})))
+                            joined[m.nodes[a].rest.x>0]=true;
+                    }
+                }
+                assert(joined[0]&&joined[1]);
+            }
         }
     }
     for(unsigned i=0;i<m.nodes.size();++i)assert(m.nodes[i].hidden==adj[i].empty());
@@ -97,10 +148,10 @@ void checkChest(const Mesh& m){
             left|=v.arm&&v.rest.x>80;right|=v.arm&&v.rest.x<-80;
             chest|=!v.arm&&std::abs(v.rest.x)<25&&v.rest.z>450;
             back|=!v.arm&&std::abs(v.rest.x)<25&&v.rest.y>25&&v.rest.z>500;
-            // The coat retains the exact join. The shirt edge now passes
-            // through a triangle immediately next to the old low point.
-            const V marker{coat?76.323f:64.128f,coat?23.873f:-5.002f,underarm};
-            if(len(V{std::abs(v.rest.x),v.rest.y,v.rest.z}-marker)<(coat?.02f:.45f))
+            // Both original sleeve joins must still be present, including
+            // the shared points the previous cut had clipped on the shirt.
+            const V marker{coat?76.323f:64.128f,coat?23.873f:-5.002f,coat?461.65f:475.21f};
+            if(!v.rim&&len(V{std::abs(v.rest.x),v.rest.y,v.rest.z}-marker)<.02f)
                 join[v.rest.x>0]=true;
             inner|=v.rim&&std::abs(v.rest.x)<60;
             for(unsigned n:adj[k])if(!seen[n])todo.push_back(n);
@@ -111,47 +162,13 @@ void checkChest(const Mesh& m){
         connected|=left&&right&&chest&&back&&join[0]&&join[1];
     }
     assert(connected&&components==(coat?18u:35u));
-    unsigned k=first;
-    bool front=false,left=false,right=false,side[2]{};
-    bool nested=false,shoulder[2]{},center=false;
-    for(const auto& cut:m.trim){
+    for(unsigned k=first;k<m.nodes.size();++k){
+        const auto& cut=m.trim[k-first];
         const auto& v=m.nodes[k];
-        assert(v.rim&&(v.hidden||adj[k].size()>=2));
-        assert(cut.lo<k&&cut.hi<k&&cut.t>0&&cut.t<1);
-        const auto margin=k<second?chestMargin:underarmMargin;
-        const auto a=margin(m,m.nodes[cut.lo].rest),b=margin(m,m.nodes[cut.hi].rest);
-        assert(a<0&&b>0&&std::abs(a+(b-a)*cut.t)<.001f);
-        if(k>=second){
-            assert(!v.hidden&&cut.lo<second&&cut.hi<second);
-            nested|=cut.lo>=first||cut.hi>=first;
-            if(std::abs(v.rest.x)<20){
-                assert(std::abs(v.rest.y-2)<.01f);
-                center=true;
-            }
-            if(std::abs(v.rest.x)>45&&std::abs(v.rest.x)<55&&v.rest.y>9.9f)
-                shoulder[v.rest.x>0]=true;
-            ++k;
-            continue;
-        }
-        assert(v.hidden==(underarmMargin(m,v.rest)<0));
-        const float rise=v.rest.z-underarmHeight(m);
-        assert(rise>=-.01f&&rise<=(coat?62.01f:60.01f));
-        if(std::abs(v.rest.x)<25&&v.rest.y<0){
-            assert(rise>(coat?61.f:59.f));
-            front=true;
-        }
-        if(std::abs(v.rest.x)>32&&std::abs(v.rest.x)<46&&v.rest.y<0){
-            assert(rise>(coat?58.f:46.f));
-            side[v.rest.x>0]=true;
-        }
-        if(rise<2){
-            left|=v.rest.x>62;
-            right|=v.rest.x<-62;
-        }
-        ++k;
+        assert(v.rim&&!v.hidden&&adj[k].size()>=2);
+        assert(cut.lo<first&&cut.hi<first&&cut.t>0&&cut.t<1);
+        assert(v.rest.z>=(coat?455.99f:473.99f));
     }
-    assert(front&&left&&right&&side[0]&&side[1]);
-    assert(center&&nested&&shoulder[0]&&shoulder[1]);
 }
 // Check both rims against the generated surface in their own planes.
 void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,int j,float& worst){
@@ -344,29 +361,23 @@ void test(bool coat,unsigned mode,bool wrist=false){
             if(mode==1){
                 const V at=eye+unit(cross(gaze,V{0,0,1}))*(j?9.6f:-9.6f);
                 unsigned k=unsigned(m.nodes.size()-m.trim.size());
-                const unsigned depthStart=k+(coat?221u:179u);
                 for(auto cut:m.trim){
                     V end=s.position[k];
                     V moved=end-lerp(s.position[cut.lo],s.position[cut.hi],cut.t);
                     assert(len(moved)<.001f);
                     assert(s.rotation[k].rigid());
-                    // Keep the original height-only clearance check. The new cut
-                    // also crosses the collar, which already spans the near plane.
-                    // Clipping an edge must never bring the surface any closer
-                    // along the view axis than its existing endpoints.
-                    if(k<depthStart)hemDistance=std::min(hemDistance,len(end-at)/3);
-                    if(!m.nodes[k].hidden){
-                        const float depth=dot(end-at,gaze);
-                        const float off=std::acos(std::clamp(dot(unit(end-at),gaze),-1.f,1.f))/rad;
-                        nearEye=std::min(nearEye,len(end-at)/3);
-                        angle=std::min(angle,off);
-                        if(k>=depthStart){
-                            const float a=dot(s.position[cut.lo]-at,gaze);
-                            const float b=dot(s.position[cut.hi]-at,gaze);
-                            assert(depth>=std::min(a,b)-.001f&&depth<=std::max(a,b)+.001f);
-                            if(depth<40)clippedAngle=std::min(clippedAngle,off);
-                        }
-                    }
+                    // Low seam clearance and near clipping of the higher
+                    // collar are separate checks. The latter can be inside the
+                    // near plane, but only away from the center of this view.
+                    if(m.nodes[k].rest.z<480)hemDistance=std::min(hemDistance,len(end-at)/3);
+                    const float depth=dot(end-at,gaze);
+                    const float off=std::acos(std::clamp(dot(unit(end-at),gaze),-1.f,1.f))/rad;
+                    nearEye=std::min(nearEye,len(end-at)/3);
+                    angle=std::min(angle,off);
+                    const float lo=dot(s.position[cut.lo]-at,gaze);
+                    const float hi=dot(s.position[cut.hi]-at,gaze);
+                    assert(depth>=std::min(lo,hi)-.001f&&depth<=std::max(lo,hi)+.001f);
+                    if(depth<40)clippedAngle=std::min(clippedAngle,off);
                     ++k;
                 }
                 closest=std::min(closest,nearEye);
@@ -380,7 +391,7 @@ void test(bool coat,unsigned mode,bool wrist=false){
     printf("  broad below half area %u, folds over 60 degrees %u, key wrists %u, expanded %u and %u\n",half,creases,cases,allHalf,allCreases);
     if(mode==1&&!wrist){
         printf("  closest chest edge %.3f cm, %.3f degrees from gaze\n",closest,minAngle);
-        printf("  original hem %.3f cm, nearest clipped edge angle %.3f degrees\n",hemDistance,clippedAngle);
+        printf("  lower hem %.3f cm, nearest clipped edge angle %.3f degrees\n",hemDistance,clippedAngle);
         assert(hemDistance>13.34f&&hemDistance<100);
         assert(closest>0&&closest<100&&clippedAngle>15);
     }

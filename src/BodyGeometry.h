@@ -206,47 +206,42 @@ inline uint32_t fingerprint(const uint16_t* p,unsigned n){
     for(unsigned i=0;i<n*2;i++)h=(h^b[i])*16777619u;
     return h;
 }
-// Both views fit the same clothing. Cut the private triangles when the mesh
-// is prepared, after building the complete sleeve and cloth constraints.
-// Each new edge point follows its two posed endpoints during movement.
-// The undersides of the sleeves meet the torso at Z 461.65 (coat) and
-// 475.21 (shirt). Stay just below that join in each original model.
-inline float underarmHeight(const Mesh& m){return m.count==223?460.f:474.f;}
-// Raise the front and sides together, leaving a continuous shoulder strip
-// behind the collar. The coat needs a wider high section to clear both
-// corners of the inner shirt. Start tapering earlier on the narrower shirt
-// so the edge meets each sleeve smoothly. The cut stays fixed in bind space.
-inline float chestMargin(const Mesh& m,V rest){
-    const bool coat=m.count==223;
-    const float taper=ramp(((coat?74.f:65.f)-std::abs(rest.x))/(coat?27.f:28.f));
-    const float back=ramp((rest.y+20.f)/38.f);
-    const float rise=(coat?62.f:60.f)-14.f*back;
-    return rest.z-(underarmHeight(m)+taper*rise);
+// Start with the same fitted, uncut triangles as + Body. The shirt's sleeves
+// are separate draw groups. The coat's sleeves share a panel with the chest.
+// The groups, runs and vertex formats are validated in prepare().
+inline float chestMargin(bool coat,unsigned group,const Vertex& v){
+    const float x=std::abs(v.rest.x),y=v.rest.y,z=v.rest.z;
+    if(!coat){
+        if(group==2||group==5)return 1; // complete original sleeves and cuffs
+        if(group!=15)return -1;
+        // Follow the shirt seam onto the top of the shoulder. End the torso
+        // above the tucked fabric underneath the sleeve, not across the arm.
+        const float width=59-7*ramp((z-459)/32);
+        const float top=553-43*ramp((y-4)/29);
+        return std::min(z-474,std::max(2*(x-width),z-top));
+    }
+    if(group==8)return v.arm||v.cap?1.f:-1.f;
+    if(group==17)return z-533; // shirt collar beneath the coat
+    if(group==2)return z-515+36*ramp((x-30)/40); // inside of the lapels
+    if(group!=1)return -1;
+    if(v.cap||(v.arm&&x>80))return 1;
+    const float width=std::min(64.f,66-18.5f*ramp((z-456)/54));
+    const float top=553-43*ramp((y-4)/29);
+    const float shell=std::min(z-456,std::max(2*(x-width),z-top));
+    // Retain the upper seam where the lining meets the two lapels.
+    const float lapel=std::min({2*(23-x),2*(-y-19),z-515});
+    return std::max(shell,lapel);
 }
-// Looking down an outstretched arm exposes the front of the chest even
-// above the hem. Cut back in depth between the shoulders, keeping the
-// strip across the back. All dimensions are in the original bind pose.
-inline float underarmMargin(const Mesh& m,V rest){
-    const float x=std::abs(rest.x);
-    const float side=ramp(((m.count==223?82.f:76.f)-x)/18.f);
-    const float front=-40.f+50.f*side-8.f*ramp((43.f-x)/23.f);
-    return std::max(rest.y-front,455.f-rest.z);
-}
-enum class ChestCut { Height, Depth };
-inline bool clipChest(Mesh& m,ChestCut cut){
-    // Some chest vertices share upper arm weights. Below the armpit the
-    // open gap separates the hanging sleeve from those chest vertices.
-    const float gap=m.count==223?75.f:69.f;
-    auto visiblePoint=[&](const Vertex& v,float margin){
-        return v.cap||margin>=0||(cut==ChestCut::Height&&v.arm&&std::abs(v.rest.x)>gap);
-    };
-    const auto margin=cut==ChestCut::Height?chestMargin:underarmMargin;
-    const auto initial=m.trim.size();
+inline bool trimChest(Mesh& m){
+    // Clip once in the unposed garment. Each edge point follows the same
+    // two original vertices during movement, without changing their pose.
     std::vector<uint16_t> visible;
     // Keep texture and tangent splits across materials, even at welded seams.
-    std::map<std::array<unsigned,3>,uint16_t> split;
-    for(auto& part:m.part){
+    for(unsigned group=0;group<m.ng;group++){
+        auto& part=m.part[group];
         if(!part.count)continue;
+        // Adjacent panels may have different hems even in the same batch.
+        std::map<std::array<unsigned,2>,uint16_t> split;
         auto& batch=m.batch[part.batch];
         const unsigned stride=batch.stride;
         if(stride!=48&&stride!=52)return false;
@@ -258,15 +253,15 @@ inline bool clipChest(Mesh& m,ChestCut cut){
                 unsigned a=tri[j],b=tri[(j+1)%3];
                 const auto& v=m.nodes[batch.nodes[a]];
                 const auto& w=m.nodes[batch.nodes[b]];
-                // Hands and sleeves reach below the chest in the bind pose.
-                const float va=margin(m,v.rest),vb=margin(m,w.rest);
-                const bool keep=visiblePoint(v,va);
+                const float va=chestMargin(m.count==223,group,v);
+                const float vb=chestMargin(m.count==223,group,w);
+                const bool keep=va>=0;
                 if(keep)polygon[n++]=uint16_t(a);
-                if(keep==visiblePoint(w,vb))continue;
-                if(v.cap||w.cap||v.leg||w.leg||(va>=0)==(vb>=0))return false;
+                if(keep==(vb>=0))continue;
+                if(v.cap||w.cap||v.leg||w.leg)return false;
                 // Always interpolate from the lower end for identical rounding.
                 if(keep)std::swap(a,b);
-                const std::array<unsigned,3> key{part.batch,a,b};
+                const std::array<unsigned,2> key{a,b};
                 auto [it,fresh]=split.try_emplace(key,uint16_t(batch.nodes.size()));
                 if(fresh){
                     if(batch.nodes.size()>=65535)return false;
@@ -304,13 +299,9 @@ inline bool clipChest(Mesh& m,ChestCut cut){
         part.first=start;part.count=(unsigned(visible.size())-start)/3;
     }
     m.indices.swap(visible);
-    return m.trim.size()>initial&&!m.indices.empty();
-}
-inline bool trimChest(Mesh& m){
-    // The preview clipped the existing + Arms surface. Use the same order
-    // so the second cut can only remove fabric. Keep intermediate points
-    // for interpolation, but exclude undrawn points from the diagnostics.
-    if(!clipChest(m,ChestCut::Height)||!clipChest(m,ChestCut::Depth))return false;
+    if(m.trim.empty()||m.indices.empty())return false;
+    // Keep the hidden torso as support for the original clothing constraints.
+    // Diagnostics should measure only the points used by the remaining panels.
     for(auto& v:m.nodes)v.hidden=true;
     for(const auto& part:m.part){
         const auto& batch=m.batch[part.batch];
