@@ -75,8 +75,9 @@ void checkChest(const Mesh& m){
     }
     bool connected=false;
     std::vector<bool> seen(adj.size());
-    for(unsigned root=0;root<adj.size();root++)if(!seen[root]){
-        bool left=false,right=false,chest=false;
+    for(unsigned root=0;root<adj.size();root++)if(!seen[root]&&!adj[root].empty()){
+        bool left=false,right=false,chest=false,inner=false;
+        bool join[2]{};
         std::vector<unsigned> todo{root};
         while(!todo.empty()){
             unsigned k=todo.back();todo.pop_back();if(seen[k])continue;
@@ -84,23 +85,36 @@ void checkChest(const Mesh& m){
             const auto& v=m.nodes[k];
             left|=v.arm&&v.rest.x>80;right|=v.arm&&v.rest.x<-80;
             chest|=!v.arm&&std::abs(v.rest.x)<25&&v.rest.z>450;
+            // Track the original low point of each sleeve join, even if the
+            // surrounding edge rises well above it.
+            if(!v.rim&&std::abs(v.rest.z-underarm)<.02f&&
+               std::abs(std::abs(v.rest.x)-(coat?76.323f:64.128f))<.02f)
+                join[v.rest.x>0]=true;
+            inner|=v.rim&&std::abs(v.rest.x)<60;
             for(unsigned n:adj[k])if(!seen[n])todo.push_back(n);
         }
-        connected|=left&&right&&chest;
+        // An intermediate cut left two floating shirt fragments under the
+        // coat. Every central cut panel must still reach the center or sleeves.
+        if(inner)assert(chest||(left&&right));
+        connected|=left&&right&&chest&&join[0]&&join[1];
     }
     assert(connected);
     unsigned k=unsigned(m.nodes.size()-m.trim.size());
-    bool front=false,left=false,right=false;
+    bool front=false,left=false,right=false,side[2]{};
     for(const auto& cut:m.trim){
         const auto& v=m.nodes[k];
         assert(v.rim&&adj[k].size()>=2);
         const auto a=chestMargin(m,m.nodes[cut.lo].rest),b=chestMargin(m,m.nodes[cut.hi].rest);
         assert(a<0&&b>0&&std::abs(a+(b-a)*cut.t)<.001f);
         const float rise=v.rest.z-underarmHeight(m);
-        assert(rise>=-.01f&&rise<=44.01f);
+        assert(rise>=-.01f&&rise<=(coat?62.01f:60.01f));
         if(std::abs(v.rest.x)<25&&v.rest.y<0){
-            assert(rise>(coat?40.f:38.f));
+            assert(rise>(coat?61.f:59.f));
             front=true;
+        }
+        if(std::abs(v.rest.x)>32&&std::abs(v.rest.x)<46&&v.rest.y<0){
+            assert(rise>(coat?58.f:46.f));
+            side[v.rest.x>0]=true;
         }
         if(rise<2){
             left|=v.rest.x>62;
@@ -108,7 +122,7 @@ void checkChest(const Mesh& m){
         }
         ++k;
     }
-    assert(front&&left&&right);
+    assert(front&&left&&right&&side[0]&&side[1]);
 }
 // Check both rims against the generated surface in their own planes.
 void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,int j,float& worst){

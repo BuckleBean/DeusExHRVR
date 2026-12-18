@@ -212,16 +212,16 @@ inline uint32_t fingerprint(const uint16_t* p,unsigned n){
 // The undersides of the sleeves meet the torso at Z 461.65 (coat) and
 // 475.21 (shirt). Stay just below that join in each original model.
 inline float underarmHeight(const Mesh& m){return m.count==223?460.f:474.f;}
-// The underarms rise with the sleeves. A horizontal cut in the unposed
-// mesh hangs much lower across the chest after posing. Raise the centre
-// more at the front than the back and taper to zero at both armholes.
-// Evaluate on the original vertices so the hem never tracks the camera.
+// Raise the front and sides together, leaving a continuous shoulder strip
+// behind the collar. The coat needs a wider high section to clear both
+// corners of the inner shirt. Start tapering earlier on the narrower shirt
+// so the edge meets each sleeve smoothly. The cut stays fixed in bind space.
 inline float chestMargin(const Mesh& m,V rest){
     const bool coat=m.count==223;
-    const float centre=ramp(((coat?74.f:68.f)-std::abs(rest.x))/(coat?47.f:40.f));
-    const float front=ramp((6-rest.y)/(coat?46.f:38.f));
-    const float rise=coat?19+25*front:21+21*front;
-    return rest.z-(underarmHeight(m)+centre*rise);
+    const float taper=ramp(((coat?74.f:65.f)-std::abs(rest.x))/(coat?27.f:28.f));
+    const float back=ramp((rest.y+20.f)/38.f);
+    const float rise=(coat?62.f:60.f)-14.f*back;
+    return rest.z-(underarmHeight(m)+taper*rise);
 }
 inline bool trimChest(Mesh& m){
     // Some chest vertices share upper arm weights. Below the armpit the
