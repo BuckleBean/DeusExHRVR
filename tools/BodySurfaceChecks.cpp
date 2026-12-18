@@ -53,8 +53,8 @@ void load(Mesh& m,unsigned mode,bool coat){
                int64_t(uv[2][0]-uv[0][0])*(uv[1][1]-uv[0][1]));
     }
 }
-// Check the actual outward-facing triangles against + Body. Mere connectivity
-// across the back did not catch a missing front on either sleeve.
+// Compare against the connected upper chest before the corner adjustment.
+// Never use the back of a sleeve as evidence that its front is intact.
 void checkChest(const Mesh& m){
     assert(m.trim.empty()==(m.mode==2));
     if(m.mode==2){
@@ -65,7 +65,13 @@ void checkChest(const Mesh& m){
     Mesh full;load(full,2,coat);
     const unsigned first=unsigned(full.nodes.size());
     assert(m.nodes.size()==first+m.trim.size());
-    assert(m.indices.size()==3*(coat?3702u:7038u));
+    assert(clipChest(full,ChestCut::Hem));
+    assert(full.indices.size()==3*(coat?3654u:7128u));
+    assert(m.indices.size()==3*(coat?3668u:7133u));
+    const unsigned corner=unsigned(full.nodes.size());
+    assert(m.nodes.size()==corner+(coat?34u:39u));
+    for(unsigned k=0;k<corner;k++)assert(len(m.nodes[k].rest-full.nodes[k].rest)<.001f);
+    bool sides[2]{};
     std::vector<std::vector<unsigned>> adj(m.nodes.size());
     using Face=std::array<unsigned,3>;
     auto face=[](const Mesh& mesh,const Part& part,unsigned f){
@@ -87,48 +93,31 @@ void checkChest(const Mesh& m){
                 const unsigned a=tri[j],b=tri[(j+1)%3];
                 const auto& v=m.nodes[a];
                 assert(!v.leg&&!v.hidden);
-                if(a<first)assert(chestMargin(coat,group,v)>=0);
-                else{
-                    const auto& cut=m.trim[a-first];
-                    const float lo=chestMargin(coat,group,m.nodes[cut.lo]);
-                    const float hi=chestMargin(coat,group,m.nodes[cut.hi]);
-                    assert(lo<0&&hi>0&&std::abs(lo+(hi-lo)*cut.t)<.001f);
-                }
+                if(a<corner)assert(cornerMargin(m,v)>=0);
                 adj[a].push_back(b);adj[b].push_back(a);
             }
         }
-        if(coat&&(group==1||group==8)){
-            unsigned retained=0;
-            for(unsigned f=0;f<base.count;f++){
-                auto tri=face(full,base,f);
-                bool sleeve=true;
-                for(unsigned a:tri){
-                    const auto& v=full.nodes[a];
-                    const float x=std::abs(v.rest.x),z=v.rest.z;
-                    const bool shoulder=x>=65||(x>=57&&z>=480)||(x>=45&&z>=500);
-                    const bool protect=v.cap||(v.arm&&(group==8||shoulder));
-                    if(protect)assert(!m.nodes[a].hidden&&len(m.nodes[a].rest-v.rest)<.001f);
-                    sleeve&=protect;
-                }
-                if(sleeve){assert(faces.count(tri));++retained;}
+        for(unsigned f=0;f<base.count;f++){
+            const auto tri=face(full,base,f);
+            bool changed=false;
+            for(unsigned a:tri)changed|=cornerMargin(m,full.nodes[a])<0;
+            if(!changed)assert(faces.count(tri));
+            else{
+                assert(coat?(group==1||group==2):group==15);
+                assert(!faces.count(tri));
             }
-            assert(retained>300);
-            if(group==1){
-                // Each lapel must still meet its lining along an original edge.
-                const auto& lining=m.part[2];
-                std::set<std::array<unsigned,2>> edges;
-                for(const auto& tri:faces)for(int i=0;i<3;i++)
-                    edges.insert({tri[i],tri[(i+1)%3]});
-                bool joined[2]{};
-                for(unsigned j=0;j<lining.count;j++){
-                    const auto tri=face(m,lining,j);
-                    for(int i=0;i<3;i++){
-                        unsigned a=tri[i],b=tri[(i+1)%3];
-                        if(a<first&&b<first&&(edges.count({b,a})||edges.count({a,b})))
-                            joined[m.nodes[a].rest.x>0]=true;
-                    }
+        }
+        if(coat&&group==1){
+            // The connected chest joins each lapel to the lining at one
+            // original vertex. Preserve both shared indices in both groups.
+            for(unsigned pin:{825u,832u}){
+                for(unsigned panel:{1u,2u}){
+                    const auto& part=m.part[panel];
+                    bool found=false;
+                    for(unsigned f=0;f<part.count;f++)
+                        for(unsigned a:face(m,part,f))found|=a==pin;
+                    assert(found);
                 }
-                assert(joined[0]&&joined[1]);
             }
         }
     }
@@ -165,10 +154,21 @@ void checkChest(const Mesh& m){
     for(unsigned k=first;k<m.nodes.size();++k){
         const auto& cut=m.trim[k-first];
         const auto& v=m.nodes[k];
-        assert(v.rim&&!v.hidden&&adj[k].size()>=2);
-        assert(cut.lo<first&&cut.hi<first&&cut.t>0&&cut.t<1);
-        assert(v.rest.z>=(coat?455.99f:473.99f));
+        assert(v.rim&&(v.hidden||adj[k].size()>=2));
+        const bool hem=k<corner;
+        const unsigned limit=hem?first:corner;
+        assert(cut.lo<limit&&cut.hi<limit&&cut.t>0&&cut.t<1);
+        const auto margin=[&](const Vertex& p){return hem?chestMargin(m,p.rest):cornerMargin(m,p);};
+        const float lo=margin(m.nodes[cut.lo]),hi=margin(m.nodes[cut.hi]);
+        assert(lo<0&&hi>0&&std::abs(lo+(hi-lo)*cut.t)<.001f);
+        assert(v.rest.z>=underarmHeight(m)-.01f);
+        if(!hem){
+            const float x=std::abs(v.rest.x);
+            assert(!v.hidden&&v.rest.y<0&&x>(coat?29.f:20.f)&&x<(coat?56.f:50.f));
+            sides[v.rest.x>0]=true;
+        }
     }
+    assert(sides[0]&&sides[1]);
 }
 // Check both rims against the generated surface in their own planes.
 void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,int j,float& worst){
