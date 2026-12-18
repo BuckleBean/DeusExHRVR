@@ -396,6 +396,9 @@ HandWheelSizeInches=18
 ; Keep the scene clear while the hand-centered weapon wheel is open.
 ; Set to 0 to restore the game's blur on the next opening.
 HandWheelNoBlur=1
+; Keep both eyes, hands and the hand-centered wheel on one tracking sample
+; for the entire game frame. 0 restores the previous timing on next open.
+HandWheelSceneSync=1
 ; Fingers on both hands follow how far you squeeze the grip. 0 returns to the
 ; earlier gentle right-hand curl on Interact. Restart after editing.
 HandGripClose=1

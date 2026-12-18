@@ -1810,7 +1810,9 @@ std::atomic<bool> wheelOpen{};
 // separate from wheelOpen (input), through submission of the last paused scene.
 std::atomic<bool> wheelHandsPending{};
 std::atomic<bool> wheelHeadPending{};
+std::atomic<bool> wheelSceneSync{true};
 std::atomic<unsigned> wheelHandPoses{},wheelGunHidden{},wheelSamples{};
+std::atomic<unsigned> wheelSceneFrames{},wheelMixedPoses{},wheelMissingEye{};
 thread_local bool wheelHandDrawing{};
 struct WheelSample {
     Transport::TrackingReader reader;
@@ -5991,13 +5993,17 @@ void NoteWheel(bool open,void* self=nullptr){
     wheelHeadPending=live&&self&&wheel.mode==WheelSettings::Values::on;
     wheelHandsPending=live;
     if(live){
-        if(DiagnosticOptions::hands){wheelHandPoses=0;wheelGunHidden=0;wheelSamples=0;}
+        if(DiagnosticOptions::hands){
+            wheelHandPoses=0;wheelGunHidden=0;wheelSamples=0;
+            wheelSceneFrames=0;wheelMixedPoses=0;wheelMissingEye=0;
+        }
         // Drop the support pose and steering without changing the held
         // buttons. Never snap a held grip onto a newly selected weapon.
         leftNearWeaponTick=0;leftSteerTick=0;++twoHandCancelGeneration;
         PublishTwoHandHud(0,nullptr);PublishTwoHandHud(1,nullptr);
         if(wheelHeadPending){
             wheelMovie.owner=self;wheelMovie.left=leftHanded;
+            wheelSceneSync=GetPrivateProfileIntW(L"VR",L"HandWheelSceneSync",1,handsConfigPath.c_str())!=0;
             wheelMovie.clearBackground=GetPrivateProfileIntW(L"VR",L"HandWheelNoBlur",1,handsConfigPath.c_str())!=0;
             const auto now=GetTickCount64();
             HandWheel::Anchor anchor{};anchor.left=leftHanded;
@@ -6042,11 +6048,35 @@ void WheelCameraLocked(const Transport::Tracking& live){
         view.manager.m[12+col]+=(view.view.m[12+col]-current.view.m[12+col])*scale;
     }
 }
-// One sample per submitted frame for the player, camera, both eyes and HUD.
+// The game can build several views for one stereo pair across the previous
+// pair's Present. DX11 frame-begin increments interface+58h after the buffer
+// handoff. The worker copies this same value (base+68h) before handing back
+// the buffers. Use the builder's counter, never the worker's copy.
+uint64_t WheelSampleFrame(){
+    const uint32_t presented=uint32_t(frameId.load());
+#if defined(_M_IX86)
+    if(base&&wheelHeadPending&&wheelSceneSync){
+        __try {
+            const auto renderer=*reinterpret_cast<const uintptr_t*>(VA(0xeaab48));
+            if(renderer>=0x10000&&renderer<=UINTPTR_MAX-0x5c&&!(renderer&3u)&&
+               *reinterpret_cast<const uintptr_t*>(renderer)==VA(0xa976fc)&&
+               *reinterpret_cast<const uintptr_t*>(VA(0xa976fc)+0xc)==VA(0x538d20)&&
+               !memcmp(reinterpret_cast<const void*>(VA(0x538d5c)),"\xff\x46\x58\x53\x8b\xce\xc6\x46\x40\x01",10)){
+                const auto frame=*reinterpret_cast<const volatile uint32_t*>(renderer+0x58);
+                return (uint64_t(renderer)<<32)|frame;
+            }
+        } __except(EXCEPTION_EXECUTE_HANDLER){}
+    }
+#endif
+    // Separate key space for an unavailable renderer, stock wheel or opt-out.
+    return presented;
+}
+// One sample per game-built frame for the player, camera, both eyes and HUD.
 const WheelSample& WheelSampleLocked() {
-    const auto frame=frameId.load();
+    const auto frame=WheelSampleFrame();
     if(wheelSample.frame!=frame){
         wheelSample.frame=frame;
+        if((frame>>32)&&DiagnosticOptions::hands)++wheelSceneFrames;
         Transport::Tracking live{};
         if(wheelSample.reader.Read(channel,live,GetTickCount64())){
             if(live.id!=wheelSample.grips.id || !wheelSample.grips.valid){
@@ -9553,7 +9583,8 @@ void __cdecl NoteScreen(int index,void* self) {
                 s.layout.weapons,s.layout.total,100*s.reach.peak,s.reach.sent,int(s.reach.stick),wheelMovie.selected,wheelMovie.axisX,wheelMovie.axisY);
             fprintf(f," initial=%s views=%u legend=%u,%u backgroundSkipped=%u anchorMs=%llu path=%d",
                 s.initial,s.views,s.labels[0],s.labels[1],s.backgrounds,s.started-s.opened,int(wheelMovie.pathSeen));
-            fprintf(f," blurSkipped=%u",wheelMovie.blurSkipped);
+            fprintf(f," blurSkipped=%u sceneFrames=%u mixedPoses=%u missingEye=%u",wheelMovie.blurSkipped,
+                wheelSceneFrames.load(),wheelMixedPoses.load(),wheelMissingEye.load());
         }
         fprintf(f,"\n");fclose(f);
     }
@@ -10247,6 +10278,11 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     completed.hitHaptics=hitHapticWord.load(std::memory_order_relaxed);
     scenes.Complete(frame);
     lastWorld={};
+    // Before the eye mask check, mode 2 means DrawHook saw different poses.
+    if(DiagnosticOptions::hands&&wheelOpen&&completed.mode){
+        if(completed.mode==2)++wheelMixedPoses;
+        if(completed.eyeMask!=3)++wheelMissingEye;
+    }
     if(completed.mode==1 && completed.eyeMask!=3)completed.mode=2;
     if(DiagnosticOptions::hands)
         completed.coverState|=Transport::WheelFrameLog|(wheelOpen?Transport::WheelFrameOpen:0u);
