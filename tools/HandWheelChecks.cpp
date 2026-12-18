@@ -36,28 +36,31 @@ static void geometry(const Anchor& a,const Tracking& t){
             assert(Project(Eye(t,eye),CameraMath::HeadDirection(t,Sub(expected,t.head.position)),l,r));
             assert(std::hypot(u-l,v-r)<.00001f);
         }
+        d.part=Part::Legend;d.legend={890.f,623.f,1305.f,1305.f};
+        assert(Clip(d,t,eye,vp,plane));
+        for(float fraction:{-.5f,0.f,.5f}){
+            const Vector source{20*(d.legend.x+fraction*d.legend.width),20*d.legend.y,z};
+            auto expected=Add(Sub(a.center,Scale(a.up,.60f*a.diameter)),Scale(a.right,fraction*1.2f*a.diameter));
+            float u,v,l,r;
+            assert(Project(CameraMath::Multiply(vp,plane),source,u,v));
+            assert(Project(Eye(t,eye),CameraMath::HeadDirection(t,Sub(expected,t.head.position)),l,r));
+            assert(std::hypot(u-l,v-r)<.00001f);
+        }
     }
 }
 static void directions(const Anchor& a,Tracking t){
     auto& grip=(a.left?t.leftGrip:t.rightGrip).pose.position;
-    unsigned slots=0,excluded=0;
-    for(int w=0;w<=12;w++)for(int g=0;g<=6;g++)for(int c=0;c<=5;c++){
-        int n=w+g+c;
-        for(int i=0;i<n;i++)for(float z:{-.06f,0.f,.06f}){
-            const float angle=(270.f+(i-(w-1)*.5f)*360/n)*.01745329252f;
-            const float x=std::cos(angle),y=-std::sin(angle);
-            grip=Add(a.origin,Add(Scale(Add(Scale(a.right,x),Scale(a.up,y)),.11f),Scale(Cross(a.up,a.right),z)));
-            Reach reach;int16_t lx=0,ly=0;
-            reach.Poll(a,{w,n},t,100,true,false,lx,ly);
-            assert(!lx&&!ly);
-            reach.Poll(a,{w,n},t,135,true,false,lx,ly);
-            if(i<w){
-                assert(reach.last==i&&std::abs(lx-30000*x)<2&&std::abs(ly-30000*y)<2);
-            }else{assert(!lx&&!ly);++excluded;}
-            ++slots;
-        }
+    Reach reach;
+    for(int i=0;i<1440;i++)for(float radius:{0.f,.012f,.05f,.1f,.16f,.3f})for(float depth:{-.10f,0.f,.10f}){
+        const float angle=i*.00436332313f;
+        const float x=std::cos(angle),y=std::sin(angle);
+        grip=Add(a.origin,Add(Scale(Add(Scale(a.right,x),Scale(a.up,y)),radius),Scale(Cross(a.up,a.right),depth)));
+        int16_t lx=0,ly=0;
+        reach.Poll(a,t,100,true,false,lx,ly);
+        float scale=32767.f*std::min(1.f,radius/.10f);
+        assert(std::abs(lx-scale*x)<1&&std::abs(ly-scale*y)<1);
     }
-    assert(slots==18837&&excluded==9009);
+    assert(reach.sent==25920);
 }
 using Properties=std::map<std::string,double>;
 static bool readValue(void* wrapper,const char* path,double& value){
@@ -75,101 +78,84 @@ static void interaction(const Anchor& a,Tracking t){
         {root+"wheel_mc._x",635.4},{m.y.path,335.25},{root+"m_totalItemsCount_num",8},
         {root+"m_weaponItemsData_array.length",3},{m.image.path,-85},{m.info.path,-89},
         {m.border.path,100},{m.center.path,100}};
+    p[root+"legend_mc._x"]=157;p[m.legendY.path]=544.95;
+    p[root+"legend_mc._width"]=1087.7;p[root+"legend_mc._height"]=81.8;
     const auto saved=p;
     Open(a,100);
     m.Update(&p,readValue,writeValue,110,true,true);
     m.Update(&p,readValue,writeValue,120,true,true);
-    assert(active&&p[m.y.path]==335.25-5000&&p[m.center.path]==20&&p[m.info.path]==-89+(a.left?355:-355));
+    assert(active&&p[m.parentY.path]==-12065.25&&p[m.y.path]==5335.25&&p[m.center.path]==20);
+    assert(p[m.info.path]==-89+(a.left?355:-355));
     Draw d{};
     assert(!Recognise(120000,0,120,d)&&!Recognise(0,0,120,d));
-    assert(Recognise(-120000+337*20,0,120,d));
+    const double parent=p[m.parentY.path];
+    assert(Recognise(float(20*(parent+1.2*p[m.legendY.path])),0,120,d)&&d.part==Part::Legend);
+    Placed(d,0,true);Placed(d,1,true);
+    assert(Recognise(float(20*parent),0,120,d)&&d.part==Part::Backdrop);
+    assert(Recognise(float(20*(parent+1.2*p[m.y.path])),0,120,d)&&d.part==Part::Ring);
     assert(std::abs(d.stage.x-630.028)<.01&&std::abs(d.stage.y-337.05)<.01);
+    assert(std::abs(d.legend.width-1305.24)<.01&&std::abs(d.legend.y-624.39)<.01);
     auto& grip=(a.left?t.leftGrip:t.rightGrip).pose.position;
     grip=Add(a.origin,Scale(a.up,.10f));
     int16_t x=0,y=0;
     Placed(d,0,true);
-    Poll(t,120,true,false,x,y);Poll(t,155,true,false,x,y);assert(!x&&!y);
+    Poll(t,120,true,false,x,y);assert(!x&&!y); // legend does not count as a ring
     Placed(d,1,true);
-    auto neutral=[&](bool allow){
-        Poll(t,160,allow,false,x,y);Poll(t,195,allow,false,x,y);assert(!x&&!y);
-    };
-    neutral(false);
-    t.reserved=0;neutral(true);t.reserved=sample(a.left).reserved;
-    t.tick=99;neutral(true);t.tick=100;
-    grip=Add(a.origin,Scale(a.up,.04f));neutral(true);
-    grip=Add(a.origin,Scale(a.up,.10f));
-    Poll(t,200,true,false,x,y);Poll(t,235,true,false,x,y);assert(!x&&y==30000);
+    Poll(t,125,false,false,x,y);assert(!x&&!y);
+    t.reserved=0;Poll(t,125,true,false,x,y);assert(!x&&!y);
+    t.reserved=sample(a.left).reserved;
+    t.tick=99;Poll(t,125,true,false,x,y);assert(!x&&!y);
+    t.tick=100;Poll(t,351,true,false,x,y);assert(!x&&!y);
+    Poll(t,130,true,false,x,y);assert(!x&&y==32767);
     assert(session.draw.anchor.origin.y==a.origin.y);
-    x=9000;y=-333;Poll(t,240,true,false,x,y);assert(x==9000&&y==-333);
-    x=y=0;Poll(t,245,true,false,x,y);Poll(t,280,true,false,x,y);assert(!x&&!y);
-    m.Finish(&p,readValue,writeValue,290);assert(!active&&p==saved);
+    x=y=0;grip=Add(a.origin,Scale(a.up,-.05f));
+    Poll(t,140,true,false,x,y);assert(!x&&std::abs(y+16384)<=1);
+    x=9000;y=-333;Poll(t,145,true,false,x,y);assert(x==9000&&y==-333);
+    x=y=0;Poll(t,155,true,false,x,y);assert(!x&&!y);
+    m.Finish(&p,readValue,writeValue,170);assert(!active&&p==saved);
     assert(Recognise(-120000,0,310,d)&&!Recognise(-120000,0,600,d));
-    assert(m.stats.reach.stick&&m.stats.reach.last==1);
+    assert(m.stats.reach.stick&&m.stats.labels[0]&&m.stats.backgrounds==1);
     Open(a,600);m={};m.owner=&m;
     m.Update(&p,readValue,writeValue,610,true,false);
-    Placed(d,0,true);assert(!session.placed[0]); // late draw from preceding opening
+    Placed(d,0,true);assert(!session.placed[0]);
     p[m.info.path]=77; // game moved a clip before fallback
     m.Update(&p,readValue,writeValue,1050,true,false);
-    assert(!active&&p[m.info.path]==77&&p[m.y.path]==335.25&&p[m.center.path]==100);
+    assert(!active&&p[m.info.path]==77);
+    p[m.info.path]=-89;assert(p==saved);
     Expire(1400);assert(!tagged);
-    p.erase(root+"m_weaponItemsData_array.length");p[root+"m_weaponSectionEndIndex_num"]=0;
-    assert(!Movie::Inventory(&p,readValue).weapons);
-    Reach reach;t.tick=1200;
-    reach.Poll(a,{3,8},t,1200,true,true,x,y);assert(reach.stick&&!x&&!y);
-    reach={};reach.Poll(a,{3,8},t,1500,true,false,x,y);assert(reach.slot==-1);
-}
-static void lift(bool left){
-    Tracking t=sample(left);
-    auto& grip=(left?t.leftGrip:t.rightGrip).pose.position;
-    const auto high=grip;
-    grip.y=-.58f;
-    Anchor pending{};pending.left=left;
-    const char* why=Place(t,t,left,100,pending);
-    assert(!pending.diameter);
-    Open(pending,100,why);
-    Movie m{};m.owner=&m;m.left=left;
-    std::string root="_root.mainQuickInventory_mc.";
-    Properties p{{root+"_x",-132.45},{root+"_y",-65.25},{root+"_xscale",120},{root+"_yscale",120},
-        {root+"wheel_mc._x",635.4},{m.y.path,335.25},{root+"m_totalItemsCount_num",8},
-        {root+"m_weaponItemsData_array.length",3}};
-    const auto saved=p;
-    auto step=[&](uint64_t now){
-        t.tick=now;Observe(t,t,now);m.Update(&p,readValue,writeValue,now,true,true);
+    // Fail the last write and check that both earlier changes roll back.
+    Open(a,1500);m={};m.owner=&m;
+    auto reject=[](void* obj,const char* key,double v){
+        return !strstr(key,"legend_mc._y")&&writeValue(obj,key,v);
     };
-    step(120);step(2000);assert(m.pathSeen&&m.observed.weapons==3&&p==saved&&!tagged);
-    for(int i=0;i<9;i++){grip.y+=.05f;step(2040+40*i);assert(!tagged&&p==saved);}
-    grip=high;
-    Observe(t,t,2470);assert(!session.draw.anchor.diameter); // same pose, old tick
-    t.reserved=0;step(2480);assert(!tagged);
-    t.reserved=sample(left).reserved;
-    step(2490);step(2570);assert(!tagged);
-    step(2590);assert(tagged&&p!=saved&&session.started==2590&&session.draw.anchor.left==left);
-    const auto a=session.draw.anchor;
-    grip.y=-.60f;step(2620);assert(session.draw.anchor.origin.y==a.origin.y);
-    m.Finish(&p,readValue,writeValue,2650);assert(p==saved&&!active);
-    // A deflection or deselect before lifting keeps the original wheel.
-    for(bool clear:{false,true}){
-        Open(pending,3000,why);m={};m.owner=&m;
-        int16_t x=clear?0:9000,y=0;
-        Poll(t,3000,true,clear,x,y);assert(x==(clear?0:9000)&&!y);
-        grip=high;step(3010);step(3070);step(3130);
-        assert(!tagged&&p==saved&&!session.draw.anchor.diameter&&session.reach.stick);
-        m.Finish(&p,readValue,writeValue,3140);
-    }
-    Open(pending,4000,"busy");m={};m.owner=&m;
-    step(4020);step(4080);step(4140);assert(tagged);
-    m.Finish(&p,readValue,writeValue,4150);assert(p==saved&&!active);
+    m.Update(&p,readValue,reject,1501,true,false);assert(!active&&p==saved);
+    Reach clear;clear.Poll(a,t,120,true,true,x,y);assert(clear.stick&&!x&&!y);
 }
 int main(){
     for(bool left:{false,true}){
         Tracking t=sample(left);Anchor a{};
-        for(auto pos:{Vector{.15f,-.55f,-.6f},Vector{.8f,0,-.3f},Vector{0,0,-.1f}}){
-            auto low=t;(left?low.leftGrip:low.rightGrip).pose.position=pos;
-            Place(low,t,left,100,a);assert(!a.diameter);
+        Place(t,left,350,a);assert(!a.diameter);
+        Place(t,left,100,a);assert(a.diameter==.46f);
+        geometry(a,t);directions(a,t);interaction(a,t);
+        for(Vector side:{Vector{0,-.8f,0},Vector{left?-.27f:.27f,-.80f,.05f}}){
+            auto hip=t;(left?hip.leftGrip:hip.rightGrip).pose.position=side;
+            Anchor b{};Place(hip,left,100,b);
+            assert(b.diameter==.46f&&b.center.y==side.y&&b.center.x==side.x);
+            assert(std::abs(Dot(b.up,b.right))<.00001f&&std::abs(Dot(b.right,side))<.00001f);
+            directions(b,hip);
+            // Look down and translate after opening. Both eyes should see
+            // the same physical ring and prompts, at the original grip.
+            hip.head.orientation={-.70710678f,0,0,.70710678f};hip.head.position.x=.035f;
+            for(int i:{0,1}){
+                hip.eyes[i].pose.orientation=hip.head.orientation;
+                hip.eyes[i].pose.position.x+=hip.head.position.x;
+            }
+            geometry(b,hip);
+            Anchor waiting{};waiting.left=left;Open(waiting,100,"busy");
+            Observe(hip,101);assert(session.draw.anchor.origin.y==side.y);
+            Observe(t,102);assert(session.draw.anchor.origin.y==side.y);
+            Close(103);
         }
-        Place(t,t,left,350,a);assert(!a.diameter);
-        Place(t,t,left,100,a);assert(a.diameter==.35f);
-        geometry(a,t);directions(a,t);interaction(a,t);lift(left);
-        printf("PASS %s hand, low, raised, delayed lift, busy camera retry, stereo, 18837 reaches, stick first, takeover, restore and reopen\n",left?"left":"right");
+        printf("PASS %s hand, 77760 analog samples, opening pose, look down, stereo legend and ring, backdrop, stick, loss and restoration\n",left?"left":"right");
     }
 }

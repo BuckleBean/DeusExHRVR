@@ -384,9 +384,10 @@ ControllerHandsHuman=1
 ; Keep both tracked hands free and hide the held gun while the weapon wheel
 ; pauses gameplay. Set to 0 for the previous visuals. Checked each time it opens.
 WheelHands=1
-; With WheelHands on, raise the weapon hand in view before or during the hold
-; to anchor the ring there. Hand down or stick first keeps the usual wheel.
-; Set to 0 for the usual wheel every time. Read at each open.
+; With WheelHands on, anchor the ring and prompts where the weapon hand
+; starts, even at your side. Look around during the pause. Move the hand
+; like the left stick or use the stick itself. 0 restores the usual wheel
+; and paused view with moving hands. Read at each open.
 HandWheel=1
 ; Fingers on both hands follow how far you squeeze the grip. 0 returns to the
 ; earlier gentle right-hand curl on Interact. Restart after editing.

@@ -3,8 +3,8 @@
 #include <atomic>
 #include <mutex>
 
-// QuickSelector only. Keep the normal wheel until the hand is up. Once
-// anchored in OpenXR LOCAL space, the ring stays fixed for this opening.
+// QuickSelector only. One fixed basis in OpenXR LOCAL space for the
+// opening grip, the ring, its control legend and the virtual left stick.
 namespace HandWheel {
 using CameraMath::Matrix;
 using Transport::Vector;
@@ -35,55 +35,56 @@ inline bool Project(const Matrix& m,Vector v,float& x,float& y){
     x=component(0)/w;y=component(1)/w;
     return std::isfinite(x)&&std::isfinite(y);
 }
-inline bool Fits(const Anchor& a,const Tracking& view){
-    for(unsigned i=0;i<2;i++){
-        auto eye=Eye(view,i);
-        for(int k=0;k<24;k++){
-            float angle=k*.26179939f;
-            Vector rim=Add(a.center,Scale(Add(Scale(a.right,std::cos(angle)),Scale(a.up,std::sin(angle))),a.diameter*.5f));
-            float x,y;
-            if(!Project(eye,CameraMath::HeadDirection(view,Sub(rim,view.head.position)),x,y)||
-               std::abs(x)>.97f||std::abs(y)>.97f)return false;
-        }
-    }
-    return true;
-}
-// Height is relative to the eyes, so this also works seated. Check against
-// the paused camera as well, including asymmetric eye fields of view.
-inline const char* Place(const Tracking& live,const Tracking& view,bool left,uint64_t now,Anchor& out){
-    if(!view.valid||!Fresh(live,left,now))return "tracking";
-    const auto grip=(left?live.leftGrip:live.rightGrip).pose.position;
-    const auto d=Sub(grip,view.head.position);
-    if(d.y<-.36f)return "low";
-    const auto local=CameraMath::HeadDirection(view,d);
-    if(!(local.z>.24f&&Dot(d,d)<1.44f))return "distance";
-    const auto normal=Scale(d,1/std::sqrt(Dot(d,d)));
+inline constexpr float diameter=.46f;
+inline constexpr float fullThrow=.10f;
+inline const char* Place(const Tracking& t,bool left,uint64_t now,Anchor& out){
+    // A grip can still have a valid inferred position at the player's side.
+    // Require active tracking again before supplying stick input.
+    const auto& grip=left?t.leftGrip:t.rightGrip;
+    if(!t.valid||!grip.valid||!t.tick||t.tick>now||now-t.tick>=250)return "tracking";
+    const auto d=Sub(grip.pose.position,t.head.position);
+    const float distance2=Dot(d,d);
+    if(!(distance2>.01f&&distance2<2.25f))return "distance";
+    const auto normal=Scale(d,1/std::sqrt(distance2));
+    // At the hip, world up points almost along the viewing ray. Project
+    // the opening head's right axis instead, so "up" points away from the
+    // body when looking straight down. Never rotate with subsequent motion.
     auto right=Cross(normal,{0,1,0});
-    if(!(Dot(right,right)>.01f))return "vertical";
-    right=Scale(right,1/std::sqrt(Dot(right,right)));
-    Anchor a{grip,Add(grip,Scale(normal,.03f)),right,Cross(right,normal),0,left};
-    for(float size:{.35f,.30f,.25f,.22f}){
-        a.diameter=size;
-        if(Fits(a,view)){out=a;return "raised";}
+    if(std::abs(normal.y)>.75f){
+        auto side=CameraMath::Rotate(t.head.orientation,{1,0,0});
+        auto projected=Sub(side,Scale(normal,Dot(side,normal)));
+        if(Dot(projected,projected)>.01f)right=projected;
     }
-    return "edge";
+    if(!(Dot(right,right)>.001f))right={1,0,0};
+    right=Scale(right,1/std::sqrt(Dot(right,right)));
+    out={grip.pose.position,grip.pose.position,right,Cross(right,normal),diameter,left};
+    return "anchored";
 }
 
 // The parent can be scaled/translated. Use the border's resting diameter,
 // leaving the game's opening animation and item layout inside this branch.
 struct Stage {float x{},y{},width{},height{};};
-struct Draw {Anchor anchor;Stage stage;unsigned generation{};float z{};};
+enum class Part {Ring=1,Backdrop=2,Legend=3};
+inline constexpr float parkPixels=6000.f,undoTwips=20.f*parkPixels;
+struct Draw {
+    Anchor anchor;Stage stage;unsigned generation{};float z{};
+    Stage legend{};Part part=Part::Ring;
+};
 inline bool Clip(const Draw& d,const Tracking& view,unsigned eye,const Matrix& vp,Matrix& result){
-    const auto& a=d.anchor;const auto& s=d.stage;
+    const auto& a=d.anchor;
+    const bool legend=d.part==Part::Legend;
+    const auto& s=legend?d.legend:d.stage;
+    const float width=legend?a.diameter*1.2f:a.diameter;
     Vector pivot{20*s.x,20*s.y,d.z};
     float x,y,x1,y1,x2,y2;
     if(!Project(vp,pivot,x,y)||!Project(vp,Add(pivot,{20*s.width,0,0}),x1,y1)||
        !Project(vp,Add(pivot,{0,20*s.height,0}),x2,y2))return false;
     float w=x1-x,h=y-y2;
     if(!(w>.005f&&w<10.f&&h>.005f&&h<10.f&&std::abs(x)<10&&std::abs(y)<10))return false;
-    const auto right=Scale(CameraMath::HeadDirection(view,a.right),a.diameter/w);
-    const auto up=Scale(CameraMath::HeadDirection(view,a.up),a.diameter/h);
-    const auto center=CameraMath::HeadDirection(view,Sub(a.center,view.head.position));
+    const auto right=Scale(CameraMath::HeadDirection(view,a.right),width/w);
+    const auto up=Scale(CameraMath::HeadDirection(view,a.up),width/h);
+    const auto pivotXR=legend?Sub(a.center,Scale(a.up,.60f*a.diameter)):a.center;
+    const auto center=CameraMath::HeadDirection(view,Sub(pivotXR,view.head.position));
     const auto p=Sub(center,Add(Scale(right,x),Scale(up,y)));
     Matrix m{{right.x,right.y,right.z,0,up.x,up.y,up.z,0,0,0,0,0,p.x,p.y,p.z,1}};
     result=CameraMath::Multiply(m,Eye(view,eye));
@@ -94,32 +95,23 @@ inline bool Clip(const Draw& d,const Tracking& view,unsigned eye,const Matrix& v
 
 struct Layout {int weapons{},total{};};
 struct Reach {
-    int slot=-1,last=-1;
-    uint64_t since{};
     unsigned sent{};
     bool stick{};
-    // Game movie angles increase clockwise from the right. Only point at
-    // the centre of a known weapon. A stray consumable can stick on release.
-    void Poll(const Anchor& a,Layout items,const Tracking& t,uint64_t now,bool allowed,bool clear,
+    float peak{};
+    // Use the final XInput axes. The game owns the dead zone, angular
+    // hysteresis, highlighted item, categories and release behaviour.
+    void Poll(const Anchor& a,const Tracking& t,uint64_t now,bool allowed,bool clear,
               int16_t& lx,int16_t& ly){
         if(clear||int64_t(lx)*lx+int64_t(ly)*ly>=6553LL*6553)stick=true;
-        if(stick||!allowed||!t.gamepad.valid||!Fresh(t,a.left,now)||items.weapons<1||
-           items.total<items.weapons||items.total>64){slot=-1;return;}
+        if(stick||!allowed||!t.gamepad.valid||!Fresh(t,a.left,now))return;
         const auto d=Sub((a.left?t.leftGrip:t.rightGrip).pose.position,a.origin);
         const float x=Dot(d,a.right),y=Dot(d,a.up);
-        if(!(x*x+y*y>=.055f*.055f&&Dot(d,d)<.45f*.45f)){slot=-1;return;}
-        constexpr float rad=.01745329252f;
-        const float angle=std::atan2(-y,x)/rad,pitch=360.f/items.total;
-        for(int i=0;i<items.weapons;i++){
-            const float target=270.f+(i-(items.weapons-1)*.5f)*pitch;
-            if(std::abs(std::remainder(angle-target,360.f))>=pitch*.5f-2.f)continue;
-            if(slot!=i){slot=i;since=now;}
-            if(now-since<30)return;
-            lx=int16_t(std::lround(30000*std::cos(target*rad)));
-            ly=int16_t(std::lround(-30000*std::sin(target*rad)));
-            last=i;++sent;return;
-        }
-        slot=-1;
+        const float radius=std::hypot(x,y);
+        if(!std::isfinite(radius))return;
+        const float scale=32767.f/(radius>fullThrow?radius:fullThrow);
+        lx=int16_t(std::lround(x*scale));ly=int16_t(std::lround(y*scale));
+        if(radius>peak)peak=radius;
+        ++sent;
     }
 };
 
@@ -132,43 +124,29 @@ struct Session {
     unsigned placed[2]{},failed{};
     uint64_t started{},parked{},closed{};
     bool running{};
-    // While the stock wheel is visible, wait for a short pause in the lift.
-    // Use tracking timestamps so reusing a pose cannot satisfy this test.
-    const char* initial="raised";
-    const char* last="raised";
-    uint64_t opened{},steadySince{},lastTick{};
-    Vector steadyAt{};
-    unsigned observations{},inView{};
-    void Observe(const Tracking& live,const Tracking& view,uint64_t now){
-        if(!running||draw.anchor.diameter||reach.stick)return;
-        Anchor candidate{};
-        last=Place(live,view,draw.anchor.left,now,candidate);
-        ++observations;
-        if(!candidate.diameter||!live.gamepad.valid||live.tick<opened){steadySince=0;return;}
-        ++inView;
-        const auto motion=Sub(candidate.origin,steadyAt);
-        if(!steadySince||live.tick<lastTick||live.tick-lastTick>100||Dot(motion,motion)>.025f*.025f){
-            steadySince=live.tick;steadyAt=candidate.origin;
-        }
-        lastTick=live.tick;
-        if(live.tick-steadySince<90){last="lifting";return;}
-        draw.anchor=candidate;
-        started=now; // start the movie safety timeout at placement, not button-down
-    }
+    unsigned labels[2]{},backgrounds{},views{};
+    const char* initial="anchored";
+    uint64_t opened{};
 };
 inline std::mutex guard;
 inline Session session;
 inline std::atomic<bool> active{},tagged{};
-inline void Open(const Anchor& a,uint64_t now,const char* initial="raised"){
+inline void Open(const Anchor& a,uint64_t now,const char* initial="anchored"){
     std::lock_guard lock(guard);
     unsigned next=session.draw.generation+1;
     session={};session.draw={a,{},next};session.started=now;
-    session.initial=session.last=initial;session.opened=now;
+    session.initial=initial;session.opened=now;
     session.running=true;tagged=false;active=true;
 }
-inline void Observe(const Tracking& live,const Tracking& view,uint64_t now){
+// Retry only a missed opening sample, never wait for the hand to rise.
+inline void Observe(const Tracking& live,uint64_t now){
     std::lock_guard lock(guard);
-    session.Observe(live,view,now);
+    auto& s=session;
+    if(!s.running)return;
+    if(live.valid)++s.views;
+    if(s.draw.anchor.diameter||now<s.opened||now-s.opened>250||live.tick<s.opened)return;
+    Place(live,s.draw.anchor.left,now,s.draw.anchor);
+    if(s.draw.anchor.diameter)s.started=now;
 }
 inline Session Close(uint64_t now){
     std::lock_guard lock(guard);
@@ -178,24 +156,28 @@ inline Session Close(uint64_t now){
 inline void Poll(const Tracking& t,uint64_t now,bool allowed,bool clear,int16_t& x,int16_t& y){
     std::lock_guard lock(guard);
     auto& s=session;
-    if(s.running)s.reach.Poll(s.draw.anchor,s.layout,t,now,
+    if(s.running)s.reach.Poll(s.draw.anchor,t,now,
         allowed&&s.placed[0]&&s.placed[1]&&!s.failed&&t.tick>=s.started,clear,x,y);
 }
-inline constexpr float parkPixels=6000.f,undoTwips=20.f*parkPixels;
 inline void Expire(uint64_t now){
     std::lock_guard lock(guard);
     if(!session.running&&now>=session.closed&&now-session.closed>300)tagged=false;
 }
 inline bool Recognise(float y,float z,uint64_t now,Draw& d){
-    if(!(y>-undoTwips-30000&&y<-undoTwips+60000))return false;
+    if(!(y>-3*undoTwips-30000&&y<-undoTwips+60000))return false;
+    const auto part=y<-2.5f*undoTwips?Part::Legend:y<-1.5f*undoTwips?Part::Backdrop:Part::Ring;
     std::lock_guard lock(guard);
     if(!tagged)return false;
     if(!session.running&&now>=session.closed&&now-session.closed>300){tagged=false;return false;}
-    d=session.draw;d.z=z;return true;
+    d=session.draw;d.z=z;d.part=part;
+    if(part==Part::Backdrop)++session.backgrounds;
+    return true;
 }
 inline void Placed(const Draw& d,unsigned eye,bool ok){
     std::lock_guard lock(guard);
     if(session.draw.generation!=d.generation||!session.running)return;
-    if(ok)++session.placed[eye];else ++session.failed;
+    if(!ok)++session.failed;
+    else if(d.part==Part::Legend)++session.labels[eye];
+    else ++session.placed[eye];
 }
 }
