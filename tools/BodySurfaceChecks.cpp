@@ -60,7 +60,7 @@ void checkChest(const Mesh& m){
     // Keep the cut within 2 model units below the original underarm join.
     const bool coat=m.count==223;
     const float underarm=coat?461.65f:475.21f;
-    assert(chestLine(m)<underarm&&chestLine(m)>underarm-2);
+    assert(underarmHeight(m)<underarm&&underarmHeight(m)>underarm-2);
     std::vector<std::vector<unsigned>> adj(m.nodes.size());
     for(const auto& part:m.part)for(unsigned f=0;f<part.count;f++){
         auto index=[&](unsigned k){return m.batch[part.batch].nodes[m.indices[part.first+3*f+k]];};
@@ -68,7 +68,7 @@ void checkChest(const Mesh& m){
             const unsigned a=index(k),b=index((k+1)%3);
             const auto& v=m.nodes[a];
             assert(!v.leg);
-            if(v.rest.z<chestLine(m)-.01f)
+            if(!v.rim&&chestMargin(m,v.rest)<0)
                 assert(v.cap||(v.arm&&std::abs(v.rest.x)>(coat?75.f:69.f)));
             adj[a].push_back(b);adj[b].push_back(a);
         }
@@ -89,8 +89,26 @@ void checkChest(const Mesh& m){
         connected|=left&&right&&chest;
     }
     assert(connected);
-    for(unsigned k=unsigned(m.nodes.size()-m.trim.size());k<m.nodes.size();k++)
-        assert(m.nodes[k].rim&&adj[k].size()>=2&&std::abs(m.nodes[k].rest.z-chestLine(m))<.01f);
+    unsigned k=unsigned(m.nodes.size()-m.trim.size());
+    bool front=false,left=false,right=false;
+    for(const auto& cut:m.trim){
+        const auto& v=m.nodes[k];
+        assert(v.rim&&adj[k].size()>=2);
+        const auto a=chestMargin(m,m.nodes[cut.lo].rest),b=chestMargin(m,m.nodes[cut.hi].rest);
+        assert(a<0&&b>0&&std::abs(a+(b-a)*cut.t)<.001f);
+        const float rise=v.rest.z-underarmHeight(m);
+        assert(rise>=-.01f&&rise<=44.01f);
+        if(std::abs(v.rest.x)<25&&v.rest.y<0){
+            assert(rise>(coat?40.f:38.f));
+            front=true;
+        }
+        if(rise<2){
+            left|=v.rest.x>62;
+            right|=v.rest.x<-62;
+        }
+        ++k;
+    }
+    assert(front&&left&&right);
 }
 // Check both rims against the generated surface in their own planes.
 void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,int j,float& worst){

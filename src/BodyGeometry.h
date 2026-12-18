@@ -211,14 +211,24 @@ inline uint32_t fingerprint(const uint16_t* p,unsigned n){
 // edge point follows its two posed endpoints, including during crouches.
 // The undersides of the sleeves meet the torso at Z 461.65 (coat) and
 // 475.21 (shirt). Stay just below that join in each original model.
-inline float chestLine(const Mesh& m){return m.count==223?460.f:474.f;}
+inline float underarmHeight(const Mesh& m){return m.count==223?460.f:474.f;}
+// The underarms rise with the sleeves. A horizontal cut in the unposed
+// mesh hangs much lower across the chest after posing. Raise the centre
+// more at the front than the back and taper to zero at both armholes.
+// Evaluate on the original vertices so the hem never tracks the camera.
+inline float chestMargin(const Mesh& m,V rest){
+    const bool coat=m.count==223;
+    const float centre=ramp(((coat?74.f:68.f)-std::abs(rest.x))/(coat?47.f:40.f));
+    const float front=ramp((6-rest.y)/(coat?46.f:38.f));
+    const float rise=coat?19+25*front:21+21*front;
+    return rest.z-(underarmHeight(m)+centre*rise);
+}
 inline bool trimChest(Mesh& m){
-    const float line=chestLine(m);
     // Some chest vertices share upper arm weights. Below the armpit the
     // open gap separates the hanging sleeve from those chest vertices.
     const float gap=m.count==223?75.f:69.f;
-    auto visiblePoint=[&](const Vertex& v){
-        return v.cap||v.rest.z>=line||(v.arm&&std::abs(v.rest.x)>gap);
+    auto visiblePoint=[&](const Vertex& v,float margin){
+        return v.cap||margin>=0||(v.arm&&std::abs(v.rest.x)>gap);
     };
     std::vector<uint16_t> visible;
     // Keep texture and tangent splits across materials, even at welded seams.
@@ -237,10 +247,11 @@ inline bool trimChest(Mesh& m){
                 const auto& v=m.nodes[batch.nodes[a]];
                 const auto& w=m.nodes[batch.nodes[b]];
                 // Hands and sleeves reach below the chest in the bind pose.
-                const bool keep=visiblePoint(v);
+                const float va=chestMargin(m,v.rest),vb=chestMargin(m,w.rest);
+                const bool keep=visiblePoint(v,va);
                 if(keep)polygon[n++]=uint16_t(a);
-                if(keep==visiblePoint(w))continue;
-                if(v.cap||w.cap||v.leg||w.leg||(v.rest.z>=line)==(w.rest.z>=line))return false;
+                if(keep==visiblePoint(w,vb))continue;
+                if(v.cap||w.cap||v.leg||w.leg||(va>=0)==(vb>=0))return false;
                 // Always interpolate from the lower end for identical rounding.
                 if(keep)std::swap(a,b);
                 const std::array<unsigned,3> key{part.batch,a,b};
@@ -249,7 +260,8 @@ inline bool trimChest(Mesh& m){
                     if(batch.nodes.size()>=65535)return false;
                     const unsigned lo=batch.nodes[a],hi=batch.nodes[b];
                     const V p=m.nodes[lo].rest,q=m.nodes[hi].rest;
-                    const float t=(line-p.z)/(q.z-p.z);
+                    const float below=keep?vb:va,above=keep?va:vb;
+                    const float t=-below/(above-below);
                     if(!(t>0&&t<1))return false;
                     Vertex seam{};seam.rim=true;seam.rest=lerp(p,q,t);
                     m.trim.push_back({lo,hi,t});
@@ -1110,7 +1122,7 @@ inline Deformation measure(const Mesh& m,const Shape& s,V eye){
     r.front=-10000;
     for(unsigned k=0;k<m.nodes.size();k++){
         const auto& node=m.nodes[k];
-        if(node.cap||node.arm||node.leg||(m.mode==1&&node.rest.z<chestLine(m)))continue;
+        if(node.cap||node.arm||node.leg||(m.mode==1&&!node.rim&&chestMargin(m,node.rest)<0))continue;
         V v=s.position[k]-eye;
         if(r.nearest<0||len(v)<r.nearest)r.nearest=len(v);
         if(std::abs(v.x)<40&&v.z>-200)r.front=std::max(r.front,-v.y);
