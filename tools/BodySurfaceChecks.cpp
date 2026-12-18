@@ -57,13 +57,19 @@ void load(Mesh& m,unsigned mode,bool coat){
 void checkChest(const Mesh& m){
     assert(m.trim.empty()==(m.mode==2));
     if(m.mode==2)return;
+    // Keep the cut within 2 model units below the original underarm join.
+    const bool coat=m.count==223;
+    const float underarm=coat?461.65f:475.21f;
+    assert(chestLine(m)<underarm&&chestLine(m)>underarm-2);
     std::vector<std::vector<unsigned>> adj(m.nodes.size());
     for(const auto& part:m.part)for(unsigned f=0;f<part.count;f++){
         auto index=[&](unsigned k){return m.batch[part.batch].nodes[m.indices[part.first+3*f+k]];};
         for(unsigned k=0;k<3;k++){
             const unsigned a=index(k),b=index((k+1)%3);
             const auto& v=m.nodes[a];
-            assert(!v.leg&&(v.cap||v.arm||v.rest.z>=chestLine(m)-.01f));
+            assert(!v.leg);
+            if(v.rest.z<chestLine(m)-.01f)
+                assert(v.cap||(v.arm&&std::abs(v.rest.x)>(coat?75.f:69.f)));
             adj[a].push_back(b);adj[b].push_back(a);
         }
     }
@@ -84,7 +90,7 @@ void checkChest(const Mesh& m){
     }
     assert(connected);
     for(unsigned k=unsigned(m.nodes.size()-m.trim.size());k<m.nodes.size();k++)
-        assert(m.nodes[k].rim&&adj[k].size()>=2);
+        assert(m.nodes[k].rim&&adj[k].size()>=2&&std::abs(m.nodes[k].rest.z-chestLine(m))<.01f);
 }
 // Check both rims against the generated surface in their own planes.
 void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,int j,float& worst){
@@ -280,8 +286,7 @@ void test(bool coat,unsigned mode,bool wrist=false){
                 for(auto cut:m.trim){
                     V end=s.position[k];
                     V moved=end-lerp(s.position[cut.lo],s.position[cut.hi],cut.t);
-                    assert(len(moved-p.bone[14].y*cut.fold)<.001f);
-                    assert(cut.fold>=0&&cut.fold<=(coat?8.f:0.f));
+                    assert(len(moved)<.001f);
                     assert(s.rotation[k].rigid());
                     nearEye=std::min(nearEye,len(end-at)/3);
                     angle=std::min(angle,std::acos(std::clamp(dot(unit(end-at),gaze),-1.f,1.f))/rad);

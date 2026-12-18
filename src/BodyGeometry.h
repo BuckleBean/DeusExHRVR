@@ -19,7 +19,7 @@ struct Batch {
     Bytes source;
     std::vector<unsigned> nodes;
 };
-struct CutPoint {unsigned lo,hi;float t,fold;};
+struct CutPoint {unsigned lo,hi;float t;};
 struct Edge {unsigned a,b;float length;};
 // Fixed points on the original triangles, followed through skinning. The
 // same cross sections support the sleeve and measure its width in the log.
@@ -209,9 +209,17 @@ inline uint32_t fingerprint(const uint16_t* p,unsigned n){
 // Both views fit the same clothing. Clip the private triangles in bind space
 // once, after building the complete sleeve and cloth constraints. Each new
 // edge point follows its two posed endpoints, including during crouches.
-inline float chestLine(const Mesh& m){return m.count==223?414.f:430.f;}
+// The undersides of the sleeves meet the torso at Z 461.65 (coat) and
+// 475.21 (shirt). Stay just below that join in each original model.
+inline float chestLine(const Mesh& m){return m.count==223?460.f:474.f;}
 inline bool trimChest(Mesh& m){
     const float line=chestLine(m);
+    // Some chest vertices share upper arm weights. Below the armpit the
+    // open gap separates the hanging sleeve from those chest vertices.
+    const float gap=m.count==223?75.f:69.f;
+    auto visiblePoint=[&](const Vertex& v){
+        return v.cap||v.rest.z>=line||(v.arm&&std::abs(v.rest.x)>gap);
+    };
     std::vector<uint16_t> visible;
     // Keep texture and tangent splits across materials, even at welded seams.
     std::map<std::array<unsigned,3>,uint16_t> split;
@@ -229,10 +237,10 @@ inline bool trimChest(Mesh& m){
                 const auto& v=m.nodes[batch.nodes[a]];
                 const auto& w=m.nodes[batch.nodes[b]];
                 // Hands and sleeves reach below the chest in the bind pose.
-                const bool keep=v.arm||v.cap||v.rest.z>=line;
+                const bool keep=visiblePoint(v);
                 if(keep)polygon[n++]=uint16_t(a);
-                if(keep==(w.arm||w.cap||w.rest.z>=line))continue;
-                if(v.arm||w.arm||v.cap||w.cap||v.leg||w.leg)return false;
+                if(keep==visiblePoint(w))continue;
+                if(v.cap||w.cap||v.leg||w.leg||(v.rest.z>=line)==(w.rest.z>=line))return false;
                 // Always interpolate from the lower end for identical rounding.
                 if(keep)std::swap(a,b);
                 const std::array<unsigned,3> key{part.batch,a,b};
@@ -244,10 +252,7 @@ inline bool trimChest(Mesh& m){
                     const float t=(line-p.z)/(q.z-p.z);
                     if(!(t>0&&t<1))return false;
                     Vertex seam{};seam.rim=true;seam.rest=lerp(p,q,t);
-                    // The coat's open lapels expose two corners from above.
-                    // Turn only the lower front edge back into the garment.
-                    const float fold=m.count==223?8*ramp((-seam.rest.y-32)/16):0;
-                    m.trim.push_back({lo,hi,t,fold});
+                    m.trim.push_back({lo,hi,t});
                     batch.nodes.push_back(unsigned(m.nodes.size()));
                     m.nodes.push_back(seam);
                     unsigned char data[52];
@@ -979,7 +984,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     }
     unsigned seam=unsigned(pos.size()-m.trim.size());
     for(const auto& cut:m.trim){
-        pos[seam]=lerp(pos[cut.lo],pos[cut.hi],cut.t)+p.bone[14].y*cut.fold;
+        pos[seam]=lerp(pos[cut.lo],pos[cut.hi],cut.t);
         const auto& a=s.rotation[cut.lo];const auto& b=s.rotation[cut.hi];
         s.rotation[seam++]=basis(lerp(a.x,b.x,cut.t),lerp(a.z,b.z,cut.t));
     }
