@@ -255,18 +255,24 @@ inline bool NeutralWrist(Matrix* palette,unsigned count,const std::array<bool,22
     for(unsigned j:{3u,7u,11u,15u})palette[129].m[j]=old.m[j];
     return Finite(palette[129]);
 }
-inline bool RestLeft(Matrix* palette,unsigned count,const std::array<bool,223>& selected,
-                     const Matrix& frame,const Matrix& target){
-    if(!palette || (count!=223 && count!=162) || !selected[101] || !Finite(target))return false;
+// Place an empty hand without carrying over the gun animation's finger curl.
+inline bool RestHand(Matrix* palette,unsigned count,const std::array<bool,223>& selected,
+                     const Matrix& frame,const Matrix& target,bool left){
+    const unsigned first=left?100u:129u;
+    if(!palette || (count!=223 && count!=162) || !selected[first+1] || !Finite(target))return false;
     Matrix inverse{};if(!Invert(frame,inverse))return false;
     auto delta=CameraMath::Multiply(inverse,target);
     if(!Finite(delta))return false;
-    for(unsigned i=0;i<223;i++)if(selected[i] && (i<100 || i>116 || !Finite(palette[i])))return false;
-    for(unsigned i=100;i<=116;i++)if(selected[i]){
+    for(unsigned i=0;i<223;i++)if(selected[i] && (i<first || i>first+16 || !Finite(palette[i])))return false;
+    for(unsigned i=first;i<=first+16;i++)if(selected[i]){
         auto old=palette[i];palette[i]=delta;
         for(unsigned j: {3u,7u,11u,15u})palette[i].m[j]=old.m[j];
     }
     return true;
+}
+inline bool RestLeft(Matrix* palette,unsigned count,const std::array<bool,223>& selected,
+                     const Matrix& frame,const Matrix& target){
+    return RestHand(palette,count,selected,frame,target,true);
 }
 
 }

@@ -1805,6 +1805,18 @@ std::atomic<bool> readerOpen{};
 // While it is open the frozen view is left alone and the gameplay button layout is
 // kept, so the button being held to show the wheel keeps working.
 std::atomic<bool> wheelOpen{};
+// QuickSelector closes before the next camera update. Keep its visual override
+// separate from wheelOpen (input), through submission of the last paused scene.
+std::atomic<bool> wheelHandsPending{};
+std::atomic<unsigned> wheelHandPoses{},wheelGunHidden{},wheelSamples{};
+thread_local bool wheelHandDrawing{};
+struct WheelSample {
+    Transport::TrackingReader reader;
+    Transport::Tracking grips{};
+    uint64_t frame=UINT64_MAX;
+    double seconds{};
+};
+WheelSample wheelSample; // stateMutex, never published as a camera or weapon pose
 // controllerRaw is the muzzle BEFORE fubar's per-weapon grip offset is applied.
 // muzzle carries that offset, which is right for the gun and wrong for the
 // hand: the offset is a property of the weapon, not of where Mark's hand is.
@@ -5937,6 +5949,66 @@ CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
     return m;
 }
 
+// Only the normal first-person camera. Never extend the lifetime of a weapon,
+// aim, interaction or camera pose to get around the tracking freshness check.
+bool WheelHandsLocked() {
+    return wheelHandsPending && current.active && requested && referenceValid &&
+        current.playerInstance && experimentalMotionControls && controllerHands &&
+        controllerHandsMode==15 && controllerHandsModelAlignment.load() &&
+        activeCameraIsPlayer && cameraModeIndex.load()==0 && !handsSuspendedByMode &&
+        !handsFarFromBody && !holdingPlayerBase && !conversationCamera && !readerOpen &&
+        !gameMenuOpen && !screenReasons && !immersiveScopeActive && !scopeScreen;
+}
+void NoteWheel(bool open){
+    wheelOpen=open;
+    if(!open)return;
+    const bool live=controllerHands && controllerHandsMode==15 && controllerHandsModelAlignment &&
+        !handsConfigPath.empty() && GetPrivateProfileIntW(L"VR",L"WheelHands",1,handsConfigPath.c_str())!=0;
+    wheelHandsPending=live;
+    if(live){
+        if(DiagnosticOptions::hands){wheelHandPoses=0;wheelGunHidden=0;wheelSamples=0;}
+        // Drop the support pose and steering without changing the held
+        // buttons. Never snap a held grip onto a newly selected weapon.
+        leftNearWeaponTick=0;leftSteerTick=0;++twoHandCancelGeneration;
+        PublishTwoHandHud(0,nullptr);PublishTwoHandHud(1,nullptr);
+    }
+}
+void BeginCameraPosesLocked(){
+    weaponPose={};unarmedHandPose={};
+    // Under the same lock that replaces current and resolves the new holder.
+    // Closing the wheel alone still leaves the old camera in place.
+    if(wheelHandsPending && !wheelOpen){
+        wheelHandsPending=false;
+        wheelSample={};
+    }
+}
+// One sample for the player, both eyes and wrist HUD. Keep the reference,
+// player position, view and eye poses fixed at the game's paused camera.
+const WheelSample& WheelSampleLocked() {
+    const auto frame=frameId.load();
+    if(wheelSample.frame!=frame){
+        wheelSample.frame=frame;
+        Transport::Tracking live{};
+        if(wheelSample.reader.Read(channel,live,GetTickCount64())){
+            if(live.id!=wheelSample.grips.id || !wheelSample.grips.valid){
+                wheelSample.seconds=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                if(DiagnosticOptions::hands)++wheelSamples;
+            }
+            wheelSample.grips=live;
+        }else wheelSample.grips={};
+    }
+    return wheelSample;
+}
+void SubmitHandActor(void* self,void* matrix,void* args,void* owner,float scale,bool wheel) {
+    handDrawScale=scale;
+    ++handDraws;handDrawing=true;wheelHandDrawing=wheel;handPrimIndex=0;
+#if defined(_M_IX86)
+    BodyView::Actor bodyActor{uintptr_t(owner)};
+#endif
+    originalActorDraw(self,matrix,args);
+    wheelHandDrawing=false;handDrawing=false;
+    handPrimPieces.store(handPrimIndex);
+}
 void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
     FullBodyTrace::ActorScope traceActor;
     if(FullBodyTrace::enabled.load(std::memory_order_relaxed))FullBodyTrace::actor(frameId.load(),self);
@@ -5974,6 +6046,19 @@ void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
            *reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8)==current.playerInstance)return;
     }
     if(experimentalMotionControls && (controllerHideArms || controllerHands)) {
+        if(wheelHandsPending){
+            auto instance=*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8);
+            float scale{};
+            {
+                std::lock_guard lock(stateMutex);
+                if(WheelHandsLocked() && instance==current.playerInstance)scale=current.scale;
+            }
+            if(scale>0){
+                if(HandDrawDiagnostic::hookStatus.load()==1)
+                    SubmitHandActor(self,matrix,args,instance,scale,true);
+                return;
+            }
+        }
         auto pose=ReadWeaponPose(false,MuzzleQueryDiagnostic::Camera,nullptr,true);
         const float worldScale=pose.scale; // one scale for the entire actor draw
         // A holstered/missing muzzle must not hide the unarmed hand.
@@ -6062,14 +6147,7 @@ void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
                 }
             }
             if(!handNativeMuzzleValid)if(DiagnosticOptions::hands)handUnarmedDraws.fetch_add(1);
-            handDrawScale=pose.scale;
-            ++handDraws;handDrawing=true;handPrimIndex=0;
-#if defined(_M_IX86)
-            BodyView::Actor bodyActor(uintptr_t(pose.owner));
-#endif
-            originalActorDraw(self,matrix,args);
-            handDrawing=false;
-            handPrimPieces.store(handPrimIndex);
+            SubmitHandActor(self,matrix,args,pose.owner,pose.scale,false);
             // One write per draw for the first three draws, then never again:
             // the structure is what is wanted, not a per-frame stream.
             if(DiagnosticOptions::hands && handPrimLogged<3) {
@@ -6230,18 +6308,22 @@ void LeftHandedSummary() {
 }
 bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n) {
     CameraMath::Matrix target{},leftTarget{};bool leftValid=false;uint32_t gripBits{};
+    const bool wheel=wheelHandDrawing;
 #if defined(_M_IX86)
     BodyView::Input body{};
 #endif
     {
         std::lock_guard lock(stateMutex);
+        if(wheel&&!WheelHandsLocked())return false;
+        const auto& tracking=wheel?WheelSampleLocked().grips:current.tracking;
+        const auto now=GetTickCount64();
         if(!requested || !current.active || !referenceValid || screenReasons || current.scale!=handDrawScale ||
-           !ModelHandAlignment::GripTarget(current.tracking,GetTickCount64(),current.controllerBase,reference,current.scale,target)) {
+           !ModelHandAlignment::GripTarget(tracking,now,current.controllerBase,reference,current.scale,target)) {
             if(DiagnosticOptions::hands)++modelHandNoGrip;return false;
         }
         if(controllerHandsLeft.load())leftValid=
-            ModelHandAlignment::GripTarget(current.tracking,GetTickCount64(),current.controllerBase,reference,current.scale,leftTarget,true);
-        gripBits=current.tracking.reserved;
+            ModelHandAlignment::GripTarget(tracking,now,current.controllerBase,reference,current.scale,leftTarget,true);
+        gripBits=tracking.reserved;
 #if defined(_M_IX86)
         if(BodyView::mode.load()&&leftValid&&activeCameraIsPlayer.load()&&!holdingPlayerBase&&
            !handsAsideForScope.load()&&!handsSuspendedByMode.load()&&!handsFarFromBody.load()&&
@@ -6251,7 +6333,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
             body.owner=uintptr_t(current.playerInstance);
             if(current.bodySeconds>0){
                 body.player=current.bodyPlayer;
-                body.motionSeconds=current.bodySeconds;
+                body.motionSeconds=wheel?wheelSample.seconds:current.bodySeconds;
                 body.world.p={eye[12],eye[13],body.player.z};
                 body.height=eye[14]-body.player.z;
                 body.down=-std::asin(std::clamp(eye[10],-1.f,1.f))/BodyView::rad;
@@ -6265,7 +6347,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
     CameraMath::Matrix frame{};ModelHandAlignment::V pivot{};
     InteractionCurl::Definition curl,pinchCurl,leftPinch;
     if(!NativeModelFrame(model,plan,frame,pivot,controllerHandsInteractCurl?&curl:nullptr,controllerHandsInteractCurl?&pinchCurl:nullptr)){if(DiagnosticOptions::hands)++modelHandBadModel;return false;}
-    auto pose=ReadWeaponPose(false,MuzzleQueryDiagnostic::Camera,nullptr,true);
+    auto pose=wheel?WeaponPose{}:ReadWeaponPose(false,MuzzleQueryDiagnostic::Camera,nullptr,true);
     bool capture=HandWeaponMotionDiagnostic::enabled && HandWeaponMotionDiagnostic::Wanted(0,frameId.load());
     HandWeaponMotionDiagnostic::Sample motion{};
     if(capture){MotionContext(motion,pose,0);motion.count=2;motion.before[0]=palette[129];motion.before[1]=palette[130];}
@@ -6281,7 +6363,9 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
     std::array<CameraMath::Matrix,17> nativeLeft{};CameraMath::Matrix twoHandDelta{};bool twoHandPaired=false;
     const bool haveNativeLeft=twoHandedWeapons&&pose.nativeRequested&&!readingGunHand&&n>116;
     if(haveNativeLeft)for(unsigned i=0;i<17;i++)nativeLeft[i]=palette[100+i];
-    if(pose.nativeRequested&&!readingGunHand){
+    if(wheel){
+        if(!ModelHandAlignment::RestHand(palette,n,plan->bones,frame,target,false))return false;
+    }else if(pose.nativeRequested&&!readingGunHand){
         CameraMath::Matrix skin{},delta{};
         bool paired=pose.active && ReadNativePalm(pose,skin,delta);
         if(capture){motion.nativeValid=paired;motion.skin=skin;motion.delta=delta;}
@@ -6316,7 +6400,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         ModelHandAlignment::RestLeft(palette,n,plan->leftBones,leftFrame,leftTarget);
     CameraMath::Matrix physicalMirror{};
     const bool havePhysicalMirror=leftHanded&&ModelHandAlignment::MirrorAcross(target,physicalMirror);
-    const float onWeapon=twoHandedWeapons&&!readingGunHand&&(!leftHanded||havePhysicalMirror)?TwoHandStep(palette,plan->leftBones,leftFrame,leftMoved,nativeLeft,haveNativeLeft,
+    const float onWeapon=twoHandedWeapons&&!wheel&&!readingGunHand&&(!leftHanded||havePhysicalMirror)?TwoHandStep(palette,plan->leftBones,leftFrame,leftMoved,nativeLeft,haveNativeLeft,
         twoHandDelta,twoHandPaired,leftTarget,pose.gripTarget,handDrawScale,pose.weapon,pose.muzzle,
         leftHanded?Transport::RightGrip(gripBits):Transport::LeftGrip(gripBits),pose.holder,pose.active,
         leftHanded?&physicalMirror:nullptr):0.f;
@@ -6332,7 +6416,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         // A known weapon keeps the strict check. With no weapon pose yet, ask the holder.
         const auto emptyTick=rightHandEmptyTick.load(std::memory_order_relaxed);
         const bool holderEmpty=!known&&curl.valid&&emptyTick&&now>=emptyTick&&now-emptyTick<250;
-        const bool rightFree=InteractionCurl::Eligible(known,curl.valid,flags,pending)||holderEmpty;
+        const bool rightFree=wheel?curl.valid:InteractionCurl::Eligible(known,curl.valid,flags,pending)||holderEmpty;
         const uintptr_t rightOwner=known?uintptr_t(weapon):uintptr_t(model);
         // ReaderFist: the hand holding a readable sheet closes. The model's right hand is the gun hand
         // (the visual left in left-handed mode), its left the support hand.
@@ -6348,7 +6432,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
             static thread_local InteractionCurl::GripEnvelope rightGrip,leftGrip;
             const float right=rightGrip.Update(now,frameId.load(),rightOwner,rightFree||(gunHandReads&&readingGunHand),gunHandReads?1.f:
                 // Left-handed mode: the model's right hand ends up as the visual left hand.
-                InteractionCurl::GripTarget(leftHanded?Transport::LeftGrip(gripBits):Transport::RightGrip(gripBits),!leftHanded&&GamepadBridge::InteractionVisualHeld(now)));
+                InteractionCurl::GripTarget(leftHanded?Transport::LeftGrip(gripBits):Transport::RightGrip(gripBits),!wheel&&!leftHanded&&GamepadBridge::InteractionVisualHeld(now)));
             if(right>0)InteractionCurl::Apply(palette,n,rightPose,right);
             bool leftReady=leftMoved&&leftPose.valid;
             for(unsigned i=101;leftReady&&i<=116;i++)leftReady=plan->leftBones[i];
@@ -6358,7 +6442,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
             if(left>0&&onWeapon<1)InteractionCurl::Apply(palette,n,leftPose,left*(1-onWeapon));
         } else {
             static thread_local InteractionCurl::Envelope envelope;
-            float amount=envelope.Update(now,frameId.load(),rightOwner,rightFree||(gunHandReads&&readingGunHand),gunHandReads||GamepadBridge::InteractionVisualHeld(now));
+            float amount=envelope.Update(now,frameId.load(),rightOwner,rightFree||(gunHandReads&&readingGunHand),gunHandReads||(!wheel&&GamepadBridge::InteractionVisualHeld(now)));
             if(amount>0)InteractionCurl::Apply(palette,n,gunHandReads?rightPose:curl,amount);
         }
     }
@@ -6389,7 +6473,8 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
     }
 #endif
 
-    if(DiagnosticOptions::hands)++modelHandApplied;return true;
+    if(DiagnosticOptions::hands){++modelHandApplied;if(wheel)++wheelHandPoses;}
+    return true;
 }
 void __cdecl SkeletonHook(void* model,void* bones,uint32_t flags,uint32_t count,void* state) {
     const float worldScale=handDrawScale;
@@ -7327,6 +7412,18 @@ void __cdecl SkeletonHook(void* model,void* bones,uint32_t flags,uint32_t count,
     ++controllerDraws;
 }
 void __fastcall WeaponDrawHook(void* self,void*,void* matrix,void* args) {
+    // Compare identities only. The gun can already be in the middle of being
+    // replaced during close. Do not query its old muzzle or suppress other guns.
+    bool wheel=false;
+    if(wheelHandsPending){
+        std::lock_guard lock(stateMutex);
+        wheel=WheelHandsLocked();
+        if(wheel && weaponPose.instance && weaponPose.owner==current.playerInstance &&
+           *reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8)==weaponPose.instance){
+            if(DiagnosticOptions::hands)++wheelGunHidden;
+            return;
+        }
+    }
     // Readables on the gun hand: the player's held weapon is not drawn while the reader is open.
     if(readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed) &&
        readerHidesGun.load(std::memory_order_relaxed) && readerLeftHand.load(std::memory_order_relaxed)==leftHanded) {
@@ -7335,7 +7432,7 @@ void __fastcall WeaponDrawHook(void* self,void*,void* matrix,void* args) {
     }
     auto previous=controllerDrawing;auto savedDelta=controllerDelta;controllerDrawing=false;
     auto savedMotionPose=motionDrawPose;
-    if(experimentalMotionControls) {
+    if(experimentalMotionControls && !wheel) {
         auto drawable=static_cast<unsigned char*>(self);
         auto pose=ReadWeaponPose(true,MuzzleQueryDiagnostic::Draw,*reinterpret_cast<void**>(drawable+8));
         if(pose.active && !pose.nativeCover && *reinterpret_cast<void**>(drawable+8)==pose.instance) {
@@ -7596,7 +7693,7 @@ void __fastcall UpdateHook(void* self,void*) {
         current.nativeHeading=false;
         current.leveled=false;
         current.inputIndex=~0u;
-        weaponPose={};unarmedHandPose={};
+        BeginCameraPosesLocked();
         auto manager=static_cast<unsigned char*>(self);
         auto active=*reinterpret_cast<unsigned char**>(manager+0x30);
         const bool nativeScope=ScreenMode::Scope(base,manager);
@@ -8661,7 +8758,16 @@ bool Match(const CameraMath::Matrix& viewport,const CameraMath::Matrix& player) 
 }
 void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* depth,void* source,void* sourceDepth,uint32_t flags) {
     Snapshot snapshot;
-    {std::lock_guard lock(stateMutex);snapshot=current;}
+    {
+        std::lock_guard lock(stateMutex);snapshot=current;
+        if(WheelHandsLocked()){
+            // Only the wrist panels use these. Keep the original eye pair,
+            // tracking ID and timestamp for projection and head reprojection.
+            const auto& live=WheelSampleLocked().grips;
+            snapshot.tracking.leftGrip=live.leftGrip;
+            snapshot.tracking.rightGrip=live.rightGrip;
+        }
+    }
     alignas(16) unsigned char adjusted[0xf0];
     SceneTrace trace{};trace.event=1;trace.reason=1;
     if(viewport){auto v=static_cast<float*>(viewport);trace.fov=v[8];trace.nearZ=v[6];trace.farZ=v[7];trace.viewport=CameraMath::Load(v+12);}
@@ -9145,7 +9251,7 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
     bool scoped;float turnedDegrees{},offsetMetres{};
     {
         std::lock_guard lock(stateMutex);
-        scoped=gun?current.scopeValid:immersiveScopeActive;
+        scoped=gun?(current.scopeValid&&!WheelHandsLocked()):immersiveScopeActive;
         if(gun&&scoped) {
             const auto& h=current.tracking.head;const auto& s=current.scopeEye.pose;
             const auto r=CameraMath::Multiply(CameraMath::Inverse(h.orientation),s.orientation);
@@ -9244,7 +9350,10 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
 // inputs. The eyes keep their offsets from the head, the game world stays where it
 // is and the screen comes out level. Runs under stateMutex, once per frozen pose.
 void LevelFrozenView(uint64_t frame) {
-    if(updatedSincePresent || !current.active)presentsWithoutUpdate=0;else ++presentsWithoutUpdate;
+    // Time spent choosing a weapon must not trigger loading-screen leveling
+    // on the first present after release, before the camera has resumed.
+    if(updatedSincePresent || !current.active || (wheelOpen&&wheelHandsPending))presentsWithoutUpdate=0;
+    else ++presentsWithoutUpdate;
     updatedSincePresent=false;
     if(!levelMenu || !current.active || current.leveled)return;
     if(wheelOpen)return; // the wheel pauses gameplay; leave the view as it is
@@ -9331,11 +9440,13 @@ void __cdecl NoteScreen(int index,void* self) {
             }
         }
     }
-    else wheelOpen=open;
+    else NoteWheel(open);
     FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")) {
         fprintf(f,"screen %s %s self=%p frame=%llu",screenHooks[index].name,screenHooks[index].event,self,frameId.load());
         if(open && index>=2 && index<6)fprintf(f," leftHand=%d",int(readerLeftHand.load()));
         if(!open && index>=2 && index<6)fprintf(f," gunDrawsHidden=%llu",(unsigned long long)readerGunHidden.exchange(0));
+        if(index==7 && wheelHandsPending && DiagnosticOptions::hands)
+            fprintf(f," wheelSamples=%u handPoses=%u gunDrawsHidden=%u",wheelSamples.load(),wheelHandPoses.load(),wheelGunHidden.load());
         fprintf(f,"\n");fclose(f);
     }
 }
@@ -10061,7 +10172,11 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     }
     f6Down=f6;f9Down=f9;return completed;
 }
-void SetChannel(Transport::Header* header){std::lock_guard lock(stateMutex);channel=header;trackingReader={};if(!header){current.active=false;referenceValid=false;}}
+void SetChannel(Transport::Header* header){
+    std::lock_guard lock(stateMutex);
+    channel=header;trackingReader={};wheelSample={};
+    if(!header){current.active=false;referenceValid=false;wheelHandsPending=false;}
+}
 // Local patch (snap turn): the game's own camera heading while full tracked VR
 // is showing gameplay. False in menus, terminals, scope and other screen modes.
 // Bits 32 (in-game menu) and 64 (e-reader, news reader) select [ScreenButtons] only;
