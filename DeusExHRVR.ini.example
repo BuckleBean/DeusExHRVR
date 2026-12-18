@@ -763,8 +763,8 @@ BobTrace=0
 ; they were. At most 300 samples, no oftener than one every two seconds.
 ; Installs two extra native probes while on; leave at 0 for play.
 InteractionDiagnosticLog=0
-; Optional hand mesh/draw/muzzle diagnostics. Collection and background flush
-; are disabled at 0. Rendering, validation and calibration remain functional.
+; Optional hand mesh/draw/muzzle diagnostics and wheel frame counts on close.
+; No image capture. Set to 0 to stop both. Rendering and calibration still work.
 HandDiagnosticLog=0
 ; Hand/weapon motion observations, optional; restart to apply.
 HandWeaponMotionLog=0

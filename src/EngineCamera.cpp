@@ -10248,6 +10248,8 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     scenes.Complete(frame);
     lastWorld={};
     if(completed.mode==1 && completed.eyeMask!=3)completed.mode=2;
+    if(DiagnosticOptions::hands)
+        completed.coverState|=Transport::WheelFrameLog|(wheelOpen?Transport::WheelFrameOpen:0u);
     static uint32_t lastMode=99;
     if((DiagnosticOptions::runtime && completed.mode!=lastMode) || capture) {
         FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")) {

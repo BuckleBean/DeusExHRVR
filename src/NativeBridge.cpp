@@ -3,6 +3,7 @@
 #include "PairHistory.h"
 #include "PairCapture.h"
 #include "FrameCapture.h"
+#include "WheelFrameStats.h"
 #include "ControllerInput.h"
 #include "DirectionConfig.h"
 #include "SettingsMenuDraw.h"
@@ -22,6 +23,7 @@
 #include <vector>
 #include <array>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdarg>
@@ -43,6 +45,15 @@ void Log(const char* fmt, ...) {
     FILE* f{}; if (!fopen_s(&f,"DeusExHRVR.log","a")) {
         fprintf(f,"[%llu] %s\n",GetTickCount64(),line); fclose(f);
     }
+}
+void ReportWheelFrames(const WheelFrameStats::Counts& before,const WheelFrameStats::Counts& held){
+    auto write=[](const char* phase,const WheelFrameStats::Counts& c){
+        Log("Wheel frames %s source=%llu-%llu frames=%u reused=%u sourceGaps=%llu incomplete=%u screen=%u headUntracked=%u runtimeSkipped=%u empty=%u endErrors=%u maxIntervalMs=%.2f",
+            phase,c.first,c.last,c.frames,c.reused,c.gaps,c.incomplete,c.screen,c.lostHead,
+            c.skipped,c.empty,c.errors,double(c.maxGapUs)/1000.);
+    };
+    if(before.frames)write("before",before);
+    write("held",held);
 }
 // The companion can still receive XR ticks when the game stops presenting.
 // Never send a synchronous message to a potentially hung game window.
@@ -103,6 +114,7 @@ struct Bridge {
     std::vector<XrSwapchainImageD3D11KHR> images;
     XrPosef anchor{{0,0,0,1},{0,0,-2}};
     uint64_t pairs=0, sourceFrame=0, nextRetry=0;
+    WheelFrameStats wheelFrames;
     HeadsetDisplay::Settings display{};
     PFN_xrGetDisplayRefreshRateFB getRefresh{};
     uint64_t rateTick=0,ratePairs=0;
@@ -453,6 +465,7 @@ struct Bridge {
         swapchain=XR_NULL_HANDLE; width=height=0;
     }
     void Reset() {
+        wheelFrames.Finish(ReportWheelFrames);
         history.Reset();historyArmed=false;f10Down=false;
         DestroySwapchain();
         menuImages.clear();if(menuChain)xrDestroySwapchain(menuChain);menuChain=XR_NULL_HANDLE;
@@ -681,7 +694,7 @@ struct Bridge {
             return {ImageAdjust::Decode(menuGame.brightness),ImageAdjust::Decode(menuGame.contrast)};
         return imageSaved;
     }
-    void Frame(ID3D11Texture2D* pair,UINT h,bool swap,bool capture,bool recenter) {
+    void Frame(ID3D11Texture2D* pair,UINT h,bool swap,bool capture,bool recenter,bool fresh) {
         static uint32_t startupFrames{};
         bool trace=++startupFrames<=8;
         if(trace)Log("XR startup frame=%u source=%llu state=%d running=%d: enter",startupFrames,sourceFrame,state,running);
@@ -919,7 +932,13 @@ struct Bridge {
         if(fs.shouldRender&&layerCount&&DrawMenu())layers[layerCount++]=reinterpret_cast<XrCompositionLayerBaseHeader*>(&menuLayer);
         XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO}; ei.displayTime=fs.predictedDisplayTime;
         ei.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE; ei.layerCount=layerCount; ei.layers=layers;
-        if(Good(xrEndFrame(session,&ei),"xrEndFrame")) {
+        const bool ended=Good(xrEndFrame(session,&ei),"xrEndFrame");
+        if((renderInfo.coverState&Transport::WheelFrameLog)||wheelFrames.lastTime){
+            const auto now=std::chrono::steady_clock::now().time_since_epoch();
+            wheelFrames.Observe(renderInfo,sourceFrame,fresh,std::chrono::duration_cast<std::chrono::microseconds>(now).count(),
+                tracking.valid&&(tracking.reserved&Transport::HeadTracked),fs.shouldRender!=0,layerCount,ended,ReportWheelFrames);
+        }
+        if(ended) {
             if(trace)Log("XR startup: after xrEndFrame layers=%u",layerCount);
             if(layerCount) {
                 pairs++;
@@ -976,7 +995,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
         bridge.owner=chain;
     }
     if(!bridge.Poll()) {bridge.Reset();bridge.nextRetry=GetTickCount64()+5000;return;}
-    bridge.Frame(pair,h,swap,capture,recenter);
+    bridge.Frame(pair,h,swap,capture,recenter,fresh);
     if(bridge.failed) {bridge.Reset();bridge.failed=false;bridge.nextRetry=GetTickCount64()+5000;}
 }
 void Shutdown() {std::lock_guard lock(mutex);bridge.Reset();}

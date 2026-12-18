@@ -13,7 +13,7 @@
 namespace DeveloperSettings {
 struct Diagnostic {const wchar_t* key;const wchar_t* label;const wchar_t* help;};
 inline constexpr Diagnostic Diagnostics[]={
- {L"HandDiagnosticLog",L"Hand poses / rendering",L"Hand mesh, draw and muzzle diagnostics.\nRecords new observations."},
+ {L"HandDiagnosticLog",L"Hand poses / rendering",L"Hand mesh, draw and muzzle diagnostics.\nCounts VR frames around wheel use."},
  {L"HandWeaponMotionLog",L"Hand / weapon motion",L"Tracks hand and weapon motion.\nEnable only for a motion investigation."},
  {L"HandPunchLog",L"Hand / weapon hits",L"Hits, refused hits and missed swings.\nRequires the relevant hit feature."},
  {L"HandTakedownLog",L"Hit takedown diagnostics",L"Native hit / takedown diagnostics.\nDepends on the tested hit path."},

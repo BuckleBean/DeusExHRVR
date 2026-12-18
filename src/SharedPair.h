@@ -122,6 +122,9 @@ struct alignas(8) Tracking {
 // marker*: the grenade landing marker for this frame (transport 21), in the
 // same OpenXR space as tracking. markerState bit 0 = show it; bit 1 =
 // markerNormal holds the facing of the surface it lies on (unit, OpenXR).
+// coverState bit 0 shows the crosshair. Two previously unused bits tag
+// the actual submitted pair for optional wheel counts. Layout unchanged.
+inline constexpr uint32_t WheelFrameLog=1u<<1, WheelFrameOpen=1u<<2;
 struct RenderInfo {Tracking tracking;uint32_t mode,eyeMask;float markerPosition[3];uint32_t markerState;float markerNormal[3];uint32_t markerReserved/*fade darkness, 0 none to 255 black*/;float coverPosition[3];uint32_t coverState;
     // Transport 29: where each hand's interaction line lands, [0] right, [1] left, in tracking space. State bit 0 right, bit 1 left.
     // hitHaptics: controller pulses from hits (HitHaptics.h); was an unused reserved word, so layout and Version are unchanged.

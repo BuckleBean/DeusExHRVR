@@ -428,7 +428,7 @@ These are new in 0.8.0 and on by default unless noted. Each has an off switch in
 - **Scope gesture log** (`ScopeGestureLog=1`, default 0). Writes `DeusExHRVR-scope-gesture.log` while the gun is near your face: where the controller is relative to your head and which raise-to-eye limit it misses. For headsets where raising the gun to the eye never starts the scope.
 - **Scope reticles stay with the crosshair off** (`KeepScopeReticle=1`, default). With Crosshair set to Off, the scope, crossbow scope, metering scope and rocket launcher reticles were hidden too; they now stay, as in the game with its own Show Reticle turned off. `KeepScopeReticle=0` hides them as before.
 - **Human hands** (`ControllerHandsHuman=1` by default under `[VR]`). Before surgery, the mod uses Jensen's human hands when the game provides his pre-surgery player model. This model supports hands only, even with + Arms or + Body selected. Set `ControllerHandsHuman=0` to skip this model without affecting augmented hands.
-- **Weapon wheel** (hold Right B by default). The wheel opens at your weapon hand, even at your side. Look toward your hand to see the ring and the game's instructions below it. Both stay put while you move. Head tracking stays live while gameplay pauses.
+- **Weapon wheel** (hold Right B by default). The wheel opens at your weapon hand, even at your side. It tilts halfway from upright toward your head at opening. Look toward your hand to see the ring and the game's instructions below it. Both stay put while you move. Head tracking stays live while gameplay pauses.
   - In **VR Settings → Controls → Weapon wheel**, turn **Hand-centered wheel** on or off and adjust **Wheel size** from 14 to 30 inches in 2-inch steps. Save and reopen the wheel. The ring and prompts resize together. Hand travel stays the same. The default diameter is 18 inches (`HandWheelSizeInches=18` under `[VR]`). An unsupported size uses the default.
   - Move your hand like the left stick. Four inches from the center gives full deflection. All items are available, including grenades and consumables. Check the highlight before releasing the button. Left stick click clears a consumable selection. Moving the physical stick or using that click takes over for the rest of this opening.
   - Gameplay still pauses. Both tracked hands stay free and the held weapon is hidden. To steady a weapon with both hands afterward, release and squeeze the support grip again.
@@ -523,11 +523,17 @@ changes through the VR settings menu still apply live.
 
 For a specific investigation, enable the relevant `[VR]` key and restart:
 `InteractionDiagnosticLog=1` for targeting probes, `HandDiagnosticLog=1` for hand
-mesh/draw/muzzle observations, `RuntimeDiagnosticLog=1` for periodic runtime and
+mesh/draw/muzzle observations and wheel frame counts, `RuntimeDiagnosticLog=1` for periodic runtime and
 controller status, or `HandConfigLiveReload=1` to poll hand INI settings while
 running. Each defaults to 0. `HandWeaponMotionLog` remains separately opt-in.
 `MovementResponseLog` is retired and has no effect. Rendering, hand validation,
 calibration, startup/error messages and explicitly requested captures remain.
+
+**Hand poses / rendering** in the developer settings also controls `HandDiagnosticLog` on Save.
+While enabled, the companion summarizes frames before and during each weapon wheel hold in
+`DeusExHRVR.log` on close. Counts cover reused images, gaps in game frame numbers, incomplete
+stereo views, tracking and OpenXR submissions. This takes no pictures. Set `HandDiagnosticLog=0`
+to disable these counts along with the hand diagnostics.
 
 **Scope style** (VR Settings > View & HUD > Camera & scope > Scope: OFF, FULL VIEW or LENS;
 `ScopeStyle=Lens` by default, or `FullView`; raise-to-eye scope on by default (`ImmersiveScope=1`),

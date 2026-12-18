@@ -58,7 +58,13 @@ inline const char* Place(const Tracking& t,bool left,uint64_t now,Anchor& out){
     }
     if(!(Dot(right,right)>.001f))right={1,0,0};
     right=Scale(right,1/std::sqrt(Dot(right,right)));
-    out={grip.pose.position,grip.pose.position,right,Cross(right,normal),diameter,left};
+    // Tip halfway back toward vertical about the wheel's own horizontal
+    // axis. Keep that axis even at the hip so reducing pitch adds no roll.
+    // This basis drives both the artwork and the virtual stick.
+    auto up=Cross(right,normal);
+    const float tip=.5f*std::atan2(-normal.y,up.y);
+    up=Sub(Scale(up,std::cos(tip)),Scale(normal,std::sin(tip)));
+    out={grip.pose.position,grip.pose.position,right,up,diameter,left};
     return "anchored";
 }
 

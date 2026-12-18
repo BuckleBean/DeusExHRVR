@@ -1,5 +1,6 @@
 // Standalone offline checks. cl /std:c++20 /EHsc /DNOMINMAX /I src tools\HandWheelChecks.cpp
 #include "HandWheelMovie.h"
+#include "WheelFrameStats.h"
 #include <cassert>
 #include <cstdio>
 #include <map>
@@ -144,8 +145,56 @@ static void interaction(const Anchor& a,Tracking t){
     printf("PASS %s wheel blur opt-out, ownership, first frame, busy grip, failure, close and reopen\n",a.left?"left":"right");
     Reach clear;clear.Poll(a,t,120,true,true,x,y);assert(clear.stick&&!x&&!y);
 }
+static void frameCounts(){
+    WheelFrameStats counts{};
+    Transport::RenderInfo info{};info.mode=1;info.eyeMask=3;info.tracking.valid=1;
+    unsigned reports=0;
+    WheelFrameStats::Counts before{},held{};
+    auto report=[&](auto a,auto b){before=a;held=b;++reports;};
+    auto end=[&](uint64_t frame,bool fresh=true,bool tracked=true,bool requested=true,unsigned layers=1,bool ended=true){
+        counts.Observe(info,frame,fresh,frame*7000,tracked,requested,layers,ended,report);
+    };
+    info.coverState=1;end(5);assert(!counts.closed.frames);
+    info.coverState=1|Transport::WheelFrameLog;end(10);end(11);
+    info.coverState=Transport::WheelFrameLog|Transport::WheelFrameOpen;
+    assert(!(info.coverState&1));
+    end(12);end(13,false);end(14,false);end(15);
+    info.mode=2;info.eyeMask=1;end(16,true,true,true,0);
+    info.mode=0;end(17,true,false,false,0);
+    info.mode=1;info.eyeMask=3;end(18,true,true,true,1,false);
+    assert(!reports);
+    info.coverState=Transport::WheelFrameLog;end(19);
+    assert(reports==1&&before.frames==2&&before.first==10&&before.last==11);
+    assert(held.first==12&&held.last==18&&held.frames==7&&held.gaps==2&&held.reused==2);
+    assert(held.incomplete==1&&held.screen==1&&held.lostHead==1&&held.maxGapUs==7000);
+    assert(held.empty==1&&held.skipped==1&&held.errors==1);
+    info.coverState|=Transport::WheelFrameOpen;end(20);
+    counts.Finish(report);counts.Finish(report);
+    assert(reports==2&&before.first==19&&before.frames==1&&held.frames==1&&!held.gaps);
+    end(40);info.coverState=0;end(41);counts.Finish(report);
+    assert(reports==2&&!counts.lastTime);
+    printf("PASS wheel frame logging off, before/held, no writes while held, gaps, reuse, empty, skip, tracking, failed end, reset and live disable\n");
+}
+static void pitch(bool left){
+    auto t=sample(left);
+    for(float degrees:{-50.f,-30.f,0.f,10.f,40.f,47.f,65.f,90.f}){
+        const float r=degrees*.01745329252f;
+        auto& grip=left?t.leftGrip:t.rightGrip;
+        grip.pose.position={0,-.6f*std::sin(r),-.6f*std::cos(r)};
+        Anchor a{};Place(t,left,100,a);
+        assert(a.diameter>0&&a.right.x>.99999f);
+        assert(std::abs(a.up.y-std::cos(.5f*r))<.00001f&&std::abs(a.up.z+std::sin(.5f*r))<.00001f);
+        assert(Dot(Sub(a.center,grip.pose.position),Sub(a.center,grip.pose.position))==0);
+        grip.pose.orientation={0,1,0,0};
+        Anchor b{};Place(t,left,100,b);
+        assert(Dot(b.up,a.up)>.99999f&&Dot(b.right,a.right)>.99999f);
+    }
+    printf("PASS %s hand half tilt, eye level, above, below, straight down, fixed center and wrist independence\n",left?"left":"right");
+}
 int main(){
+    frameCounts();
     for(bool left:{false,true}){
+        pitch(left);
         Tracking t=sample(left);Anchor a{};
         Place(t,left,350,a);assert(!a.diameter);
         Place(t,left,100,a);assert(a.diameter==.46f);
