@@ -5991,17 +5991,19 @@ void NoteWheel(bool open,void* self=nullptr){
         leftNearWeaponTick=0;leftSteerTick=0;++twoHandCancelGeneration;
         PublishTwoHandHud(0,nullptr);PublishTwoHandHud(1,nullptr);
         if(self&&GetPrivateProfileIntW(L"VR",L"HandWheel",1,handsConfigPath.c_str())){
-            std::unique_lock lock(stateMutex,std::try_to_lock);
-            if(!lock||!WheelHandsLocked()||recenterRequested){wheelMovie.mode="camera";return;}
+            wheelMovie.owner=self;wheelMovie.left=leftHanded;
             const auto now=GetTickCount64();
-            Transport::Tracking t{};
-            wheelSample.reader.Read(channel,t,now);
-            HandWheel::Anchor anchor{};
-            wheelMovie.mode=HandWheel::Place(t,current.tracking,leftHanded,now,anchor);
-            if(anchor.diameter>0){
-                wheelMovie.owner=self;wheelMovie.left=leftHanded;
-                HandWheel::Open(anchor,now);
+            HandWheel::Anchor anchor{};anchor.left=leftHanded;
+            std::unique_lock lock(stateMutex,std::try_to_lock);
+            wheelMovie.mode=lock?"camera":"busy";
+            if(lock&&WheelHandsLocked()&&!recenterRequested){
+                Transport::Tracking t{};
+                wheelSample.reader.Read(channel,t,now);
+                wheelMovie.mode=HandWheel::Place(t,current.tracking,leftHanded,now,anchor);
             }
+            // Missing the first sample (including a busy camera) no longer
+            // commits the player to the distant wheel for this whole hold.
+            HandWheel::Open(anchor,now,wheelMovie.mode);
         }
     }
 }
@@ -6028,6 +6030,8 @@ const WheelSample& WheelSampleLocked() {
             }
             wheelSample.grips=live;
         }else wheelSample.grips={};
+        if(wheelOpen&&HandWheel::active.load(std::memory_order_relaxed)&&!recenterRequested)
+            HandWheel::Observe(wheelSample.grips,current.tracking,GetTickCount64());
     }
     return wheelSample;
 }
@@ -9506,6 +9510,9 @@ void __cdecl NoteScreen(int index,void* self) {
                 wheelMovie.mode,int(wheelMovie.left),100*s.draw.anchor.diameter,wheelMovie.updates,
                 s.draw.stage.x,s.draw.stage.y,s.draw.stage.width,s.draw.stage.height,s.placed[0],s.placed[1],s.failed,
                 s.layout.weapons,s.layout.total,s.reach.last,s.reach.sent,int(s.reach.stick),wheelMovie.selected,wheelMovie.axisX,wheelMovie.axisY);
+            fprintf(f," initial=%s observed=%u inView=%u last=%s anchorMs=%llu path=%d inventory=%d/%d",
+                s.initial,s.observations,s.inView,s.last,s.started-s.opened,int(wheelMovie.pathSeen),
+                wheelMovie.observed.weapons,wheelMovie.observed.total);
         }
         fprintf(f,"\n");fclose(f);
     }

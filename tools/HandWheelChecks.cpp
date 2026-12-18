@@ -118,6 +118,48 @@ static void interaction(const Anchor& a,Tracking t){
     reach.Poll(a,{3,8},t,1200,true,true,x,y);assert(reach.stick&&!x&&!y);
     reach={};reach.Poll(a,{3,8},t,1500,true,false,x,y);assert(reach.slot==-1);
 }
+static void lift(bool left){
+    Tracking t=sample(left);
+    auto& grip=(left?t.leftGrip:t.rightGrip).pose.position;
+    const auto high=grip;
+    grip.y=-.58f;
+    Anchor pending{};pending.left=left;
+    const char* why=Place(t,t,left,100,pending);
+    assert(!pending.diameter);
+    Open(pending,100,why);
+    Movie m{};m.owner=&m;m.left=left;
+    std::string root="_root.mainQuickInventory_mc.";
+    Properties p{{root+"_x",-132.45},{root+"_y",-65.25},{root+"_xscale",120},{root+"_yscale",120},
+        {root+"wheel_mc._x",635.4},{m.y.path,335.25},{root+"m_totalItemsCount_num",8},
+        {root+"m_weaponItemsData_array.length",3}};
+    const auto saved=p;
+    auto step=[&](uint64_t now){
+        t.tick=now;Observe(t,t,now);m.Update(&p,readValue,writeValue,now,true,true);
+    };
+    step(120);step(2000);assert(m.pathSeen&&m.observed.weapons==3&&p==saved&&!tagged);
+    for(int i=0;i<9;i++){grip.y+=.05f;step(2040+40*i);assert(!tagged&&p==saved);}
+    grip=high;
+    Observe(t,t,2470);assert(!session.draw.anchor.diameter); // same pose, old tick
+    t.reserved=0;step(2480);assert(!tagged);
+    t.reserved=sample(left).reserved;
+    step(2490);step(2570);assert(!tagged);
+    step(2590);assert(tagged&&p!=saved&&session.started==2590&&session.draw.anchor.left==left);
+    const auto a=session.draw.anchor;
+    grip.y=-.60f;step(2620);assert(session.draw.anchor.origin.y==a.origin.y);
+    m.Finish(&p,readValue,writeValue,2650);assert(p==saved&&!active);
+    // A deflection or deselect before lifting keeps the original wheel.
+    for(bool clear:{false,true}){
+        Open(pending,3000,why);m={};m.owner=&m;
+        int16_t x=clear?0:9000,y=0;
+        Poll(t,3000,true,clear,x,y);assert(x==(clear?0:9000)&&!y);
+        grip=high;step(3010);step(3070);step(3130);
+        assert(!tagged&&p==saved&&!session.draw.anchor.diameter&&session.reach.stick);
+        m.Finish(&p,readValue,writeValue,3140);
+    }
+    Open(pending,4000,"busy");m={};m.owner=&m;
+    step(4020);step(4080);step(4140);assert(tagged);
+    m.Finish(&p,readValue,writeValue,4150);assert(p==saved&&!active);
+}
 int main(){
     for(bool left:{false,true}){
         Tracking t=sample(left);Anchor a{};
@@ -127,7 +169,7 @@ int main(){
         }
         Place(t,t,left,350,a);assert(!a.diameter);
         Place(t,t,left,100,a);assert(a.diameter==.35f);
-        geometry(a,t);directions(a,t);interaction(a,t);
-        printf("PASS %s hand, low and raised, stereo, 18837 reaches, gates, stick takeover, restore and reopen\n",left?"left":"right");
+        geometry(a,t);directions(a,t);interaction(a,t);lift(left);
+        printf("PASS %s hand, low, raised, delayed lift, busy camera retry, stereo, 18837 reaches, stick first, takeover, restore and reopen\n",left?"left":"right");
     }
 }

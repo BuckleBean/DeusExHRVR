@@ -3,8 +3,8 @@
 #include <atomic>
 #include <mutex>
 
-// QuickSelector only. Freeze a plane in OpenXR LOCAL space at native Start.
-// Neither the moving grip nor a subsequent input poll can relocate the plane.
+// QuickSelector only. Keep the normal wheel until the hand is up. Once
+// anchored in OpenXR LOCAL space, the ring stays fixed for this opening.
 namespace HandWheel {
 using CameraMath::Matrix;
 using Transport::Vector;
@@ -62,7 +62,7 @@ inline const char* Place(const Tracking& live,const Tracking& view,bool left,uin
     if(!(Dot(right,right)>.01f))return "vertical";
     right=Scale(right,1/std::sqrt(Dot(right,right)));
     Anchor a{grip,Add(grip,Scale(normal,.03f)),right,Cross(right,normal),0,left};
-    for(float size:{.35f,.30f,.25f}){
+    for(float size:{.35f,.30f,.25f,.22f}){
         a.diameter=size;
         if(Fits(a,view)){out=a;return "raised";}
     }
@@ -132,15 +132,43 @@ struct Session {
     unsigned placed[2]{},failed{};
     uint64_t started{},parked{},closed{};
     bool running{};
+    // While the stock wheel is visible, wait for a short pause in the lift.
+    // Use tracking timestamps so reusing a pose cannot satisfy this test.
+    const char* initial="raised";
+    const char* last="raised";
+    uint64_t opened{},steadySince{},lastTick{};
+    Vector steadyAt{};
+    unsigned observations{},inView{};
+    void Observe(const Tracking& live,const Tracking& view,uint64_t now){
+        if(!running||draw.anchor.diameter||reach.stick)return;
+        Anchor candidate{};
+        last=Place(live,view,draw.anchor.left,now,candidate);
+        ++observations;
+        if(!candidate.diameter||!live.gamepad.valid||live.tick<opened){steadySince=0;return;}
+        ++inView;
+        const auto motion=Sub(candidate.origin,steadyAt);
+        if(!steadySince||live.tick<lastTick||live.tick-lastTick>100||Dot(motion,motion)>.025f*.025f){
+            steadySince=live.tick;steadyAt=candidate.origin;
+        }
+        lastTick=live.tick;
+        if(live.tick-steadySince<90){last="lifting";return;}
+        draw.anchor=candidate;
+        started=now; // start the movie safety timeout at placement, not button-down
+    }
 };
 inline std::mutex guard;
 inline Session session;
 inline std::atomic<bool> active{},tagged{};
-inline void Open(const Anchor& a,uint64_t now){
+inline void Open(const Anchor& a,uint64_t now,const char* initial="raised"){
     std::lock_guard lock(guard);
     unsigned next=session.draw.generation+1;
     session={};session.draw={a,{},next};session.started=now;
+    session.initial=session.last=initial;session.opened=now;
     session.running=true;tagged=false;active=true;
+}
+inline void Observe(const Tracking& live,const Tracking& view,uint64_t now){
+    std::lock_guard lock(guard);
+    session.Observe(live,view,now);
 }
 inline Session Close(uint64_t now){
     std::lock_guard lock(guard);
