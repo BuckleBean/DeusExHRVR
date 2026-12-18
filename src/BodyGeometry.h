@@ -19,15 +19,7 @@ struct Batch {
     Bytes source;
     std::vector<unsigned> nodes;
 };
-struct Cap {
-    static constexpr unsigned bands=4;
-    std::vector<unsigned> rim;
-    std::vector<V> normal;
-    unsigned first{},center{};
-    unsigned node(unsigned row,unsigned k)const{
-        return !row?rim[k]:row>bands?center:first+(row-1)*unsigned(rim.size())+k;
-    }
-};
+struct CutPoint {unsigned lo,hi;float t,fold;};
 struct Edge {unsigned a,b;float length;};
 // Fixed points on the original triangles, followed through skinning. The
 // same cross sections support the sleeve and measure its width in the log.
@@ -81,7 +73,7 @@ struct Mesh {
     std::vector<Edge> edges,hem,flexible;
     std::vector<float> mobility;
     std::vector<uint16_t> indices;
-    std::vector<Cap> caps;
+    std::vector<CutPoint> trim;
     Cuff cuff[2];
     Section section[2][6]{};
     unsigned hands()const{return count==223?21:7;}
@@ -214,75 +206,76 @@ inline uint32_t fingerprint(const uint16_t* p,unsigned n){
     for(unsigned i=0;i<n*2;i++)h=(h^b[i])*16777619u;
     return h;
 }
-// Keep the original armhole sewn to the new surface. All new UVs lie in
-// one triangle from the same shoulder, away from the texture atlas seams.
-inline bool closeShoulder(Mesh& m,Batch& batch,Part& part,Cap& cap,const unsigned* seam){
-    const unsigned n=unsigned(cap.rim.size()),stride=batch.stride;
-    if(n<3||stride!=52||batch.nodes.size()+(Cap::bands+1)*n+1>=65536)return false;
-    V mid{};
-    for(auto k:cap.rim)mid=mid+m.nodes[k].rest;
-    mid=mid*(1.f/n);
-    const V outside{mid.x<0?-1.f:1.f,0,0};
-    const V patch=mid+outside*13+V{0,0,21};
-    float best=1e10f;
-    unsigned source[3]{};
-    for(unsigned j=0;j<part.count;j++){
-        const auto ids=m.indices.data()+part.first+3*j;
-        if(m.nodes[batch.nodes[ids[0]]].cap||m.nodes[batch.nodes[ids[1]]].cap||
-           m.nodes[batch.nodes[ids[2]]].cap)continue;
-        V p[3];
-        for(int i=0;i<3;i++)p[i]=m.nodes[batch.nodes[ids[i]]].rest;
-        float area=len(cross(p[1]-p[0],p[2]-p[0]));
-        if(area<1)continue;
-        float score=len((p[0]+p[1]+p[2])*(1.f/3)-patch)+80/area;
-        if(score<best){best=score;for(int i=0;i<3;i++)source[i]=ids[i];}
-    }
-    if(best>=1e10f)return false;
-    int16_t uv[3][4];
-    for(int i=0;i<3;i++)std::memcpy(uv[i],batch.source.data()+source[i]*stride+36,8);
-    const unsigned base=unsigned(batch.nodes.size());
-    cap.first=unsigned(m.nodes.size());cap.center=cap.first+Cap::bands*n;
-    // Carry the sleeve up and back to the base of the neck. The two
-    // outfits have different armholes but share the same clavicle.
-    const V neck{outside.x*25,27,502};
-    cap.normal.resize(Cap::bands*n+1);
-    for(unsigned row=0;row<=Cap::bands+1;row++)for(unsigned i=0;i<(row>Cap::bands?1u:n);i++){
-        const V rel=m.nodes[cap.rim[i]].rest-mid;
-        const float angle=row*90*rad/(Cap::bands+1);
-        const float t=std::sin(angle),r=row>Cap::bands?0.f:std::cos(angle)*(1-.25f*t);
-        if(row){
-            Vertex v{};v.cap=true;
-            v.rest=lerp(mid,neck,t)+V{rel.x*r*r,rel.y*r,rel.z*r};
-            m.nodes.push_back(v);
+// Both views fit the same clothing. Clip the private triangles in bind space
+// once, after building the complete sleeve and cloth constraints. Each new
+// edge point follows its two posed endpoints, including during crouches.
+inline float chestLine(const Mesh& m){return m.count==223?414.f:430.f;}
+inline bool trimChest(Mesh& m){
+    const float line=chestLine(m);
+    std::vector<uint16_t> visible;
+    // Keep texture and tangent splits across materials, even at welded seams.
+    std::map<std::array<unsigned,3>,uint16_t> split;
+    for(auto& part:m.part){
+        if(!part.count)continue;
+        auto& batch=m.batch[part.batch];
+        const unsigned stride=batch.stride;
+        if(stride!=48&&stride!=52)return false;
+        const unsigned start=unsigned(visible.size());
+        for(unsigned i=0;i<part.count;i++){
+            const auto tri=m.indices.data()+part.first+3*i;
+            uint16_t polygon[4];unsigned n=0;
+            for(int j=0;j<3;j++){
+                unsigned a=tri[j],b=tri[(j+1)%3];
+                const auto& v=m.nodes[batch.nodes[a]];
+                const auto& w=m.nodes[batch.nodes[b]];
+                // Hands and sleeves reach below the chest in the bind pose.
+                const bool keep=v.arm||v.cap||v.rest.z>=line;
+                if(keep)polygon[n++]=uint16_t(a);
+                if(keep==(w.arm||w.cap||w.rest.z>=line))continue;
+                if(v.arm||w.arm||v.cap||w.cap||v.leg||w.leg)return false;
+                // Always interpolate from the lower end for identical rounding.
+                if(keep)std::swap(a,b);
+                const std::array<unsigned,3> key{part.batch,a,b};
+                auto [it,fresh]=split.try_emplace(key,uint16_t(batch.nodes.size()));
+                if(fresh){
+                    if(batch.nodes.size()>=65535)return false;
+                    const unsigned lo=batch.nodes[a],hi=batch.nodes[b];
+                    const V p=m.nodes[lo].rest,q=m.nodes[hi].rest;
+                    const float t=(line-p.z)/(q.z-p.z);
+                    if(!(t>0&&t<1))return false;
+                    Vertex seam{};seam.rim=true;seam.rest=lerp(p,q,t);
+                    // The coat's open lapels expose two corners from above.
+                    // Turn only the lower front edge back into the garment.
+                    const float fold=m.count==223?8*ramp((-seam.rest.y-32)/16):0;
+                    m.trim.push_back({lo,hi,t,fold});
+                    batch.nodes.push_back(unsigned(m.nodes.size()));
+                    m.nodes.push_back(seam);
+                    unsigned char data[52];
+                    const auto l=batch.source.data()+stride*a,r=batch.source.data()+stride*b;
+                    std::memcpy(data,l,stride);
+                    std::memcpy(data,&seam.rest,12);
+                    V nl,nr;std::memcpy(&nl,l+16,12);std::memcpy(&nr,r+16,12);
+                    V normal=unit(lerp(nl,nr,t),nl);
+                    std::memcpy(data+16,&normal,12);
+                    for(unsigned off=36;off<stride-8;off+=2){
+                        int16_t x,y;std::memcpy(&x,l+off,2);std::memcpy(&y,r+off,2);
+                        int16_t uv=int16_t(std::lround(x+(y-x)*t));
+                        std::memcpy(data+off,&uv,2);
+                    }
+                    for(unsigned off=stride-8;off<stride;off++)
+                        data[off]=uint8_t(std::lround(l[off]+(r[off]-l[off])*t));
+                    batch.source.insert(batch.source.end(),data,data+stride);
+                }
+                polygon[n++]=it->second;
+            }
+            for(unsigned k=2;k<n;k++){
+                visible.push_back(polygon[0]);visible.push_back(polygon[k-1]);visible.push_back(polygon[k]);
+            }
         }
-        batch.nodes.push_back(cap.node(row,i));
-        auto offset=batch.source.size();batch.source.resize(offset+stride);
-        auto dst=batch.source.data()+offset;
-        // Duplicate the edge for the UV split only. Match the original
-        // normal and tangent there so lighting does not expose the join.
-        std::memcpy(dst,batch.source.data()+(row?source[0]:seam[i])*stride,stride);
-        const float scale=r/47;
-        const float u=rel.y*scale,v=rel.z*scale;
-        const float w[]={(1+u)/3,(1-.5f*u+.8660254f*v)/3,(1-.5f*u-.8660254f*v)/3};
-        int16_t coord[4];
-        for(int j=0;j<4;j++)coord[j]=int16_t(std::lround(uv[0][j]*w[0]+uv[1][j]*w[1]+uv[2][j]*w[2]));
-        std::memcpy(dst+36,coord,8);
+        part.first=start;part.count=(unsigned(visible.size())-start)/3;
     }
-    auto face=[&](unsigned a,unsigned b,unsigned c){
-        auto point=[&](unsigned x){return m.nodes[batch.nodes[base+x]].rest;};
-        const V normal=cross(point(b)-point(a),point(c)-point(a));
-        for(unsigned x:{a,b,c}){
-            m.indices.push_back(uint16_t(base+x));
-            if(x>=n)cap.normal[x-n]=cap.normal[x-n]+normal;
-        }
-        ++part.count;
-    };
-    for(unsigned row=0;row<=Cap::bands;row++)for(unsigned i=0;i<n;i++){
-        const unsigned a=row*n+i,b=row*n+(i+1)%n;
-        if(row==Cap::bands)face(b,a,(row+1)*n);
-        else {face(b,a,a+n);face(b,a+n,b+n);}
-    }
-    return true;
+    m.indices.swap(visible);
+    return !m.trim.empty()&&!m.indices.empty();
 }
 inline bool format(const uint32_t* attrs,unsigned n,unsigned stride){
     const uint32_t layout[][2]={{0xd2f7d823,0x20000},{0x36f5e414,0x5000c},{0x3e7f6149,0x20010},
@@ -504,7 +497,7 @@ template<class Read> bool prepare(Mesh& out,Read read){
     if(gi!=out.ng||!prepareHands(out,g,b,index,read))return false;
     const std::span<const Group> groups=coat?std::span<const Group>(groupsCoat):std::span<const Group>(groupsShirt);
     const std::span<const Run> runs=coat?std::span<const Run>(runsCoat):std::span<const Run>(runsShirt);
-    const Ring* rings=coat?ringsCoat:ringsShirt;
+
     std::map<std::array<int,3>,unsigned> weld;
     std::set<std::pair<unsigned,unsigned>> edges;
     unsigned prev=99;Bytes raw;
@@ -515,19 +508,19 @@ template<class Read> bool prepare(Mesh& out,Read read){
         const auto s=b[ba];const auto q=g[id];auto& batch=out.batch[ba];
         if(out.batchOf[id]!=ba||q[4]!=group.start||q[5]!=group.count||q[8]!=group.visibility||
            s[20]!=group.vertices||fingerprint(index.data()+q[4],q[5]*3)!=group.hash)return false;
-        if(std::none_of(runs.begin(),runs.end(),[&](Run r){return r.group==id&&r.mode==out.mode;}))continue;
+
         if(ba!=prev){
             prev=ba;
             uint32_t fmt[4]{},attrs[32]{};
             if(!read(s[19],fmt,sizeof fmt)||(fmt[2]&65535)>16||((fmt[2]>>16)&255)!=group.stride||
                !read(s[19]+16,attrs,(fmt[2]&65535)*8)||!format(attrs,fmt[2]&65535,group.stride))return false;
             if(out.mode==1){
-                bool uv=false,uv2=false;
-                for(unsigned j=0;j<(fmt[2]&65535);j++){
-                    uv|=attrs[2*j]==0x8317902a&&attrs[2*j+1]==0x130024;
-                    uv2|=attrs[2*j]==0x8e54b6f3&&attrs[2*j+1]==0x130028;
+                // Texture channels interpolated at the chest boundary.
+                for(unsigned off=36;off<group.stride-8;off+=4){
+                    bool uv=false;
+                    for(unsigned j=0;j<(fmt[2]&65535);j++)uv|=attrs[2*j+1]==0x130000+off;
+                    if(!uv)return false;
                 }
-                if(!uv||!uv2)return false;
             }
             const unsigned n=s[13]&65535;
             if(!n||n>out.count||!s[14]||!s[15])return false;
@@ -538,7 +531,7 @@ template<class Read> bool prepare(Mesh& out,Read read){
             batch.chest=unsigned(chest-bones.begin());
         }
         auto& part=out.part[id];part={unsigned(out.indices.size()),0,ba};
-        for(auto run:runs)if(run.mode==out.mode&&run.group==id){
+        for(auto run:runs)if(run.group==id){
             if(run.first+run.count>group.count)return false;
             for(unsigned k=0;k<3*run.count;++k){
                 unsigned i=index[group.start+3*run.first+k];
@@ -577,7 +570,7 @@ template<class Read> bool prepare(Mesh& out,Read read){
         for(unsigned k=0;k<part.count;k++)for(unsigned l=0;l<3;l++){
             unsigned a=batch.nodes[out.indices[part.first+k*3+l]],d=batch.nodes[out.indices[part.first+k*3+(l+1)%3]];
             if(a>d)std::swap(a,d);
-            if(coat&&out.mode==2&&!out.nodes[a].leg&&!out.nodes[d].leg&&
+            if(coat&&!out.nodes[a].leg&&!out.nodes[d].leg&&
                !out.nodes[a].arm&&!out.nodes[d].arm&&
                std::min(out.nodes[a].rest.z,out.nodes[d].rest.z)<358&&edges.emplace(a,d).second){
                 float length=len(out.nodes[a].rest-out.nodes[d].rest);
@@ -586,19 +579,6 @@ template<class Read> bool prepare(Mesh& out,Read read){
             if((out.nodes[a].arm||out.nodes[d].arm)&&edges.emplace(a,d).second){
                 float distance=len(out.nodes[a].rest-out.nodes[d].rest);
                 if(distance>.05f)out.edges.push_back({a,d,distance});
-            }
-        }
-        for(int k=0;k<2;k++)if(rings[k].group==id){
-            auto& ring=rings[k];Cap cap{};unsigned seam[31]{};
-            for(unsigned n=0;n<ring.count;n++){
-                if(ring.ids[n]>=compact.size()||compact[ring.ids[n]]<0)return false;
-                seam[n]=unsigned(compact[ring.ids[n]]);
-                auto slot=batch.nodes[seam[n]];out.nodes[slot].rim=true;
-                cap.rim.push_back(slot);
-            }
-            if(out.mode==1){
-                if(!closeShoulder(out,batch,part,cap,seam))return false;
-                out.caps.push_back(std::move(cap));
             }
         }
     }
@@ -644,18 +624,19 @@ template<class Read> bool prepare(Mesh& out,Read read){
         }
         for(auto& edge:out.edges)edge.length=len(out.nodes[edge.a].rest-out.nodes[edge.b].rest);
     }
-    unsigned total=out.mode==1?(coat?1624:6152):(coat?7507:11247);
+    const unsigned total=coat?7507:11247;
     sections(out);
     prepareCuffs(out);
-    if(out.indices.size()!=3*total||out.caps.size()!=(out.mode==1?2u:0u)||!addCollars(out))return false;
+    if(out.indices.size()!=3*total||!addCollars(out))return false;
+    if(out.mode==1&&!trimChest(out))return false;
     // Mobility depends only on the fitted mesh. Keep fixed edges in
     // the diagnostic surface, but skip them in every relaxation pass.
     out.mobility.resize(out.nodes.size());
     for(unsigned k=0;k<out.nodes.size();++k){
         const auto& node=out.nodes[k];
-        if(node.cap||node.leg||(node.rim&&out.mode==1))continue;
+        if(node.cap||node.leg||node.rim)continue;
         const V v=node.rest;
-        if(node.arm||out.mode==1){
+        if(node.arm){
             const float distance=len(v-out.bind[v.x>0?101:130]);
             out.mobility[k]=ramp((distance-35)/20);
         }else if(v.z>400)out.mobility[k]=.35f*ramp((std::abs(v.x)-35)/20);
@@ -736,7 +717,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     const auto& mobility=m.mobility;
     for(unsigned k=0;k<pos.size();k++){
         const auto& node=m.nodes[k];
-        if(node.cap)continue;
+        if(node.cap||node.rim)continue;
         const auto v=node.rest;
         const int side=v.x>0;const float sign=side?1.f:-1.f,x=std::abs(v.x);
         const auto& arm=p.arm[side];
@@ -747,7 +728,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         Frame rot=blended(node,p);
         if(node.leg){
             if(v.z<75)ground[side]=std::min(ground[side],q.z);
-        }else if(node.arm||m.mode==1){
+        }else if(node.arm){
             const V delta=v-m.bind[wrist];
             const float dist=len(delta);
             if(dist<73){
@@ -770,17 +751,11 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 if(node.sleeve)q=q-shaft[side]*(retract[side]*std::clamp((66-z)/54,0.f,1.f));
 
             }
-            if(m.mode==2&&x<108){
+            if(x<108){
                 const V shoulder=p.bone[15].apply(v);
                 q=lerp(shoulder,q,.42f+.58f*ramp((x-52)/52));
-            }else if(m.mode==1&&x<116){
-                const Frame& clavicle=p.bone[wrist-6];
-                const float w=node.rim?0.f:ramp((x-65)/51);
-                q=lerp(clavicle.apply(v),q,w);
-                V n=lerp(clavicle.x,rot.x,w);
-                rot=basis(n,cross(n,lerp(clavicle.y,rot.y,w)));
             }
-            if(arm.fold>0&&!(node.rim&&m.mode==1)){
+            if(arm.fold>0){
                 // Yield the inner sleeve and keep the two sides of
                 // a very tight elbow bend on different sides of the crease.
                 const float d=dot(q-arm.wrist,arm.normal);
@@ -788,7 +763,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 float delta=sideOfBend*std::max(0.f,4-sideOfBend*(d-16));
                 q=q+arm.normal*(delta*arm.fold*ramp((dist-35)/18)*ramp(std::abs(x-143)/8));
             }
-        }else if(m.mode==2){
+        }else{
             // Blend coat panels into the crouching pelvis, preserving the waist.
             if(v.z<348){
                 float w=ramp((348-v.z)/92)*p.low;
@@ -823,7 +798,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         }
         // Compress only the front fabric near a crossing forearm. The
         // two sides of the coat opening are too stiff to bend separately.
-        if(m.mode==2&&v.z>366&&v.z<546&&v.y<8&&x<64){
+        if(v.z>366&&v.z<546&&v.y<8&&x<64){
             float distance=1000;
             for(const auto& a:p.arm)
                 distance=std::min(distance,pointSegment(q,a.elbow,a.wrist));
@@ -834,7 +809,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         }
         // Raise the shoulders without lifting the throat and collar into
         // the view. Taper across the clavicles and down the sternum.
-        if(m.mode==2&&v.z>413&&x<73)
+        if(v.z>413&&x<73)
             q.z-=p.rise*ramp((v.z-413)/120)*(1-ramp((x-28)/45));
         if(!(len(q)<1800))return false;
         s.rotation[k]=rot;pos[k]=q;
@@ -848,7 +823,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         const V adjust=d*((1-limit/std::sqrt(sq))*.55f);
         pos[a]=pos[a]+adjust;pos[b]=pos[b]-adjust;
     }
-    if(m.mode==2)for(unsigned k=0;k<pos.size();++k){
+    for(unsigned k=0;k<pos.size();++k){
         const auto& v=m.nodes[k];if(!v.leg||v.rest.z>=145)continue;
         int side=v.rest.x>0;
         if(!(std::abs(ground[side])<140))return false;
@@ -933,7 +908,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     // On the shirt, trying to inflate short folds at the back of the
     // armhole can keep pulling adjacent seams apart. Give the remaining
     // long edges priority and leave the anchored cuff and collar alone.
-    if(m.mode==2&&m.count==162&&strained){
+    if(m.count==162&&strained){
         for(int step=0;step<64;step++){
             // Only the few seams still carrying tension need repeated passes.
             if(step%8==0){
@@ -1002,16 +977,11 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             }
         }
     }
-    // The entire new surface moves with the original fixed sleeve seam.
-    for(const auto& cap:m.caps){
-        const auto& clavicle=p.bone[m.nodes[cap.rim.front()].rest.x>0?95:124];
-        // A long reach can lengthen the clavicle. Transform surface normals
-        // with its cofactor matrix to keep them perpendicular to the cloth.
-        const Frame normals{cross(clavicle.y,clavicle.z),cross(clavicle.z,clavicle.x),cross(clavicle.x,clavicle.y),{}};
-        for(unsigned k=cap.first;k<=cap.center;k++){
-            pos[k]=clavicle.apply(m.nodes[k].rest);
-            s.rotation[k]=basis(normals.rotate(cap.normal[k-cap.first]),clavicle.z);
-        }
+    unsigned seam=unsigned(pos.size()-m.trim.size());
+    for(const auto& cut:m.trim){
+        pos[seam]=lerp(pos[cut.lo],pos[cut.hi],cut.t)+p.bone[14].y*cut.fold;
+        const auto& a=s.rotation[cut.lo];const auto& b=s.rotation[cut.hi];
+        s.rotation[seam++]=basis(lerp(a.x,b.x,cut.t),lerp(a.z,b.z,cut.t));
     }
     for(unsigned ba=0;ba<m.nb;ba++){
         const auto& b=m.batch[ba];if(b.nodes.empty())continue;
@@ -1132,13 +1102,13 @@ inline Deformation measure(const Mesh& m,const Shape& s,V eye){
         float along=dot(mid-m.bind[h-2],axis),third=dot(axis,axis)/3;
         if(along>third&&along<2*third)r.middle[mid.x>0].add(ratio);
     }
-    if(m.mode==2){
-        r.front=-10000;
-        for(unsigned k=0;k<m.nodes.size();k++)if(!m.nodes[k].cap&&!m.nodes[k].arm&&!m.nodes[k].leg){
-            V v=s.position[k]-eye;
-            if(r.nearest<0||len(v)<r.nearest)r.nearest=len(v);
-            if(std::abs(v.x)<40&&v.z>-200)r.front=std::max(r.front,-v.y);
-        }
+    r.front=-10000;
+    for(unsigned k=0;k<m.nodes.size();k++){
+        const auto& node=m.nodes[k];
+        if(node.cap||node.arm||node.leg||(m.mode==1&&node.rest.z<chestLine(m)))continue;
+        V v=s.position[k]-eye;
+        if(r.nearest<0||len(v)<r.nearest)r.nearest=len(v);
+        if(std::abs(v.x)<40&&v.z>-200)r.front=std::max(r.front,-v.y);
     }
     return r;
 }

@@ -124,7 +124,8 @@ struct BodyObservation {
 // in body space so that snap turns do not count as an elbow jump.
 inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,const Mesh& m,const Shape& s){
     static V previous[2]{};
-    static V previousShoulder[2]{};
+    static V previousShoulder[2]{},previousAxis[2]{};
+    static float elbowArc[2]{};
     static float peakShoulder[2]{};
     static V ankle[2]{},lastKnee[2]{},previousElbow[2]{},previousTarget[2]{};
     static Frame previousPalm[2]{};
@@ -149,6 +150,15 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
     for(unsigned j=0;j<2;j++){
         auto& a=p.arm[j];
         const V normal=unit(cross(a.elbow-a.shoulder,a.wrist-a.elbow));
+        const V axis=unit(a.wrist-a.shoulder,{0,-1,0});
+        // Follow the bend plane as the reach changes. Summing signed small
+        // turns preserves a full spin even when its start and end coincide.
+        if(fresh)elbowArc[j]=0;
+        if(next&&dot(previousAxis[j],axis)>-.99f){
+            const V carried=swing(previousAxis[j],axis).rotate(previous[j]);
+            elbowArc[j]+=std::atan2(dot(axis,cross(carried,normal)),dot(carried,normal))/rad;
+        }
+        previousAxis[j]=axis;
         const int upper=j?96:125,h=upper+5;
         const V fore=m.bind[h]-m.bind[h-2];
         const V ref=unit(cross(m.bind[h-2]-m.bind[upper],fore));
@@ -180,7 +190,7 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         ankle[j]=p.foot[j];lastKnee[j]=p.knee[j];lastRoll[j]=relative;
         if(!trace.active)continue;
         b.drop[j]=eye.z-a.shoulder.z;
-        const V axis=unit(a.wrist-a.shoulder,{0,-1,0});
+        b.elbowArc[j]=elbowArc[j];elbowArc[j]=0;
         const V down=pole(axis,unit({j?.5f:-.5f,.25f,-1}));
         const V actual=pole(axis,a.elbow-a.shoulder);
         b.elbowGuide[j]=a.guide/rad;
@@ -261,11 +271,17 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         b.cuff[j]={cuff.panels,cuff.pairs,cuff.underHalf,cuff.over60,
                    cuff.minimum,cuff.maximum,cuff.crease};
     }
-    for(const auto& cap:m.caps){
-        int j=m.nodes[cap.rim.front()].rest.x>0;
-        const V to=s.position[cap.center]-eye;
-        const V gaze=in.world.y*(-std::cos(in.down*rad))+V{0,0,-std::sin(in.down*rad)};
-        b.capGaze[j]=angle(to,p.world.local(gaze));b.capDistance[j]=len(to);
+    if(m.mode==1){
+        const V gaze=p.world.local(in.world.y*(-std::cos(in.down*rad))+V{0,0,-std::sin(in.down*rad)});
+        float best[2]={-1,-1};
+        b.edgeDistance[0]=b.edgeDistance[1]=1.e6f;
+        for(unsigned k=unsigned(m.nodes.size()-m.trim.size());k<m.nodes.size();k++){
+            int j=m.nodes[k].rest.x>0;
+            V to=s.position[k]-eye;
+            b.edgeDistance[j]=std::min(b.edgeDistance[j],len(to));
+            best[j]=std::max(best[j],dot(unit(to),gaze));
+        }
+        for(int j=0;j<2;j++)b.edgeGaze[j]=std::acos(std::clamp(best[j],-1.f,1.f))/rad;
     }
     b.tested=stats.tested;b.stretched=stats.stretched;b.stretch=stats.worst;
     b.nearTorso=stats.nearest;b.front=stats.front;

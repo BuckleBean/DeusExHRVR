@@ -147,7 +147,9 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         assert(observation.jointStrain[j]<.001f);
         assert(shirt?observation.cuffSetback[j]==0:observation.cuffSetback[j]>0);
         assert(observation.knuckleBend[j]>0&&observation.knuckleBend[j]<=180);
-        assert((observation.capDistance[j]>0)==(style==1));
+        assert((observation.edgeDistance[j]>0)==(style==1));
+        assert(observation.edgeDistance[j]<500&&observation.edgeGaze[j]<=180);
+        assert(std::isfinite(observation.elbowArc[j]));
         auto& cuff=observation.cuff[j];
         assert(cuff.panels==(shirt?117u:74u)&&cuff.pairs==(shirt?135u:92u));
         assert(std::abs(observation.elbowGuide[j])<=59.f&&std::abs(observation.elbowSwivel[j])<=180.f);
@@ -164,7 +166,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert(observation.drop[0]>0&&std::abs(observation.give[0])<=15.01f&&std::abs(observation.relief[0])<=54.01f);
     assert(observation.wrist[0]>0&&std::abs(observation.roll[0])<=180.01f);
     assert((observation.knee[0]>0)==(style==2));
-    assert((observation.nearTorso>0)==(style==2));
+    assert(observation.nearTorso>0);
     auto& packet=*actor.ticket;
     auto& m=packet.resource->mesh;
     assert(!std::memcmp(&before,&f.data,sizeof before));
@@ -265,7 +267,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         assert(!delivered.bodySkipped&&delivered.palette==palette);
     }
     assert(triangles*3==2*m.indices.size());
-    if(!shirt&&style==2){
+    if(!shirt){
         cmd[5]=m.batches;cmd[6]=m.groups+64;cmd[13]=(m.original[1]+m.original[2])<<8;
         unsigned prior=draws;assert(drawFrame(55)&&draws==prior+2);
     }

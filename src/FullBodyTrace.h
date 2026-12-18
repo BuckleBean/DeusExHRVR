@@ -174,7 +174,7 @@ struct Generated {
     unsigned packets{},groups{},fallbacks{},refusals{};
     float drop[2]{},knee[2]{},give[2]{},relief[2]{},roll[2]{},wrist[2]{},peakRoll[2]{},peakAnkle[2]{};
     EdgeStats elbow,wristBand,other,middle[2];
-    float offset[2]{},width[2]{},narrowest[2]{},capGaze[2]{},capDistance[2]{};
+    float offset[2]{},width[2]{},narrowest[2]{},edgeGaze[2]{},edgeDistance[2]{},elbowArc[2]{};
     struct CuffStats {
         unsigned panels{},pairs{},underHalf{},over60{};
         float minimum{-1},maximum{-1},crease{-1};
@@ -488,7 +488,12 @@ inline void write(FILE* f,const Sample& s){
                 fprintf(f," cuff%s=%u,%u,%u,%u,%.4f,%.4f,%.2f",j?"Left":"Right",
                         c.panels,c.pairs,c.underHalf,c.over60,c.minimum,c.maximum,c.crease);
             }
-            if(b.mode==1){pair("capGaze",b.capGaze);pair("capDistance",b.capDistance);}
+            pair("elbowArc",b.elbowArc);
+            if(b.mode==1){
+                // Retain the v14 fields for older log readers. There are no shoulder caps.
+                fprintf(f," capGaze=-1,-1 capDistance=-1,-1");
+                pair("chestEdgeGaze",b.edgeGaze);pair("chestEdgeDistance",b.edgeDistance);
+            }
         }
         fputc('\n',f);
     }
@@ -521,7 +526,7 @@ inline void flush(){
     if(LogState::open(Index,&file,path,"a")){
         configure(false);return;
     }
-    fprintf(file,"# FullBodyLog v14 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=coreToPalmPivotUnits jointStrain=maxFractionalEdgeChange prepareUs=cpuModelSolveShapeAndPrivateBuffer vertexBytes=privateVertexBufferSize gripBlend=supportWeight chestTurn=degrees elbowOut=signedOutsideReachUnits sameFrameSteps=newCameraSameFrameAndTick travelSpeed=unitsPerSec peakShoulder=eyeRelativeStepUnits peakKnee=bodyLocalStepUnits peakAnkle=bodyLocalXYStepUnits sprintInputSource=rawButton ridgeError=bandOffShaftDegrees palmRollGap=handBeyondBandDegrees wristGroups=privateHandMask wristShareAndKnuckleBend=degrees rimHeight=radialExcessUnits acrossAndFlex=handLocalDegrees shaftLength=elbowToPalmPivotUnits quietElbow=pathUnitsDuringHandSpeedBelow15UnitsAnd0.70RadPerSec guideStep=peakDegrees seamSpan=bandChordUnits cuffSetback=hemBehindPivotUnitsShirtZero totals=packets,groups,fallbacks,refusals widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
+    fprintf(file,"# FullBodyLog v14 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole elbowArc=signedDegreesSinceLastSample chestEdgeGaze=minDegrees chestEdgeDistance=minUnits peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=coreToPalmPivotUnits jointStrain=maxFractionalEdgeChange prepareUs=cpuModelSolveShapeAndPrivateBuffer vertexBytes=privateVertexBufferSize gripBlend=supportWeight chestTurn=degrees elbowOut=signedOutsideReachUnits sameFrameSteps=newCameraSameFrameAndTick travelSpeed=unitsPerSec peakShoulder=eyeRelativeStepUnits peakKnee=bodyLocalStepUnits peakAnkle=bodyLocalXYStepUnits sprintInputSource=rawButton ridgeError=bandOffShaftDegrees palmRollGap=handBeyondBandDegrees wristGroups=privateHandMask wristShareAndKnuckleBend=degrees rimHeight=radialExcessUnits acrossAndFlex=handLocalDegrees shaftLength=elbowToPalmPivotUnits quietElbow=pathUnitsDuringHandSpeedBelow15UnitsAnd0.70RadPerSec guideStep=peakDegrees seamSpan=bandChordUnits cuffSetback=hemBehindPivotUnitsShirtZero totals=packets,groups,fallbacks,refusals widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
             GetCurrentProcessId(),contention.load());
     unsigned count=0;
     do {write(file,s);++count;}while(count<Capacity&&take(s,GetTickCount64()));

@@ -52,14 +52,39 @@ void load(Mesh& m,unsigned mode,bool coat){
                int64_t(uv[2][0]-uv[0][0])*(uv[1][1]-uv[0][1]));
     }
 }
-static bool between(V eye,V dir,V a,V b,V c){
-    V u=b-a,v=c-a,h=cross(dir,v);
-    float det=dot(u,h);if(std::abs(det)<1.e-6f)return false;
-    V s=eye-a;float x=dot(s,h)/det;
-    if(x<0||x>1)return false;
-    V q=cross(s,u);float y=dot(dir,q)/det;
-    if(y<0||x+y>1)return false;
-    float t=dot(v,q)/det;return t>0&&t<.999;
+// The clipped view keeps the original sleeve-to-torso path on each side.
+// Require a connected path from one sleeve to the other above the cut.
+void checkChest(const Mesh& m){
+    assert(m.trim.empty()==(m.mode==2));
+    if(m.mode==2)return;
+    std::vector<std::vector<unsigned>> adj(m.nodes.size());
+    for(const auto& part:m.part)for(unsigned f=0;f<part.count;f++){
+        auto index=[&](unsigned k){return m.batch[part.batch].nodes[m.indices[part.first+3*f+k]];};
+        for(unsigned k=0;k<3;k++){
+            const unsigned a=index(k),b=index((k+1)%3);
+            const auto& v=m.nodes[a];
+            assert(!v.leg&&(v.cap||v.arm||v.rest.z>=chestLine(m)-.01f));
+            adj[a].push_back(b);adj[b].push_back(a);
+        }
+    }
+    bool connected=false;
+    std::vector<bool> seen(adj.size());
+    for(unsigned root=0;root<adj.size();root++)if(!seen[root]){
+        bool left=false,right=false,chest=false;
+        std::vector<unsigned> todo{root};
+        while(!todo.empty()){
+            unsigned k=todo.back();todo.pop_back();if(seen[k])continue;
+            seen[k]=true;
+            const auto& v=m.nodes[k];
+            left|=v.arm&&v.rest.x>80;right|=v.arm&&v.rest.x<-80;
+            chest|=!v.arm&&std::abs(v.rest.x)<25&&v.rest.z>450;
+            for(unsigned n:adj[k])if(!seen[n])todo.push_back(n);
+        }
+        connected|=left&&right&&chest;
+    }
+    assert(connected);
+    for(unsigned k=unsigned(m.nodes.size()-m.trim.size());k<m.nodes.size();k++)
+        assert(m.nodes[k].rim&&adj[k].size()>=2);
 }
 // Check both rims against the generated surface in their own planes.
 void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,int j,float& worst){
@@ -145,7 +170,8 @@ void checkCollar(const Mesh& m,const Input& input,const Pose& p,const Shape& s,i
 void test(bool coat,unsigned mode,bool wrist=false){
     Mesh m;load(m,mode,coat);
     assert(m.mobility.size()==m.nodes.size());
-    assert(!m.hem.empty()==(coat&&mode==2));
+    checkChest(m);
+    assert(!m.hem.empty()==coat);
     for(const auto& edge:m.hem)for(auto k:{edge.a,edge.b})
         assert(!m.nodes[k].arm&&!m.nodes[k].leg&&!m.nodes[k].cap);
     unsigned active=0;
@@ -170,7 +196,7 @@ void test(bool coat,unsigned mode,bool wrist=false){
     }
     unsigned cases=0,creases=0,half=0,allCreases=0,allHalf=0;
     if(wrist)report<<"sample,frame,side,minArea,maxArea,addedFold,underHalf,over60,offset,width,narrowest\n";
-    else report<<"sample,frame,side,offset,width,narrowest,midLo,midHi,midRms,capNear,capAngle,capInView,reverse,area,capDepth,worst\n";
+    else report<<"sample,frame,side,offset,width,narrowest,midLo,midHi,midRms,edgeNear,edgeAngle,worst\n";
     unsigned frames=0,failed=0,pinched=0;float maxSeam=0;
     float closest=999,minAngle=180;
     for(int j=0;j<2;j++)for(auto& ring:m.section[j]){
@@ -247,60 +273,32 @@ void test(bool coat,unsigned mode,bool wrist=false){
                       <<cuff.underHalf<<','<<cuff.over60<<','<<a.offset/3<<','<<a.width<<','<<a.narrowest<<'\n';
                 continue;
             }
-            float nearEye=999,angle=180,area=999,depth=0;unsigned reverse=0,hits=0;
-            for(auto& cap:m.caps)if((m.nodes[cap.rim.front()].rest.x>0)==j){
-                V center{};
-                for(auto k:cap.rim)center=center+s.position[k];
-                center=center*(1.f/cap.rim.size());
-                V end=s.position[cap.center];
-                depth=len(end-center)/3;
-                // End near the neck and above the middle of the sleeve,
-                // leaving the centre open even on a long cross-body reach.
-                const auto& clavicle=p.bone[j?95:124];
-                const V inner=p.bone[15].undo(end);
-                assert((j?inner.x:-inner.x)>8&&(j?inner.x:-inner.x)<42);
-                assert(inner.z>493&&inner.z<523);
-                for(unsigned k=cap.first;k<=cap.center;k++){
-                    assert(len(s.position[k]-clavicle.apply(m.nodes[k].rest))<.01f);
-                    assert(s.rotation[k].rigid());
-                }
-                for(unsigned k:cap.rim)
-                    assert(len(s.position[k]-clavicle.apply(m.nodes[k].rest))<.01f);
-                for(int side:{-1,1}){
-                    V at=eye+unit(cross(gaze,V{0,0,1}))*float(side*9.6);
-                    angle=std::min(angle,std::acos(std::clamp(dot(unit(end-at),gaze),-1.f,1.f))/rad);
-                    auto triangle=[&](unsigned a,unsigned b,unsigned c){
-                        V x=s.position[a],y=s.position[b],z=s.position[c];
-                        V n=cross(y-x,z-x);
-                        if(side==1){
-                            area=std::min(area,len(n));
-                            reverse+=dot(n,(x+y+z)*(1.f/3)-center)<0;
-                        }
-                        nearEye=std::min({nearEye,len(x-at)/3,len(y-at)/3,len(z-at)/3});
-                        if(between(at,gaze*400,x,y,z))hits++;
-                    };
-                    for(unsigned row=0;row<=Cap::bands;row++)for(unsigned i=0;i<cap.rim.size();i++){
-                        unsigned next=(i+1)%unsigned(cap.rim.size());
-                        triangle(cap.node(row,next),cap.node(row,i),cap.node(row+1,i));
-                        if(row<Cap::bands)triangle(cap.node(row,next),cap.node(row+1,i),cap.node(row+1,next));
-                    }
-                }
-            }
+            float nearEye=999,angle=180;
             if(mode==1){
-                assert(depth>0);
+                const V at=eye+unit(cross(gaze,V{0,0,1}))*(j?9.6f:-9.6f);
+                unsigned k=unsigned(m.nodes.size()-m.trim.size());
+                for(auto cut:m.trim){
+                    V end=s.position[k];
+                    V moved=end-lerp(s.position[cut.lo],s.position[cut.hi],cut.t);
+                    assert(len(moved-p.bone[14].y*cut.fold)<.001f);
+                    assert(cut.fold>=0&&cut.fold<=(coat?8.f:0.f));
+                    assert(s.rotation[k].rigid());
+                    nearEye=std::min(nearEye,len(end-at)/3);
+                    angle=std::min(angle,std::acos(std::clamp(dot(unit(end-at),gaze),-1.f,1.f))/rad);
+                    ++k;
+                }
                 closest=std::min(closest,nearEye);
                 minAngle=std::min(minAngle,angle);
-                assert(area>.1f&&!reverse&&!hits);
             }
-            report<<v.sample<<','<<v.frame<<','<<j<<','<<a.offset/3<<','<<a.width<<','<<a.narrowest<<','<<r.low<<','<<r.high<<','<<r.rms()<<','<<nearEye<<','<<angle<<','<<hits<<','<<reverse<<','<<area<<','<<depth<<','<<d.worst<<'\n';
+            report<<v.sample<<','<<v.frame<<','<<j<<','<<a.offset/3<<','<<a.width<<','<<a.narrowest<<','<<r.low<<','<<r.high<<','<<r.rms()<<','<<nearEye<<','<<angle<<','<<d.worst<<'\n';
         }
         pinched+=both;
     }
     printf("%s %u frames %u failed %u max profile above rims %.5f units\n",coat?"coat":"shirt",mode,frames,failed,maxSeam);
     printf("  broad below half area %u, folds over 60 degrees %u, key wrists %u, expanded %u and %u\n",half,creases,cases,allHalf,allCreases);
     if(mode==1&&!wrist){
-        printf("  closest shoulder %.3f cm, end %.3f degrees from gaze\n",closest,minAngle);
-        assert(closest>13.34f&&minAngle>40);
+        printf("  closest chest edge %.3f cm, %.3f degrees from gaze\n",closest,minAngle);
+        assert(closest>13.34f&&closest<100);
     }
     assert(!failed&&maxSeam<1.8f&&pinched<10&&allHalf==0);
     if(wrist){

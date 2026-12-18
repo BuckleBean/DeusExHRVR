@@ -127,7 +127,7 @@ struct Posture {
         body.x=roll(in.roomX,up,facing);body.y=cross(up,body.x);
         // The folded spine already pushes the shoulders rearward. Compensate
         // along the torso, keeping the neck pivot active during crouched looks.
-        float crouch=selection==2?ramp((555-in.height)/296.39f):0;
+        float crouch=ramp((555-in.height)/296.39f);
         V target=in.world.p-in.player+(in.world.y-body.y*crouch)*31.f;
         if(reset||std::abs(turn(roomX,in.roomX))>2*rad)anchor=target;
         else {
@@ -305,15 +305,15 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
     auto& posture=gait.posture;
     if(!posture.advance(bind,in,mode))return false;
     in.world=out.world=posture.body;
-    const float low=out.low=mode==2?ramp((555-in.height)/296.39f):0;
-    out.look=mode==2?ramp((in.down-40)/38)*(1-ramp((low-.17f)/.65f)):0;
+    const float low=out.low=ramp((555-in.height)/296.39f);
+    out.look=ramp((in.down-40)/38)*(1-ramp((low-.17f)/.65f));
     // The original skeleton's top reference is above the eyes. In a standing
     // pose fit the pelvis to the feet instead of pulling it down from there.
     const float uprightFit=ramp((in.height-430)/115);
 
     Frame spine[6];
     const V chain[]={{0,4.4386f,330.898f},bind[13],bind[14],bind[15],bind[16],bind[18],{0,0,587.326f}};
-    if(mode==2){
+    {
         // The hip fit precedes the foot update. Use the same speed for
         // every request for this camera pose, including a second eye.
         if(in.owner!=gait.owner)gait.leanSpeed=0;
@@ -326,12 +326,8 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
             end=end-spine[i].rotate(chain[i+1]-chain[i]);
             spine[i]=spine[i].at(chain[i],end);
         }
-    }else{
-        // Arms alone have no feet to fit. Keep the standing eye-to-shoulder
-        // offset as the camera descends, including during a physical crouch.
-        for(auto& s:spine)s.p={0,0,in.height-587.326f+26.f};
     }
-    if(mode==2){
+    {
         for(int j=0;j<2;j++)out.hip[j]=spine[0].apply(bind[3+5*j]);
         gait.step(in,low,out.hip);
         // Fit the common pelvis to the shorter available vertical span. Leave
@@ -430,6 +426,19 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         const float d=len(a.wrist-a.shoulder),scale=std::max(1.f,d/((upper+lower)*.995f));
         if(!(scale<=1.15f))return false;
         V axis=unit(a.wrist-a.shoulder,{0,-1,0}),down=unit({.5f*sign,.25f,-1});
+        // At the side the reach can circle the usual downward reference,
+        // turning its projection through a full revolution. In + Arms carry
+        // the bend from a forward, lowered reach by the shortest rotation.
+        // Keep the original reference for forward and deep rear reaches.
+        if(mode==1&&brace<1){
+            const float hang=ramp((axis.y+.52f)/.40f)*ramp((.25f-axis.z)/.64f)*
+                             (1-ramp((axis.y-.5f)/.45f))*(1-brace);
+            if(hang>0){
+                const V base=unit({0,-1,-.5f}),rest=unit({sign*.56f,.5f,-1});
+                const V moved=rest-(axis+base)*(dot(axis,rest)/(1+dot(axis,base)));
+                down=unit(lerp(down,moved,hang));
+            }
+        }
         V bend=pole(axis,down);
         const float along=.5f*d+(upper*upper-lower*lower)*scale*scale/(2*std::max(d,15.f));
         const float depth=std::sqrt(std::max(0.f,penalty(upper*scale)-along*along));
@@ -591,7 +600,7 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         };
         float swivel=0;
         a.elbow=elbow(0);
-        if(mode==2){
+        {
             const int leg=3+5*j;
             V hip=out.hip[j],ankle=gait.ankle[j];
             float u=len(bind[leg+1]-bind[leg]),v=len(bind[leg+2]-bind[leg+1]);

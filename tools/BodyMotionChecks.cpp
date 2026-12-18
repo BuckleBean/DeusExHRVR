@@ -294,13 +294,13 @@ void constantTravel(const Mesh& m){
         assert(peak>1&&peak<10);
     }
 }
-// Lower and raise the eyes and both controller targets together. With no
-// floor constraints, crouching alone should not change the arm pose.
+// With a shared skeleton even the hidden knees contribute to the pose.
+// Both modes must keep the same shoulders and grip targets through a crouch.
 void armsCrouch(const Mesh& m){
     if(m.mode!=1)return;
     for(float grip:{0.f,1.f}){
         Input in{};in.owner=5;in.gripBlend=grip;
-        Pose standing{};Gait gait{};
+        Gait gait{},full{};
         for(int f=0;f<=180;f++){
             in.frame=100+f;in.tick=1000+11*f;
             float dz=-320.f*ramp(1-std::abs(f-90)/90.f);
@@ -310,19 +310,53 @@ void armsCrouch(const Mesh& m){
                 V target=grip?V{9,j?-159.f:-99.f,469}:V{j?68.f:-68.f,-95,427};
                 in.palms[j]=Frame{}.at(m.bind[j?101:130],target+shift);
             }
-            Pose p{};assert(solve(m.bind.data(),in,gait,1,p));
-            if(!f)standing=p;
+            Pose p{},ref{};
+            assert(solve(m.bind.data(),in,gait,1,p)&&solve(m.bind.data(),in,full,2,ref));
+            assert(p.low==ref.low&&len(p.world.p-ref.world.p)<.001f);
             for(int j=0;j<2;j++){
-                const auto& a=p.arm[j];const auto& b=standing.arm[j];
-                if(!grip)assert(std::abs(in.height-a.shoulder.z-64)<.01f);
-                assert(len(a.shoulder-b.shoulder-shift)<.01f);
-                assert(len(a.elbow-b.elbow-shift)<.05f);
-                assert(len(a.wrist-b.wrist-shift)<.01f);
+                const auto& a=p.arm[j];const auto& b=ref.arm[j];
+                assert(len(a.shoulder-b.shoulder)<.01f);
+                assert(len(a.wrist-b.wrist)<.01f);
+                assert(len(p.hip[j]-ref.hip[j])<.01f);
+                if(grip)assert(len(a.elbow-b.elbow)<.01f);
+            }
+        }
+    }
+}
+// Circle the old downward reference in both directions with the arm bent.
+// Measure the geometric elbow path, independent of a +/-180 degree wrap.
+void hangingReach(const Mesh& m){
+    if(m.mode!=1)return;
+    for(int direction:{-1,1}){
+        Gait gait{};Input in{};in.owner=33;in.height=561;
+        float turn[2]{};
+        V lastAxis[2]{},lastPole[2]{};
+        for(int f=0;f<=288;f++){
+            in.frame=100+f;in.tick=5000+unsigned(f*1000/144);
+            in.motionSeconds=5+double(f)/144;
+            float t=direction*f*2.5f*rad;
+            for(int j=0;j<2;j++){
+                const float sign=j?1.f:-1.f;
+                V target{sign*(105+34*std::cos(t)),30+38*std::sin(t),409};
+                in.palms[j]=Frame{}.at(m.bind[j?101:130],target);
+            }
+            Pose p{};assert(solve(m.bind.data(),in,gait,1,p));
+            for(int j=0;j<2;j++){
+                const auto& a=p.arm[j];
+                V axis=unit(a.wrist-a.shoulder),b=pole(axis,a.elbow-a.shoulder);
+                if(f){
+                    V ref=swing(lastAxis[j],axis).rotate(lastPole[j]);
+                    turn[j]+=std::atan2(dot(axis,cross(ref,b)),dot(ref,b))/rad;
+                    assert(std::abs(turn[j])<180);
+                }
+                lastAxis[j]=axis;lastPole[j]=b;
+                assert(len(p.world.apply(a.wrist)-in.palms[j].apply(m.bind[j?101:130]))<.01f);
             }
         }
     }
 }
 void sweep(const Mesh& m){
+    hangingReach(m);
     armsCrouch(m);
     samePresentation(m);
     supportTurns(m);
