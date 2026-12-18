@@ -1,4 +1,5 @@
 #include "GamepadBridge.h"
+#include "HandWheel.h"
 #include "AugGestures.h"
 #include "AugView.h"
 #include "PhysicalCrouch.h"
@@ -809,6 +810,14 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     // Controller navigation hands a game menu back to the buttons (NativeMenuPointer::CursorState).
     if((pad.wButtons&~previous.wButtons)||std::abs(int(pad.sThumbLX))>16000||std::abs(int(pad.sThumbLY))>16000||
        std::abs(int(pad.sThumbRX))>16000||std::abs(int(pad.sThumbRY))>16000)NativeMenuPointer::padInputTick=GetTickCount64();
+    // After merging physical and VR sticks. Never feed an artificial axis
+    // back into locomotion, menu navigation, bindings or the next poll.
+    if(HandWheel::active.load(std::memory_order_relaxed)){
+        const bool allowed=!suppressed&&!menuBlocked&&(pad.wButtons&XINPUT_GAMEPAD_Y)&&
+            EngineCamera::CurrentScreenReasons()==128u&&GameInForeground();
+        HandWheel::Poll(latest,GetTickCount64(),allowed,(pad.wButtons&XINPUT_GAMEPAD_LEFT_THUMB)!=0,
+            pad.sThumbLX,pad.sThumbLY);
+    }
     if(std::memcmp(&pad,&previous,sizeof(pad))){previous=pad;++packet;++changes;}
     state->Gamepad=pad;state->dwPacketNumber=packet;
     if(pickupInputObservation.load()&&!GameInForeground())mappedSources=0;

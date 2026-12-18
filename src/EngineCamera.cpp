@@ -36,6 +36,7 @@
 #include "EngineCamera.h"
 #include "DialogueCamera.h"
 #include "CameraMath.h"
+#include "HandWheelMovie.h"
 #include "InteractionDiagnostics.h"
 #include "NativeHeading.h"
 #include "DirectSnap.h"
@@ -5368,6 +5369,7 @@ void* __fastcall ReticleSelectHook(void* weapon,void*) {
 // Logged to DeusExHRVR-scope-markings.log (ScopeLensLog=0 turns it off).
 bool scopeLensMarkingsLensOnly{true};float scopeLensMarkingsScale{1.f};
 thread_local bool uiLensMarkings{};
+thread_local const HandWheel::Draw* uiWheel{};
 constexpr double markingsParkA=3000,markingsParkB=6000;
 constexpr float markingsRecogniseY=25000;
 std::atomic<uint64_t> markingsParkStart{},markingsUnparkTick{};
@@ -5959,9 +5961,26 @@ bool WheelHandsLocked() {
         !handsFarFromBody && !holdingPlayerBase && !conversationCamera && !readerOpen &&
         !gameMenuOpen && !screenReasons && !immersiveScopeActive && !scopeScreen;
 }
-void NoteWheel(bool open){
+// Scaleform access stays on the game thread. Only the controller that
+// actually opened QuickSelector can move this movie or put it back.
+HandWheel::Movie wheelMovie;
+void* WheelWrapper(void* self){
+    if(!self||!HudIsolationCheck::rootVtable)return nullptr;
+    return HudIsolationCheck::LiveWrapper(*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+0x20));
+}
+void MovieAfterUpdate(void* self){
+    if(!self||self!=wheelMovie.owner){ReaderAfterUpdate(self);return;}
+    wheelMovie.Update(WheelWrapper(self),HudIsolationCheck::Read,HudIsolationCheck::Write,
+        GetTickCount64(),wheelOpen&&!gameMenuOpen&&!readerOpen,DiagnosticOptions::hands);
+}
+void NoteWheel(bool open,void* self=nullptr){
     wheelOpen=open;
+    if(wheelMovie.owner){
+        void* live=self==wheelMovie.owner&&wheelMovie.wrapper?WheelWrapper(self):nullptr;
+        wheelMovie.Finish(live,HudIsolationCheck::Read,HudIsolationCheck::Write,GetTickCount64());
+    }
     if(!open)return;
+    wheelMovie={};
     const bool live=controllerHands && controllerHandsMode==15 && controllerHandsModelAlignment &&
         !handsConfigPath.empty() && GetPrivateProfileIntW(L"VR",L"WheelHands",1,handsConfigPath.c_str())!=0;
     wheelHandsPending=live;
@@ -5971,6 +5990,19 @@ void NoteWheel(bool open){
         // buttons. Never snap a held grip onto a newly selected weapon.
         leftNearWeaponTick=0;leftSteerTick=0;++twoHandCancelGeneration;
         PublishTwoHandHud(0,nullptr);PublishTwoHandHud(1,nullptr);
+        if(self&&GetPrivateProfileIntW(L"VR",L"HandWheel",1,handsConfigPath.c_str())){
+            std::unique_lock lock(stateMutex,std::try_to_lock);
+            if(!lock||!WheelHandsLocked()||recenterRequested){wheelMovie.mode="camera";return;}
+            const auto now=GetTickCount64();
+            Transport::Tracking t{};
+            wheelSample.reader.Read(channel,t,now);
+            HandWheel::Anchor anchor{};
+            wheelMovie.mode=HandWheel::Place(t,current.tracking,leftHanded,now,anchor);
+            if(anchor.diameter>0){
+                wheelMovie.owner=self;wheelMovie.left=leftHanded;
+                HandWheel::Open(anchor,now);
+            }
+        }
     }
 }
 void BeginCameraPosesLocked(){
@@ -8941,7 +8973,14 @@ void __fastcall MatricesHook(void* self,void*) {
     unsigned eye=state[0x5ea]?0:1;
     const bool fullHud=uiSnapshot.immersiveScoped||gameMenuOpen.load(std::memory_order_relaxed)||wheelOpen.load(std::memory_order_relaxed);
     auto clipTransform=CameraMath::HudClipTransform(uiSnapshot.tracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
-    if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
+    if(uiWheel){
+        auto vp=CameraMath::Multiply(CameraMath::Load(state+0x480),source);
+        CameraMath::Matrix plane{};
+        bool ok=HandWheel::Clip(*uiWheel,uiSnapshot.tracking,eye,vp,plane);
+        if(ok)clipTransform=plane;
+        HandWheel::Placed(*uiWheel,eye,ok);
+    }
+    else if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
     else if(!uiHandTag && !fullHud && readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed)) {
         // ReaderOnly: once the moved reader's draws are being recognised, only they go to the hand
         // (uiReaderDraw); everything else stays on the HUD plane. Until then, or if that gave up,
@@ -9169,8 +9208,20 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     auto state=*reinterpret_cast<unsigned char**>(device+0x150);
     // ReaderOnly: a draw of the moved reader movie is put back by a World translation that undoes
     // the move, then placed in the hand (uiReaderDraw in MatricesHook). Never a hand HUD piece.
-    bool readerDraw=false;float readerSaved[16];
-    if(ReaderRecognise(primitiveState)) {
+    bool readerDraw=false,wheelDraw=false;float readerSaved[16];
+    HandWheel::Draw ring{};
+    if(HandWheel::tagged.load(std::memory_order_relaxed)&&!scopeLensPass){
+        const auto params=*reinterpret_cast<const float* const*>(primitiveState+0x1c);
+        const auto depth=*reinterpret_cast<const float* const*>(primitiveState+0x20);
+        if(params&&params[7]<-60000&&HandWheel::Recognise(params[7],depth[3],GetTickCount64(),ring)){
+            auto world=reinterpret_cast<float*>(state+0x500);
+            if(!HudIsolationCheck::Identity(world)){HandWheel::Placed(ring,0,false);return;}
+            memcpy(readerSaved,world,64);
+            world[13]=HandWheel::undoTwips;state[0x544]=1;
+            wheelDraw=true;
+        }
+    }
+    if(!wheelDraw&&ReaderRecognise(primitiveState)) {
         if(scopeLensPass)return;
 
         auto world=reinterpret_cast<float*>(state+0x500);
@@ -9181,12 +9232,13 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
         const auto depthRow=*reinterpret_cast<const float* const*>(primitiveState+0x20);
         for(int i=0;i<4;i++)uiReaderDepth[i]=depthRow&&std::isfinite(depthRow[i])?depthRow[i]:0.f;
     }
-    if(handHud && !readerDraw)HudIsolationCheck::PrepareFix(self,handFix);
-    if(handHud && !handFix.tag && !readerDraw && HudIsolationCheck::verbose)HudIsolationCheck::RadarAreaSample(self);
+    const bool movedMovie=readerDraw||wheelDraw;
+    if(handHud && !movedMovie)HudIsolationCheck::PrepareFix(self,handFix);
+    if(handHud && !handFix.tag && !movedMovie && HudIsolationCheck::verbose)HudIsolationCheck::RadarAreaSample(self);
     // Step 4: the moved reticle movie. Dropped in the eyes; in the lens's view put back and placed
     // on the scope's axis (MarkingsLensTransform), once the move has been learned.
     bool markingsDraw=false;float markingsSaved[16];
-    if(!handFix.tag && !readerDraw && scopeLensMarkingsLensOnly) {
+    if(!handFix.tag && !movedMovie && scopeLensMarkingsLensOnly) {
         auto projection=*reinterpret_cast<float**>(state+0x540);
         if(MarkingsRecognise(primitiveState,projection?projection:reinterpret_cast<float*>(state+0x440))) {
             if(!scopeLensPass){++markingsEyeDropped;return;}
@@ -9206,17 +9258,19 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     uiDrawing=true;uiSnapshot=snapshot;uiHandTag=handFix.applied?handFix.tag:0;
     uiHandOriginValid=handFix.applied && HudIsolationCheck::DrawOrigin(self,uiHandOrigin,handFix.tag>=5 || handFix.backup)!=0;
     uiLensMarkings=markingsDraw;uiReaderDraw=readerDraw;
+    auto previousWheel=uiWheel;uiWheel=wheelDraw?&ring:nullptr;
     MatricesHook(state,nullptr);
     originalPrimitive(self,stream,backBeforeFront,flags);
+    uiWheel=previousWheel;
     uiLensMarkings=false;uiReaderDraw=false;
-    if(readerDraw){memcpy(state+0x500,readerSaved,64);state[0x544]=1;}
+    if(movedMovie){memcpy(state+0x500,readerSaved,64);state[0x544]=1;}
     if(markingsDraw){memcpy(state+0x500,markingsSaved,64);state[0x544]=1;++markingsLensDrawn;}
     HandBand::renderer.Restore();
     if(handHud) {
         // The engine's buffer now holds this draw's X row: learn the region's
         // ratio from it, then put World back before the matrices are rebuilt.
         // Not from a reader draw (its X row is the reader's, not a HUD piece's).
-        if(!readerDraw)HudIsolationCheck::Learn(self);
+        if(!movedMovie)HudIsolationCheck::Learn(self);
         HudIsolationCheck::RestoreWorld(handFix);
         HudIsolationCheck::HandStatus();
     }
@@ -9440,13 +9494,19 @@ void __cdecl NoteScreen(int index,void* self) {
             }
         }
     }
-    else NoteWheel(open);
+    else NoteWheel(open,self);
     FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")) {
         fprintf(f,"screen %s %s self=%p frame=%llu",screenHooks[index].name,screenHooks[index].event,self,frameId.load());
         if(open && index>=2 && index<6)fprintf(f," leftHand=%d",int(readerLeftHand.load()));
         if(!open && index>=2 && index<6)fprintf(f," gunDrawsHidden=%llu",(unsigned long long)readerGunHidden.exchange(0));
-        if(index==7 && wheelHandsPending && DiagnosticOptions::hands)
+        if(index==7 && wheelHandsPending && DiagnosticOptions::hands){
             fprintf(f," wheelSamples=%u handPoses=%u gunDrawsHidden=%u",wheelSamples.load(),wheelHandPoses.load(),wheelGunHidden.load());
+            const auto& s=wheelMovie.stats;
+            fprintf(f," handWheel=%s left=%d cm=%.0f updates=%u stage=%.1f,%.1f,%.1f,%.1f eyes=%u,%u failed=%u weapons=%d/%d reach=%d polls=%u stick=%d movie=%d axes=%.2f,%.2f",
+                wheelMovie.mode,int(wheelMovie.left),100*s.draw.anchor.diameter,wheelMovie.updates,
+                s.draw.stage.x,s.draw.stage.y,s.draw.stage.width,s.draw.stage.height,s.placed[0],s.placed[1],s.failed,
+                s.layout.weapons,s.layout.total,s.reach.last,s.reach.sent,int(s.reach.stick),wheelMovie.selected,wheelMovie.axisX,wheelMovie.axisY);
+        }
         fprintf(f,"\n");fclose(f);
     }
 }
@@ -9543,7 +9603,7 @@ void Install() {
         TerminalKeyboard::Install(base,hudConfig);
         handHudSetting=GetPrivateProfileIntW(L"VR",L"HandHud",1,hudConfig)!=0;
         HudIsolationCheck::Install(base,true,handHudSetting.load());
-        HudIsolationCheck::afterUpdate=&ReaderAfterUpdate;
+        HudIsolationCheck::afterUpdate=&MovieAfterUpdate;
     }
 #endif
     wchar_t config[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
@@ -10167,6 +10227,8 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     }f12Down=f12;
     if(f6&&!f6Down){requested=!requested;referenceValid=false;current.active=false;}
     if(f9&&!f9Down){recenterRequested=true;conversationCamera=nullptr;} // F9 also releases a stuck conversation hold
+    if(HandWheel::active&&(!requested||recenterRequested||!WheelHandsLocked()))HandWheel::Close(GetTickCount64());
+    if(HandWheel::tagged&&!HandWheel::active)HandWheel::Expire(GetTickCount64());
     if((f6&&!f6Down)||(f9&&!f9Down)) {
         FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"tracking requested=%d recenter=%d frame=%llu\n",requested,recenterRequested,frame);fclose(f);}
     }
@@ -10175,7 +10237,7 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
 void SetChannel(Transport::Header* header){
     std::lock_guard lock(stateMutex);
     channel=header;trackingReader={};wheelSample={};
-    if(!header){current.active=false;referenceValid=false;wheelHandsPending=false;}
+    if(!header){current.active=false;referenceValid=false;wheelHandsPending=false;HandWheel::Close(GetTickCount64());}
 }
 // Local patch (snap turn): the game's own camera heading while full tracked VR
 // is showing gameplay. False in menus, terminals, scope and other screen modes.
