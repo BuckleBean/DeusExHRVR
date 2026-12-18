@@ -19,6 +19,16 @@
 // with the palette ticket, never in a global "current eye" buffer.
 namespace BodyView {
 inline std::atomic<unsigned> mode{};
+// Only a successful extra geometry draw is evidence of sleeves. The HUD
+// can run before the world in the next frame. Never infer this from mode
+// alone (hands-only fallback and the pre-surgery mesh can use the same mode).
+inline std::atomic<uint64_t> lastSleeveDraw{};
+inline unsigned sleeveBones(uint64_t frame){
+    if(!mode.load(std::memory_order_relaxed))return 0;
+    const auto stamp=lastSleeveDraw.load(std::memory_order_relaxed);
+    const auto source=stamp>>8;
+    return frame>=source&&frame-source<=1?unsigned(stamp&255):0;
+}
 #if defined(_M_IX86)
 using Microsoft::WRL::ComPtr;
 using Buffer=ComPtr<ID3D11Buffer>;
@@ -441,6 +451,7 @@ static __declspec(naked) void groupHook(){
 }
 inline void configure(unsigned setting,uintptr_t base){
     mode=0;
+    lastSleeveDraw=0;
     if(!setting||setting>2)return;
     if(!ready){
         auto site=reinterpret_cast<void*>(base+0x541656-0x400000);
@@ -543,6 +554,7 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
         }
         ++drawn;
     }
+    if(end>id)lastSleeveDraw.store((frame<<8)|m.count,std::memory_order_relaxed);
     return true;
 }
 #else

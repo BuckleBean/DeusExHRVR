@@ -154,10 +154,51 @@ int main(){
         Check(ammoBottom>1.19f/scale && ammoBottom<1.21f/scale,"1.2-unit gap between ammo and consumable");
         Check(std::abs(Dot(Sub(centres[0],centres[1]),ammo.across))<1e-6f,"ammo straight above the consumable");
     }
+    using ModelWristHud::Sleeve;
+    using ModelWristHud::SleeveFor;
+    Check(SleeveFor(true,0)==Sleeve::None&&SleeveFor(true,99)==Sleeve::None,"no confirmed outfit keeps original HUD");
+    Check(SleeveFor(false,162)==Sleeve::None&&SleeveFor(false,223)==Sleeve::None,"independent sleeve switch");
+    Check(SleeveFor(true,162)==Sleeve::Shirt&&SleeveFor(true,223)==Sleeve::Coat,"outfit selection");
+    for(bool swap:{false,true})for(float scale:{100.f,300.f,500.f})for(bool coat:{false,true}){
+        ModelWristHud::swapWrists=swap;
+        for(auto p:{Piece::Ammo,Piece::Consumable,Piece::Radar,Piece::HealthEnergy,Piece::AugCross,Piece::MarkTrack}){
+            const bool left=ModelWristHud::LeftHand(p),radar=p==Piece::Radar;
+            const auto fit=coat?Sleeve::Coat:Sleeve::Shirt;
+            Transport::Pose hand{};hand.orientation=pointing;hand.position={left?-.15f:.15f,-.25f,-.68f};
+            CameraMath::Vector first{};
+            for(unsigned eye=0;eye<2;eye++){
+                CameraMath::BandFrame a{},b{};
+                Check(ModelWristHud::Frame(t,eye,hand,p,scale,midX,midY,a,perX,perY,400),"original fit");
+                Check(ModelWristHud::Frame(t,eye,hand,p,scale,midX,midY,b,perX,perY,400,fit),"sleeve fit");
+                Check(a.metresX==b.metresX&&a.metresY==b.metresY&&a.middleX==b.middleX&&a.middleY==b.middleY&&
+                      b.xShift==400&&Dot(a.up,b.up)>.9999f&&Dot(a.across,b.across)>.9999f&&Dot(a.back,b.back)>.9999f,
+                      "artwork size, offset and reading axes retained");
+                CameraMath::Vector old{},now{};
+                Check(CameraMath::BandPoint(a,midX-400,midY,old)&&CameraMath::BandPoint(b,midX-400,midY,now),"placed artwork centres");
+                if(eye==0)first=now;
+                else Check(Dot(Sub(now,first),Sub(now,first))<1e-12f,"one physical centre shared by both eyes");
+                auto shift=Scale(Sub(now,old),scale/.3f);
+                if(ModelWristHud::OnCuff(p)){
+                    Check(std::abs(b.radius*scale/.3f-(coat?60:55))<.001f&&std::abs(Dot(shift,b.up)-30)<.01f&&
+                          std::abs(Dot(shift,b.across))<.01f,"cuff radius and shift toward fingers");
+                }else{
+                    float inward=radar?(coat?110.f:106.f)+(left?0:36):(coat?90.f:80.f);
+                    Check(std::abs(Dot(shift,b.across)-(left?inward:-inward))<.01f&&
+                          std::abs(Dot(shift,b.up)-(radar?-30:15))<.01f&&std::abs(Dot(shift,b.back)-(radar?-30:0))<.01f,
+                          "palm side, ammo stack above centre, extra alarm timer room on physical right");
+                    Check(CameraMath::BandFacing(b,midX-400,midY)>0,"faces player while pointing");
+                }
+            }
+        }
+    }
+    ModelWristHud::swapWrists=false;
+    puts("PASS sleeve layouts for all six panels, two outfits, both hands, three scales and both eyes");
     CameraMath::BandFrame unused;
     Check(!ModelWristHud::Frame(t,0,grip,Piece::HealthEnergy,0,0,0,unused),"bad scale rejected");
     grip.position.z=.5f;
     Check(!ModelWristHud::Frame(t,0,grip,Piece::HealthEnergy,300,0,0,unused),"behind head stays hidden");
     Check(!ModelWristHud::Frame(t,0,grip,Piece::Radar,300,0,0,unused),"wrist end behind head stays hidden");
+    Check(!ModelWristHud::Frame(t,0,grip,Piece::Radar,300,0,0,unused,1,1,0,Sleeve::Coat),"fitted radar behind head stays hidden");
+    Check(!ModelWristHud::Frame(t,0,grip,Piece::AugCross,300,0,0,unused,1,1,0,Sleeve::Shirt),"fitted cross behind head stays hidden");
     puts("PASS measured cuff extent and health band; wrist ends centred on the rim's fitted circle: ammo above consumable (ammo larger, 1.2 apart), radar on the left end; upright, filling and inside the ring, hidden when turned away; world scale, stereo and hidden placement");
 }

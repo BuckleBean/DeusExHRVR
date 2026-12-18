@@ -3,7 +3,7 @@
 
 // Geometry measured by measure.py from the game's resource87370 and the same
 // palm frames used by ModelHandAlignment. Units are game units, not metres.
-// This fit targets model-aligned hands with NeutralWrist, not animated arms.
+// Keep the measured floating-hand fit as the fallback when there is no sleeve.
 namespace ModelWristHud {
 using CameraMath::Vector;
 inline Vector Add(Vector a,Vector b){return {a.x+b.x,a.y+b.y,a.z+b.z};}
@@ -27,6 +27,11 @@ inline Vector Cross(Vector a,Vector b){return {a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a
 //   left cuff (empty since the radar moved to the end). Both wrapped round the
 //   cuff like health and energy, at the same size per HUD unit.
 enum class Piece { HealthEnergy, Ammo, Consumable, Radar, AugCross, MarkTrack };
+enum class Sleeve { None, Shirt, Coat };
+inline Sleeve SleeveFor(bool enabled,unsigned bones) {
+    if(!enabled)return Sleeve::None;
+    return bones==162?Sleeve::Shirt:bones==223?Sleeve::Coat:Sleeve::None;
+}
 inline bool OnCuff(Piece p){return p==Piece::HealthEnergy || p==Piece::AugCross || p==Piece::MarkTrack;}
 // Left-handed mode ([VR] LeftHanded=1): every piece moves to the other wrist, so ammo,
 // consumable and the aug cross sit on the gun hand (the left) and health, energy, radar
@@ -106,13 +111,16 @@ inline constexpr float kFlatRadius=10.f;
 // their signs. xShift: added to layout X to bring a parked element home.
 inline bool Frame(const Transport::Tracking& t,unsigned eye,const Transport::Pose& grip,
                   Piece piece,float worldScale,float middleX,float middleY,
-                  CameraMath::BandFrame& f,float perUnitX=1,float perUnitY=1,float xShift=0) {
+                  CameraMath::BandFrame& f,float perUnitX=1,float perUnitY=1,float xShift=0,
+                  Sleeve sleeve=Sleeve::None) {
     if(!std::isfinite(worldScale)||worldScale<10||worldScale>1000||eye>1)return false;
     const bool left=LeftHand(piece);
     const Vector center{left?.698768f:-.698768f,23.029006f,1.906744f};
     const Vector axis=left?Vector{.106606f,.978570f,.176168f}:Vector{-.110770f,.976536f,.184683f};
     const Vector back=left?Vector{-.994301f,.104919f,.018888f}:Vector{.993846f,.108841f,.020584f};
     const auto across=Cross(back,axis);
+    const bool coat=sleeve==Sleeve::Coat;
+    constexpr float mm=.3f; // model units per mm at the reference scale
     if(!OnCuff(piece)) {
         // A flat face across the wrist's open end, facing out of the wrist
         // (toward you when you point). Upright to the hand: top toward the
@@ -124,6 +132,17 @@ inline bool Frame(const Transport::Tracking& t,unsigned eye,const Transport::Pos
         auto end=Add(Add(Add(rightCentre,Scale(rightAxis,kEndAlong)),Scale(rightBack,kEndBack)),Scale(Cross(rightBack,rightAxis),kEndAcross));
         if(left)end.x=-end.x;
         const auto thumb=left?across:Scale(across,-1);
+        if(sleeve!=Sleeve::None){
+            // The forearm occupies the old end face. Move the whole stack
+            // palmward, preserving the reading angle when pointing. The alarm
+            // timer extends toward the sleeve only on the physical right hand.
+            const bool radar=piece==Piece::Radar;
+            const float inward=radar?(coat?110.f:106.f)+(left?0.f:36.f):(coat?90.f:80.f);
+            end=Add(end,Scale(back,-inward*mm));
+            // Drop the map below a thumb-up two-handed sight line.
+            end=Add(end,Scale(thumb,(radar?-30.f:15.f)*mm));
+            if(radar)end=Add(end,Scale(axis,-30.f*mm));
+        }
         const auto reading=left?Scale(back,-1):back;
         const float perPixel=piece==Piece::Ammo?kAmmoPerPixel:piece==Piece::Consumable?kConsumablePerPixel:kRadarPerPixel;
         const float up=piece==Piece::Ammo?kAmmoUp:piece==Piece::Consumable?kConsumableUp:0.f;
@@ -155,13 +174,16 @@ inline bool Frame(const Transport::Tracking& t,unsigned eye,const Transport::Pos
     // of the left cuff, read with the palm toward you: the back band's
     // direction reversed (as the radar's palm band was, November 13).
     const bool palm=piece==Piece::MarkTrack;
-    const auto offset=CameraMath::Rotate(grip.orientation,Scale(center,1/worldScale));
+    // Bring the curved pieces toward the hand, clear of the widening cuff.
+    // They remain rigidly attached to the same grip as the visible hand.
+    const auto band=sleeve==Sleeve::None?center:Add(center,Scale(axis,-30.f*mm));
+    const auto offset=CameraMath::Rotate(grip.orientation,Scale(band,1/worldScale));
     const auto p=Add(grip.position,offset);
     f.axis=CameraMath::HeadDirection(t,{p.x-t.head.position.x,p.y-t.head.position.y,p.z-t.head.position.z});
     f.back=CameraMath::HeadDirection(t,CameraMath::Rotate(grip.orientation,palm?Scale(back,-1):back));
     f.across=CameraMath::HeadDirection(t,CameraMath::Rotate(grip.orientation,palm?Scale(across,-1):across));
     f.up=CameraMath::HeadDirection(t,CameraMath::Rotate(grip.orientation,Scale(axis,-1)));
-    f.radius=10.643747f/worldScale;
+    f.radius=(sleeve==Sleeve::None?10.643747f:(coat?60.f:55.f)*mm)/worldScale;
     const float scale=.36f*300/worldScale;
     f.metresX=1.6f*scale*perUnitX;f.metresY=.9f*scale*perUnitY;
     f.middleX=middleX;f.middleY=middleY;f.maxTheta=2.2f;f.xShift=xShift;

@@ -578,6 +578,11 @@ YawOnlyCamera=0
 ; HUD on the screen. Also in the VR settings menu (HUD: DEFAULT / HANDS), where
 ; a change applies as soon as it is saved.
 HandHud=1
+; In + Arms and + Body, fit the wrist displays to the shirt or coat and
+; place ammo, the selected item and radar beside the forearms. Use 0 for
+; the original wrist layout. Hands only is unchanged. Read on startup
+; and when switching the HUD back to HANDS in VR Settings.
+HandHudSleeves=1
 ; Cover: 1 (default) swings the cover camera around Jensen to follow where your
 ; right hand aims, left-right and up-down, once the aim moves past a small dead
 ; zone, as the mouse does. The gun stays in Jensen's hands and aims where the
@@ -767,7 +772,8 @@ BobTrace=0
 ; Installs two extra native probes while on; leave at 0 for play.
 InteractionDiagnosticLog=0
 ; Optional hand mesh/draw/muzzle diagnostics and wheel frame counts on close.
-; No image capture. Set to 0 to stop both. Rendering and calibration still work.
+; Includes wristHUD counts by outfit in DeusExHRVR-model-hand.log.
+; No image capture. Set to 0 to stop. Rendering and calibration still work.
 HandDiagnosticLog=0
 ; Hand/weapon motion observations, optional; restart to apply.
 HandWeaponMotionLog=0

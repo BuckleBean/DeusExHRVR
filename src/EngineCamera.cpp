@@ -695,6 +695,50 @@ HandPrim handPrimTrace[64]{};
 uint32_t handPrimTraceCount{};
 uint32_t handIdSamples{};
 bool handIdReported{};
+namespace WristLayout {
+using ModelWristHud::Sleeve;
+std::atomic<bool> enabled{true};
+void Read(const wchar_t* path){
+    enabled=GetPrivateProfileIntW(L"VR",L"HandHudSleeves",1,path)!=0;
+}
+// Latch one fit for all HUD primitives in both eyes. World submissions and
+// UI can interleave, especially during tracking loss and outfit changes.
+Sleeve Current(){
+    static std::atomic<uint64_t> latched{};
+    const auto frame=frameId.load(std::memory_order_relaxed);
+    auto value=latched.load(std::memory_order_relaxed);
+    if((value>>2)!=frame+1){
+        const auto fit=ModelWristHud::SleeveFor(enabled.load(),BodyView::sleeveBones(frame));
+        const uint64_t next=((frame+1)<<2)|unsigned(fit);
+        if(latched.compare_exchange_strong(value,next,std::memory_order_relaxed))return fit;
+    }
+    return Sleeve(value&3);
+}
+// Cumulative prepared pieces, counted once per eye per frame. The existing
+// hand log worker samples these counters without render-thread file I/O.
+struct Counts {std::atomic<unsigned> placed[6]{},skipped{};};
+Counts counts[3];
+void Note(Sleeve fit,ModelWristHud::Piece piece,unsigned eye,bool placed){
+    if(eye>1)return;
+    static thread_local uint64_t previous{};
+    static thread_local unsigned seen{};
+    const auto frame=frameId.load(std::memory_order_relaxed);
+    if(previous!=frame){seen=0;previous=frame;}
+    const unsigned bit=1u<<(unsigned(piece)+6*eye+(placed?0:12));
+    if(seen&bit)return;
+    seen|=bit;
+    auto& c=counts[unsigned(fit)];
+    (placed?c.placed[unsigned(piece)]:c.skipped).fetch_add(1,std::memory_order_relaxed);
+}
+void Report(FILE* f){
+    constexpr const char* names[]{"original","shirt","coat"};
+    for(unsigned i=0;i<3;i++){
+        const auto& c=counts[i];const auto& p=c.placed;
+        fprintf(f,"wristHUD fit=%s enabled=%d healthEnergy=%u ammo=%u item=%u radar=%u aug=%u track=%u noFrame=%u\n",
+            names[i],int(enabled.load()),p[0].load(),p[1].load(),p[2].load(),p[3].load(),p[4].load(),p[5].load(),c.skipped.load());
+    }
+}
+}
 // Live re-read of the ControllerHands keys. Exiting the game stalls and costs a
 // Virtual Desktop audio round trip, so a relaunch per bisection round is far more
 // expensive than it looks; this makes a round a glance instead.
@@ -750,6 +794,7 @@ void StartHandsConfigWatcher() {
                             fprintf(f,"modelHand version=1 enabled=%d applied=%llu noGrip=%llu badModel=%llu badTransform=%llu neutralWrist=%d neutralWristFailed=%llu fallback=native\n",
                                 int(controllerHandsModelAlignment.load()),modelHandApplied.load(),modelHandNoGrip.load(),modelHandBadModel.load(),modelHandBadTransform.load(),
                                 int(controllerHandsNeutralWrist.load()),neutralWristFailed.load());
+                            WristLayout::Report(f);
                             fclose(f);
                         }
                     }
@@ -9189,8 +9234,9 @@ void __fastcall MatricesHook(void* self,void*) {
                 // Smooth band: the replacement vertex shader (HandBand.h) bends
                 // every vertex round the wrist from its flat layout position.
                 CameraMath::BandFrame frame;
+                const auto sleeve=WristLayout::Current();
                 if(ModelWristHud::Frame(t,eye,TwoHandHudPose(right,grip.pose),piece,uiSnapshot.scale,centreX,centreY,frame,
-                        bandPerUnit[band][0],bandPerUnit[band][1],uiHandShift)) {
+                        bandPerUnit[band][0],bandPerUnit[band][1],uiHandShift,sleeve)) {
                     HandBand::renderer.Prepare(HandBand::Pack(frame));
                     // Fail-safe: the game's own shader is given the hiding
                     // transform. Only the band shader, which places vertices
@@ -9204,6 +9250,7 @@ void __fastcall MatricesHook(void* self,void*) {
                     panel=CameraMath::HiddenHudTransform();
                     placed=true;
                 } else ++HudIsolationCheck::pieceNoFrame[uiHandTag-1];
+                if(DiagnosticOptions::hands)WristLayout::Note(sleeve,piece,eye,placed);
             } else {
                 if(!layout)++HudIsolationCheck::pieceNoLayout[uiHandTag-1];
                 else ++HudIsolationCheck::pieceNoRenderer[uiHandTag-1];
@@ -9729,6 +9776,7 @@ void Install() {
         wchar_t hudConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,hudConfig,nullptr);
         TerminalKeyboard::Install(base,hudConfig);
         handHudSetting=GetPrivateProfileIntW(L"VR",L"HandHud",1,hudConfig)!=0;
+        WristLayout::Read(hudConfig);
         HudIsolationCheck::Install(base,true,handHudSetting.load());
         HudIsolationCheck::afterUpdate=&MovieAfterUpdate;
     }
@@ -10415,7 +10463,10 @@ bool DialogueAvailable(){return dialogueHooksReady.load();}
 void SetDialogueEnabled(bool value){fixedDialogueCamera.store(value&&dialogueHooksReady.load());}
 bool HandHudConfigured(){return handHudSetting.load();}
 bool HandHudActive(){return HudIsolationCheck::handHudActive.load();}
-void SetHandHudConfigured(bool value){handHudSetting.store(value);HudIsolationCheck::SetHandHudShown(value);}
+void SetHandHudConfigured(bool value){
+    if(value&&!handsConfigPath.empty())WristLayout::Read(handsConfigPath.c_str());
+    handHudSetting.store(value);HudIsolationCheck::SetHandHudShown(value);
+}
 void SetInteractionAim(unsigned value){
     const auto old=interactionMethod.load();
     if(value==old||!DirectionConfig::Interaction::Allowed(old,value))return;

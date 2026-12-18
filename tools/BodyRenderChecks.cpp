@@ -88,6 +88,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     Input in{};in.owner=ptr(f.player);in.frame=54;in.tick=17000;in.height=555;
     in.motionSeconds=17;
     ready=true;mode=style;
+    lastSleeveDraw=0;
     unsigned object[128]{},list[]{ptr(f.model)};
     object[0x5c/4]=ptr(list);f.player[0x21c/4]=ptr(object);
     f.player[0xb0/4]=ptr(f.data.m);
@@ -169,6 +170,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert(observation.nearTorso>0);
     auto& packet=*actor.ticket;
     auto& m=packet.resource->mesh;
+    assert(!sleeveBones(54)); // admitted but no geometry drawn yet
     assert(!std::memcmp(&before,&f.data,sizeof before));
     assert(m.ridges[0].size()==712&&m.ridges[1].size()==706);
     D3D11_BUFFER_DESC readDesc{};packet.vertices->GetDesc(&readDesc);
@@ -241,6 +243,8 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         for(unsigned j=0;j<m.ng;j++)if(m.part[j].count){
             cmd[5]=m.batches+96*m.part[j].batch;cmd[6]=m.groups+64*j;cmd[13]=m.original[j]<<8;
             assert(drawFrame(frame));mask|=1u<<j;
+            assert(sleeveBones(frame)==(shirt?162u:223u));
+            assert(sleeveBones(frame+1)==m.count&&!sleeveBones(frame+2)&&!sleeveBones(frame-1));
             assert(f.live[j][2]==0&&f.render[14]==0);
         }
         unsigned handMask=0;
@@ -281,6 +285,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     const auto priorRefused=refused.load();
     unsigned prior=draws;
     assert(drawFrame(56)&&draws==prior);
+    assert(!sleeveBones(57)); // rejected draws cannot extend the HUD fit
     f.data.m[130].m[12]++;
     assert(drawFrame(55)&&draws==prior);
     assert(sample.drawCount==3&&sample.draws[2].bodySkipped&&!sample.draws[2].bodyTriangles);
@@ -289,6 +294,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert(refused.load()==priorRefused+2);
     const auto off=f.data;
     mode=0;submit();assert(!actor.ticket);
+    assert(!sleeveBones(55));
     assert(!std::memcmp(&off,&f.data,sizeof off));
     Trace::configure(false);
     // The game can recycle the same palette through several switches to
