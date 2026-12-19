@@ -222,9 +222,15 @@ int main(){
                 }else{
                     const bool gun=p==Piece::Ammo||p==Piece::Consumable;
                     const float thumb=ModelWristHud::LeftHand(p)?1.f:-1.f;
-                    Check(Dot(b.back,drawn.across)*thumb>.4f&&Dot(b.back,drawn.back)<-.60f&&
-                          equal(b.up,drawn.up)&&std::abs(Dot(b.across,b.back))<.00001f&&
-                          Dot(Cross(b.back,b.across),Cross(drawn.back,drawn.across))>.99999f,"inward, upright, unmirrored");
+                    if(gun){
+                        Check(equal(b.back,Scale(drawn.across,thumb))&&equal(b.across,Scale(drawn.back,-thumb)),
+                              "ammo and consumable on the thumb side, a quarter turn from the aug cross");
+                    }else{
+                        Check(equal(b.back,Scale(drawn.back,-1))&&equal(b.across,Scale(drawn.across,-1)),
+                              "radar and Mark & Track directly opposite health and energy");
+                    }
+                    Check(equal(b.up,drawn.up)&&std::abs(Dot(b.across,b.back))<.00001f&&
+                          Dot(Cross(b.back,b.across),Cross(drawn.back,drawn.across))>.99999f,"upright, unmirrored");
                     const float height=Dot(Sub(b.axis,drawn.center),b.up)*scale;
                     Check((p==Piece::Ammo||p==Piece::Radar)?height>0:height<0,"primary toward fingers");
                     const float px=b.metresX*20*scale;

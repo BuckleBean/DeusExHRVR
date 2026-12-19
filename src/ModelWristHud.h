@@ -115,14 +115,13 @@ inline constexpr float kFlatRadius=10.f;
 // retains the native band scale for health and augmentation shortcuts.
 struct Placement {float cosine,sine,height,perPixel;};
 inline constexpr Placement Connected(Piece p){
-    // Angle from the back of the hand toward the thumb, then the palm.
-    constexpr float gunCos=-.76604444f,gunSin=.64278761f; // 140 degrees
-    constexpr float mapCos=-.88294759f,mapSin=.46947156f; // 152 degrees
+    // A quarter turn toward the thumb on the gun wrist. A half turn
+    // opposite the health display on the support wrist. Both turn with it.
     switch(p){
-    case Piece::Ammo:       return {gunCos,gunSin, 3.60f,kAmmoPerPixel};
-    case Piece::Consumable: return {gunCos,gunSin,-2.15f,.068f};
-    case Piece::Radar:      return {mapCos,mapSin, 2.86f,.064f};
-    case Piece::MarkTrack:  return {mapCos,mapSin,-3.35f,.076f};
+    case Piece::Ammo:       return { 0,1, 3.60f,kAmmoPerPixel};
+    case Piece::Consumable: return { 0,1,-2.15f,.068f};
+    case Piece::Radar:      return {-1,0, 2.86f,.064f};
+    case Piece::MarkTrack:  return {-1,0,-3.35f,.076f};
     default:                return {1,0,0,0};
     }
 }
