@@ -190,6 +190,8 @@ MenuPointerProtectAB=1
 ; Keep dialogue skips out of shops and held Back, pointer clicks and scrolling
 ; out of gameplay until released. Set 0 and restart to disable.
 MenuWaitForRelease=1
+; Hide the black frame outside the tabbed in-game menu. 0 restores it on the next opening.
+GameMenuHideBorder=1
 ; VR Settings > View & HUD > Pointers & menus: Menu pointer sets GameMenuPointer and TerminalPointer together.
 ; Right stick scrolls sets StickScroll and StickScrollTerminal together. Save applies immediately.
 ; Different INI pairs display Custom and are kept until that option is changed. All default to 1.

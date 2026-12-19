@@ -588,6 +588,13 @@ Set `MenuWaitForRelease=0` under `[VR]` and restart to disable these protections
 
 **Headset controls:** open **VR Settings > View & HUD > Pointers & menus**. This page groups the existing Hand pointers setting with **Menu pointer** and **Right stick scrolls**. Each new switch covers both the in-game menu and computers/keypads/hacking; Save & Back applies it immediately and saves both existing INI keys. Discard Changes restores the draft. Turning Menu pointer off leaves VR Settings, title, pause and game-over pointing available. If the paired INI keys differ, the row shows **Custom** and preserves that configuration until you choose On or Off. The panel controls and the pointer and scrolling features were accepted in the headset on December 7. DLL and companion must be updated together (transport 41).
 
+**In-game menu border** (`[VR] GameMenuHideBorder=1`, default). Hides the oversized black frame
+outside the tabbed Objectives, Inventory, Augmentations, Map and Media Log panel when the game
+draws the recognized frame. The menu's own backgrounds, controls, pause and camera behavior
+stay the same. Set `GameMenuHideBorder=0` to restore the frame. The setting is read each time
+you open the menu. With `HandDiagnosticLog=1`, the GameMenu close line in `DeusExHRVR-camera.log`
+reports the setting and the number of suppressed draws per eye. No picture capture is needed.
+
 **Pointer on the in-game menu** (`GameMenuPointer=1`, default 1; `0` = off).
 The right controller's pointer also works on the inventory, map and objectives screens, which are
 drawn in 3D: aim at the screen to move the game's cursor and pull the right trigger to click. The

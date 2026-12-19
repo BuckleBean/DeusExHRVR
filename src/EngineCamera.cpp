@@ -33,6 +33,7 @@
 #include "WorldScaleConfig.h"
 #include "HudIsolationCheck.h"
 #include "HandBand.h"
+#include "MenuBorder.h"
 #include "EngineCamera.h"
 #include "DialogueCamera.h"
 #include "CameraMath.h"
@@ -1833,6 +1834,9 @@ Snapshot current;
 // GameMenu screen is open, so the VR view freezes at the last head pose. These are
 // the inputs of the last tracked update, used to rebuild that pose level.
 std::atomic<bool> gameMenuOpen{};
+std::atomic<bool> hideMenuBorder{};
+std::atomic<unsigned> menuBorderDraws[2]{};
+MenuBorder::ColorMask menuBorderMask;
 CameraMath::Matrix lastRenderBase,lastManagerRaw,lastOldView;
 uint32_t menuUpdates{};
 // Frames presented since the last tracked camera update. The game also stops its
@@ -7614,7 +7618,27 @@ ShaderSwap shaderSwap; // Luma fix port: hash-keyed native shader swap (sidestep
 LumaPasses lumaPasses; // Luma fix port: per-eye injected passes (XeGTAO/SMAA/ModulateLighting)
 LumaSettingsCB::Manager lumaSettingsCB; // Luma fix port: LumaSettings cbuffer (b13)
 uint64_t instanceCorrections{};
+// The tabbed menu is submitted after the world and can use lastWorld even
+// when drawing.active is false. Use the UI snapshot prepared by PrimitiveHook.
+bool MenuBorderConstants(unsigned char* state,float* rows) {
+    __try { return HudIsolationCheck::Shadow(state,4,rows,5)>=5; }
+    __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void ApplyMenuBorder(unsigned char* state) {
+    if(!uiDrawing || !gameMenuOpen || !hideMenuBorder || !uiSnapshot.active ||
+       !uiSnapshot.tracking.valid || uiSnapshot.immersiveScoped || scopeLensPass ||
+       uiWheel || uiHandTag || uiLensMarkings || uiReaderDraw) return;
+    float rows[20];
+    if(!MenuBorderConstants(state,rows) || !MenuBorder::Match(rows,5,[state] {
+        return MenuBorder::Shaders{
+            ShaderHash::ForEngineShader(*reinterpret_cast<uintptr_t*>(state+0x19c)),
+            ShaderHash::ForEngineShader(*reinterpret_cast<uintptr_t*>(state+0x198))};
+    })) return;
+    if(MenuBorder::Eligible(hideMenuBorder,CurrentScreenReasons()) && menuBorderMask.Apply())
+        ++menuBorderDraws[state[0x5ea]?0:1];
+}
 void __fastcall RenderStateHook(void* self,void*) {
+    menuBorderMask.Restore(); // also handle multiple submissions within one primitive
     lumaPasses.RestoreDrawOverrides();
     shaderSwap.RestoreDrawOverrides();
     auto state=static_cast<unsigned char*>(self);
@@ -7702,6 +7726,7 @@ void __fastcall RenderStateHook(void* self,void*) {
         lumaPasses.OnDraw(static_cast<uint32_t>(frameId.load()), lumaHash,
                           state[0x5ea]?0:1);
     if(effectsCapture)shaderTrace.Record(state,drawing.active);
+    if(uiDrawing)ApplyMenuBorder(state);
     // Upload copied the corrected constants. Restore the engine's centre-view
     // copy so subsequent draws/eyes cannot accumulate the eye transform.
     if(instance){memcpy(instance,saved.m,64);state[0x5c8]=1;state[0x1c]=1;}
@@ -9386,6 +9411,7 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     auto previousWheel=uiWheel;uiWheel=wheelDraw?&ring:nullptr;
     MatricesHook(state,nullptr);
     originalPrimitive(self,stream,backBeforeFront,flags);
+    menuBorderMask.Restore();
     uiWheel=previousWheel;
     uiLensMarkings=false;uiReaderDraw=false;
     if(movedMovie){memcpy(state+0x500,readerSaved,64);state[0x544]=1;}
@@ -9599,7 +9625,15 @@ constexpr int screenHookCount=int(sizeof(screenHooks)/sizeof(screenHooks[0]));
 void* screenOriginals[screenHookCount]{};
 void __cdecl NoteScreen(int index,void* self) {
     bool open=index%2==0;
-    if(index<2)gameMenuOpen=open;
+    if(index<2) {
+        if(open) {
+            wchar_t config[MAX_PATH]{};
+            const DWORD length=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
+            hideMenuBorder=length && length<MAX_PATH && GetPrivateProfileIntW(L"VR",L"GameMenuHideBorder",1,config)!=0;
+            menuBorderDraws[0]=0;menuBorderDraws[1]=0;
+        }
+        gameMenuOpen=open;
+    }
     else if(index<6) {
         if(open) {
             const bool left=GamepadBridge::LastInteractWasLeft();
@@ -9622,6 +9656,8 @@ void __cdecl NoteScreen(int index,void* self) {
     else NoteWheel(open,self);
     FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")) {
         fprintf(f,"screen %s %s self=%p frame=%llu",screenHooks[index].name,screenHooks[index].event,self,frameId.load());
+        if(index==1 && DiagnosticOptions::hands)
+            fprintf(f," hideBorder=%d borderDraws=%u,%u",int(hideMenuBorder.load()),menuBorderDraws[0].load(),menuBorderDraws[1].load());
         if(open && index>=2 && index<6)fprintf(f," leftHand=%d",int(readerLeftHand.load()));
         if(!open && index>=2 && index<6)fprintf(f," gunDrawsHidden=%llu",(unsigned long long)readerGunHidden.exchange(0));
         if(index==7 && wheelHandsPending && DiagnosticOptions::hands){
@@ -10781,6 +10817,7 @@ void SetShaderSwapDevice(ID3D11Device* device){
     BodyView::setDevice(device);
     shaderSwap.SetDevice(device);
     HandBand::renderer.SetDevice(device); // used only by the hand HUD test
+    menuBorderMask.SetDevice(device);
     // Phase 3: also init the injected-pass subsystem now that the device is
     // available. Loads the injected-pass .cso blobs from the same compiled/
     // dir the shader swap uses. Missing blobs leave the corresponding pass
