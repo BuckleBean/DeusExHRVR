@@ -642,6 +642,14 @@ The virtual screen also remains available when the camera or player cannot be id
 `HandDiagnosticLog=1`, the camera log reports stereo pairs, hand poses, hidden weapon
 draws and frame masks on exit.
 
+**Device placement trace** (`[VR] DeviceTrace=0`, default off). Set to `1` for
+the next live computer, keypad or hacking visit. This samples the camera, eye
+projections, interface placement, render target sizes, pointing and stick input.
+It saves numbers only, with no image capture or typed text. Leaving the device
+writes `DeusExHRVR-device-*.bin` in the game folder (up to 4 MiB per visit,
+eight visits per game launch). Set `DeviceTrace=0` to stop on the next visit.
+The trace runs independently of hand, roomscale and general logging.
+
 **Pointer on computers, keypads and hacking** (`TerminalPointer=1`, default 1, `0` = off).
 The right controller can point at both the live panel and the virtual screen used for
 computers, keypads and hacking. As on those menus, pulling the right trigger while pointing at the

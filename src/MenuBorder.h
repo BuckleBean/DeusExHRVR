@@ -41,6 +41,7 @@ class ColorMask {
     UINT samples{};
     bool applied{};
 public:
+    ID3D11DeviceContext* TraceContext() const {return context.Get();}
     void SetDevice(ID3D11Device* device) {
         Restore();
         context.Reset();

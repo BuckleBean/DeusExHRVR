@@ -36,6 +36,7 @@
 #include "HandBand.h"
 #include "MenuBorder.h"
 #include "DeviceScreen.h"
+#include "DeviceTraceNative.h"
 #include "EngineCamera.h"
 #include "DialogueCamera.h"
 #include "CameraMath.h"
@@ -6189,6 +6190,7 @@ void BeginCameraPosesLocked(){
 }
 void EndDeviceViewLocked(){
     if(!DeviceScreen::session.live.exchange(false))return;
+    if(DeviceTrace::live())DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1]);
     if(DiagnosticOptions::hands){
         FILE* f{};
         if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){
@@ -6215,12 +6217,21 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             menuBorderDraws[0]=0;menuBorderDraws[1]=0;
             BeginTrackedPause();
             DeviceScreen::session.begin();
+#if defined(_M_IX86)
+            if(base&&DeviceTrace::enabled(path)){
+                const auto hooks=DeviceTrace::install(base);
+                DeviceTrace::begin(DeviceScreen::session.pointer(),unsigned(frameId.load()),hooks,
+                    screenReasons,cameraModeIndex.load(),DeviceTrace::owners());
+            }
+#endif
         }
     }
     if(!DeviceScreen::session.live)return;
     if(!same || dialogue || !DeviceViewLocked()){EndDeviceViewLocked();return;}
     deviceRender.native=native;
     deviceRender.weaponInstance=equipped;
+    if(DeviceTrace::live())DeviceTrace::camera(native.m,current.controllerBase.m,current.world.m,current.scale,
+        cameraModeIndex.load(),screenReasons,player);
 }
 // Rebuild just the view from the paused player base. Do not refresh the
 // gameplay snapshot, weapon aim, interaction, locomotion or reference pose.
@@ -6787,6 +6798,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
 #endif
 
     if(DiagnosticOptions::hands){++modelHandApplied;if(wheel)++wheelHandPoses;}
+    if(wheel&&DeviceTrace::live())++DeviceTrace::applied;
     return true;
 }
 void __cdecl SkeletonHook(void* model,void* bones,uint32_t flags,uint32_t count,void* state) {
@@ -7735,6 +7747,7 @@ void __fastcall WeaponDrawHook(void* self,void*,void* matrix,void* args) {
             (weaponPose.owner==current.playerInstance?weaponPose.instance:nullptr);
         if(wheel && held && *reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8)==held){
             if(DiagnosticOptions::hands)++wheelGunHidden;
+            if(DeviceTrace::live())++DeviceTrace::hidden;
             return;
         }
     }
@@ -7878,6 +7891,9 @@ void __fastcall RenderStateHook(void* self,void*) {
         }
     }
     originalRenderState(self);
+#if defined(_M_IX86)
+    if(DeviceTrace::currentProbe)DeviceTrace::currentProbe->bound(state,menuBorderMask.TraceContext());
+#endif
     // Hand HUD band: the engine has bound its vertex shader for this draw.
     HandBand::renderer.Apply(*reinterpret_cast<uintptr_t*>(state+0x19c));
     if(effectsCapture && shaderSwap.Active())
@@ -7933,6 +7949,8 @@ void __fastcall UniformsHook(void* self,void*) {
         float view[]={r-l,d-u,l,u,1/(r-l),1/(d-u),0,0};memcpy(data+18*4,view,sizeof(view));
         state[0x5c5]=1;state[0x1c]=1;
     }
+    if(drawing.deviceTag&&DeviceTrace::live())
+        DeviceTrace::eyeView(eye,unsigned(drawing.tracking.id),drawing.deviceTag,scene,state);
     if(effectsCapture) {
         FILE* f{};if(!fopen_s(&f,"DeusExHRVR-effects.log","a")) {
             fprintf(f,"depth frame=%llu eye=%u fix=%d eyeView=%d scene=%p\n",frameId.load()+1,eye,effectsFix,eyeViewFix,self);
@@ -9106,6 +9124,9 @@ void* Get(void* self,Getter original,int kind,uintptr_t caller) {
 void* __fastcall WorldHook(void* self,void*){
     const auto caller=reinterpret_cast<uintptr_t>(_ReturnAddress());
     auto* answer=Get(self,originalWorld,0,caller);
+#if defined(_M_IX86)
+    if(DeviceTrace::live())DeviceTrace::rayCamera(caller,answer);
+#endif
     if(caller==base+0x67920d-0x400000&&RoomscaleTrace::log.active.load()&&answer){
         float xy[2]{};
         if(HandMeshDiagnostic::Read(uintptr_t(answer)+0x20,xy,sizeof(xy)))
@@ -9281,6 +9302,8 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
             drawing.tracking.eyes[0]=drawing.scopeEye;
         }
         auto v=reinterpret_cast<float*>(scene+0x10);
+        if(drawing.active&&drawing.deviceTag&&DeviceTrace::live())
+            DeviceTrace::scene(drawing,v,scene,unsigned(pass));
         if(FullBodyTrace::enabled.load(std::memory_order_relaxed))
             FullBodyTrace::scene(frameId.load(),uintptr_t(scene),pass,drawing.tracking.id,drawing.active,
                                  scopeLensPass,v[6],VA(0x12ab940));
@@ -9506,6 +9529,9 @@ void __fastcall MatricesHook(void* self,void*) {
         else {clipTransform=CameraMath::HiddenHudTransform();++HudIsolationCheck::handFallbacks[right?1:0];++HudIsolationCheck::hiddenTags[uiHandTag-1];}
     }
     auto projected=CameraMath::Multiply(source,clipTransform);
+#if defined(_M_IX86)
+    if(DeviceTrace::currentProbe)DeviceTrace::currentProbe->matrices(source.m,projected.m,clipTransform.m,state);
+#endif
     auto stereoEnabled=state[0x5e9];
     overrideMatrix=projected.m;state[0x5e9]=0;state[0x546]=1;
     originalMatrices(self);
@@ -9530,6 +9556,9 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     auto snapshot=drawing.active?drawing:lastWorld;
     // scaleformData is consumed only by the engine's UI shader path at 0x532d3c.
     bool isUI=stream && snapshot.active && primitiveState && *reinterpret_cast<void**>(primitiveState+0x20);
+#if defined(_M_IX86)
+    DeviceTrace::Probe probe(primitiveState,isUI,unsigned(snapshot.tracking.id),snapshot.deviceTag,stream!=nullptr);
+#endif
     if(effectsCapture && stream && primitiveState && !*reinterpret_cast<void**>(primitiveState+0x20) && effectCount<effectTrace.size()) {
         auto device=*reinterpret_cast<unsigned char**>(VA(0x12ab940));auto state=*reinterpret_cast<unsigned char**>(device+0x150);
         auto& t=effectTrace[effectCount++];t={};t.primitive=reinterpret_cast<uintptr_t>(self);t.material=*reinterpret_cast<uintptr_t*>(primitiveState+0xc);
@@ -9649,6 +9678,8 @@ void __cdecl StereoHook(float* projection,bool firstEye,float width,float plane)
         unsigned eye=firstEye?0:1;
         auto source=CameraMath::Load(projection);
         auto p=effectsFix&&eyeViewFix?CameraMath::EyeFrustum(source,drawing.tracking,eye):CameraMath::EyeProjection(source,drawing.tracking,eye,drawing.scale);
+        if(DeviceTrace::live())DeviceTrace::projection(eye,unsigned(drawing.tracking.id),drawing.deviceTag,
+            effectsFix&&eyeViewFix,source.m,p.m);
         memcpy(projection,p.m,64);drawnEyes|=1u<<eye;
         if(!scopeLensPass){std::lock_guard lock(stateMutex);++stereoCalls;}
     } else originalStereo(projection,firstEye,width,plane);
@@ -9851,6 +9882,7 @@ void __cdecl NoteScreen(int index,void* self) {
     bool open=index%2==0;
     if(index>=8){
         DeviceScreen::session.movie(DeviceScreen::Page((index-8)/2),open,self);
+        if(DeviceTrace::live())DeviceTrace::page(DeviceScreen::session.serial.load(),(index-8)/2,open,self,DeviceTrace::owners());
         return;
     }
     if(index<2) {
@@ -10109,6 +10141,7 @@ void Install() {
         // The hooks are installed either way; the VR settings menu switches it live.
         wchar_t hudConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,hudConfig,nullptr);
         TerminalKeyboard::Install(base,hudConfig);
+        if(DeviceTrace::enabled(hudConfig))DeviceTrace::install(base);
         handHudSetting=GetPrivateProfileIntW(L"VR",L"HandHud",1,hudConfig)!=0;
         WristLayout::Read(hudConfig);
         HudIsolationCheck::Install(base,true,handHudSetting.load());
@@ -10620,6 +10653,8 @@ void DrawScopeLens(ID3D11DeviceContext* ctx,ID3D11Texture2D* target,unsigned eye
 Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     static std::once_flag once;std::call_once(once,Install);
     frameId=frame;
+    DeviceTrace::flush();
+    if(DeviceTrace::live())DeviceTrace::frame=unsigned(frame);
     // Luma port: reset per-frame scheduling flags at frame start (mirrors
     // Luma resetting game_device_data on frame boundary).
     if(lumaPasses.Loaded()) lumaPasses.OnFrameStart();
@@ -10667,6 +10702,7 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
         if(completed.eyeMask!=3)++wheelMissingEye;
     }
     if(completed.mode==1 && completed.eyeMask!=3)completed.mode=2;
+    if(DeviceTrace::live())DeviceTrace::pair(unsigned(frame),completed,screenReasons);
     if(DiagnosticOptions::hands&&DeviceScreen::session.live){
         if(completed.mode==1&&DeviceScreen::tag(completed.coverState))++deviceRender.pairs;
         else ++deviceRender.incomplete;
@@ -10759,6 +10795,8 @@ void SetChannel(Transport::Header* header){
     std::lock_guard lock(stateMutex);
     channel=header;trackingReader={};wheelSample={};
     if(!header){
+        DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1],1);
+        DeviceTrace::flush();
         DeviceScreen::session.reset();deviceRender={};
         current.active=false;referenceValid=false;wheelHandsPending=false;wheelHeadPending=false;
         menuLivePending=false;menuOwner=nullptr;HandWheel::Close(GetTickCount64());

@@ -18,6 +18,7 @@
 #include "NativeMenuPointer.h"
 #include "GameMenuPointer.h"
 #include "DeviceScreen.h"
+#include "DeviceTrace.h"
 #include "ThrowAim.h"
 #include "HandHitSound.h"
 #include "ObjectHitSound.h"
@@ -753,6 +754,7 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
     bool active=Read(pad,physical,result==ERROR_SUCCESS);
     if(!active||independentExclusive)augDelivery.interrupt();
     const SHORT vrScrollY=pad.sThumbRY;
+    const SHORT vrScrollX=pad.sThumbRX;
     if(!active||independentExclusive||menuBlocked||!latest.gamepad.valid||
        GetTickCount64()-latest.tick>=250)handoff={};
     menuABTick=0;
@@ -799,14 +801,21 @@ DWORD WINAPI GetHook(DWORD index,XINPUT_STATE* state) {
         // reasons exactly 1; the mod cannot tell those three apart) the stick scrolls and no longer looks.
         const unsigned reasons=menuReasons.load();
         const bool terminal=stickScrollTerminal&&reasons==1u;
-        if(stickScroll&&now>=at&&now-at<250&&(GameMenuPointer::Eligible(reasons)||terminal)&&GameInForeground()) {
+        const SHORT beforeX=pad.sThumbRX,beforeY=pad.sThumbRY;
+        int sent=0;
+        const bool canScroll=stickScroll&&now>=at&&now-at<250&&(GameMenuPointer::Eligible(reasons)||terminal);
+        const bool focused=(canScroll||DeviceTrace::live())&&GameInForeground();
+        if(canScroll&&focused) {
             const int vertical=menuWaitForRelease&&vrScrollY==pad.sThumbRY?MenuHandoff::vertical(pad):0;
             if(int notch=scroller.Step(pad.sThumbRX,pad.sThumbRY,now)) {
+                sent=notch;
                 if(vertical)handoff.scroll=vertical;
                 SendWheel(notch);if(menuPointerLog)InputLog("stickScroll wheel %s%s",notch>0?"up":"down",terminal?" (terminal)":"");
             }
             if(terminal)pad.sThumbRX=pad.sThumbRY=0;
         }else scroller={};
+        if(DeviceTrace::live())DeviceTrace::axes(vrScrollX,vrScrollY,physical.sThumbRX,physical.sThumbRY,
+            beforeX,beforeY,pad.sThumbRX,pad.sThumbRY,sent,reasons,unsigned(now-at),focused,canScroll&&focused&&terminal);
     }
     // Controller navigation hands a game menu back to the buttons (NativeMenuPointer::CursorState).
     if((pad.wButtons&~previous.wButtons)||std::abs(int(pad.sThumbLX))>16000||std::abs(int(pad.sThumbLY))>16000||
@@ -930,6 +939,8 @@ void MenuTick(unsigned screenReasons) {
     // Bit 2 is ScreenMode::Menu (TitleMenu/PauseMenu), not the inventory bit 32.
     m.eligible=SettingsMenu::Eligible(screenReasons);m.gameTick=now;
     menuReasons=screenReasons;menuReasonsAt=now;
+    if(DeviceTrace::live())DeviceTrace::pointer(m.pointerEligible,m.pointerActive,m.pointerDown,m.pointerX,m.pointerY,
+        unsigned(now-m.hostTick),screenReasons);
     const auto previousDevice=DeviceScreen::tag(m.pointerEligible);
     const auto device=terminalPointer&&screenReasons==1u?DeviceScreen::session.pointer():0u;
     m.pointerEligible=(SettingsMenu::PointerEligible(screenReasons)&&(terminalPointer||!(screenReasons&1u))?GameMenuPointer::FlatScreen:0u)|

@@ -198,6 +198,8 @@ GameMenuNoBlur=1
 ; Keep the room and tracked hands visible on first-person keypads, computers and hacking.
 ; 0 restores the virtual screen. Read when the interaction starts.
 DeviceLiveView=1
+; Temporary numeric device placement and input trace. Read at each live device entry.
+DeviceTrace=0
 ; Hide the recognized black frame on the tabbed menu and live device views.
 ; 0 restores it on the next opening.
 GameMenuHideBorder=1

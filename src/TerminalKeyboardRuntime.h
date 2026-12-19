@@ -1,5 +1,6 @@
 #pragma once
 #include "TerminalKeyboardPolicy.h"
+#include "DeviceTrace.h"
 #include "TerminalKeyboardPointerState.h"
 #include <windows.h>
 #include <cstring>
@@ -142,6 +143,7 @@ struct MouseEvent {unsigned type;float x,y,scroll;unsigned button,index;};
 inline unsigned __fastcall EventHook(void* wrapper,void*,const MouseEvent* e){
     void* movie=*reinterpret_cast<void**>(static_cast<unsigned char*>(wrapper)+0x4c);
     if(e&&e->type>=1&&e->type<=3){
+        if(DeviceTrace::live()&&!Identify(wrapper,movie))DeviceTrace::mouse(wrapper,e->type,e->x,e->y);
         // Move is emitted once before each frame's buttons. It also cancels an
         // undelivered previous-frame click, without touching any saved pointer.
         if(e->type==1)clicks.move();
