@@ -35,6 +35,11 @@ inline constexpr Rect MainRow(int i){return {650,MainRowY(i),390,52};}
 inline constexpr Rect MainMinus(int i){return {650,MainRowY(i),70,52};}
 inline constexpr Rect MainPlus(int i){return {970,MainRowY(i),70,52};}
 inline constexpr Rect PageLink=MainRow(6);
+// Keep full-height targets with nine rows on View & HUD.
+inline constexpr int ViewRowY(int i){return 216+i*58;}
+inline constexpr Rect ViewRow(int i){return {650,ViewRowY(i),390,52};}
+inline constexpr Rect ViewMinus(int i){return {650,ViewRowY(i),70,52};}
+inline constexpr Rect ViewPlus(int i){return {970,ViewRowY(i),70,52};}
 inline constexpr unsigned readingRows[]={PlayerPages::InHand,PlayerPages::Secretary,PlayerPages::Loot,PlayerPages::Gold,
     PlayerPages::Device,PlayerPages::News,PlayerPages::HideGun,PlayerPages::HideCrosshair};
 inline constexpr int StatusY=740;
@@ -53,7 +58,9 @@ inline constexpr Rect Movement=MainRow(2),Sprint=MainRow(3),Response=MainRow(4),
 inline constexpr Rect LeftHandedRow=MainRow(0),SwapSticksRow=MainRow(1),Remap=MainRow(2),HoldDelaysRow=MainRow(3),Interaction=MainRow(4),Grenades=MainRow(5);
 inline constexpr Rect HandPointerRow=MainRow(0),MenuPointerRow=MainRow(1),MenuScrollRow=MainRow(2);
 inline constexpr Rect ThrowAimRow=MainRow(0),ThrowMarkerRow=MainRow(1);
-inline constexpr Rect HandHud=MainRow(0),HudSizeMinus=MainMinus(1),HudSizePlus=MainPlus(1),QuickBarRow=MainRow(2),CrosshairRow=MainRow(3),Pointers=MainRow(4),Camera=MainRow(5);
+inline constexpr Rect HandHud=ViewRow(0),HudSizeMinus=ViewMinus(1),HudSizePlus=ViewPlus(1),QuickBarRow=ViewRow(2),CrosshairRow=ViewRow(3),Pointers=ViewRow(4),Camera=ViewRow(5);
+inline constexpr Rect WristRow=ViewRow(8);
+static_assert(WristRow.y+WristRow.h<StatusY);
 inline constexpr Rect ScopeRow=MainRow(0),ZoomMinus=MainMinus(1),ZoomPlus=MainPlus(1),SteadyMinus=MainMinus(2),SteadyPlus=MainPlus(2),ShadowMinus=MainMinus(3),ShadowPlus=MainPlus(3),CoverFollowRow=MainRow(4),Dialogue=MainRow(5);
 // Lens steadying (percent, 0 = off; the INI takes any value 0-400) and lens shadow (percent).
 inline constexpr uint32_t SteadyMax=400,SteadyStep=25,ShadowMax=100,ShadowStep=10;
@@ -196,6 +203,7 @@ struct State {
     uint32_t devDraft{},devOriginal{},devRequest{},devMask{},devValues{},devHit{},devHitOriginal{},devObject{},devObjectOriginal{},devHitRequest{},devObjectRequest{};
     bool DevDirty()const{return devDraft!=devOriginal||devHit!=devHitOriginal||devObject!=devObjectOriginal;}
     ImagePresets::Options originalImage{},draftImage{},requestedImage{};
+    bool WristChanged()const{return draftImage.wrist!=originalImage.wrist;}
     bool WheelChanged()const{return draftImage.wheel!=originalImage.wheel;}
     bool ImageChanged()const{return draftImage.scale!=originalImage.scale;}
     PlayerPages::Values originalPages{},draftPages{},requestedPages{};
@@ -230,7 +238,8 @@ struct State {
     int HelpRows()const{
         if(!developer&&tab==TabReading)return 8;
         if(!developer&&tab==TabGestures)return PlayerPages::Device-PlayerPages::AugRight;
-        if(!developer&&(tab==TabView||tab==TabControls))return 8;
+        if(!developer&&tab==TabView)return 9;
+        if(!developer&&tab==TabControls)return 8;
         if(!developer&&tab==TabWheel)return 2;
         if(!developer&&(tab==TabMovement||tab==TabRoom))return 7;
         if(developer)return devTab==1?2:std::min(DevRows,int(DeveloperSettings::Count)-devPage*DevRows);
@@ -277,7 +286,7 @@ struct State {
     bool holdPage{};std::array<uint32_t,8> draftHold{},originalHold{},requestedHold{};uint32_t requestedHoldMask{};
     std::array<uint32_t,8> HoldBase() const {return draftReset?std::array<uint32_t,8>{}:originalHold;}
     void ResetTabDrafts(){draftPages=originalPages;draftImage=originalImage;draftMenuPointer=originalMenuPointer;draftMenuScroll=originalMenuScroll;draftLeftHanded=originalLeftHanded;draftSwapSticks=originalSwapSticks;draftHold=originalHold;holdPage=false;draftThrowAim=originalThrowAim;draftThrowMarker=originalThrowMarker;draftCoverFollow=originalCoverFollow;draftScope=originalScope;draftLens=originalLens;draftSteady=originalSteady;draftShadow=originalShadow;draftCrosshair=originalCrosshair;draftHandPointers=originalHandPointers;draftQuickBar=originalQuickBar;draftBrightness=originalBrightness;draftContrast=originalContrast;draftHudSize=originalHudSize;draftSprint=originalSprint;draftHandHit=originalHandHit;draftWeaponHit=originalWeaponHit;draftHitSpeed=originalHitSpeed;draftHitSound=originalHitSound;draftObjectSound=originalObjectSound;}
-    bool TabDirty() const {return WheelChanged()||draftPages!=originalPages||ImageChanged()||draftMenuPointer!=originalMenuPointer||draftMenuScroll!=originalMenuScroll||draftLeftHanded!=originalLeftHanded||draftSwapSticks!=originalSwapSticks||draftHold!=HoldBase()||draftThrowAim!=originalThrowAim||draftThrowMarker!=originalThrowMarker||draftCoverFollow!=originalCoverFollow||draftScope!=originalScope||draftLens!=originalLens||draftSteady!=originalSteady||draftShadow!=originalShadow||draftCrosshair!=originalCrosshair||draftHandPointers!=originalHandPointers||draftQuickBar!=originalQuickBar||draftBrightness!=originalBrightness||draftContrast!=originalContrast||draftHudSize!=originalHudSize||draftSprint!=originalSprint||draftHandHit!=originalHandHit||draftWeaponHit!=originalWeaponHit||draftHitSpeed!=originalHitSpeed;}
+    bool TabDirty() const {return WristChanged()||WheelChanged()||draftPages!=originalPages||ImageChanged()||draftMenuPointer!=originalMenuPointer||draftMenuScroll!=originalMenuScroll||draftLeftHanded!=originalLeftHanded||draftSwapSticks!=originalSwapSticks||draftHold!=HoldBase()||draftThrowAim!=originalThrowAim||draftThrowMarker!=originalThrowMarker||draftCoverFollow!=originalCoverFollow||draftScope!=originalScope||draftLens!=originalLens||draftSteady!=originalSteady||draftShadow!=originalShadow||draftCrosshair!=originalCrosshair||draftHandPointers!=originalHandPointers||draftQuickBar!=originalQuickBar||draftBrightness!=originalBrightness||draftContrast!=originalContrast||draftHudSize!=originalHudSize||draftSprint!=originalSprint||draftHandHit!=originalHandHit||draftWeaponHit!=originalWeaponHit||draftHitSpeed!=originalHitSpeed;}
     void LoadTabDrafts(const Transport::MenuState& game){
         draftMenuPointer=originalMenuPointer=game.menuPointer;draftMenuScroll=originalMenuScroll=game.menuScroll;
         leftHandedAvailable=game.leftHanded==1||game.leftHanded==2;draftLeftHanded=originalLeftHanded=game.leftHanded==2;
@@ -296,7 +305,7 @@ struct State {
         imageAvailable=game.brightness&&game.contrast&&ImageAdjust::ValidWire(game.brightness)&&ImageAdjust::ValidWire(game.contrast);
         draftBrightness=originalBrightness=imageAvailable?ImageAdjust::Decode(game.brightness):0;
         draftContrast=originalContrast=imageAvailable?ImageAdjust::Decode(game.contrast):0;
-        draftImage=originalImage={game.renderPercent,{},game.wheel};
+        draftImage=originalImage={game.renderPercent,{},game.wheel,game.wristLayout};
         draftPages=originalPages=game.pages;
         draftHudSize=originalHudSize=game.hudSize>=HudSizeMin&&game.hudSize<=HudSizeMax?game.hudSize:0;
         draftHandHit=originalHandHit=game.handHit<=2?game.handHit:0;
@@ -315,6 +324,7 @@ struct State {
     void Submit(){
         requestedPages=draftPages==originalPages?PlayerPages::Values{}:draftPages;
         requestedImage=draftImage;
+        if(!WristChanged())requestedImage.wrist=0;
         if(draftImage.scale==originalImage.scale)requestedImage.scale=0;
         if(draftImage.wheel.mode==originalImage.wheel.mode)requestedImage.wheel.mode=0;
         if(draftImage.wheel.inches==originalImage.wheel.inches)requestedImage.wheel.inches=0;
@@ -330,7 +340,7 @@ struct State {
     void ResetDraft(){const bool wasHold=holdPage;ResetTabDrafts();holdPage=wasHold;draftHandHud=originalHandHud;draftZoom=originalZoom;draftDialogue=originalDialogue;draftScale=originalScale;draftReset=false;draftInteraction=originalInteraction;draftResponse=originalResponse;draft=original;draftSnap=originalSnap;draftMovement=originalMovement;draftBindings=originalBindings;requestedBindingMask=0;committed=false;}
     int Changes()const{
         int n=0;auto add=[&](bool v){n+=int(v);};
-        add(draftImage.wheel.mode!=originalImage.wheel.mode);add(draftImage.wheel.inches!=originalImage.wheel.inches);
+        add(WristChanged());add(draftImage.wheel.mode!=originalImage.wheel.mode);add(draftImage.wheel.inches!=originalImage.wheel.inches);
         for(unsigned i=0;i<PlayerPages::Count;++i)add(draftPages.value(i)!=originalPages.value(i));
         add(draftLeftHanded!=originalLeftHanded);add(draftSwapSticks!=originalSwapSticks);add(draftHold!=originalHold);add(draftBindings!=originalBindings||draftReset);
         add(draftMenuPointer!=originalMenuPointer);add(draftMenuScroll!=originalMenuScroll);add(draftThrowAim!=originalThrowAim);add(draftThrowMarker!=originalThrowMarker);add(draftCoverFollow!=originalCoverFollow);add(draftScope!=originalScope);add(draftLens!=originalLens);add(draftSteady!=originalSteady);add(draftShadow!=originalShadow);add(draftCrosshair!=originalCrosshair);add(draftHandPointers!=originalHandPointers);add(draftQuickBar!=originalQuickBar);add(draftBrightness!=originalBrightness);add(draftContrast!=originalContrast);add(draftImage.scale!=originalImage.scale);add(draftHudSize!=originalHudSize);add(draftSprint!=originalSprint);add(draftHandHit!=originalHandHit);add(draftWeaponHit!=originalWeaponHit);add(draftHitSpeed!=originalHitSpeed);add(draftHandHud!=originalHandHud);add(draftZoom!=originalZoom);add(draftDialogue!=originalDialogue);add(draftScale!=originalScale);add(draftInteraction!=originalInteraction);add(draftResponse!=originalResponse);add(draft!=original);add(draftSnap!=originalSnap);add(draftMovement!=originalMovement);return n;
@@ -352,7 +362,7 @@ struct State {
         if(!visible||!in.active||!open)recenterAt=0;
         const bool wasOpen=open;
         if(open&&pointer&&!remapping&&!holdPage&&!scalePage&&!exitConfirm&&!devExitConfirm)
-            for(int i=0;i<HelpRows();++i)if(Rect{220,MainRowY(i),820,52}.Has(x,y))helpRow=i;
+            for(int i=0;i<HelpRows();++i)if(Rect{220,!developer&&tab==TabView?ViewRowY(i):MainRowY(i),820,52}.Has(x,y))helpRow=i;
 
         // Stick navigation owns focus until deliberate aim movement or a trigger.
         if(!open&&(std::abs(in.leftX)>.2f||std::abs(in.leftY)>.2f)){
@@ -488,15 +498,21 @@ struct State {
                 inches=uint8_t(std::clamp(inches+delta,WheelSettings::minInches,WheelSettings::maxInches));
             }
             else if(!saving&&tab==TabControls&&Grenades.Has(x,y)){tab=TabGrenades;helpRow=0;}
-            else if(!saving&&tab==TabView&&draftPages.valid()&&MainRow(7).Has(x,y)){
-                const unsigned next=(draftPages.value(PlayerPages::Avatar)+(MainMinus(7).Has(x,y)?2:1))%3;
+            else if(!saving&&tab==TabView&&draftPages.valid()&&ViewRow(7).Has(x,y)){
+                const unsigned next=(draftPages.value(PlayerPages::Avatar)+(ViewMinus(7).Has(x,y)?2:1))%3;
                 draftPages.flags=(draftPages.flags&~PlayerPages::avatarMask)|(next<<27);
+            }
+            else if(!saving&&tab==TabView&&draftHandHud&&WristSettings::Available(draftImage.wrist)&&WristRow.Has(x,y)){
+                auto& layout=draftImage.wrist;
+                const bool back=ViewMinus(8).Has(x,y);
+                if(layout==WristSettings::Ends)layout=WristSettings::Auto;
+                else layout=uint8_t(WristSettings::Auto+(layout-WristSettings::Auto+(back?2:1))%3);
             }
             else if(!saving&&tab==TabView&&Pointers.Has(x,y)){tab=TabPointers;helpRow=0;}
             else if(!saving&&tab==TabView&&Camera.Has(x,y)){tab=TabCamera;helpRow=0;}
             else if(!saving&&Dirty()&&Save.Has(x,y))Submit();
             else if(!saving&&TabAt(x,y)>=0){tab=TabAt(x,y);helpRow=0;}
-            else if(!saving&&draftPages.valid()&&(tab==TabMovement||tab==TabView||tab==TabControls)&&PageLink.Has(x,y)){
+            else if(!saving&&draftPages.valid()&&(tab==TabMovement||tab==TabView||tab==TabControls)&&(tab==TabView?ViewRow(6):PageLink).Has(x,y)){
                 tab=tab==TabMovement?TabRoom:tab==TabControls?TabGestures:TabReading;helpRow=0;
             }
             else if(!saving&&(tab==TabRoom||tab==TabReading||tab==TabGestures)&&!Recenter.Has(x,y))ClickPage();

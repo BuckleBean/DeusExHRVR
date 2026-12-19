@@ -6,7 +6,7 @@
             input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
             input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
         };
-        click(Entry);click(Tab(TabView));click(PageLink);
+        click(Entry);click(Tab(TabView));click(ViewRow(6));
         assert(ui.tab==TabReading&&ui.HelpRows()==8&&!ui.Dirty());
         click(MainRow(0));click(MainRow(1));click(MainPlus(4));assert(ui.Changes()==1&&ui.draftPages.device==30);
         click(MainRow(0));click(MainRow(1));click(MainRow(2));click(MainRow(3));assert(ui.Changes()==1);
@@ -18,7 +18,7 @@
         for(int i=0;i<ui.HelpRows();++i)click(MainRow(i));
         assert(ui.Changes()==12&&ui.RoomChanged()&&ui.ReadingChanged()&&ui.draftPages.on(PlayerPages::Crouch));
         click(Back);assert(ui.tab==TabMovement);click(Discard);assert(!ui.Dirty()&&ui.draftPages==gm.pages);
-        click(PageLink);click(MainRow(0));click(Tab(TabView));click(PageLink);
+        click(PageLink);click(MainRow(0));click(Tab(TabView));click(ViewRow(6));
         ui.draftPages.news=150;ui.draftPages.device=20;click(MainPlus(5));click(MainMinus(4));
         click(Save);assert(ui.saving&&ui.requestedPages.news==150&&ui.requestedPages.device==20&&!ui.requestedPages.on(PlayerPages::Walking));
         gm.acknowledged=ui.request;gm.result=3;input.rightTrigger=0;ui.Update(true,true,true,0,0,input,gm);

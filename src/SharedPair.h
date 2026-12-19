@@ -81,7 +81,9 @@ struct alignas(8) MenuState {
     // 2 on, 3 custom (INI keys differ). Requests: 0 keep, 1 both off, 2 both on.
     uint8_t menuPointer,requestedMenuPointer,menuScroll,requestedMenuScroll;
     // Transport 42. INI-backed drafts, see ImagePresets.h.
-    uint8_t renderPercent,requestedRenderPercent,imagePadding[2];
+    uint8_t renderPercent,requestedRenderPercent;
+    // Former image padding. Zero means unavailable / keep.
+    uint8_t wristLayout,requestedWristLayout;
     // Transport 43. Actual recorder state, independent of drafts and saved defaults.
     uint32_t devActive,devFull,devErrors,devRecorded,devHostAck,devReady;
     PlayerPages::Values pages,requestedPages;
@@ -90,6 +92,7 @@ struct alignas(8) MenuState {
     WheelSettings::Values wheel,requestedWheel;
     AugFeedback augFeedback;
 };
+static_assert(offsetof(MenuState,wristLayout)==598 && offsetof(MenuState,requestedWristLayout)==599);
 static_assert(offsetof(MenuState,wheel)==644 && offsetof(MenuState,requestedWheel)==646);
 static_assert(sizeof(MenuState)==664 && offsetof(MenuState,augFeedback)==648 && offsetof(MenuState,pages)==624 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);
 struct Quaternion {float x,y,z,w;};

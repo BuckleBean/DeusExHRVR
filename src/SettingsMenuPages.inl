@@ -44,14 +44,15 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         s.WheelChanged()||s.GesturesChanged()||s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
         s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
         s.draftPages.value(PlayerPages::Avatar)!=s.originalPages.value(PlayerPages::Avatar)||
-        s.ReadingChanged()||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
+        s.WristChanged()||s.ReadingChanged()||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
         s.draftImage.scale!=s.originalImage.scale||s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
     };
     for(int i=0;i<Tabs;++i)if(changedTabs[i]){auto r=Tab(i);Fill(r.x+r.w-9,r.y+5,5,5,active==i?RGB(20,24,16):RGB(233,185,79));}
     auto row=[&](int i,const wchar_t* label,const wchar_t* detail,bool changed=false,const wchar_t* when=L"APPLIES AFTER SAVE"){
-        Fill(220,MainRowY(i),820,52,s.helpRow==i?RGB(45,45,30):RGB(24,28,22));
-        Text(label,232,MainRowY(i),410,52,false,true);
-        if(changed)Fill(221,MainRowY(i)+19,4,14,RGB(233,185,79));
+        const int yRow=s.tab==TabView?ViewRowY(i):MainRowY(i);
+        Fill(220,yRow,820,52,s.helpRow==i?RGB(45,45,30):RGB(24,28,22));
+        Text(label,232,yRow,410,52,false,true);
+        if(changed)Fill(221,yRow+19,4,14,RGB(233,185,79));
         if(s.helpRow==i){heading=label;help=detail;timing=when;}
     };
     auto number=[&](Rect minus,Rect plus,const wchar_t* value,bool enabled){control(minus,L"-",enabled);Text(value,minus.x+minus.w,minus.y,plus.x-minus.x-minus.w,52,true);control(plus,L"+",enabled);};
@@ -105,11 +106,21 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(4,L"Pointers & menus",L"Hand interaction markers, menu pointing and right-stick scrolling.",s.draftHandPointers!=s.originalHandPointers||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll);control(Pointers,L"CONFIGURE  >");
         row(5,L"Camera & scope",L"Scope style, zoom, steadying and shadow, cover camera and conversation camera.",s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue);control(Camera,L"CONFIGURE  >");
         row(6,L"Reading",L"Choose how you hold and read books, newspapers and pocket secretaries.",s.ReadingChanged());
-        control(PageLink,L"CONFIGURE  >",s.draftPages.valid());
+        control(ViewRow(6),L"CONFIGURE  >",s.draftPages.valid());
         constexpr const wchar_t* views[]={L"HANDS ONLY",L"+ ARMS",L"+ BODY"};
         const unsigned body=s.draftPages.value(PlayerPages::Avatar);
         row(7,L"First-person body",L"Experimental. Adds arms or a full body to tracked hands. Save and resume to switch.",body!=s.originalPages.value(PlayerPages::Avatar));
-        choice(MainRow(7),s.draftPages.valid()?views[body]:L"UNAVAILABLE",s.draftPages.valid());
+        choice(ViewRow(7),s.draftPages.valid()?views[body]:L"UNAVAILABLE",s.draftPages.valid());
+        const auto layout=s.draftImage.wrist;
+        const bool available=WristSettings::Available(layout);
+        constexpr const wchar_t* labels[]={L"UNAVAILABLE",L"AUTO",L"STACKED",L"SIDE BY SIDE",L"WRIST ENDS"};
+        const wchar_t* detail=!available?L"Wrist layout unavailable.":!s.draftHandHud?L"Set HUD placement to Hands to choose a wrist layout.":
+            layout==WristSettings::Auto?L"Hands only uses the wrist ends. Arms and Body use Stacked.":
+            layout==WristSettings::Stacked?L"Place the minimap above Mark & Track on the palm side. Applies to all body modes.":
+            layout==WristSettings::SideBySide?L"Place a larger minimap beside Mark & Track around the wrist. Applies to all body modes.":
+            L"Original wrist ends override from the INI. Choose Auto to use the default for each body mode.";
+        row(8,L"Wrist layout",detail,s.WristChanged());
+        choice(WristRow,labels[available?layout:0],available&&s.draftHandHud);
     }else if(s.tab==TabRoom||s.tab==TabReading||s.tab==TabGestures){
         using namespace PlayerPages;
         struct Field{const wchar_t* label;const wchar_t* detail;};
@@ -188,7 +199,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     else if(s.committed&&(s.ImageChanged()||s.WheelChanged()||s.draftPages!=s.originalPages)&&game.result==3)status=L"Save failed. Check settings and retry.";
     else if(s.committed)status=game.result==3?L"Applied; save failed. Retry Save, or Close to leave.":L"Change refused. Retry Save, or Close to leave.";
     else if(s.captureF8.expires)status=L"F8 armed. Resume gameplay to capture both eyes after 1 second.";
-    else if(s.Dirty()){swprintf_s(value,L"%d unsaved changes across all player tabs",s.Changes());status=value;}
+    else if(s.Dirty()){const int n=s.Changes();swprintf_s(value,L"%d unsaved change%s across all player tabs",n,n==1?L"":L"s");status=value;}
     else if(game.worldScale!=game.activeWorldScale)status=L"World scale saved. Resume to apply it.";
     else if(game.handHud&&game.activeHandHud&&game.handHud!=game.activeHandHud)status=L"HUD saved; not active. Restart the game to retry.";
     Text(status,240,StatusY,1120,40,false,true);

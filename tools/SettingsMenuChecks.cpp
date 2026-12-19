@@ -254,6 +254,28 @@ int wmain(int argc,wchar_t** argv) {
         assert(!wcscmp(DirectionConfig::Interaction::Label(3),L"FROM CONFIG"));
         puts("PASS Interaction method: Both, Head, Right, Both, discard and custom labels");
     }
+    for(unsigned mode=0;mode<3;++mode){
+        using namespace SettingsMenu;
+        State ui;Transport::MenuState live{};GamepadMapping::Input input{};input.active=true;
+        live.pages={mode<<27,30,42};live.degrees=30;live.worldScale=live.activeWorldScale=300;
+        live.wristLayout=WristSettings::Auto;live.handHud=1;
+        auto press=[&](Rect r){
+            input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,live);
+            input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,live);
+        };
+        press(Entry);press(Tab(TabView));press(ViewPlus(8));
+        assert(ui.helpRow==8&&!ui.Dirty()&&ui.draftPages.value(PlayerPages::Avatar)==mode);
+        press(HandHud);press(ViewPlus(8));
+        assert(ui.Changes()==2&&ui.draftImage.wrist==WristSettings::Stacked);
+        press(ViewPlus(8));assert(ui.draftImage.wrist==WristSettings::SideBySide);
+        press(ViewMinus(8));assert(ui.draftImage.wrist==WristSettings::Stacked);
+        press(ViewPlus(7));assert(ui.Changes()==3&&ui.draftImage.wrist==WristSettings::Stacked);
+        press(Discard);assert(!ui.Dirty()&&ui.draftImage.wrist==WristSettings::Auto&&!ui.draftHandHud);
+        press(HandHud);press(ViewMinus(8));press(Save);
+        assert(ui.saving&&ui.requestedHandHud==2&&ui.requestedImage.wrist==WristSettings::SideBySide);
+        assert(!ui.requestedImage.scale&&!ui.requestedImage.wheel.present()&&!ui.requestedPages.present());
+    }
+    puts("PASS wrist layouts in all three modes, HUD enable, discard, reverse and save");
     // Edits stay local, including rapid clicks, until explicit save.
     {
         using namespace SettingsMenu;
@@ -287,11 +309,11 @@ int wmain(int argc,wchar_t** argv) {
         game.renderPercent=0;s.LoadTabDrafts(game);
         s.tab=SettingsMenu::TabImage;assert(s.HelpRows()==3);
         click(990,430);click(990,490);assert(!s.ImageChanged());
-        s.tab=SettingsMenu::TabView;assert(s.HelpRows()==8);
+        s.tab=SettingsMenu::TabView;assert(s.HelpRows()==9);
         {
             auto original=s.originalPages;
             s.originalPages=s.draftPages=PlayerPages::Values{0,30,42};
-            const float row=float(SettingsMenu::MainRowY(7)+20);
+            const float row=float(SettingsMenu::ViewRowY(7)+20);
             click(990,row);assert(s.draftPages.value(PlayerPages::Avatar)==1&&s.Dirty());
             click(990,row);assert(s.draftPages.value(PlayerPages::Avatar)==2);
             click(990,row);assert(s.draftPages.value(PlayerPages::Avatar)==0);
@@ -623,6 +645,26 @@ int wmain(int argc,wchar_t** argv) {
     draw.Draw(s,game);
     assert(SettingsMenu::Panel.x==SettingsMenu::ListPanel.x&&SettingsMenu::Panel.w==SettingsMenu::ListPanel.w);s.open=true;s.pointer=true;s.x=PX;s.y=PY;
     game.dialogueAvailable=1;assert(draw.Save((out/L"menu-panel.bmp").c_str(),s,game));
+    {
+        using namespace SettingsMenu;
+        auto preview=s;auto live=game;live.pages={2u<<27,30,42};
+        live.wristLayout=WristSettings::Stacked;live.handHud=live.activeHandHud=2;
+        preview.LoadTabDrafts(live);preview.pointer=false;
+        preview.handHudAvailable=preview.draftHandHud=preview.originalHandHud=true;
+        preview.draftImage.wrist=WristSettings::SideBySide;
+        auto labelled=[&](Rect r){
+            const auto pixels=static_cast<const uint32_t*>(draw.Draw(preview,live));assert(pixels);
+            unsigned bright=0;
+            for(int y=r.y+10;y<r.y+r.h-10;++y)for(int x=r.x+80;x<r.x+r.w-80;++x)
+                bright+=((pixels[y*Width+x]>>16)&255)>160;
+            return bright>40;
+        };
+        assert(labelled(PageLink)); // Roomscale
+        preview.tab=TabView;preview.helpRow=8;
+        assert(labelled(ViewRow(6))&&labelled(ViewRow(7))&&labelled(WristRow));
+        assert(draw.Save((out/L"menu-wrist-layout.bmp").c_str(),preview,live));
+        puts("PASS rendered Roomscale, Reading, first-person body and wrist layout labels match their click targets");
+    }
     {
         auto preview=s;auto live=game;live.menuPointer=live.menuScroll=2;live.handPointers=HandPointer::Both;
         preview.LoadTabDrafts(live);preview.pointer=false;preview.tab=SettingsMenu::TabPointers;preview.helpRow=1;

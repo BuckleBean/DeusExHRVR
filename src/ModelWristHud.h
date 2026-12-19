@@ -1,5 +1,6 @@
 #pragma once
 #include "CameraMath.h"
+#include "WristSettings.h"
 
 // Geometry measured by measure.py from the game's resource87370 and the same
 // palm frames used by ModelHandAlignment. Units are game units, not metres.
@@ -114,7 +115,15 @@ inline constexpr float kFlatRadius=10.f;
 // fixed size for each pixel of the original movie (20 layout units). Zero
 // retains the native band scale for health and augmentation shortcuts.
 struct Placement {float cosine,sine,height,perPixel;};
-inline constexpr Placement Connected(Piece p){
+inline constexpr Placement Connected(Piece p,bool sideBySide=false,bool reverse=false){
+    if(sideBySide){
+        // Reserve the same arc for the map AND its right-hand alarm timer
+        // on either wrist. Reading direction stays unchanged, so when X runs
+        // toward the thumb, shift the centre by the timer's extra 114 pixels.
+        if(p==Piece::Radar)return reverse?Placement{-.88994268f,.45607239f,1.25f,.078f}
+                                          :Placement{-.25881905f,.96592583f,1.25f,.078f};
+        if(p==Piece::MarkTrack)return {-.71933980f,-.69465837f,1.f,.088f};
+    }
     // The base of the straight hand's thumb (joint 143 on the right)
     // projects to 117.56 degrees from the back, toward the palm. Keep the
     // stack fixed on the metal as the thumb curls and the wrist bends.
@@ -135,11 +144,13 @@ inline constexpr Placement Connected(Piece p){
 inline bool Frame(const Transport::Tracking& t,unsigned eye,const Transport::Pose& grip,
                   Piece piece,float worldScale,float middleX,float middleY,
                   CameraMath::BandFrame& f,float perUnitX=1,float perUnitY=1,float xShift=0,
-                  const Cuff* drawn=nullptr) {
+                  const Cuff* drawn=nullptr,uint8_t layout=WristSettings::Auto) {
     if(!std::isfinite(worldScale)||worldScale<10||worldScale>1000||eye>1)return false;
     const bool left=LeftHand(piece);
     const auto cuff=Measured(left);
-    if(!drawn&&OnOpenEnd(piece)) {
+    if(layout==WristSettings::Ends)drawn=nullptr;
+    const bool band=drawn||WristSettings::Wrap(layout);
+    if(!band&&OnOpenEnd(piece)) {
         const auto axis=Scale(cuff.up,-1),back=cuff.back,across=cuff.across;
         // A flat face across the wrist's open end, facing out of the wrist
         // (toward you when you point). Upright to the hand: top toward the
@@ -176,26 +187,26 @@ inline bool Frame(const Transport::Tracking& t,unsigned eye,const Transport::Pos
     }
     // Keep the display upright to the fingers. Rotate both axes together so
     // the writing reads left to right after swapping hands.
-    const bool palm=piece==Piece::MarkTrack;
-    const auto placement=Connected(piece);
-    if(drawn){
-        const float s=left?placement.sine:-placement.sine;
-        f.axis=Add(drawn->center,Scale(drawn->up,placement.height/worldScale));
-        f.back=Add(Scale(drawn->back,placement.cosine),Scale(drawn->across,s));
-        f.across=Add(Scale(drawn->across,placement.cosine),Scale(drawn->back,-s));
-        f.up=drawn->up;
-    }else{
+    Cuff hand{};
+    if(!drawn){
         const auto offset=CameraMath::Rotate(grip.orientation,Scale(cuff.center,1/worldScale));
         const auto p=Add(grip.position,offset);
-        f.axis=CameraMath::HeadDirection(t,{p.x-t.head.position.x,p.y-t.head.position.y,p.z-t.head.position.z});
-        f.back=CameraMath::HeadDirection(t,CameraMath::Rotate(grip.orientation,palm?Scale(cuff.back,-1):cuff.back));
-        f.across=CameraMath::HeadDirection(t,CameraMath::Rotate(grip.orientation,palm?Scale(cuff.across,-1):cuff.across));
-        f.up=CameraMath::HeadDirection(t,CameraMath::Rotate(grip.orientation,cuff.up));
+        hand.center=CameraMath::HeadDirection(t,{p.x-t.head.position.x,p.y-t.head.position.y,p.z-t.head.position.z});
+        hand.back=CameraMath::HeadDirection(t,CameraMath::Rotate(grip.orientation,cuff.back));
+        hand.across=CameraMath::HeadDirection(t,CameraMath::Rotate(grip.orientation,cuff.across));
+        hand.up=CameraMath::HeadDirection(t,CameraMath::Rotate(grip.orientation,cuff.up));
+        drawn=&hand;
     }
+    const auto placement=Connected(piece,layout==WristSettings::SideBySide,left==std::signbit(perUnitX));
+    const float s=left?placement.sine:-placement.sine;
+    f.axis=Add(drawn->center,Scale(drawn->up,band?placement.height/worldScale:0.f));
+    f.back=Add(Scale(drawn->back,placement.cosine),Scale(drawn->across,s));
+    f.across=Add(Scale(drawn->across,placement.cosine),Scale(drawn->back,-s));
+    f.up=drawn->up;
     f.radius=10.643747f/worldScale;
     const float scale=.36f*300/worldScale;
     f.metresX=1.6f*scale*perUnitX;f.metresY=.9f*scale*perUnitY;
-    if(drawn&&placement.perPixel>0){
+    if(band&&placement.perPixel>0){
         const float metres=placement.perPixel/20/worldScale;
         f.metresX=std::copysign(metres,perUnitX);
         f.metresY=std::copysign(metres,perUnitY);

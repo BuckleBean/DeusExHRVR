@@ -698,25 +698,32 @@ uint32_t handPrimTraceCount{};
 uint32_t handIdSamples{};
 bool handIdReported{};
 namespace WristLayout {
-enum class Fit { Original, ShirtBand, CoatBand };
-std::atomic<bool> enabled{true};
+enum class Fit { Original, ShirtBand, CoatBand, HandBand };
 void Read(const wchar_t* path){
-    enabled=GetPrivateProfileIntW(L"VR",L"HandHudWristBand",1,path)!=0;
+    WristSettings::current=WristSettings::Read(path);
 }
-Fit Current(uint64_t tracking,const CameraMath::Matrix& view,float scale,bool right,ModelWristHud::Cuff& cuff){
+uint8_t Selected(){
+    // Keep one layout through both eyes when a save finishes mid-frame.
+    static thread_local uint64_t last=~uint64_t{};
+    static thread_local uint8_t layout=WristSettings::Auto;
+    const auto id=frameId.load(std::memory_order_relaxed);
+    if(last!=id){layout=WristSettings::current.load(std::memory_order_relaxed);last=id;}
+    return layout;
+}
+Fit Current(uint8_t layout,uint64_t tracking,const CameraMath::Matrix& view,float scale,bool right,ModelWristHud::Cuff& cuff){
 #if defined(_M_IX86)
-    if(enabled.load(std::memory_order_relaxed)){
+    if(layout!=WristSettings::Ends){
         const auto* pair=BodyView::BandHud::draws.current(frameId.load(),tracking,BodyView::mode.load());
         if(pair&&BodyView::BandHud::project(pair->band[right?0:1],BodyView::skinFrame(view),scale,cuff))
             return pair->bones==162?Fit::ShirtBand:Fit::CoatBand;
     }
 #endif
-    return Fit::Original;
+    return WristSettings::Wrap(layout)?Fit::HandBand:Fit::Original;
 }
 // Cumulative prepared pieces, counted once per eye per frame. The existing
 // hand log worker samples these counters without render-thread file I/O.
 struct Counts {std::atomic<unsigned> placed[6]{},skipped{};};
-Counts counts[3];
+Counts counts[4];
 void Note(Fit fit,ModelWristHud::Piece piece,unsigned eye,bool placed){
     if(eye>1)return;
     static thread_local uint64_t previous{};
@@ -730,11 +737,11 @@ void Note(Fit fit,ModelWristHud::Piece piece,unsigned eye,bool placed){
     (placed?c.placed[unsigned(piece)]:c.skipped).fetch_add(1,std::memory_order_relaxed);
 }
 void Report(FILE* f){
-    constexpr const char* names[]{"original","shirtBand","coatBand"};
-    for(unsigned i=0;i<3;i++){
+    constexpr const char* names[]{"original","shirtBand","coatBand","handBand"};
+    for(unsigned i=0;i<4;i++){
         const auto& c=counts[i];const auto& p=c.placed;
-        fprintf(f,"wristHUD fit=%s enabled=%d healthEnergy=%u ammo=%u item=%u radar=%u aug=%u track=%u noFrame=%u\n",
-            names[i],int(enabled.load()),p[0].load(),p[1].load(),p[2].load(),p[3].load(),p[4].load(),p[5].load(),c.skipped.load());
+        fprintf(f,"wristHUD fit=%s layout=%d healthEnergy=%u ammo=%u item=%u radar=%u aug=%u track=%u noFrame=%u\n",
+            names[i],int(WristSettings::current.load())-1,p[0].load(),p[1].load(),p[2].load(),p[3].load(),p[4].load(),p[5].load(),c.skipped.load());
     }
 }
 }
@@ -9371,12 +9378,13 @@ void __fastcall MatricesHook(void* self,void*) {
                 // every vertex round the wrist from its flat layout position.
                 CameraMath::BandFrame frame;
                 ModelWristHud::Cuff cuff{};
-                const auto fit=WristLayout::Current(t.id,uiSnapshot.world,uiSnapshot.scale,right,cuff);
+                const auto wrist=WristLayout::Selected();
+                const auto fit=WristLayout::Current(wrist,t.id,uiSnapshot.world,uiSnapshot.scale,right,cuff);
                 // A drawn cuff already includes two-handed aiming and the support pose.
-                const bool attached=fit!=WristLayout::Fit::Original;
+                const bool attached=fit==WristLayout::Fit::ShirtBand||fit==WristLayout::Fit::CoatBand;
                 const auto pose=attached?grip.pose:TwoHandHudPose(right,grip.pose);
                 if(ModelWristHud::Frame(t,eye,pose,piece,uiSnapshot.scale,centreX,centreY,frame,
-                        bandPerUnit[band][0],bandPerUnit[band][1],uiHandShift,attached?&cuff:nullptr)) {
+                        bandPerUnit[band][0],bandPerUnit[band][1],uiHandShift,attached?&cuff:nullptr,wrist)) {
                     HandBand::renderer.Prepare(HandBand::Pack(frame));
                     // Fail-safe: the game's own shader is given the hiding
                     // transform. Only the band shader, which places vertices

@@ -216,6 +216,27 @@ int main(){
                 if(!eye)first=now;
                 else Check(Dot(Sub(now,first),Sub(now,first))<1e-12f,"one physical centre for both eyes");
                 auto equal=[](CameraMath::Vector a,CameraMath::Vector b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+                auto same=[&](const auto& u,const auto& w){
+                    return equal(u.back,w.back)&&equal(u.axis,w.axis)&&equal(u.across,w.across)&&equal(u.up,w.up)&&
+                        u.metresX==w.metresX&&u.metresY==w.metresY&&u.radius==w.radius;
+                };
+                CameraMath::BandFrame ends{};
+                Check(ModelWristHud::Frame(t,eye,grip,p,scale,midX,midY,ends,perX,perY,400,&drawn,WristSettings::Ends)
+                    &&same(a,ends),"legacy wrist ends override");
+                for(bool handsOnly:{true,false}){
+                    const auto* cuff=handsOnly?nullptr:&drawn;
+                    CameraMath::BandFrame stack{},side{};
+                    Check(ModelWristHud::Frame(t,eye,grip,p,scale,midX,midY,stack,perX,perY,400,cuff,WristSettings::Stacked)
+                        &&ModelWristHud::Frame(t,eye,grip,p,scale,midX,midY,side,perX,perY,400,cuff,WristSettings::SideBySide),
+                        "both wrist layouts available");
+                    Check(stack.radius==b.radius&&side.radius==b.radius&&stack.metresX==b.metresX&&
+                          (handsOnly||same(b,stack)),"same stacked fit and scale");
+                    if(p==Piece::Radar||p==Piece::MarkTrack){
+                        Check(side.metresX>stack.metresX&&side.metresY==-side.metresX&&Dot(side.back,stack.back)<.9f,
+                            "side by side enlarges and separates map and counter");
+                        Check(Dot(Cross(side.back,side.across),Cross(stack.back,stack.across))>.9999f,"unmirrored side layout");
+                    }else Check(same(stack,side),"same thumb and back displays");
+                }
                 if(p==Piece::HealthEnergy||p==Piece::AugCross){
                     Check(equal(b.axis,drawn.center)&&equal(b.back,drawn.back)&&equal(b.across,drawn.across)&&
                           equal(b.up,drawn.up)&&b.metresX==a.metresX&&b.metresY==a.metresY,"original back display");

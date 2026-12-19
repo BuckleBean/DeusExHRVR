@@ -718,6 +718,21 @@ int wmain(int argc,wchar_t** argv) {
             printf("PASS Aug gestures: default assignments, verified live remap and return to off\n");
             {
                 const auto originalPages=h.menu.pages;
+                assert(h.menu.wristLayout==WristSettings::Auto);
+                assert(WritePrivateProfileStringW(L"VR",L"HandHudWristBand",L"0",path.c_str()));
+                assert(WristSettings::Read(path.c_str())==WristSettings::Ends);
+                h.menu.requestedWristLayout=255;request(19080,30);
+                assert(h.menu.result==2&&WristSettings::current==WristSettings::Auto);
+                unsigned saveId=19081;
+                for(auto next:{WristSettings::Stacked,WristSettings::SideBySide,WristSettings::Auto}){
+                    h.menu.requestedWristLayout=next;request(saveId,30);
+                    for(int n=0;n<200&&h.menu.saved!=saveId;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+                    assert(h.menu.saved==saveId&&h.menu.wristLayout==next&&WristSettings::current==next);
+                    assert(ImagePresets::Read(path.c_str()).wrist==next&&h.menu.pages==originalPages);
+                    ++saveId;
+                }
+                h.menu.requestedWristLayout=0;
+                puts("PASS wrist layout save and reload, legacy override and invalid request");
                 auto saveWheel=[&](unsigned id,WheelSettings::Values edit){
                     h.menu.requestedWheel=edit;request(id,30);
                     for(int n=0;n<200&&h.menu.saved!=id;++n){Sleep(10);GamepadBridge::MenuTick(2);}

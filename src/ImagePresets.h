@@ -5,6 +5,7 @@
 #include "RenderScale.h"
 #include "PlayerPages.h"
 #include "WheelSettings.h"
+#include "WristSettings.h"
 
 // Optional render scale, in percent. 0 keeps the current setting.
 // Preserve any custom INI value that cannot be represented in this menu.
@@ -14,10 +15,12 @@ struct Options {
     uint8_t scale{};
     PlayerPages::Edit pages{};
     WheelSettings::Values wheel{};
-    bool Changed()const{return scale!=0||pages.after.present()||wheel.present();}
-    bool Valid()const{return pages.valid()&&wheel.validRequest()&&(!scale||(scale>=100&&scale<=125&&scale%5==0));}
+    uint8_t wrist{};
+    bool Changed()const{return scale!=0||pages.after.present()||wheel.present()||wrist;}
+    bool Valid()const{return pages.valid()&&wheel.validRequest()&&wrist<=WristSettings::Ends&&(!scale||(scale>=100&&scale<=125&&scale%5==0));}
     bool Allows(Options change)const{
-        return change.Valid()&&(!change.wheel.present()||wheel.available())&&(!change.scale||(scale&&scale!=Custom));
+        return change.Valid()&&(!change.wrist||WristSettings::Available(wrist))&&
+            (!change.wheel.present()||wheel.available())&&(!change.scale||(scale&&scale!=Custom));
     }
 };
 inline Options Read(const wchar_t* path) {
@@ -25,7 +28,7 @@ inline Options Read(const wchar_t* path) {
     GetPrivateProfileStringW(L"VR",L"ExperimentalRenderScale",L"1",text,64,path);
     wchar_t* end{};
     const auto scale=wcstof(text,&end);
-    Options result{Custom,{},WheelSettings::Read(path)};
+    Options result{Custom,{},WheelSettings::Read(path),WristSettings::Read(path)};
     if(end!=text&&!*end)for(int p=100;p<=125;p+=5)if(scale==p/100.f)result.scale=uint8_t(p);
     return result;
 }
@@ -34,6 +37,7 @@ inline bool Save(const wchar_t* path,Options next) {
     if(!Read(path).Allows(next))return false;
     if(!next.pages.save(path))return false;
     if(!WheelSettings::Save(path,next.wheel))return false;
+    if(!WristSettings::Save(path,next.wrist))return false;
     if(!next.scale)return true;
     wchar_t text[16]{};
     swprintf_s(text,L"1.%02d",int(next.scale)-100);
