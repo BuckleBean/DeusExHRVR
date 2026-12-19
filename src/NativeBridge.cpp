@@ -8,6 +8,7 @@
 #include "DirectionConfig.h"
 #include "SettingsMenuDraw.h"
 #include "GameMenuPointer.h"
+#include "DeviceScreen.h"
 #include "MenuCursorPolicy.h"
 #include "MenuCursorExtract.h"
 #include "ThrowMarker.h"
@@ -131,6 +132,7 @@ struct Bridge {
     bool pacingLog=false,menuPointerLog=false,menuWaitForRelease=true;
     SettingsMenu::State menuUI;
     GameMenuPointer::State gamePointer;bool gamePointerWasActive{},gamePointerWasDown{};
+    uint32_t pointerDevice{};
     uint32_t menuRecenterRequest{};
     SettingsMenuDraw menuDraw;
     bool menuTranslucencyRequested{},cursorSuppressionRequested{},cursorWanted{};
@@ -319,7 +321,15 @@ struct Bridge {
             Log("VR settings F8 requested after resume");
         }
         // The in-game menu (inventory, map, objectives) is drawn in 3D on the HUD plane of the rendered head.
-        const bool gameMenu=Transport::Fresh(menuGame.gameTick,t.tick)&&(menuGame.pointerEligible&GameMenuPointer::InGameMenu)&&
+        const auto device=DeviceScreen::tag(menuGame.pointerEligible);
+        if(pointerDevice!=device){
+            pointerDevice=device;
+            gamePointer.Update(false,false,controller.raw.rightTrigger);
+        }
+        const bool devicePicture=DeviceScreen::matches(device,renderInfo.coverState)&&
+            Transport::Fresh(renderInfo.tracking.tick,t.tick);
+        const bool inventory=(menuGame.pointerEligible&GameMenuPointer::InGameMenu)&&!DeviceScreen::tag(renderInfo.coverState);
+        const bool gameMenu=Transport::Fresh(menuGame.gameTick,t.tick)&&(inventory||devicePicture)&&
             renderInfo.mode==1&&renderInfo.eyeMask==3&&renderInfo.tracking.valid&&t.valid&&
             state==XR_SESSION_STATE_FOCUSED&&!menuUI.visible&&!menuUI.blocked;
         float gx{},gy{};bool gameRay=false;
@@ -329,7 +339,7 @@ struct Bridge {
             gameRay=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,hud,gx,gy);
         }
         gamePointer.Update(gameMenu,gameRay,controller.raw.rightTrigger);
-        gamePointer.Filter(t.gamepad,gameMenu);
+        gamePointer.Filter(t.gamepad,gameMenu||(device&&renderInfo.mode!=0));
         menuUI.FilterTrigger(t.gamepad,controller.raw,menuWaitForRelease);
         if(gameMenu!=gamePointerWasActive||gamePointer.down!=gamePointerWasDown) {
             if(menuPointerLog)Log("Game-menu pointer active=%d down=%d ray=%d mode=%u eligible=%u renderedPose=%llu xy=%.0f/%.0f",int(gameMenu),int(gamePointer.down),
@@ -380,6 +390,7 @@ struct Bridge {
             m.pointerX=menuUI.x/SettingsMenu::Width;m.pointerY=menuUI.y/SettingsMenu::Height;
             m.pointerActive=menuUI.nativePointer;m.pointerDown=menuUI.nativeDown;
             if(gameMenu){m.pointerX=gx/SettingsMenu::Width;m.pointerY=gy/SettingsMenu::Height;m.pointerActive=gamePointer.pointer;m.pointerDown=gamePointer.down;}
+            if(device!=DeviceScreen::tag(m.pointerEligible))m.pointerActive=m.pointerDown=0;
             m.cursorRequest=cursorWanted?cursorEpoch:0;
             Transport::UnlockMenu(trackingChannel);
         }

@@ -195,7 +195,11 @@ MenuWaitForRelease=1
 GameMenuLiveView=1
 ; Skip the tabbed menu's blur with live view. 0 keeps the original effect.
 GameMenuNoBlur=1
-; Hide the black frame outside the tabbed in-game menu. 0 restores it on the next opening.
+; Keep the room and tracked hands visible on first-person keypads, computers and hacking.
+; 0 restores the virtual screen. Read when the interaction starts.
+DeviceLiveView=1
+; Hide the recognized black frame on the tabbed menu and live device views.
+; 0 restores it on the next opening.
 GameMenuHideBorder=1
 ; VR Settings > View & HUD > Pointers & menus: Menu pointer sets GameMenuPointer and TerminalPointer together.
 ; Right stick scrolls sets StickScroll and StickScrollTerminal together. Save applies immediately.

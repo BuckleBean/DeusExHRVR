@@ -17,6 +17,7 @@
 #include "SettingsMenu.h"
 #include "NativeMenuPointer.h"
 #include "GameMenuPointer.h"
+#include "DeviceScreen.h"
 #include "ThrowAim.h"
 #include "HandHitSound.h"
 #include "ObjectHitSound.h"
@@ -929,8 +930,11 @@ void MenuTick(unsigned screenReasons) {
     // Bit 2 is ScreenMode::Menu (TitleMenu/PauseMenu), not the inventory bit 32.
     m.eligible=SettingsMenu::Eligible(screenReasons);m.gameTick=now;
     menuReasons=screenReasons;menuReasonsAt=now;
+    const auto previousDevice=DeviceScreen::tag(m.pointerEligible);
+    const auto device=terminalPointer&&screenReasons==1u?DeviceScreen::session.pointer():0u;
     m.pointerEligible=(SettingsMenu::PointerEligible(screenReasons)&&(terminalPointer||!(screenReasons&1u))?GameMenuPointer::FlatScreen:0u)|
-        (gameMenuPointer&&GameMenuPointer::Eligible(screenReasons)?GameMenuPointer::InGameMenu:0u);
+        (gameMenuPointer&&GameMenuPointer::Eligible(screenReasons)?GameMenuPointer::InGameMenu:0u)|device;
+    if(device!=previousDevice)m.pointerActive=m.pointerDown=0;
     m.dialogue=EngineCamera::DialogueEnabled();m.dialogueAvailable=EngineCamera::DialogueAvailable();
     m.handHud=EngineCamera::HandHudConfigured()?2:1;m.activeHandHud=EngineCamera::HandHudActive()?2:1;
     m.menuPointer=gameMenuPointer==terminalPointer?(gameMenuPointer?2:1):3;

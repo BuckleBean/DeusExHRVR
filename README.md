@@ -630,7 +630,20 @@ pushed all the way. That up/down push is not passed to the game as a stick movem
 keypads and hacking, and there the right stick no longer moves the view at all (the mod cannot tell
 those three screens apart).
 
-**Pointer on computers, keypads and hacking** (`TerminalPointer=1`, default 1; `0` = off). The pointer that works on the title and pause menus also works on the virtual screen used for
+**Live view at devices** (`[VR] DeviceLiveView=1`, default). When you use a keypad or
+computer from first person, the original interface stays in front of you as you turn
+and move your hands. Starting a hack keeps the same panel position. The game still
+handles code entry, passwords and hacking timers. The pointer, buttons, email scrolling
+and hacking zoom keep their existing controls. Shops and dialogue retain their usual view.
+
+Set `DeviceLiveView=0` to use the previous virtual screen on the next interaction.
+The virtual screen also remains available when the camera or player cannot be identified.
+`GameMenuHideBorder` controls the same outer frame if it appears here. With
+`HandDiagnosticLog=1`, the camera log reports stereo pairs, hand poses, hidden weapon
+draws and frame masks on exit.
+
+**Pointer on computers, keypads and hacking** (`TerminalPointer=1`, default 1, `0` = off).
+The right controller can point at both the live panel and the virtual screen used for
 computers, keypads and hacking. As on those menus, pulling the right trigger while pointing at the
 screen is a click and is kept from the game.
 

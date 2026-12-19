@@ -35,6 +35,7 @@
 #include "HudIsolationCheck.h"
 #include "HandBand.h"
 #include "MenuBorder.h"
+#include "DeviceScreen.h"
 #include "EngineCamera.h"
 #include "DialogueCamera.h"
 #include "CameraMath.h"
@@ -1819,6 +1820,8 @@ struct Snapshot {
     // Only the menu and its pointer use the opening head. The world and both eyes stay live.
     Transport::Pose menuAnchor{};
     bool menuAnchored{};
+    uint32_t deviceTag{};
+    bool hideDeviceBorder{};
     bool immersiveScoped{};
     uintptr_t managerAddress{};
     void* playerInstance{};
@@ -1841,6 +1844,16 @@ struct Snapshot {
     float scopeMarkTan{};
 };
 Snapshot current;
+// During an interaction current.active stays false. The last first-person
+// base remains in current, separate from the game's moving device camera.
+struct DeviceRender {
+    CameraMath::Matrix native{};
+    void* weaponInstance{};
+    bool hideBorder{};
+    unsigned pairs{},incomplete{};
+};
+DeviceRender deviceRender; // stateMutex
+std::atomic<bool> deviceHooksReady{};
 // Local patch (level in-game menu): the game stops updating its camera while the
 // GameMenu screen is open, so the VR view freezes at the last head pose. These are
 // the inputs of the last tracked update, used to rebuild that pose level.
@@ -6097,8 +6110,16 @@ bool WheelHandsLocked(){
 bool MenuViewLocked(){
     return menuLivePending && !wheelOpen && PausedPlayerLocked();
 }
+bool DeviceViewLocked(){
+    return DeviceScreen::session.live && screenReasons==1u && interactionScreen &&
+        requested && referenceValid && !recenterRequested && current.playerInstance &&
+        activeCameraIsPlayer && cameraModeIndex.load()==5 && !conversationCamera &&
+        !holdingPlayerBase && !gameMenuOpen && !readerOpen && !wheelOpen &&
+        !scopeScreen && !immersiveScopeActive && !DeviceScreen::session.blocked();
+}
 bool PausedHandsLocked(){
-    return WheelHandsLocked() || (MenuViewLocked() && PausedHandModels());
+    return WheelHandsLocked() || (PausedHandModels() &&
+        (MenuViewLocked() || (DeviceViewLocked()&&!handsSuspendedByMode&&!handsFarFromBody)));
 }
 void BeginTrackedPause(){
     ++pauseGeneration;
@@ -6166,20 +6187,61 @@ void BeginCameraPosesLocked(){
         wheelSample={};
     }
 }
+void EndDeviceViewLocked(){
+    if(!DeviceScreen::session.live.exchange(false))return;
+    if(DiagnosticOptions::hands){
+        FILE* f{};
+        if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){
+            fprintf(f,"device view end frame=%llu views=%u scenes=%u pairs=%u incomplete=%u hands=%u hiddenGuns=%u border=%u,%u\n",
+                frameId.load(),wheelSamples.load(),wheelSceneFrames.load(),deviceRender.pairs,deviceRender.incomplete,
+                wheelHandPoses.load(),wheelGunHidden.load(),menuBorderDraws[0].load(),menuBorderDraws[1].load());
+            fclose(f);
+        }
+    }
+    deviceRender={};wheelSample={};
+}
+// Called after the native camera update. Never make aim, movement, gestures
+// or interaction believe that the player is back in gameplay.
+void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* manager,
+                            void* player,const CameraMath::Matrix& native,void* equipped){
+    const bool same=player && player==current.playerInstance && uintptr_t(manager)==current.managerAddress;
+    if(entering && deviceHooksReady && !DeviceScreen::session.blocked() &&
+       DeviceScreen::enter(firstPerson,same,dialogue,screenReasons,cameraModeIndex.load())){
+        wchar_t path[MAX_PATH]{};
+        const auto size=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,path,nullptr);
+        if(size && size<MAX_PATH && GetPrivateProfileIntW(L"VR",L"DeviceLiveView",1,path)){
+            deviceRender={};
+            deviceRender.hideBorder=GetPrivateProfileIntW(L"VR",L"GameMenuHideBorder",1,path)!=0;
+            menuBorderDraws[0]=0;menuBorderDraws[1]=0;
+            BeginTrackedPause();
+            DeviceScreen::session.begin();
+        }
+    }
+    if(!DeviceScreen::session.live)return;
+    if(!same || dialogue || !DeviceViewLocked()){EndDeviceViewLocked();return;}
+    deviceRender.native=native;
+    deviceRender.weaponInstance=equipped;
+}
 // Rebuild just the view from the paused player base. Do not refresh the
 // gameplay snapshot, weapon aim, interaction, locomotion or reference pose.
 void WheelCameraLocked(const Transport::Tracking& live){
     auto& view=wheelSample.camera;
     if(view.active){wheelSample.priorWorld=view.world;wheelSample.havePrior=true;}
-    const bool menu=menuLivePending;
+    const auto device=DeviceScreen::session.pointer();
+    const bool menu=menuLivePending||device;
     const bool opening=menu&&!view.menuAnchored;
     const auto anchor=view.menuAnchor;
     view=current;
+    if(device){
+        view.active=true;view.deviceTag=device;
+        view.hideDeviceBorder=deviceRender.hideBorder;
+        view.originalWorld=deviceRender.native;
+    }
     if(menu){
         view.menuAnchored=true;
         view.menuAnchor=opening?current.tracking.head:anchor;
         if(opening&&levelMenu)view.menuAnchor.orientation=LevelHeading(view.menuAnchor.orientation);
-        if(DiagnosticOptions::hands)++menuLiveFrames;
+        if(!device&&DiagnosticOptions::hands)++menuLiveFrames;
     }
     view.tracking=view.presentationTracking=live;
     view.world=CameraMath::HeadWorld(current.controllerBase,reference,live.head,current.scale);
@@ -6202,7 +6264,7 @@ void WheelCameraLocked(const Transport::Tracking& live){
 uint64_t WheelSampleFrame(){
     const uint32_t presented=uint32_t(frameId.load());
 #if defined(_M_IX86)
-    if(base&&(menuLivePending||(wheelHeadPending&&wheelSceneSync))){
+    if(base&&(menuLivePending||DeviceScreen::session.live||(wheelHeadPending&&wheelSceneSync))){
         __try {
             const auto renderer=*reinterpret_cast<const uintptr_t*>(VA(0xeaab48));
             if(renderer>=0x10000&&renderer<=UINTPTR_MAX-0x5c&&!(renderer&3u)&&
@@ -6236,7 +6298,7 @@ const WheelSample& WheelSampleLocked() {
                 if(DiagnosticOptions::hands)++wheelSamples;
             }
             wheelSample.grips=live;
-            if((wheelHeadPending||menuLivePending)&&!recenterRequested&&(live.reserved&Transport::HeadTracked))
+            if((wheelHeadPending||menuLivePending||DeviceScreen::session.live)&&!recenterRequested&&(live.reserved&Transport::HeadTracked))
                 WheelCameraLocked(live);
         }else wheelSample.grips={};
         if(wheelOpen&&!gameMenuOpen&&HandWheel::active.load(std::memory_order_relaxed)&&!recenterRequested)
@@ -6245,7 +6307,7 @@ const WheelSample& WheelSampleLocked() {
     return wheelSample;
 }
 const Snapshot& WheelViewLocked(){
-    return (wheelHeadPending||menuLivePending)&&!recenterRequested&&wheelSample.camera.active?wheelSample.camera:current;
+    return (wheelHeadPending||menuLivePending||DeviceScreen::session.live)&&!recenterRequested&&wheelSample.camera.active?wheelSample.camera:current;
 }
 void SubmitHandActor(void* self,void* matrix,void* args,void* owner,float scale,bool wheel) {
     handDrawScale=scale;
@@ -6294,7 +6356,7 @@ void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
            *reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8)==current.playerInstance)return;
     }
     if(experimentalMotionControls && (controllerHideArms || controllerHands)) {
-        if(wheelHandsPending||menuLivePending){
+        if(wheelHandsPending||menuLivePending||DeviceScreen::session.live){
             auto instance=*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8);
             float scale{};
             {
@@ -6565,7 +6627,8 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         if(wheel&&!PausedHandsLocked())return false;
         const auto& tracking=wheel?WheelSampleLocked().grips:current.tracking;
         const auto now=GetTickCount64();
-        if(!requested || !current.active || !referenceValid || screenReasons || current.scale!=handDrawScale ||
+        const bool device=wheel&&DeviceViewLocked()&&wheelSample.camera.active;
+        if(!requested || (!device&&(!current.active||screenReasons)) || !referenceValid || current.scale!=handDrawScale ||
            !ModelHandAlignment::GripTarget(tracking,now,current.controllerBase,reference,current.scale,target)) {
             if(DiagnosticOptions::hands)++modelHandNoGrip;return false;
         }
@@ -7665,11 +7728,12 @@ void __fastcall WeaponDrawHook(void* self,void*,void* matrix,void* args) {
     // Compare identities only. The gun can already be in the middle of being
     // replaced during close. Do not query its old muzzle or suppress other guns.
     bool wheel=false;
-    if(wheelHandsPending||menuLivePending){
+    if(wheelHandsPending||menuLivePending||DeviceScreen::session.live){
         std::lock_guard lock(stateMutex);
         wheel=PausedHandsLocked();
-        if(wheel && weaponPose.instance && weaponPose.owner==current.playerInstance &&
-           *reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8)==weaponPose.instance){
+        const auto held=DeviceViewLocked()?deviceRender.weaponInstance:
+            (weaponPose.owner==current.playerInstance?weaponPose.instance:nullptr);
+        if(wheel && held && *reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8)==held){
             if(DiagnosticOptions::hands)++wheelGunHidden;
             return;
         }
@@ -7731,7 +7795,8 @@ bool MenuBorderConstants(unsigned char* state,float* rows) {
     __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 void ApplyMenuBorder(unsigned char* state) {
-    if(!uiDrawing || !gameMenuOpen || !hideMenuBorder || !uiSnapshot.active ||
+    const bool device=uiSnapshot.deviceTag&&uiSnapshot.hideDeviceBorder;
+    if(!uiDrawing || (!device&&(!gameMenuOpen||!hideMenuBorder)) || !uiSnapshot.active ||
        !uiSnapshot.tracking.valid || uiSnapshot.immersiveScoped || scopeLensPass ||
        uiWheel || uiHandTag || uiLensMarkings || uiReaderDraw) return;
     float rows[20];
@@ -7740,7 +7805,8 @@ void ApplyMenuBorder(unsigned char* state) {
             ShaderHash::ForEngineShader(*reinterpret_cast<uintptr_t*>(state+0x19c)),
             ShaderHash::ForEngineShader(*reinterpret_cast<uintptr_t*>(state+0x198))};
     })) return;
-    if(MenuBorder::Eligible(hideMenuBorder,CurrentScreenReasons()) && menuBorderMask.Apply())
+    const auto reasons=CurrentScreenReasons();
+    if((device?reasons==1u:MenuBorder::Eligible(hideMenuBorder,reasons)) && menuBorderMask.Apply())
         ++menuBorderDraws[state[0x5ea]?0:1];
 }
 void __fastcall RenderStateHook(void* self,void*) {
@@ -7960,6 +8026,8 @@ void __fastcall UpdateHook(void* self,void*) {
         std::lock_guard lock(stateMutex);
         bool calibrationUpdated=false;
         if(recenterRequested || !requested || screenReasons || gameMenuOpen)calibration.Cancel();
+        const bool fromPlayer=!interactionScreen && !dialogueCamera && !recenterRequested &&
+            !gameMenuOpen && !wheelOpen && PausedPlayerLocked();
         current.active=false;
         current.nativeHeading=false;
         current.leveled=false;
@@ -7991,11 +8059,13 @@ void __fastcall UpdateHook(void* self,void*) {
             }
         }
         bool scopeWeapon=false;
+        unsigned char* equippedNow=nullptr;
         if(active==manager+0x6f0) {
             auto entity=*reinterpret_cast<void**>(active+0xaa0);
             using Equipped=unsigned char*(__cdecl*)(void*);
             auto holder=entity?reinterpret_cast<Equipped>(base+0x66af40-0x400000)(entity):nullptr;
             auto weapon=holder?*reinterpret_cast<unsigned char**>(holder+0x14):nullptr;
+            equippedNow=weapon;
             auto data=weapon?*reinterpret_cast<unsigned char**>(weapon+0x7c):nullptr;
             scopeWeapon=data && data[0x425]!=0;
         }
@@ -8137,6 +8207,7 @@ void __fastcall UpdateHook(void* self,void*) {
                 }
             }
         }
+        const bool enteringDevice=screen&&!interactionScreen;
         if(screen!=interactionScreen) {
             interactionScreen=screen;
             FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")) {
@@ -8153,6 +8224,22 @@ void __fastcall UpdateHook(void* self,void*) {
         }
         Transport::Tracking t{};
         RefreshScreenMode();
+        if((enteringDevice&&fromPlayer&&!dialogue)||DeviceScreen::session.live){
+            const auto player=active==manager+0x6f0?*reinterpret_cast<void**>(active+0xaa0):nullptr;
+            if(!screen||!player||dialogue||screenReasons!=1u)EndDeviceViewLocked();
+            else{
+                // Resolve the current held instance from this update only. No
+                // old gun pose or muzzle query is valid through a device visit.
+                void* held=nullptr;
+                if(PausedHandModels()&&equippedNow&&*reinterpret_cast<uintptr_t*>(equippedNow)==VA(0xab1944)){
+                    const auto handle=*reinterpret_cast<uint32_t*>(equippedNow+0x6c);
+                    if(handle!=0x7fffffffu)
+                        held=reinterpret_cast<void*(__cdecl*)(uint32_t)>(VA(0x6082a0))(handle);
+                }
+                UpdateDeviceViewLocked(enteringDevice,fromPlayer,dialogue,self,player,
+                    CameraMath::Load(originalWorld(self)),held);
+            }
+        }
         if(requested && !screenReasons && active && trackingReader.Read(channel,t,GetTickCount64())) {
             const float previousScale=liveWorldScale.Active();
             const float worldScale=liveWorldScale.BeginCamera();
@@ -9001,13 +9088,16 @@ void* Get(void* self,Getter original,int kind,uintptr_t caller) {
     thread_local CameraMath::Matrix values[3];
     {
         std::lock_guard lock(stateMutex);
-        if(current.active && current.managerAddress==reinterpret_cast<uintptr_t>(self)) {
-            const bool wheel=MenuViewLocked()||(wheelHeadPending&&WheelHandsLocked());
+        const bool device=DeviceViewLocked();
+        if((current.active||device) && current.managerAddress==reinterpret_cast<uintptr_t>(self)) {
+            const bool wheel=device||MenuViewLocked()||(wheelHeadPending&&WheelHandsLocked());
             if(wheel)WheelSampleLocked();
             const auto& view=wheel?WheelViewLocked():current;
-            values[kind]=kind==0?view.world:kind==1?view.view:view.manager;
-            if(roomQuery)++RoomscaleTrace::log.queries[2];
-            return values[kind].m;
+            if(view.active){
+                values[kind]=kind==0?view.world:kind==1?view.view:view.manager;
+                if(roomQuery)++RoomscaleTrace::log.queries[2];
+                return values[kind].m;
+            }
         }
     }
     if(roomQuery)++RoomscaleTrace::log.queries[0];
@@ -9037,10 +9127,12 @@ void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* d
     bool pausedMatch=false;
     {
         std::lock_guard lock(stateMutex);snapshot=current;
-        if(MenuViewLocked()||WheelHandsLocked()){
+        const bool device=DeviceViewLocked();
+        if(device||MenuViewLocked()||WheelHandsLocked()){
             const auto& live=WheelSampleLocked().grips;
             snapshot=WheelViewLocked();
-            if(viewport&&(wheelHeadPending||menuLivePending)){
+            if(device)snapshot.originalWorld=deviceRender.native;
+            if(viewport&&(device||wheelHeadPending||menuLivePending)){
                 // A viewport may already hold the opening or previous
                 // managed camera. Replace it with this frame's view too.
                 const auto matrix=CameraMath::Load(static_cast<float*>(viewport)+12);
@@ -9213,6 +9305,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
             if(drawing.menuAnchored)pairInfo.tracking.head=drawing.menuAnchor;
             ExportThrowMarker(pairInfo,drawing);ExportCoverTarget(pairInfo,drawing);
             ExportHandPointers(pairInfo,drawing);pairInfo.handPointerState|=drawing.facingArrow;
+            pairInfo.coverState|=drawing.deviceTag;
         }
         if(pairInfo.tracking.id!=drawing.tracking.id)pairInfo.mode=2;
         pairInfo.eyeMask|=drawnEyes;
@@ -9741,11 +9834,25 @@ const ScreenHook screenHooks[]={
     // NsAugmentationWheel opens once at startup and never closes (it is a permanent
     // HUD element), so neither may be treated as a pause.
     {0x7fe860,"QuickSelector","open","\x83\xec\x24\x56\x57\x8b\xf1\xe8",8},{0x7fe670,"QuickSelector","close","\xe8\x2b\x29\xfc\xff\x6a\x00\x68",8},
+    // DeviceScreen::Page order. Observe entry/exit only, never replace a movie command.
+    {0x7f0b50,"Keypad","open","\x83\xec\x10\x56\x8b\xf1\xe8\xc5",8},{0x7f0a40,"Keypad","close","\x56\x8b\xf1\x56\xe8\x37\x82\xfe",8},
+    {0x7f1ee0,"Login","open","\x56\x8b\xf1\xe8\x38\xe7\xfc\xff",8},{0x7f1610,"Login","close","\x56\x8b\xf1\x56\xe8\x67\x76\xfe",8},
+    {0x7e4790,"Terminal","open","\x83\xec\x10\x56\x57",5},{0x7e4140,"Terminal","close","\x56\x8b\xf1\x56\xe8\x37\x4b\xff",8},
+    {0x7e5730,"Emails","open","\x83\xec\x10\x56\x8b\xf1\xe8\xe5",8},{0x7e5070,"Emails","close","\x83\xec\x10\x56\x8b\xf1\x57\x8d",8},
+    {0x7ea010,"Hacking","open","\x53\x56\x57\x8b\xf1\xe8\x06\x66",8},{0x7ea2d0,"Hacking","close","\x56\x8b\xf1\x57\x8b\xbe\x94\x00",8},
+    {0x80bb50,"SecurityHub","open","\x83\xec\x40\x56\x8b\xf1\xe8\xc5",8},{0x80aa80,"SecurityHub","close","\x56\x8b\xf1\xc7\x46\x30\x00\x00",8},
+    {0x80dbf0,"Shop","open","\x56\x8b\xf1\xe8\x28\x2a\xfb\xff",8},{0x80dc80,"Shop","close","\x56\x8b\xf1\x57\x56\xe8\xf6\xaf",8},
+    {0x7d9160,"AlarmPanel","open","\x83\xec\x10\x56\x57\x6a\x00\x8b",8},{0x7d8d60,"AlarmPanel","close","\x56\x8b\xf1\x56\xe8\x17\xff\xff",8},
 };
 constexpr int screenHookCount=int(sizeof(screenHooks)/sizeof(screenHooks[0]));
+static_assert(screenHookCount==8+2*int(DeviceScreen::Page::Count));
 void* screenOriginals[screenHookCount]{};
 void __cdecl NoteScreen(int index,void* self) {
     bool open=index%2==0;
+    if(index>=8){
+        DeviceScreen::session.movie(DeviceScreen::Page((index-8)/2),open,self);
+        return;
+    }
     if(index<2) {
         if(open) {
             wchar_t config[MAX_PATH]{};
@@ -9816,6 +9923,8 @@ void __cdecl NoteScreen(int index,void* self) {
     __asm popfd __asm popad __asm jmp dword ptr [screenOriginals+n*4] }
 SCREEN_STUB(0) SCREEN_STUB(1) SCREEN_STUB(2) SCREEN_STUB(3) SCREEN_STUB(4) SCREEN_STUB(5)
 SCREEN_STUB(6) SCREEN_STUB(7)
+SCREEN_STUB(8) SCREEN_STUB(9) SCREEN_STUB(10) SCREEN_STUB(11) SCREEN_STUB(12) SCREEN_STUB(13) SCREEN_STUB(14) SCREEN_STUB(15)
+SCREEN_STUB(16) SCREEN_STUB(17) SCREEN_STUB(18) SCREEN_STUB(19) SCREEN_STUB(20) SCREEN_STUB(21) SCREEN_STUB(22) SCREEN_STUB(23)
 #undef SCREEN_STUB
 
 // Only the QuickSelector update loads gamemenu here. Do not intercept
@@ -9908,7 +10017,11 @@ bool InstallMenuEffectLoad(){
 }
 void InstallScreenHooks() {
     void* stubs[]={(void*)&ScreenStub0,(void*)&ScreenStub1,(void*)&ScreenStub2,(void*)&ScreenStub3,
-                   (void*)&ScreenStub4,(void*)&ScreenStub5,(void*)&ScreenStub6,(void*)&ScreenStub7};
+                   (void*)&ScreenStub4,(void*)&ScreenStub5,(void*)&ScreenStub6,(void*)&ScreenStub7,
+                   (void*)&ScreenStub8,(void*)&ScreenStub9,(void*)&ScreenStub10,(void*)&ScreenStub11,
+                   (void*)&ScreenStub12,(void*)&ScreenStub13,(void*)&ScreenStub14,(void*)&ScreenStub15,
+                   (void*)&ScreenStub16,(void*)&ScreenStub17,(void*)&ScreenStub18,(void*)&ScreenStub19,
+                   (void*)&ScreenStub20,(void*)&ScreenStub21,(void*)&ScreenStub22,(void*)&ScreenStub23};
     static_assert(sizeof(stubs)/sizeof(stubs[0])==screenHookCount,"one stub per screen hook");
     FILE* f{};if(fopen_s(&f,"DeusExHRVR-camera.log","a"))f=nullptr;
     for(int i=0;i<screenHookCount;i++) {
@@ -9919,6 +10032,7 @@ void InstallScreenHooks() {
         else if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);screenOriginals[i]=nullptr;result="skipped: enable failed";}
         if(f)fprintf(f,"screen hook %s %s at 0x%x: %s\n",h.name,h.event,unsigned(h.address),result);
     }
+    deviceHooksReady=std::all_of(screenOriginals+8,screenOriginals+screenHookCount,[](void* target){return target!=nullptr;});
     const bool wheelEffect=screenOriginals[6]&&screenOriginals[7]&&InstallWheelEffectLoad();
     if(f&&DiagnosticOptions::hands)fprintf(f,"QuickSelector blur hook: %s\n",wheelEffect?"hooked":"skipped");
     const bool menuEffect=screenOriginals[0]&&screenOriginals[1]&&InstallMenuEffectLoad();
@@ -10529,6 +10643,7 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     // Menus/videos can keep presenting while simulation (and camera updates)
     // is paused. Refresh here as well, before the following frame is built.
     RefreshScreenMode();if(screenReasons)current.active=false;
+    if(DeviceScreen::session.live&&!DeviceViewLocked())EndDeviceViewLocked();
     if(!requested||recenterRequested)shopView={};
     else shopView.screen(screenReasons,uintptr_t(conversationCamera.load()));
     if(screenReasons || !requested || recenterRequested){dialogueState.Reset(conversationCamera.load()!=nullptr);holdingPlayerBase=false;}
@@ -10552,6 +10667,10 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
         if(completed.eyeMask!=3)++wheelMissingEye;
     }
     if(completed.mode==1 && completed.eyeMask!=3)completed.mode=2;
+    if(DiagnosticOptions::hands&&DeviceScreen::session.live){
+        if(completed.mode==1&&DeviceScreen::tag(completed.coverState))++deviceRender.pairs;
+        else ++deviceRender.incomplete;
+    }
     if(DiagnosticOptions::hands)
         completed.coverState|=Transport::WheelFrameLog|(wheelOpen?Transport::WheelFrameOpen:0u);
     static uint32_t lastMode=99;
@@ -10640,6 +10759,7 @@ void SetChannel(Transport::Header* header){
     std::lock_guard lock(stateMutex);
     channel=header;trackingReader={};wheelSample={};
     if(!header){
+        DeviceScreen::session.reset();deviceRender={};
         current.active=false;referenceValid=false;wheelHandsPending=false;wheelHeadPending=false;
         menuLivePending=false;menuOwner=nullptr;HandWheel::Close(GetTickCount64());
     }
