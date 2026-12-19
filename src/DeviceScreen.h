@@ -11,6 +11,11 @@ enum class Page : unsigned { Keypad, Login, Terminal, Emails, Hacking, Security,
 // Preserve all existing flags and the shared pair layout. A queued picture
 // cannot arm a click for a different page, even at the same screen position.
 inline constexpr uint32_t Mask=0xffffff00u;
+// Only the game knows the native hit coordinates. The companion gates the
+// trigger against a current hit and a matching stereo picture.
+inline constexpr uint32_t Surface=4,Hit=8;
+inline uint32_t route(uint32_t flags){return flags&(Mask|Surface);}
+inline bool contact(uint32_t flags){return (flags&(Surface|Hit))==(Surface|Hit);}
 inline uint32_t tag(uint32_t flags){return flags&Mask;}
 inline bool matches(uint32_t menu,uint32_t picture){
     return tag(menu)!=0 && tag(menu)==tag(picture);

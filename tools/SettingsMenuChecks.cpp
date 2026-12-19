@@ -8,6 +8,7 @@
 #include "SettingsPersistence.h"
 #include "NativeMenuPointer.h"
 #include "GameMenuPointer.h"
+#include "DeviceSurface.h"
 #include "MenuCursorExtract.h"
 #include <cassert>
 #include <filesystem>
@@ -537,6 +538,29 @@ int wmain(int argc,wchar_t** argv) {
         assert(c.down&&last==MOUSEEVENTF_LEFTUP); // release attempted despite failed move, retried when send recovers
         ok=true;c.Update(false,false,0,0,0,0,false,.02f,place,nudge,button,true);assert(!c.down);
         std::puts("PASS menu pointer: cursor without raw moves, nudge only past the dead zone, controller takes over");
+    }
+    {
+        // A real monitor uses an offscreen texture. Hacking uses an attached board.
+        using namespace DeviceSurface;
+        assert(identify(9580,30,0x701fda,1024,1024,2)==Kind::Monitor);
+        assert(identify(9583,30,0x701fda,1024,1024,0)==Kind::Monitor);
+        assert(identify(9581,25,0x72d79c,1024,1024,16)==Kind::Board);
+        assert(identify(9581,25,0x72d79c,1024,1024,0)==Kind::Other);
+        assert(identify(9622,30,0x701fda,512,512,1)==Kind::Other);
+        assert(identify(9580,30,0x701fda,1024,1024,66)==Kind::Other);
+        Source page{256,1,9580,Kind::Monitor,1000};
+        auto view=CameraMath::Rotation({0,0,0,1});view.m[12]=-0.f;
+        auto p=view;p.m[10]=1.f/3980;p.m[14]=20.f/3980;
+        assert(classify(page,256,1010,page.axes,p,view,view)==Kind::Monitor);
+        assert(classify(page,512,1010,page.axes,p,view,view)==Kind::Other);
+        assert(classify(page,256,1200,page.axes,p,view,view)==Kind::Other);
+        // Hit the upper right quadrant with a controller facing -Z.
+        const float axes[]{0,0,-2,1, 1,0,0,1, 0,.5f,0,.5f};
+        Ray ray{{.5f,.25f,0,1},{0,0,-1,0}};
+        auto hit=board(axes,ray);
+        assert(hit.x==.75f&&hit.y==.25f&&hit.distance==2);
+        ray.direction[2]=1;assert(!board(axes,ray).valid());
+        ray.direction[2]=-1;ray.origin[0]=2;assert(!board(axes,ray).valid());
     }
     {
         // In-game menu pointer: exactly the in-game menu; hits on the HUD plane 2 m ahead of the rendered head.

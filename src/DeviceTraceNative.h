@@ -1,6 +1,7 @@
 #pragma once
 #include "DeviceTrace.h"
 #include "DeviceScreen.h"
+#include "DeviceSurface.h"
 #include "CameraMath.h"
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -60,9 +61,8 @@ inline void pair(unsigned current,const Transport::RenderInfo& p,unsigned reason
     r.k[8]=unsigned(p.tracking.tick);r.k[9]=owners();emit(id,r);
 }
 #if defined(_M_IX86)
-// Game callbacks are observers only. The original ABI and returned word are
-// preserved. Inspect game memory only during its own callback, never from a
-// deferred primitive. The cross-thread table holds numeric comparison keys.
+// Shared by device placement and the optional recorder. Only inspect game
+// objects during their own callbacks. Deferred draws use numeric copies.
 inline uintptr_t image{};
 inline bool read(const void* p,size_t offset,void* to,size_t n){
     uintptr_t a=uintptr_t(p);
@@ -114,11 +114,48 @@ using HitFn=unsigned(__thiscall*)(void*,float*,float*,float*);
 inline MovieFn originalMovie{};
 inline RowFn originalRow{};
 inline HitFn originalBoard{},originalSurface{};
+inline bool monitor(void* component,void* movie){
+    if(!component||link(component,4)!=movie||va(link(component,0))!=0xaaebe0)return false;
+    auto draw=link(component,8);
+    return draw&&va(link(draw,0))==0xaafa64&&uintptr_t(draw)+0x7c==uintptr_t(component)&&
+        va(link(link(draw,0),0x3c))==0x60ce10;
+}
+inline void observeMovie(void* movie,const Origin& o){
+    using namespace DeviceSurface;
+    const unsigned serial=DeviceScreen::session.pointer();
+    auto desc=link(movie,8);
+    auto kind=identify(o.resource,o.flags,o.call,at<unsigned>(desc,0xa8),at<unsigned>(desc,0xac),owners());
+    if(!serial||kind==DeviceSurface::Kind::Other)return;
+    Source s{serial,o.wrapper,o.resource,kind,GetTickCount64()};
+    if(kind==DeviceSurface::Kind::Monitor){
+        if(!monitor(link(movie,0x2f8),movie))return;
+    }else if(!read(movie,0x1c0,s.axes,sizeof s.axes)||!(s.axes[3]==1&&s.axes[7]>0&&s.axes[11]>0))return;
+    observe(s);
+}
+inline bool monitorTarget(ID3D11DeviceContext* context){
+    if(!context)return false;
+    D3D11_VIEWPORT vp{};UINT count=1;context->RSGetViewports(&count,&vp);
+    if(count!=1||vp.TopLeftX||vp.TopLeftY||vp.Width!=1024||vp.Height!=1024)return false;
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rt;
+    context->OMGetRenderTargets(1,rt.GetAddressOf(),nullptr);
+    if(!rt)return false;
+    Microsoft::WRL::ComPtr<ID3D11Resource> resource;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
+    rt->GetResource(resource.GetAddressOf());
+    if(!resource||FAILED(resource.As(&texture)))return false;
+    D3D11_TEXTURE2D_DESC d{};texture->GetDesc(&d);
+    return d.Width==1024&&d.Height==1024&&d.Format==DXGI_FORMAT_R8G8B8A8_UNORM;
+}
 inline unsigned __fastcall movieHook(void* self,void*,unsigned a,unsigned b){
     const auto id=active.load();
+    const auto caller=va(_ReturnAddress());
+    const bool place=DeviceSurface::enabled&&(caller==0x701fda||caller==0x72d79c);
+    if(!id&&!place)return originalMovie(self,a,b);
+    const auto o=origin(id,self,caller);
+    if(place)observeMovie(self,o);
     if(!id)return originalMovie(self,a,b);
     const auto saved=producer;
-    producer=origin(id,self,va(_ReturnAddress()));
+    producer=o;
     const unsigned result=originalMovie(self,a,b);
     const auto current=producer;producer=saved;
     inspect(self,current);
@@ -181,14 +218,67 @@ inline void hit(void* movie,unsigned kind,float* x,float* y,float* distance,unsi
     }
     emit(id,r);
 }
+// 0x701f53 passes the instance matrix, two aligned float4 rows (origin,
+// unit direction), then an output point followed by texture coordinates.
+// Reuse those live arguments only in the game's own monitor query.
+using MeshFn=unsigned(__thiscall*)(void*,const float*,const float*,float*);
+inline MeshFn originalMesh{};
+struct Query {
+    void* drawable;
+    DeviceSurface::Aim aim;
+    DeviceSurface::Contact hit;
+};
+inline thread_local Query* query{};
+inline unsigned __fastcall meshHook(void* self,void*,const float* matrix,const float* ray,float* output){
+    auto q=query;
+    if(q&&q->drawable==self&&va(_ReturnAddress())==0x701f55){
+        alignas(16) float result[8]{};
+        const auto& r=q->aim.ray;
+        if(originalMesh(self,matrix,r.origin,result)&0xff){
+            for(int i=0;i<3;i++)result[i]-=r.origin[i];
+            q->hit={result[4],result[5],DeviceSurface::dot(result,r.direction)};
+        }
+    }
+    return originalMesh(self,matrix,ray,output);
+}
+inline DeviceSurface::Source sourceFor(void* movie,DeviceSurface::Kind kind){
+    if(!DeviceSurface::enabled||!movie)return {};
+    const auto s=DeviceSurface::current(DeviceScreen::session.pointer(),GetTickCount64());
+    if(s.kind!=kind||s.wrapper!=key(movie)||s.resource!=at<unsigned>(link(movie,8),0x94))return {};
+    return s;
+}
+inline void useContact(DeviceSurface::Contact hit,float* x,float* y,float* distance){
+    if(hit.valid()&&x&&y&&distance){*x=hit.x;*y=hit.y;*distance=hit.distance;}
+}
 inline unsigned __fastcall boardHook(void* self,void*,float* x,float* y,float* distance){
     const auto result=originalBoard(self,x,y,distance);
-    if(live()&&va(_ReturnAddress())==0x730747)hit(self,1,x,y,distance,0x730747);
+    if(va(_ReturnAddress())==0x730747){
+        if(live())hit(self,1,x,y,distance,0x730747);
+        const auto s=sourceFor(self,DeviceSurface::Kind::Board);
+        if(s.tag){
+            const auto a=DeviceSurface::pointing(s,GetTickCount64());
+            const auto h=DeviceSurface::board(s.axes,a.ray);
+            useContact(DeviceSurface::publish(s,a,h,GetTickCount64()),x,y,distance);
+        }
+    }
     return result;
 }
 inline unsigned __fastcall surfaceHook(void* self,void*,float* x,float* y,float* distance){
+    if(va(_ReturnAddress())!=0x730767||(!DeviceSurface::enabled&&!live()))
+        return originalSurface(self,x,y,distance);
+    auto movie=link(self,4);
+    const auto s=sourceFor(movie,DeviceSurface::Kind::Monitor);
+    Query request{};
+    auto previous=query;
+    if(s.tag&&link(movie,0x2f8)==self&&monitor(self,movie)){
+        request.aim=DeviceSurface::pointing(s,GetTickCount64());
+        if(request.aim.tag)request.drawable=link(self,8);
+    }
+    query=request.drawable?&request:nullptr;
     const auto result=originalSurface(self,x,y,distance);
-    if(live()&&va(_ReturnAddress())==0x730767)hit(link(self,4),2,x,y,distance,0x730767);
+    query=previous;
+    if(live())hit(movie,2,x,y,distance,0x730767);
+    if(s.tag)useContact(DeviceSurface::publish(s,request.aim,request.hit,GetTickCount64()),x,y,distance);
     return result;
 }
 // Sample one representative primitive per owner, eye and path. Keep the
@@ -275,7 +365,8 @@ inline unsigned install(uintptr_t base){
         {0x730b60,(void*)&movieHook,(void**)&originalMovie,"\x53\x33\xdb\x56\x8b\xf1\x8b\x46\x48",9},
         {0x51c8b0,(void*)&rowHook,(void**)&originalRow,"\x53\x8b\xd9\x80\x7b\x12\x00\x56",8},
         {0x72eb30,(void*)&boardHook,(void**)&originalBoard,"\x55\x8b\xec\x83\xe4\xf0\x81\xec\x84\x00\x00\x00",12},
-        {0x701d20,(void*)&surfaceHook,(void**)&originalSurface,"\x55\x8b\xec\x83\xe4\xf0\x81\xec\xc4\x00\x00\x00",12}
+        {0x701d20,(void*)&surfaceHook,(void**)&originalSurface,"\x55\x8b\xec\x83\xe4\xf0\x81\xec\xc4\x00\x00\x00",12},
+        {0x60ce10,(void*)&meshHook,(void**)&originalMesh,"\x83\xec\x08\x57\x8b\xf9\x8b\x47\x08",9}
     };
     auto target=[base](const Site& s){return reinterpret_cast<void*>(base+s.addr-0x400000);};
     for(auto& s:sites)if(memcmp(target(s),s.bytes,s.len))return status=2;
@@ -284,7 +375,7 @@ inline unsigned install(uintptr_t base){
         if(MH_CreateHook(target(s),s.detour,s.original)!=MH_OK)break;
         ++created;
     }
-    bool ok=created==4;
+    bool ok=created==sizeof(sites)/sizeof(*sites);
     if(ok)for(auto& s:sites)if(MH_QueueEnableHook(target(s))!=MH_OK)ok=false;
     if(ok)ok=MH_ApplyQueued()==MH_OK;
     if(!ok)for(unsigned i=0;i<created;i++){

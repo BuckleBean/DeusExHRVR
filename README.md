@@ -633,10 +633,17 @@ keypads and hacking, and there the right stick no longer moves the view at all (
 those three screens apart).
 
 **Live view at devices** (`[VR] DeviceLiveView=1`, default). When you use a keypad or
-computer from first person, the original interface stays in front of you as you turn
-and move your hands. Starting a hack keeps the same panel position. The game still
-handles code entry, passwords and hacking timers. The pointer, buttons, email scrolling
-and hacking zoom keep their existing controls. Shops and dialogue retain their usual view.
+computer from first person, you can look around the room and move your hands.
+The game still handles code entry, passwords and hacking timers. The trigger, buttons,
+email scrolling and hacking zoom keep their existing controls. Shops and dialogue
+retain their usual view.
+
+**Computer screens and hacking** (`[VR] DeviceSurface=1`, default). Recognized computer
+pages draw directly on the monitor. The hacking board stays where the game places
+it in the room. Aim the right controller at the screen or board and use the usual
+trigger. `TerminalPointer=0` still turns pointing off. Set `DeviceSurface=0` to go
+back to the previous floating panel and pointer at the next interaction. Keypads
+and unrecognized pages keep their previous placement.
 
 Set `DeviceLiveView=0` to use the previous virtual screen on the next interaction.
 The virtual screen also remains available when the camera or player cannot be identified.

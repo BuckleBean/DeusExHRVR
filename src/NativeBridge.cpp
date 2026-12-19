@@ -324,8 +324,9 @@ struct Bridge {
         }
         // The in-game menu (inventory, map, objectives) is drawn in 3D on the HUD plane of the rendered head.
         const auto device=DeviceScreen::tag(menuGame.pointerEligible);
-        if(pointerDevice!=device){
-            pointerDevice=device;
+        const auto route=DeviceScreen::route(menuGame.pointerEligible);
+        if(pointerDevice!=route){
+            pointerDevice=route;
             gamePointer.Update(false,false,controller.raw.rightTrigger);
         }
         const bool devicePicture=DeviceScreen::matches(device,renderInfo.coverState)&&
@@ -335,7 +336,12 @@ struct Bridge {
             renderInfo.mode==1&&renderInfo.eyeMask==3&&renderInfo.tracking.valid&&t.valid&&
             state==XR_SESSION_STATE_FOCUSED&&!menuUI.visible&&!menuUI.blocked;
         float gx{},gy{};bool gameRay=false;
-        if(gameMenu) {
+        if(gameMenu&&(route&DeviceScreen::Surface)){
+            // The game holds the local texture coordinates. Only gate the
+            // existing trigger here, never intersect a second, distant panel.
+            gameRay=t.rightController.valid&&controller.rightGripTracked&&
+                DeviceScreen::contact(menuGame.pointerEligible);
+        }else if(gameMenu) {
             auto hud=GameMenuPointer::Plane(renderInfo.tracking.head);
             if(frozenShift){XrPosef pose{};memcpy(&pose,&hud,sizeof(pose));pose=Shift(pose);memcpy(&hud,&pose,sizeof(hud));}
             gameRay=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,hud,gx,gy);
@@ -396,7 +402,9 @@ struct Bridge {
             m.pointerX=menuUI.x/SettingsMenu::Width;m.pointerY=menuUI.y/SettingsMenu::Height;
             m.pointerActive=menuUI.nativePointer;m.pointerDown=menuUI.nativeDown;
             if(gameMenu){m.pointerX=gx/SettingsMenu::Width;m.pointerY=gy/SettingsMenu::Height;m.pointerActive=gamePointer.pointer;m.pointerDown=gamePointer.down;}
-            if(device!=DeviceScreen::tag(m.pointerEligible))m.pointerActive=m.pointerDown=0;
+            if(route!=DeviceScreen::route(m.pointerEligible)||
+               ((route&DeviceScreen::Surface)&&(!gameMenu||!DeviceScreen::contact(m.pointerEligible))))
+                m.pointerActive=m.pointerDown=0;
             m.cursorRequest=cursorWanted?cursorEpoch:0;
             Transport::UnlockMenu(trackingChannel);
         }

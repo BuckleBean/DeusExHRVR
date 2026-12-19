@@ -1933,6 +1933,7 @@ thread_local Snapshot drawing;
 thread_local unsigned drawnEyes{};
 thread_local Snapshot lastWorld;
 thread_local Snapshot uiSnapshot;
+thread_local bool uiDeviceBoard{};
 thread_local bool uiDrawing{};
 // Hand HUD (HandHud setting; was the quiet marker). 0 = the draw in progress
 // is ordinary HUD; 1 health, 2 energy, 3 ammo = a parked element that
@@ -6192,6 +6193,7 @@ void BeginCameraPosesLocked(){
 }
 void EndDeviceViewLocked(){
     if(!DeviceScreen::session.live.exchange(false))return;
+    DeviceSurface::reset(false);
     if(DeviceTrace::live())DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1]);
     if(DiagnosticOptions::hands){
         FILE* f{};
@@ -6220,8 +6222,11 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             BeginTrackedPause();
             DeviceScreen::session.begin();
 #if defined(_M_IX86)
-            if(base&&DeviceTrace::enabled(path)){
-                const auto hooks=DeviceTrace::install(base);
+            const bool surfaces=GetPrivateProfileIntW(L"VR",L"DeviceSurface",1,path)!=0;
+            const bool trace=DeviceTrace::enabled(path);
+            const auto hooks=base&&(surfaces||trace)?DeviceTrace::install(base):0u;
+            DeviceSurface::reset(surfaces&&hooks==1);
+            if(base&&trace){
                 DeviceTrace::begin(DeviceScreen::session.pointer(),unsigned(frameId.load()),hooks,
                     screenReasons,cameraModeIndex.load(),DeviceTrace::owners());
             }
@@ -6258,6 +6263,8 @@ void WheelCameraLocked(const Transport::Tracking& live){
     }
     view.tracking=view.presentationTracking=live;
     view.world=CameraMath::HeadWorld(current.controllerBase,reference,live.head,current.scale);
+    if(device&&DeviceSurface::enabled)
+        DeviceSurface::track(DeviceSurface::controller(device,live,view.world,view.scale));
     view.view=CameraMath::InverseRigid(view.world);
     view.scopeValid=false;view.facingArrow=0;view.coverTargetValid=false;
     view.handPointerValid[0]=view.handPointerValid[1]=false;
@@ -9377,6 +9384,20 @@ void __fastcall MatricesHook(void* self,void*) {
     // Scaleform uses a perspective override here too. The correction operates
     // on its resulting clip coordinates, so the source projection may be either.
     unsigned eye=state[0x5ea]?0:1;
+    if(uiDeviceBoard&&source.m[11]==1&&source.m[15]==0){
+        auto p=DeviceSurface::boardProjection(source,uiSnapshot.tracking,eye,uiSnapshot.scale,effectsFix&&eyeViewFix);
+#if defined(_M_IX86)
+        if(DeviceTrace::currentProbe){
+            const CameraMath::Matrix noPanel{};
+            DeviceTrace::currentProbe->matrices(source.m,p.m,noPanel.m,state);
+        }
+#endif
+        const auto stereo=state[0x5e9];
+        overrideMatrix=p.m;state[0x5e9]=0;state[0x546]=1;
+        originalMatrices(self);
+        overrideMatrix=saved;state[0x5e9]=stereo;
+        return;
+    }
     const bool fullHud=uiSnapshot.menuAnchored||uiSnapshot.immersiveScoped||gameMenuOpen.load(std::memory_order_relaxed)||wheelOpen.load(std::memory_order_relaxed);
     Transport::Tracking anchored;
     const auto* hudTracking=&uiSnapshot.tracking;
@@ -9630,6 +9651,33 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     }
     auto device=*reinterpret_cast<unsigned char**>(VA(0x12ab940));
     auto state=*reinterpret_cast<unsigned char**>(device+0x150);
+#if defined(_M_IX86)
+    if(snapshot.deviceTag&&DeviceSurface::enabled&&!scopeLensPass&&snapshot.tracking.valid){
+        const auto now=GetTickCount64();
+        const auto page=DeviceSurface::current(snapshot.deviceTag,now);
+        const auto projection=*reinterpret_cast<float**>(state+0x540);
+        float rows[8]{};
+        if(page.tag&&DeviceTrace::read(DeviceTrace::link(primitiveState,0x20),0,rows,sizeof rows)){
+            const auto kind=DeviceSurface::classify(page,snapshot.deviceTag,now,rows,
+                CameraMath::Load(projection?projection:reinterpret_cast<float*>(state+0x440)),
+                CameraMath::Load(state+0x480),CameraMath::Load(state+0x500));
+            // 0x532c70 uses the active target. Confirm the actual viewport
+            // and texture before bypassing the HUD transform on the late pass.
+            const bool board=kind==DeviceSurface::Kind::Board;
+            if(board||(kind==DeviceSurface::Kind::Monitor&&DeviceTrace::monitorTarget(menuBorderMask.TraceContext()))){
+                const auto prior=uiDrawing,priorBoard=uiDeviceBoard;
+                const auto saved=uiSnapshot;
+                uiDrawing=uiDeviceBoard=board;
+                if(board){uiSnapshot=snapshot;MatricesHook(state,nullptr);}
+                originalPrimitive(self,stream,backBeforeFront,flags);
+                menuBorderMask.Restore();
+                uiDrawing=prior;uiDeviceBoard=priorBoard;uiSnapshot=saved;
+                if(board){state[0x546]=1;originalMatrices(state);}
+                return;
+            }
+        }
+    }
+#endif
     // ReaderOnly: a draw of the moved reader movie is put back by a World translation that undoes
     // the move, then placed in the hand (uiReaderDraw in MatricesHook). Never a hand HUD piece.
     bool readerDraw=false,wheelDraw=false;float readerSaved[16];
@@ -10174,7 +10222,8 @@ void Install() {
         // The hooks are installed either way; the VR settings menu switches it live.
         wchar_t hudConfig[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,hudConfig,nullptr);
         TerminalKeyboard::Install(base,hudConfig);
-        if(DeviceTrace::enabled(hudConfig))DeviceTrace::install(base);
+        if(DeviceTrace::enabled(hudConfig)||GetPrivateProfileIntW(L"VR",L"DeviceSurface",1,hudConfig))
+            DeviceTrace::install(base);
         handHudSetting=GetPrivateProfileIntW(L"VR",L"HandHud",1,hudConfig)!=0;
         WristLayout::Read(hudConfig);
         HudIsolationCheck::Install(base,true,handHudSetting.load());
@@ -10838,7 +10887,7 @@ void SetChannel(Transport::Header* header){
     if(!header){
         DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1],1);
         DeviceTrace::flush();
-        DeviceScreen::session.reset();deviceRender={};
+        DeviceSurface::reset(false);DeviceScreen::session.reset();deviceRender={};
         current.active=false;referenceValid=false;wheelHandsPending=false;wheelHeadPending=false;
         menuLivePending=false;menuOwner=nullptr;HandWheel::Close(GetTickCount64());
     }

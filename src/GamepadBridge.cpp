@@ -18,6 +18,7 @@
 #include "NativeMenuPointer.h"
 #include "GameMenuPointer.h"
 #include "DeviceScreen.h"
+#include "DeviceSurface.h"
 #include "DeviceTrace.h"
 #include "ThrowAim.h"
 #include "HandHitSound.h"
@@ -906,6 +907,7 @@ DeveloperSettings::Writer& DeveloperWriter(){static auto* w=new DeveloperSetting
 void SetChannel(Transport::Header* header) {
     std::lock_guard lock(guard);
     NativeMenuPointer::Update({},false,GetTickCount64());
+    DeviceSurface::engage({},false);
     if(!configured) {
         GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,configPath,nullptr);
         independentInputEnabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,configPath)!=0||
@@ -934,18 +936,24 @@ void SetChannel(Transport::Header* header) {
 void MenuTick(unsigned screenReasons) {
     std::lock_guard lock(guard);
     if(screenReasons)augDelivery.block();
-    if(!Transport::LockMenu(channel)){NativeMenuPointer::Update({},false,GetTickCount64());return;}
+    if(!Transport::LockMenu(channel)){
+        DeviceSurface::engage({},false);
+        NativeMenuPointer::Update({},false,GetTickCount64());return;
+    }
     auto& m=channel->menu;auto now=GetTickCount64();
     // Bit 2 is ScreenMode::Menu (TitleMenu/PauseMenu), not the inventory bit 32.
     m.eligible=SettingsMenu::Eligible(screenReasons);m.gameTick=now;
     menuReasons=screenReasons;menuReasonsAt=now;
     if(DeviceTrace::live())DeviceTrace::pointer(m.pointerEligible,m.pointerActive,m.pointerDown,m.pointerX,m.pointerY,
         unsigned(now-m.hostTick),screenReasons);
-    const auto previousDevice=DeviceScreen::tag(m.pointerEligible);
+    const auto previousDevice=DeviceScreen::route(m.pointerEligible);
     const auto device=terminalPointer&&screenReasons==1u?DeviceScreen::session.pointer():0u;
+    DeviceSurface::Sample sample{};
+    const auto surface=DeviceSurface::request(device,now,sample);
     m.pointerEligible=(SettingsMenu::PointerEligible(screenReasons)&&(terminalPointer||!(screenReasons&1u))?GameMenuPointer::FlatScreen:0u)|
-        (gameMenuPointer&&GameMenuPointer::Eligible(screenReasons)?GameMenuPointer::InGameMenu:0u)|device;
-    if(device!=previousDevice)m.pointerActive=m.pointerDown=0;
+        (gameMenuPointer&&GameMenuPointer::Eligible(screenReasons)?GameMenuPointer::InGameMenu:0u)|device|surface;
+    if(DeviceScreen::route(m.pointerEligible)!=previousDevice||surface==DeviceScreen::Surface)
+        m.pointerActive=m.pointerDown=0;
     m.dialogue=EngineCamera::DialogueEnabled();m.dialogueAvailable=EngineCamera::DialogueAvailable();
     m.handHud=EngineCamera::HandHudConfigured()?2:1;m.activeHandHud=EngineCamera::HandHudActive()?2:1;
     m.menuPointer=gameMenuPointer==terminalPointer?(gameMenuPointer?2:1):3;
@@ -1105,8 +1113,14 @@ void MenuTick(unsigned screenReasons) {
     }
     auto pointer=m;
     Transport::UnlockMenu(channel);
+    if(surface){
+        pointer.pointerX=sample.hit.x;pointer.pointerY=sample.hit.y;
+        if(device!=DeviceScreen::session.pointer())pointer.pointerActive=pointer.pointerDown=0;
+    }
     if(!pointer.pointerEligible)menuABTick=0;
     NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now,MenuABHeld(now));
+    if(DeviceSurface::enabled)DeviceSurface::engage(sample,pointer.pointerActive&&
+        (NativeMenuPointer::cursorMode?NativeMenuPointer::cursorState.engaged:NativeMenuPointer::state.positioned));
 }
 void OnPresent(bool capture) {
     std::lock_guard lock(guard);Install();
