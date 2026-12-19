@@ -9,6 +9,9 @@ using namespace TerminalKeyboard;
 using namespace TerminalKeyboard::Runtime;
 static bool validState=true,shown=true,stick=true,hit=true,setResult=true;
 static bool keypadShown=true,keypadQuery=true;
+static unsigned keypadReads{};
+static void** detachOnSet{};
+static unsigned* changeDescriptor{};
 static double state=0;static unsigned drops{},enters{},events{},sets{},passedMode{},refreshes{};
 static Value passed{};static void* passedMovie{};static const char* passedPath{};
 static double enterX=160,enterY=32;
@@ -17,7 +20,7 @@ static Value Bool(bool b){Value v{};v.type=2;*reinterpret_cast<unsigned char*>(&
 static bool __fastcall FakeGet(void*,void*,Value* v,const char* path){
     const std::string p=path;*v={};
     Check(p.find("password")==std::string::npos,"adapter never queries password");
-    if(p=="_root.MainKeypad_mc._visible"){*v=Bool(keypadShown);return keypadQuery;}
+    if(p=="_root.MainKeypad_mc._visible"){++keypadReads;*v=Bool(keypadShown);return keypadQuery;}
     if(p.ends_with("m_iCurrentState")){*v=Num(state);return validState;}
     if(p.ends_with("m_isKeyboardShown_bln")){*v=Bool(shown);return true;}
     if(p.ends_with("m_registerStickInput_bln")){*v=Bool(stick);return true;}
@@ -37,6 +40,8 @@ static bool __fastcall FakeInvoke(void*,void*,const char* p,Value* out,const Val
     Check(count==1,"key action takes one argument");action=p;argument=*args;++enters;return true;
 }
 static bool __fastcall FakeSet(void* movie,void*,const char* path,const Value* v,unsigned mode){
+    if(detachOnSet)*detachOnSet=nullptr;
+    if(changeDescriptor)*changeDescriptor=9581;
     passedMovie=movie;passedPath=path;passed=*v;passedMode=mode;++sets;return setResult;
 }
 static unsigned __fastcall FakeEvent(void*,void*,const void*){++events;return 0x1234abcd;}
@@ -114,6 +119,20 @@ static void NativeChecks(){
     }
     for(unsigned type:{1u,2u,3u,5u}){MouseEvent native{type};const auto count=events;
         Check(EventHook(wrapper,nullptr,&native)==0x1234abcd&&events==count+1&&clicks.movie==0,"keypad mouse/controller events forwarded exactly once without queued synthetic key");}
+    for(int k=0;k<3;k++){
+        const auto beforeReads=keypadReads,beforeSets=sets;
+        keypadPointerGuard=k!=2;
+        if(k==0)detachOnSet=reinterpret_cast<void**>(wrapper+0x4c);
+        else changeDescriptor=reinterpret_cast<unsigned*>(descriptor+0x94);
+        cursorLease.keypad=123;
+        Check(SetImpl(movie,wrapper,0x7305de,mode,&mouse,1)&&sets==beforeSets+1,"keypad native setter runs once across handoff");
+        Check(k==2?(keypadReads==beforeReads+1&&cursorLease.keypad!=0):
+              (keypadReads==beforeReads&&cursorLease.keypad==0),"replacement skips old movie access unless guard disabled");
+        detachOnSet=nullptr;changeDescriptor=nullptr;
+        *reinterpret_cast<void**>(wrapper+0x4c)=movie;
+        *reinterpret_cast<unsigned*>(descriptor+0x94)=9622;
+        keypadPointerGuard=true;
+    }
     wrapper[0x39]=0;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);Check(cursorLease.keypad==0,"hidden native keypad wrapper releases lease");wrapper[0x39]=1;
     *reinterpret_cast<void**>(wrapper+0x10)=nullptr;SetImpl(movie,wrapper,0x7305de,mode,&mouse,1);
     Check(cursorLease.keypad==0,"visible keypad without native input registration releases lease during handoff");

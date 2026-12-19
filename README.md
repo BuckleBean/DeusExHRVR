@@ -389,6 +389,7 @@ observedLayout=... observedIndices=...
 These are new in 0.8.0 and on by default unless noted. Each has an off switch in `DeusExHRVR.ini` under `[VR]`; restart after editing the file.
 
 - **Forgiving aim** (`ForgivingAim=1`, needs `InteractionAim=Controller`). The game also considers the usable object closest to where you are pointing, within `ForgivingAimDegrees` (15), and a prompt stays through small hand movements. The game's own reach still applies.
+- **Counter interactions** (`CounterInteractionAssist=1` in `[VR]`). If pointing across a counter misses, keep pointing at the merchant or bartender. With controller aim, Forgiving Aim and Interaction From Eye enabled, the mod can try a visible point on the upper body of supported characters. The game still decides whether to offer an interaction. Set to `0` and restart to disable this retry.
 - **One interaction path.** Every update looks at both hands and picks one target: the item a hand is on, then the item a hand points at. Your hand chooses; the game is asked about that item from your headset and then your hand (`InteractionFromEye=1`), so its visibility check matches what you see. `ForgivingAimLog=1` writes the reason for each miss to `DeusExHRVR-interaction-path.log`.
 - **Temporary surface diagnostics.** Set `InteractionSurfaceLog=1` under `[VR]` and restart with Forgiving Aim enabled. The game folder's `DeusExHRVR-interaction-surface.log` records recent target distances, angles and selection around Interact presses (including mapped grip) and ladder entry. Each enabled launch replaces the file, with up to 256 event groups. Set `InteractionSurfaceLog=0` (default) and restart to turn it off.
 - **Physical movement (experimental).** Under `[VR]`, enable `PhysicalRotation=1` for one-to-one horizontal headset turning in normal gameplay, or `PhysicalWalking=1` to request horizontal walking beyond about 14 cm of lean. Both default to 1. Change either in Movement > Roomscale. Uses the same first-person setup as head-centered turning below. Walking yields to stick movement and sprint. The headset estimates body movement, so a long lean can count as walking. Use open, level space away from edges. The camera can still pass through walls. F9 recenters. `RoomscaleLog=1` records follow requests and measured motion.
@@ -636,6 +637,8 @@ moving the pointer keeps it open. Click its characters or Enter, or continue usi
 and buttons. The keyboard's footer actions also support clicks. Outside the open login keyboard,
 ordinary terminal mouse/controller behavior is preserved. This uses the game's existing key actions;
 the mod does not read, store or log the password. No new diagnostic log is enabled.
+
+**Keypad pointer safeguard** (`KeypadPointerGuard=1` in `[VR]`). After the game updates the keypad, the pointer checks that the same keypad is still attached before reading its visibility. Set to `0` and restart to disable just this extra check.
 
 **Keypad pointer coexistence** (`KeypadPointerCoexist=1`, default 1; `0` disables it;
 restart required; requires `TerminalPointer=1`). While a keypad is shown, its VR pointer

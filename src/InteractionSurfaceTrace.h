@@ -63,12 +63,13 @@ struct Sample {
     ViewInput view{};
     Side sides[2]{};
     Plan plan{};
+    bool counter{};
     uintptr_t held{},line{},selected{};
     unsigned through{};
     void write(FILE* f) const {
         fprintf(f,"%llu frame=%llu mode=%d source=%s ready=%d view=%d down=%d held=%p plan=%s hand=%d eye=%d target=%p seen=%d line=%p through=%u selected=%p\n",
             tick,frame,mode,controller?"controller":"head",ready,view.valid,down,(void*)held,
-            plan.aimed?(plan.touch?"touch":"point"):"plain",plan.hand,plan.fromEye,(void*)plan.owner,seen,(void*)line,through,(void*)selected);
+            counter?"counter":plan.aimed?(plan.touch?"touch":"point"):"plain",plan.hand,plan.fromEye,(void*)plan.owner,seen,(void*)line,through,(void*)selected);
         if(!(scale>0))return;
         const float cm=100.f/scale;
         for(int i=0;i<2;i++){

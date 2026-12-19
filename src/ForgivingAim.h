@@ -320,6 +320,14 @@ public:
     }
     void ClearPlan(){plan={};}
     const Plan& LastPlan() const {return plan;}
+    // Only replace a plain turn. Note() still requires the game's real selection.
+    bool TryCounter(const Plan& retry,const HandInput* hands,const ViewInput& view){
+        if(held||plan.aimed||!retry.aimed||!retry.owner||retry.touch||!retry.fromEye||
+           retry.hand!=plan.hand||!hands[plan.hand].valid||!view.valid||!view.eyeAllowed)return false;
+        plan=retry;
+        Remember(plan.hand,hands,view);
+        return true;
+    }
     uintptr_t Held() const {return held;}
     int HeldHand() const {return heldHand;}
     const Stats& GetStats() const {return stats;}

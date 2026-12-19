@@ -14,6 +14,7 @@ struct Value {void* owner{};unsigned type{};double data{};};
 static_assert(sizeof(Value)==16);
 inline uintptr_t image{};
 inline bool keyboardEnabled=true,keypadEnabled=true;
+inline bool keypadPointerGuard=true;
 inline uintptr_t Address(uintptr_t va){return image+va-0x400000;}
 template<class T>T At(uintptr_t va){return reinterpret_cast<T>(Address(va));}
 using Set=bool(__thiscall*)(void*,const char*,const Value*,unsigned);
@@ -98,7 +99,10 @@ inline bool __stdcall SetImpl(void* movie,void* wrapper,uintptr_t caller,const c
     if(keypadEnabled&&(va==0x7305de||va==0x72f906||va==0x732066)&&path&&value&&value->type==2&&
         !strcmp(path,"_global.isPCMouseKeyboard")&&Identify(wrapper,movie,9622)){
         const bool result=originalSet(movie,path,value,mode);
-        cursorLease.keypad=result&&Shown(wrapper)&&Boolean(movie,"_root.MainKeypad_mc._visible")?GetTickCount64():0;
+        // The game's setter can hand the wrapper to another movie. Reject a
+        // changed binding before querying the previous movie. Never retry input.
+        cursorLease.keypad=result&&(!keypadPointerGuard||Identify(wrapper,movie,9622))&&
+            Shown(wrapper)&&Boolean(movie,"_root.MainKeypad_mc._visible")?GetTickCount64():0;
         return result;
     }
     if(keyboardEnabled&&(va==0x7305de||va==0x72f906||va==0x732066)&&path&&value&&value->type==2&&
@@ -193,6 +197,7 @@ inline void TickCursor(){
 inline bool Install(uintptr_t base,const wchar_t* config){
     keyboardEnabled=GetPrivateProfileIntW(L"VR",L"TerminalKeyboardPointer",1,config)!=0;
     keypadEnabled=GetPrivateProfileIntW(L"VR",L"KeypadPointerCoexist",1,config)!=0;
+    keypadPointerGuard=GetPrivateProfileIntW(L"VR",L"KeypadPointerGuard",1,config)!=0;
     if((!keyboardEnabled&&!keypadEnabled)||!GetPrivateProfileIntW(L"VR",L"TerminalPointer",1,config))return false;
     image=base;
     unsigned char decision[]{0x80,0x3d,0xb9,0xd9,0xca,0x01,0x00,0x74,0x0e,0x80,0x3d,0x54,0x3e,0xb2,0x00,0x00,0xc6,0x44,0x24,0x0a,0x01,0x75,0x05,0xc6,0x44,0x24,0x0a,0x00};

@@ -22,6 +22,7 @@
 #include "TakedownRide.h"
 #include "QuickBarRule.h"
 #include "ForgivingAim.h"
+#include "CounterAim.h"
 #include "InteractionSurfaceTrace.h"
 #include "LadderTrace.h"
 #include "RoomscaleTrace.h"
@@ -2592,6 +2593,8 @@ unsigned handPushLogLines{};
 // Forgiving aim (November 21): see ForgivingAim.h. [VR] ForgivingAim=0 turns it
 // off; ForgivingAimDegrees sets the cone around the aim line (default 15).
 bool forgivingAimEnabled{};
+bool counterAssist{};
+thread_local CounterAim::Miss counterMiss[2]{};
 // Head and custom aim leave the previous carry preference in place.
 std::atomic<bool> carryHandPreference{},carryUsesHandControls{};
 // [VR] HandContactInteract=0 turns off choosing the item at your hand; HandContactCm is the distance.
@@ -3297,6 +3300,7 @@ void InstallInteractionProbes(){
     WaterEffects::install(diagConfig,devObservers,base);
     interactionDiagLog=GetPrivateProfileIntW(L"VR",L"InteractionDiagnosticLog",0,diagConfig)!=0;
     forgivingAimEnabled=GetPrivateProfileIntW(L"VR",L"ForgivingAim",1,diagConfig)!=0;
+    counterAssist=GetPrivateProfileIntW(L"VR",L"CounterInteractionAssist",1,diagConfig)!=0;
     forgivingSelector.ConfigureContact(
         GetPrivateProfileIntW(L"VR",L"HandContactStableHand",1,diagConfig)!=0,
         GetPrivateProfileIntW(L"VR",L"HandContactRetry",1,diagConfig)!=0);
@@ -3530,7 +3534,7 @@ uintptr_t VA(uintptr_t preferred);
 // here, so a fault inside a game call is caught and reported.
 // Adds to `out`. contactShell > 0 searches a small sphere of that radius at the hand,
 // because the game returns at most 32 hits and the wide search can fill them.
-bool ForgivingQueryRaw(void* self,const float* origin,const float* dir,float minRadius,const float* hand,float contactReach,ForgivingAim::Candidate* out,unsigned& count,float contactShell=0,bool* mayHoldMore=nullptr) {
+bool ForgivingQueryRaw(void* self,const float* origin,const float* dir,float minRadius,const float* hand,float contactReach,ForgivingAim::Candidate* out,unsigned& count,float contactShell=0,bool* mayHoldMore=nullptr,CounterAim::List* counters=nullptr) {
     const bool contactOnly=contactShell>0;
     using Alloc=void*(__thiscall*)(uintptr_t);
     using Release=void(__thiscall*)(uintptr_t,void*);
@@ -3600,6 +3604,13 @@ bool ForgivingQueryRaw(void* self,const float* origin,const float* dir,float min
             const float reach=*reinterpret_cast<const float*>(d+4)*316.05f;
             if(!std::isfinite(reach)||reach<=0)continue;
             if(mayHoldMore)*mayHoldMore=true; // usable, before any distance filter
+            // Keep named actors from the broad overlap even if both native
+            // points miss the cone. Do not call actor APIs under the query filter.
+            if(counters){
+                uintptr_t desc{};unsigned id{};
+                if(ReadSprintMemory(uintptr_t(owner)+8,&desc,sizeof(desc))&&desc>=65536&&desc<=UINTPTR_MAX-0x18&&
+                   ReadSprintMemory(desc+0x14,&id,sizeof(id)))counters->add(uintptr_t(owner),reach,id);
+            }
             const auto* point=reinterpret_cast<const float*>(hit);
             float score{};
             bool usable=ForgivingAim::Score(origin,dir,point,reach,forgivingTan,minRadius,score);
@@ -3674,7 +3685,7 @@ void PathResult(const ForgivingAim::Plan& plan,uintptr_t selected,uint64_t now) 
         reinterpret_cast<void*>(kind==2?pathHitOwner:0),reinterpret_cast<void*>(selected),plan.touch&&kind==2?"yes":"no");
 }
 // The items at the hand first, so a crowded room cannot push them out of the list.
-bool ForgivingSearch(void* self,const ForgivingAim::Frame& f,const float* hand,ForgivingAim::Candidate* out,unsigned& count) {
+bool ForgivingSearch(void* self,const ForgivingAim::Frame& f,const float* hand,ForgivingAim::Candidate* out,unsigned& count,CounterAim::List* counters) {
     count=0;
     if(handContactExact&&hand&&f.contactReach>0) {
         const bool shells=ForgivingAim::SearchShells([&](float share,bool& mayHoldMore) {
@@ -3682,7 +3693,36 @@ bool ForgivingSearch(void* self,const ForgivingAim::Frame& f,const float* hand,F
         });
         if(!shells)return false;
     }
-    return ForgivingQueryRaw(self,f.origin,f.dir,f.minRadius,hand,f.contactReach,out,count);
+    return ForgivingQueryRaw(self,f.origin,f.dir,f.minRadius,hand,f.contactReach,out,count,0,nullptr,counters);
+}
+bool PunchIsDown(void* actor);
+bool PunchTag(void* actor,int tag);
+// Same live skeleton layout as PunchBones. Read just the two original indices,
+// never the compacted hit list or the punch system's scratch storage.
+bool CounterTorso(const CounterAim::Target& target,float scale,float* point){
+    __try {
+        const auto owner=target.owner;
+        auto* actor=reinterpret_cast<unsigned char*(__cdecl*)(uintptr_t)>(VA(0x786450))(owner);
+        if(!actor||!*reinterpret_cast<void**>(actor+0x64)||PunchIsDown(actor)||PunchTag(actor,HandPunch::TagEnemy))return false;
+        auto model=reinterpret_cast<uintptr_t(__thiscall*)(uintptr_t)>(VA(0x60af10))(owner+0x218);
+        uintptr_t list{},matrices{};unsigned count{};
+        float root[3]{},spine[3]{},neck[3]{};
+        if(!model||!ReadSprintMemory(model+0x68,&list,sizeof(list))||
+           !ReadSprintMemory(list,&count,sizeof(count))||count!=96||
+           !ReadSprintMemory(owner+0xb0,&matrices,sizeof(matrices))||!matrices||
+           !ReadSprintMemory(owner+0x20,root,sizeof(root))||
+           !ReadSprintMemory(matrices+13*64+0x30,spine,sizeof(spine))||
+           !ReadSprintMemory(matrices+14*64+0x30,neck,sizeof(neck)))return false;
+        return CounterAim::Point(root,spine,neck,scale,point);
+    } __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
+bool CounterClear(uintptr_t target,const float* eye,const float* point){
+    void* player=reinterpret_cast<void*>(forgivingPlayer.load());
+    alignas(16) float start[]{eye[0],eye[1],eye[2],1.f},end[]{point[0],point[1],point[2],1.f};
+    ThroughHit hit{};
+    // Single first hit. Ignore only Jensen. No filter change or hit substitution.
+    return player&&ThroughCastRaw(0x84a49983u,reinterpret_cast<const unsigned char*>(start),
+        reinterpret_cast<const unsigned char*>(end),&player,1,false,hit)&&UsableOwnerRaw(hit.object)==target;
 }
 // One decision per update. See ForgivingAim.h.
 void ForgivingBegin(void* self) {
@@ -3691,7 +3731,7 @@ void ForgivingBegin(void* self) {
     forgivingSelector.ClearPlan();
     const auto method=interactionMethod.load();
     static unsigned lastMethod=~0u;
-    if(lastMethod!=method){forgivingSelector.Reset();lastMethod=method;}
+    if(lastMethod!=method){forgivingSelector.Reset();lastMethod=method;counterMiss[0]=counterMiss[1]={};}
     const auto setting=DirectionConfig::Interaction::Primary(method);
     const bool twoHands=method==DirectionConfig::Interaction::Both;
     const auto now=GetTickCount64();
@@ -3713,6 +3753,9 @@ void ForgivingBegin(void* self) {
     CameraMath::Matrix lines[2]{};
     ForgivingAim::Candidate lists[2][32]{};
     ForgivingAim::HandInput hands[2]{};
+    CounterAim::List counters[2]{};
+    const bool tryCounter=counterAssist&&interactionFromEye&&setting==DirectionConfig::Source::Controller&&
+        handPunchReady&&!grabActive.load()&&cameraModeIndex.load()==0;
     float palms[2][3]{};bool havePalm[2]{};
     for(int i=0;i<(twoHands?2:1);i++) {
         // A hand that is not tracking simply takes no part.
@@ -3735,7 +3778,8 @@ void ForgivingBegin(void* self) {
             surfaceTrace.live.scale=scale;
         }
         unsigned count{};
-        if(!ForgivingSearch(self,frame,havePalm[i]?palms[i]:nullptr,lists[i],count)) {
+        if(!ForgivingSearch(self,frame,havePalm[i]?palms[i]:nullptr,lists[i],count,
+            tryCounter?&counters[i]:nullptr)) {
             forgivingSelector.Reset();
             if(++forgivingFaults>=3) {
                 forgivingAimEnabled=false;
@@ -3757,6 +3801,20 @@ void ForgivingBegin(void* self) {
     }
     const bool down=GamepadBridge::InteractionHeld(now);
     const auto& plan=forgivingSelector.Update(hands,view,now,down);
+    if(tryCounter&&!plan.aimed&&!forgivingSelector.Held()&&view.valid&&hands[plan.hand].valid){
+        const auto& frame=hands[plan.hand].frame;
+        auto& miss=counterMiss[plan.hand];
+        const auto& list=counters[plan.hand];
+        if(list.count&&miss.recent(now,frame,scale)){
+            const auto retry=CounterAim::Choose(list,plan.hand,frame,view,
+                [scale](const CounterAim::Target& t,float* p){return CounterTorso(t,scale,p);},
+                [&](uintptr_t owner,const float* p){return CounterClear(owner,view.eye,p);});
+            if(forgivingSelector.TryCounter(retry,hands,view)&&surfaceTrace.enabled)
+                surfaceTrace.live.counter=true;
+            miss={};
+        }else if(list.count)miss.record(now,frame);
+        else miss={};
+    }
     ladderLeftTracked=hands[1].valid&&view.valid;
     if(surfaceTrace.enabled){
         auto& t=surfaceTrace.live;t.ready=true;t.down=down;t.view=view;t.plan=plan;
@@ -3782,6 +3840,7 @@ void ForgivingBegin(void* self) {
 void ForgivingEnd() {
     const auto now=GetTickCount64();
     const auto selected=forgivingSelected;
+    if(selected)counterMiss[0]=counterMiss[1]={};
     if(selected){memcpy(carrySurfacePoint,forgivingSelectedPoint,sizeof(carrySurfacePoint));carrySurfaceTick=now;carrySurfaceOwner=selected;}
     if(forgivingAimLog)PathResult(forgivingSelector.LastPlan(),selected,now);
     forgivingSelector.Note(selected,forgivingSelectedPoint,now);

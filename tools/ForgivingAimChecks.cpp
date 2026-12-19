@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cmath>
 #include "ForgivingAim.h"
+#include "CounterAim.h"
 #include "InteractionTiming.h"
 #include "CarriedThrowAim.h"
 #include "CarriedHand.h"
@@ -278,7 +279,46 @@ static void ContactOptionChecks() {
         Check(hold,"holding Interact prevents contact takeover");
     }
 }
+static void Counters(){
+    CounterAim::List list{};
+    for(unsigned id:{3585u,3754u,0u})list.add(4,900,id);
+    list.add(0,900,360);list.add(1,0,360);
+    Check(!list.count,"unsupported, missing and unreachable actors excluded");
+    list.add(1,900,360);list.add(1,900,383);list.add(2,900,2873);
+    Check(list.count==2,"clinic and bar targets deduplicated");
+    CounterAim::Miss m{};
+    m.record(100,Aim(0));
+    Frame moved=Aim(0);moved.origin[0]=40;
+    Check(m.recent(115,Aim(0),300)&&!m.recent(115,moved,300)&&
+        !m.recent(115,Aim(100),300)&&!m.recent(400,Aim(0),300),"only a nearby recent miss qualifies");
+    float root[3]{},a[]{0.f,0.f,210.f},b[]{0.f,0.f,270.f},p[3]{};
+    Check(CounterAim::Point(root,a,b,300,p)&&p[2]==249.f&&!CounterAim::Point(root,b,b,300,p)&&
+          !CounterAim::Point(root,root,b,300,p),"live seated torso and invalid skeletons");
+    auto read=[](const CounterAim::Target&,float* out){out[2]=300;return true;};
+    auto clear=[](uintptr_t owner,const float*){return owner==1;};
+    auto wall=[](uintptr_t,const float*){return false;};
+    auto retry=CounterAim::Choose(list,0,Aim(0),View(),read,clear);
+    Check(retry.owner==1&&retry.fromEye&&!retry.touch,"visible same actor only");
+    Check(!CounterAim::Choose(list,0,Aim(0),View(),read,wall).aimed&&
+          !CounterAim::Choose(list,0,Aim(180),View(),read,clear).aimed&&
+          !CounterAim::Choose(list,0,Aim(0),View(false),read,clear).aimed,"walls, aim and eye switch respected");
+    Rig r;r.Right(Aim(0));r.Accept(100);r.Go(110);
+    Check(r.s.TryCounter(retry,r.hands,r.view)&&!r.s.Held(),"retry offers no automatic selection");
+    r.s.Note(0,nullptr,110);
+    Check(!r.s.Held(),"native refusal wins");
+    Candidate c=C(7,.2f);r.Right(Aim(0),&c,1);r.Go(120);
+    Check(!r.s.TryCounter(retry,r.hands,r.view),"ordinary item takes priority");
+    Rig l;l.Left(Aim(0));l.Go(100);
+    Check(l.s.TryCounter(CounterAim::Choose(list,1,Aim(0),View(),read,clear),l.hands,l.view),"left hand retry");
+    l.s.Note(1,P,100);
+    Check(l.s.Held()==1&&l.s.HeldHand()==1,"game confirms left hand selection");
+    list.entries[0].reach=310;
+    Check(!CounterAim::Choose(list,0,Aim(0),View(),read,clear).aimed,"eye range enforced");
+    moved=Aim(0);moved.origin[2]=-50;list.entries[0].reach=330;
+    Check(!CounterAim::Choose(list,0,moved,View(),read,clear).aimed,"hand range enforced");
+}
 int main() {
+    Counters();
     ContactOptionChecks();
     RegressionChecks();
     TouchAndSearchChecks();
