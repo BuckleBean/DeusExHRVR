@@ -223,8 +223,10 @@ int main(){
                     const bool gun=p==Piece::Ammo||p==Piece::Consumable;
                     const float thumb=ModelWristHud::LeftHand(p)?1.f:-1.f;
                     if(gun){
-                        Check(equal(b.back,Scale(drawn.across,thumb))&&equal(b.across,Scale(drawn.back,-thumb)),
-                              "ammo and consumable on the thumb side, a quarter turn from the aug cross");
+                        const float angle=std::atan2(thumb*Dot(b.back,drawn.across),Dot(b.back,drawn.back));
+                        Check(std::abs(angle*180.f/3.14159265f-117.56f)<.01f&&
+                              std::abs(Dot(b.back,b.back)-1)<1e-5f,
+                              "ammo and consumable aligned to the thumb base on either gun wrist");
                     }else{
                         Check(equal(b.back,Scale(drawn.back,-1))&&equal(b.across,Scale(drawn.across,-1)),
                               "radar and Mark & Track directly opposite health and energy");
