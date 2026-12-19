@@ -36,7 +36,8 @@ int wmain(int argc,wchar_t** argv) {
     while(WaitForSingleObject(game,0)==WAIT_TIMEOUT&&!fatal) {
         LONG next=header->generation;MemoryBarrier();
         if(next && next!=generation) {
-            Transport::Header desc{};memcpy(&desc,header,sizeof(desc));MemoryBarrier();
+            // The preview worker can still be publishing into the old generation.
+            Transport::Header desc{};memcpy(&desc,header,offsetof(Transport::Header,frameId));MemoryBarrier();
             if(header->generation!=next)continue;
             haveFrame=false;NativeBridge::Shutdown();keyed.Reset();shared.Reset();pair.Reset();ctx.Reset();dev.Reset();
             ComPtr<IDXGIAdapter1> selected;

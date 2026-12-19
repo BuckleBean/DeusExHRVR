@@ -179,12 +179,14 @@ int main() {
     // 34 adds the pose time at the end of Tracking, moving everything after it by 8 bytes.
     // 35 uses the two spare bytes after the hit settings for the hand-hit sound.
     // 36 uses the next two padding bytes for the object hit sound; sizes unchanged.
-    static_assert(Transport::Version==50 && offsetof(Transport::MenuState,hitSound)==514 && offsetof(Transport::MenuState,objectSound)==516);
+    static_assert(Transport::Version==51 && offsetof(Transport::MenuState,hitSound)==514 && offsetof(Transport::MenuState,objectSound)==516);
     static_assert(sizeof(Transport::MenuState)==664 && offsetof(Transport::MenuState,leftHanded)==452 && offsetof(Transport::MenuState,requestedHoldMs)==468 && offsetof(Transport::MenuState,handHud)==372 && offsetof(Transport::MenuState,throwAim)==388 && offsetof(Transport::Header,menu)==760 && offsetof(Transport::RenderInfo,handPointer)==352 && offsetof(Transport::RenderInfo,handPointerState)==376 && offsetof(Transport::MenuState,handPointers)==444 && offsetof(Transport::MenuState,hudSize)==504 && offsetof(Transport::MenuState,sprint)==506);
-    static_assert(sizeof(Transport::RenderInfo)==384 && sizeof(Transport::Header)==1424);
+    static_assert(sizeof(Transport::RenderInfo)==384 && offsetof(Transport::Header,preview)==1424 && sizeof(Transport::Header)==1736);
     static_assert(offsetof(Transport::RenderInfo,markerPosition)==304 && offsetof(Transport::RenderInfo,markerState)==316 &&
                   offsetof(Transport::RenderInfo,markerNormal)==320);
     static_assert(offsetof(Transport::RenderInfo,coverPosition)==336 && offsetof(Transport::RenderInfo,coverState)==348);
-    std::printf("PASS %zu-bit transport 46: RenderInfo 384 bytes, marker at 304, surface at 320, cover target at 336, hand pointers at 352, menu hand HUD at 372, menu tabs settings at 388, menu at 760, header 1400\n",sizeof(void*)*8);
+    std::printf("PASS %zu-bit transport %u: RenderInfo %zu bytes, menu at %zu, preview at %zu, header %zu\n",
+        sizeof(void*)*8,Transport::Version,sizeof(Transport::RenderInfo),offsetof(Transport::Header,menu),
+        offsetof(Transport::Header,preview),sizeof(Transport::Header));
     return 0;
 }

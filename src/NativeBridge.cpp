@@ -4,6 +4,7 @@
 #include "PairCapture.h"
 #include "FrameCapture.h"
 #include "FrameTiming.h"
+#include "IndependentTrackingXR.h"
 #include "WheelFrameStats.h"
 #include "ControllerInput.h"
 #include "DirectionConfig.h"
@@ -127,6 +128,7 @@ struct Bridge {
     ImageAdjust::Settings imageSaved{};
     bool imagePassLogged{};
     ControllerInput controller;
+    IndependentTracking::Overlap overlap;
     // Controller profiles and binding log (IndexControllerProfile, FrameControllerProfile, ControllerBindingLog).
     ControllerInput::Profiles profiles;bool bindingLog=true;unsigned profileLines{};
     // Off unless asked for (December 7): [VR] RuntimePacingLog=1 logs each runtime frame-rate change,
@@ -491,6 +493,7 @@ struct Bridge {
         swapchain=XR_NULL_HANDLE; width=height=0;
     }
     void Reset() {
+        overlap.reset(); // Finish any XR work before destroying spaces or changing sessions.
         wheelFrames.Finish(ReportWheelFrames);
         history.Reset();historyArmed=false;f10Down=false;
         DestroySwapchain();
@@ -721,7 +724,7 @@ struct Bridge {
             return {ImageAdjust::Decode(menuGame.brightness),ImageAdjust::Decode(menuGame.contrast)};
         return imageSaved;
     }
-    void Frame(ID3D11Texture2D* pair,UINT h,bool swap,bool capture,bool recenter,bool fresh) {
+    void Frame(ID3D11Texture2D* pair,UINT h,bool swap,bool capture,bool recenter,bool fresh,const IndependentTracking::Wait& prior) {
         static uint32_t startupFrames{};
         bool trace=++startupFrames<=8;
         if(trace)Log("XR startup frame=%u source=%llu state=%d running=%d: enter",startupFrames,sourceFrame,state,running);
@@ -739,8 +742,12 @@ struct Bridge {
             trackingChannel?trackingChannel->pid:0u);
         XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO}; XrFrameState fs{XR_TYPE_FRAME_STATE};
         if(trace)Log("XR startup: before xrWaitFrame");
-        const XrResult waitResult=xrWaitFrame(session,&wi,&fs);
-        if(timing)timing->waitDone=FrameTiming::clockTicks();
+        if(prior.called)fs=prior.frame;
+        const XrResult waitResult=prior.called?prior.result:xrWaitFrame(session,&wi,&fs);
+        if(timing){
+            timing->waitDone=prior.called?prior.done:FrameTiming::clockTicks();
+            timing->earlyWait=prior.start;timing->earlyPublication=prior.published;
+        }
         if(!Good(waitResult,"xrWaitFrame")) {failed=true; return;}
         if(trace)Log("XR startup: after xrWaitFrame shouldRender=%u",fs.shouldRender);
         if(fs.predictedDisplayPeriod!=lastPeriod) {
@@ -1006,6 +1013,18 @@ struct Bridge {
         if(historyArmed && !history.Record(device.Get(),context.Get(),pair,{sourceFrame,GetTickCount64(),uint64_t(fs.predictedDisplayTime),layerCount,uint32_t(fs.shouldRender),uint32_t(swap),renderInfo})) {
             Log("Rolling history initialization/copy failed; recording disabled");historyArmed=false;history.Reset();
         }
+        // If the game has already used this pose, overlap the next ordinary
+        // XR wait with image delivery. Poll before starting that frame. Keep
+        // menus, scopes, recovery and the producer's wake-up path independent.
+        if(ended&&fresh&&wrote&&projection.viewCount==2&&trackingChannel&&
+           menuGame.pages.on(PlayerPages::Independent)&&!menuGame.eligible&&!menuGame.pointerEligible&&
+           !menuUI.visible&&!menuUI.blocked&&!capture&&!historyArmed&&!recenter&&!resetPending&&!frozenShift&&
+           state==XR_SESSION_STATE_FOCUSED&&IndependentTracking::receipt(trackingChannel->preview)==tracking.id){
+            if(!Poll()){failed=true;return;}
+            if(running&&state==XR_SESSION_STATE_FOCUSED&&!resetPending)
+                overlap.begin(session,controller.TrackingSpaces<IndependentTracking::Spaces>(space,headSpace),
+                              trackingChannel,tracking,FrameTiming::live());
+        }
     }
 };
 Bridge bridge;
@@ -1048,8 +1067,9 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
         if(!bridge.Init(dev.Get())) {bridge.Reset();bridge.nextRetry=GetTickCount64()+5000;return;}
         bridge.owner=chain;
     }
-    if(!bridge.Poll()) {bridge.Reset();bridge.nextRetry=GetTickCount64()+5000;return;}
-    bridge.Frame(pair,h,swap,capture,recenter,fresh);
+    const auto prior=bridge.overlap.finish();
+    if(!prior.called&&!bridge.Poll()) {bridge.Reset();bridge.nextRetry=GetTickCount64()+5000;return;}
+    bridge.Frame(pair,h,swap,capture,recenter,fresh,prior);
     if(bridge.failed) {bridge.Reset();bridge.failed=false;bridge.nextRetry=GetTickCount64()+5000;}
 }
 void Shutdown() {std::lock_guard lock(mutex);bridge.Reset();FrameTiming::configure(false);}
@@ -1059,7 +1079,7 @@ void SetSourceFrame(uint64_t frame,uint32_t captureMode) {
     receiver.mode=static_cast<FrameCapture::Mode>(captureMode);
 }
 void SetTrackingChannel(Transport::Header* shared) {
-    std::lock_guard lock(mutex);trackingChannel=shared;
+    std::lock_guard lock(mutex);bridge.overlap.reset();trackingChannel=shared;
     if(frameReadyEvent)CloseHandle(frameReadyEvent);frameReadyEvent=nullptr;
     if(shared){wchar_t name[96];Transport::FrameEventName(name,shared->pid);frameReadyEvent=OpenEventW(EVENT_MODIFY_STATE,FALSE,name);}
 }

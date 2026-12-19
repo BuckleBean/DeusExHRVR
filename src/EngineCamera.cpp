@@ -100,6 +100,7 @@
 #include "HandWeaponMotionDiagnostic.h"
 #include "LogState.h"
 #include "FrameTiming.h"
+#include "IndependentTracking.h"
 #include "SaveNotices.h"
 #include "WaterEffects.h"
 #include "PlayerPages.h"
@@ -1555,6 +1556,8 @@ Transport::Pose reference{},recenterPose{};
 uint64_t referenceTick{};
 std::atomic<bool> headCenteredTurning{},physicalRotation{},physicalWalking{};
 bool walkSlideCredit{},snapPositionFollow{},walkRecovery{},walkPathFollow{};
+bool independentTracking{};
+IndependentTracking::Camera independentCamera;
 std::atomic<bool> snapRealign{},alignThirdPerson{};
 bool dialogueContinuity{};
 std::atomic<bool> bodyDirectionArrow{};
@@ -8028,6 +8031,8 @@ void ApplyPlayerPages(){
     }
     physicalWalking=v.on(Walking);
     walkPathFollow=v.on(PathFollow);
+    independentTracking=v.on(Independent);
+    if(!independentTracking)independentCamera.clear(channel?&channel->preview:nullptr);
     if(PhysicalCrouch::enabled.exchange(v.on(Crouch))!=v.on(Crouch)){
         PhysicalCrouch::owned=0;
         PhysicalCrouch::latest.store({});
@@ -8273,11 +8278,26 @@ void __fastcall UpdateHook(void* self,void*) {
                     CameraMath::Load(originalWorld(self)),held);
             }
         }
+        const auto reusedBefore=trackingReader.reused;
+        bool acceptPreview=false;
         if(requested && !screenReasons && active &&
            FrameTiming::cameraRead(timingCamera,trackingReader,channel,t,frameId,current.timingSequence,
                timingStart,timingOriginal,timingLocked,scopeTracking.id,
                trackingReader.reused!=scopeReuseBefore,
                unsigned(bool(wheelOpen))|(unsigned(bool(gameMenuOpen))<<1)|(unsigned(bool(dialogue))<<2))) {
+            if(independentTracking&&channel){
+                acceptPreview=active==manager+0x6f0&&cameraModeIndex.load()==0&&
+                    referenceValid&&!recenterRequested&&!wheelOpen&&!gameMenuOpen&&!dialogue&&!DeviceScreen::session.live&&
+                    !calibrating&&!nativeScope&&scopeFrame.mode==ScopeState::None&&!coverCamera.held&&!coverCamera.restore&&
+                    !holdingPlayerBase&&!readerOpen.load();
+                const auto pick=acceptPreview?independentCamera.choose(channel->preview,channel->generation,t,
+                    GetTickCount64(),trackingReader.reused==reusedBefore):IndependentTracking::Pick::Normal;
+                if(timingCamera){
+                    auto& v=timingCamera->value;
+                    v[3]=t.id;v[4]=t.displayTime;v[5]=FrameTiming::clockTicks();
+                    v[14]|=2048u|(unsigned(pick)<<9);
+                }
+            }
             const float previousScale=liveWorldScale.Active();
             const float worldScale=liveWorldScale.BeginCamera();
             current.scale=worldScale;
@@ -9029,6 +9049,7 @@ void __fastcall UpdateHook(void* self,void*) {
                 });
             }
             current.facingArrow=0;
+            acceptPreview=acceptPreview&&current.playerInstance&&!roomReset&&!entryKind&&roomRide<=0&&!holdingPlayerBase;
             if(bodyDirectionArrow&&turnActor&&!entryKind&&!holdingPlayerBase&&roomRide<=0&&!calibrating&&
                !readerOpen.load()&&!current.immersiveScoped&&now>=t.tick&&now-t.tick<100){
                 float measured{};
@@ -9089,6 +9110,10 @@ void __fastcall UpdateHook(void* self,void*) {
                 if(player)current.inputIndex=*reinterpret_cast<uint32_t*>(player+0x1c);
             }
 
+        }
+        if(independentTracking&&channel){
+            if(acceptPreview&&current.active)independentCamera.used(channel->preview,channel->generation,t);
+            else independentCamera.clear(&channel->preview);
         }
         if(!current.active){
             if(!requested||recenterRequested)shopView={};
@@ -10240,6 +10265,7 @@ void Install() {
     bodyDirectionArrow=GetPrivateProfileIntW(L"VR",L"BodyDirectionArrow",0,config)!=0;
     physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",1,config)!=0;
     walkPathFollow=GetPrivateProfileIntW(L"VR",L"WalkPathFollow",0,config)==1;
+    independentTracking=GetPrivateProfileIntW(L"VR",L"IndependentTracking",0,config)==1;
     walkRecovery=GetPrivateProfileIntW(L"VR",L"WalkRecovery",1,config)!=0;
     walkSlideCredit=GetPrivateProfileIntW(L"VR",L"WalkSlideCredit",1,config)!=0;
     snapPositionFollow=GetPrivateProfileIntW(L"VR",L"SnapPositionFollow",1,config)!=0;
@@ -10883,6 +10909,7 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
 }
 void SetChannel(Transport::Header* header){
     std::lock_guard lock(stateMutex);
+    independentCamera.clear(channel?&channel->preview:nullptr);
     channel=header;trackingReader={};wheelSample={};
     if(!header){
         DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1],1);

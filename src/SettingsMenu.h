@@ -243,7 +243,7 @@ struct State {
         if(!developer&&tab==TabControls)return 8;
         if(!developer&&tab==TabWheel)return 2;
         if(!developer&&tab==TabRoom)return 8;
-        if(!developer&&tab==TabMovement)return 7;
+        if(!developer&&tab==TabMovement)return 8;
         if(developer)return devTab==1?2:std::min(DevRows,int(DeveloperSettings::Count)-devPage*DevRows);
         if(tab==TabImage&&originalImage.scale)return 4;
         return tab==TabPointers?3:tab==TabCamera?6:tab==TabGrenades?2:(tab==TabHands||tab==TabImage)?3:6;
@@ -521,6 +521,8 @@ struct State {
             // Movement tab.
             else if(!saving&&tab<Tabs&&CaptureF8.Has(x,y))captureF8.Toggle(now);
             else if(!saving&&Recenter.Has(x,y)){recenterAt=now+3000;recenterSeconds=3;}
+            else if(!saving&&tab==TabMovement&&MainRow(7).Has(x,y)&&draftPages.valid())
+                draftPages.flags^=PlayerPages::bit(PlayerPages::Independent);
             else if(!saving&&tab==TabMovement&&WorldScale.Has(x,y))scalePage=true;
             else if(!saving&&tab==TabMovement&&Response.Has(x,y)){draftResponse=(draftResponse+1)%3;}
             else if(!saving&&tab==TabMovement&&Movement.Has(x,y)){draftMovement=draftMovement==1?3:draftMovement==3?2:1;}

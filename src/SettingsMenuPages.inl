@@ -40,7 +40,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     int active=s.tab==TabRoom?TabMovement:(s.tab==TabCamera||s.tab==TabPointers||s.tab==TabReading)?TabView:(s.tab==TabGrenades||s.tab==TabGestures||s.tab==TabWheel)?TabControls:s.tab;
     for(int i=0;i<Tabs;++i){const auto r=Tab(i);Flat(r,names[i],active==i||(!s.saving&&hover(r)));if(active==i)Accent(r,names[i]);}
     const bool changedTabs[]={
-        s.RoomChanged()||s.draftSnap!=s.originalSnap||s.draft!=s.original||s.draftMovement!=s.originalMovement||s.draftSprint!=s.originalSprint||s.draftResponse!=s.originalResponse||s.draftScale!=s.originalScale,
+        s.draftPages.on(PlayerPages::Independent)!=s.originalPages.on(PlayerPages::Independent)||s.RoomChanged()||s.draftSnap!=s.originalSnap||s.draft!=s.original||s.draftMovement!=s.originalMovement||s.draftSprint!=s.originalSprint||s.draftResponse!=s.originalResponse||s.draftScale!=s.originalScale,
         s.WheelChanged()||s.GesturesChanged()||s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
         s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
         s.draftPages.value(PlayerPages::Avatar)!=s.originalPages.value(PlayerPages::Avatar)||
@@ -66,6 +66,10 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(5,L"World scale",L"Lower values make the world appear larger. Adjust on its own page.",s.draftScale!=s.originalScale,L"SAVE, THEN RESUME");control(WorldScale,L"ADJUST  >");
         row(6,L"Roomscale",L"Choose how Jensen follows physical steps, turns and ladder interactions.",s.RoomChanged());
         control(PageLink,L"CONFIGURE  >",s.draftPages.valid());
+        const bool independent=s.draftPages.on(PlayerPages::Independent);
+        row(7,L"Independent tracking",L"Experimental. Prepare the next view while the game draws. Turn off to restore normal timing.",
+            independent!=s.originalPages.on(PlayerPages::Independent),L"SAVE, THEN RESUME");
+        choice(MainRow(7),independent?L"ON":L"OFF",s.draftPages.valid());
     }else if(s.tab==TabControls){
         weaponHelp=L"Fire: "+Assigned(TriggerRT,s.draftBindings,game)+L"\nAim: "+Assigned(TriggerLT,s.draftBindings,game)+
             L"\n\nTrigger bindings follow your weapon hand. Custom bindings stay as set.";
@@ -146,7 +150,8 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             {L"Newspaper width",L"Set the width of newspapers in centimeters."},
             {}, // Body view has its own row under View.
             {L"Physical crouching",L"Recenter upright. Lower your head 35 cm to crouch. Rise before using Sprint or button crouch."},
-            {L"Follow walking path",L"Match sustained physical steps and follow bends. Keep room to lean when standing."}
+            {L"Follow walking path",L"Match sustained physical steps and follow bends. Keep room to lean when standing."},
+            {}, // Independent tracking has its own row under Movement.
         };
         static_assert(sizeof(fields)/sizeof(*fields)==PlayerPages::Count);
         for(int i=0;i<s.HelpRows();++i){

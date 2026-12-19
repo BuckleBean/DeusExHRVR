@@ -130,7 +130,7 @@ inline U hostAcquire{},hostAcquired{};
 struct Submission {
     U start,source,pose,display,fresh,mode,mask,gamePid,located{},predicted{},period{},
       waitDone{},locateDone{},sampleDone{},menuStart{},publishStart{},publishDone{},wrote{},signalBegin{},signal{},projection{},layers{},
-      shouldRender{},ended{},endResult{},endStart{},endDone{},focused{},headValid{};
+      shouldRender{},ended{},endResult{},endStart{},endDone{},focused{},headValid{},earlyWait{},earlyPublication{};
     Submission(U t,U f,bool isFresh,const Transport::RenderInfo& r,DWORD pid):
         start(t),source(f),pose(r.tracking.id),display(r.tracking.displayTime),
         fresh(isFresh),mode(r.mode),mask(r.eyeMask),gamePid(pid){}
@@ -138,7 +138,7 @@ struct Submission {
         push({'X',0,0,{start,source,located,pose,display,predicted,period,fresh,mode,mask,
              projection,layers,shouldRender,ended,endResult,gamePid,focused,headValid,endStart,endDone}});
         push({'H',0,0,{start,source,located,pose,display,hostAcquire,hostAcquired,waitDone,
-             publishStart,publishDone,wrote,signal,gamePid,signalBegin,locateDone,sampleDone,menuStart,U(fresh)}});
+             publishStart,publishDone,wrote,signal,gamePid,signalBegin,locateDone,sampleDone,menuStart,U(fresh),earlyWait,earlyPublication}});
     }
 };
 }

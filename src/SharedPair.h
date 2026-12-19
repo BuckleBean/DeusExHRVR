@@ -7,7 +7,7 @@
 #include "PlayerPages.h"
 #include "WheelSettings.h"
 namespace Transport {
-inline constexpr uint32_t Magic=0x52485844, Version=50;
+inline constexpr uint32_t Magic=0x52485844, Version=51;
 // Same monotonic clock in the game and companion. Only accepted gestures publish a pulse.
 struct AugFeedback {uint64_t right,left;};
 // Tracking quality for optional grip diagnostics. Validity remains in GripPose.
@@ -136,6 +136,15 @@ struct RenderInfo {Tracking tracking;uint32_t mode,eyeMask;float markerPosition[
 static_assert(sizeof(Tracking)==296 && sizeof(RenderInfo)==384);
 static_assert(offsetof(Tracking,rightController)==136 && offsetof(Tracking,gamepad)==168);
 static_assert(offsetof(Tracking,leftController)==192 && offsetof(Tracking,leftGrip)==224 && offsetof(Tracking,rightGrip)==256 && offsetof(Tracking,displayTime)==288);
+// A camera receipt is independent of the producer's frame event. The optional
+// preview never replaces the normal tracking mailbox or a rendered pair.
+struct alignas(8) Preview {
+    volatile LONG64 consumed;
+    volatile LONG lock;
+    LONG generation;
+    Tracking pose;
+};
+static_assert(sizeof(Preview)==312 && offsetof(Preview,pose)==16);
 // Identical ABI in the x86 game and x64 companion. GPU keyed mutex protects
 // texture contents + frameId; generation publishes a new texture description.
 struct alignas(8) Header {
@@ -153,8 +162,9 @@ struct alignas(8) Header {
     volatile LONG menuLock;
     uint32_t menuPadding;
     MenuState menu;
+    Preview preview;
 };
-static_assert(sizeof(Header)==1424);
+static_assert(offsetof(Header,preview)==1424 && sizeof(Header)==1736);
 static_assert(offsetof(Header,tracking)==72 && offsetof(Header,rendered)==368);
 inline bool Compatible(const Header* h,DWORD pid) {
     return h && h->magic==Magic && h->version==Version && h->pid==pid;

@@ -18,6 +18,11 @@
         for(int i=0;i<ui.HelpRows();++i)click(MainRow(i));
         assert(ui.Changes()==12&&ui.RoomChanged()&&ui.ReadingChanged()&&ui.draftPages.on(PlayerPages::Crouch));
         click(Back);assert(ui.tab==TabMovement);click(Discard);assert(!ui.Dirty()&&ui.draftPages==gm.pages);
+        assert(ui.HelpRows()==8);
+        click(MainRow(7));assert(ui.Changes()==1&&ui.Dirty()&&ui.draftPages.on(PlayerPages::Independent)&&!ui.RoomChanged());
+        assert(ui.draftPages.valid()&&ui.draftPages.flags==(gm.pages.flags|PlayerPages::bit(PlayerPages::Independent)));
+        click(MainRow(7));assert(!ui.Dirty()&&!ui.draftPages.on(PlayerPages::Independent));
+        puts("PASS independent tracking toggles without changing roomscale, gestures or body");
         click(PageLink);click(MainRow(0));click(Tab(TabView));click(ViewRow(6));
         ui.draftPages.news=150;ui.draftPages.device=20;click(MainPlus(5));click(MainMinus(4));
         click(Save);assert(ui.saving&&ui.requestedPages.news==150&&ui.requestedPages.device==20&&!ui.requestedPages.on(PlayerPages::Walking));

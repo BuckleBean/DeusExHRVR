@@ -139,6 +139,9 @@ public:
         space.action=action[RightGripPose];
         return XR_SUCCEEDED(xrCreateActionSpace(session,&space,&rightGripSpace));
     }
+    template<class Spaces> Spaces TrackingSpaces(XrSpace world,XrSpace head)const{
+        return {world,head,aimSpace,leftAimSpace,rightGripSpace,leftGripSpace};
+    }
     void Sample(XrSession session,XrSpace local,XrTime time,bool focused,Transport::Tracking& tracking) {
         raw={};
         rightGripTracked=leftGripTracked=false;
