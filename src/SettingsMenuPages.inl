@@ -145,21 +145,22 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             {L"Device width",L"Set the width of e-books and pocket secretaries in centimeters."},
             {L"Newspaper width",L"Set the width of newspapers in centimeters."},
             {}, // Body view has its own row under View.
-            {L"Physical crouching",L"Recenter upright. Lower your head 35 cm to crouch. Rise before using Sprint or button crouch."}
+            {L"Physical crouching",L"Recenter upright. Lower your head 35 cm to crouch. Rise before using Sprint or button crouch."},
+            {L"Follow walking path",L"Match sustained physical steps and follow bends. Keep room to lean when standing."}
         };
         static_assert(sizeof(fields)/sizeof(*fields)==PlayerPages::Count);
         for(int i=0;i<s.HelpRows();++i){
             const unsigned k=s.PageOption(i);
             const bool enabled=s.draftPages.enabled(k);
             const bool restart=(game.pageCold&bit(k))&&s.draftPages.on(k);
-            const auto detail=enabled?fields[k].detail:!s.draftPages.on(InHand)?L"Turn on In-hand reading first.":
+            const auto detail=enabled?fields[k].detail:k==PathFollow?L"Turn on Physical walking first.":!s.draftPages.on(InHand)?L"Turn on In-hand reading first.":
                 k==HideCrosshair?L"Turn on Hide weapon first.":L"Turn on Pocket secretaries first.";
             row(i,fields[k].label,detail,s.draftPages.value(k)!=s.originalPages.value(k),
                 !enabled?L"INACTIVE":restart?L"RESTART GAME":s.tab==TabReading?L"NEXT READING":L"SAVE, THEN RESUME");
             if(PlayerPages::location(k)){
                 constexpr const wchar_t* actions[]={L"OFF",L"SMART VISION",L"CLOAK",L"MOVE SILENTLY",L"TYPHOON"};
                 choice(MainRow(i),actions[unsigned(assigned(s.draftPages.flags,k))],enabled);
-            }else if(k<Device||k==Crouch)choice(MainRow(i),s.draftPages.on(k)?L"ON":L"OFF",enabled);
+            }else if(k<Device||k==Crouch||k==PathFollow)choice(MainRow(i),s.draftPages.on(k)?L"ON":L"OFF",enabled);
             else{
                 swprintf_s(value,L"%u cm",s.draftPages.value(k));
                 number(MainMinus(i),MainPlus(i),value,enabled);

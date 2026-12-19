@@ -27,6 +27,8 @@ PhysicalCrouch=0
 ; These corrections require PhysicalWalking. Set an individual switch to 0 and restart to disable it.
 ; Resume walking toward the headset after stick input, sprint, interruptions or a blocked step.
 WalkRecovery=1
+; Movement > Roomscale > Follow walking path. PhysicalWalking required. Live on Save.
+WalkPathFollow=0
 ; Credit actual travel when Jensen slides diagonally along an obstruction.
 WalkSlideCredit=1
 ; A snap turn can initiate a short walk to close the horizontal gap to your head.
@@ -56,6 +58,8 @@ QuickSaveLog=0
 ; Includes chest turn, outward elbow distance and camera updates sharing a frame and tick.
 ; Records mesh preparation time and vertex buffer size for sampled arm and body poses.
 FullBodyLog=0
+; Optional timing metadata on both sides of the VR handoff. No images or raw controller inputs.
+FrameTimingLog=0
 ; Experimental first-person geometry. 0 hands only, 1 add arms, 2 add arms and body.
 ; Requires both tracked model hands. Change in View & HUD and save.
 BodyView=0

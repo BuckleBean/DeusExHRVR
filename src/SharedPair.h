@@ -182,9 +182,9 @@ inline bool ReadTracking(Header* h,Tracking& result) {
     if(!h || InterlockedCompareExchange(&h->trackingLock,1,0))return false;
     result=h->tracking;InterlockedExchange(&h->trackingLock,0);return true;
 }
-inline void WriteTracking(Header* h,const Tracking& value) {
-    if(!h || InterlockedCompareExchange(&h->trackingLock,1,0))return;
-    h->tracking=value;InterlockedExchange(&h->trackingLock,0);
+inline bool WriteTracking(Header* h,const Tracking& value) {
+    if(!h || InterlockedCompareExchange(&h->trackingLock,1,0))return false;
+    h->tracking=value;InterlockedExchange(&h->trackingLock,0);return true;
 }
 // A contended nonblocking mailbox read is not loss of tracking. Preserve the
 // last sample briefly, but honour newly received invalid data and sample age.

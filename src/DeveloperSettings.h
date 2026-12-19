@@ -42,11 +42,13 @@ inline constexpr Diagnostic Diagnostics[]={
  {L"AugGestureLog",L"Aug gesture grips",L"Grip positions and commands.\nUp to 600 lines per session."},
  {L"WaterCleanupTrial",L"Water cleanup trial",L"Ask one old splash to finish under pressure.\nOne attempt per arm, this session only."},
  {L"ImpactCleanupTrial",L"Impact cleanup trial",L"Observe natural expiry, then stop one visual.\nOne attempt per arm, this session only."},
- {L"FullBodyLog",L"Full arms / body",L"Record joints, stretch and per-eye draws.\nUp to 2,400 samples. No visual changes."}
+ {L"FullBodyLog",L"Full arms / body",L"Record joints, stretch and per-eye draws.\nUp to 2,400 samples. No visual changes."},
+ {L"FrameTimingLog",L"Frame timing",L"Track camera and headset timing. No images.\nUp to 300,000 rows per process."}
 };
 inline constexpr unsigned Count=sizeof(Diagnostics)/sizeof(Diagnostics[0]);
 inline constexpr unsigned FullBodyLog=29;
-static_assert(FullBodyLog==WaterEffects::Impact+1 && Count==FullBodyLog+1 && Count<32);
+inline constexpr unsigned FrameTimingLog=30;
+static_assert(FullBodyLog==WaterEffects::Impact+1 && FrameTimingLog==FullBodyLog+1 && Count==FrameTimingLog+1 && Count<32);
 inline constexpr unsigned AugLog=26;
 inline constexpr uint32_t AugLogBit=1u<<AugLog;
 inline constexpr uint32_t ArrowBit=1u<<19; // BodyDirectionArrow in Diagnostics
@@ -54,6 +56,11 @@ inline constexpr uint32_t Mask=(1u<<Count)-1;
 template<class Menu> const wchar_t* Status(const Menu& m,uint32_t bit){
     if(!m.devReady)return L"Connecting";
     if(m.devErrors&bit)return L"Error";
+    if(bit==(1u<<FrameTimingLog)&&(m.devActive&bit)){
+        if(m.devFull&bit)return L"Full";
+        if(m.devHostAck&(1u<<31))return L"Host stopped";
+        if(!(m.devHostAck&bit))return L"Syncing";
+    }
     if(bit==(1u<<16)&&((m.devHostAck^m.devActive)&bit))return L"Syncing";
     if(bit&WaterEffects::TrialBits)return m.devActive&bit?L"Armed":m.devRecorded&bit?L"Attempted":L"Off";
     if(bit==ArrowBit)return m.devActive&bit?L"On":L"Off";

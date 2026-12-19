@@ -2,6 +2,7 @@
 #include "SharedPair.h"
 #include "PairCapture.h"
 #include "FrameCapture.h"
+#include "FrameTiming.h"
 #include "EngineCamera.h"
 #include "GamepadBridge.h"
 #include "DisplayFollow.h"
@@ -109,6 +110,8 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     if(d.Height!=h*2||d.ArraySize!=1||d.MipLevels!=1||d.SampleDesc.Count!=1)return;
     if(p.owner&&p.owner!=chain)return;
     ++p.frame;
+    std::optional<FrameTiming::Producer> timing;
+    if(FrameTiming::live())timing.emplace(FrameTiming::clockTicks(),p.frame);
     bool captureKey=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
     static const bool linked=[] {
         wchar_t config[MAX_PATH]{};
@@ -123,6 +126,12 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     const bool capture=p.f8.Poll(captureKey,linked,captureTick,menuShot);
     GamepadBridge::OnPresent(capture);
     auto rendered=EngineCamera::OnPresent(p.frame,capture);
+    if(timing){
+        timing->sequence=FrameTiming::presentCamera;timing->capture=capture;
+        timing->frameSet=FrameTiming::presentStamp;
+        timing->pose=rendered.tracking.id;timing->display=rendered.tracking.displayTime;
+        timing->mode=rendered.mode;timing->mask=rendered.eyeMask;
+    }
     GamepadBridge::MenuTick(EngineCamera::CurrentScreenReasons());
     SessionTrace::heartbeat(p.frame,EngineCamera::CurrentScreenReasons());
     NativeCursorVisibility::Tick(p.header,p.frame);
@@ -139,7 +148,9 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
         Log("Capture native frame=%llu success=%d",p.frame,int(CaptureNativePair(p.device.Get(),p.context.Get(),pair,h,p.frame)));
     }
     if(!p.Launch()){p.Reset();p.retry=GetTickCount64()+5000;return;}
+    if(timing)timing->acquire=FrameTiming::clockTicks();
     HRESULT hr=p.keyed->AcquireSync(0,100);
+    if(timing){timing->acquired=FrameTiming::clockTicks();timing->key=uint32_t(hr);timing->outcome=1;}
     if(hr==WAIT_TIMEOUT)return; // Drop the WHOLE pair if companion has not consumed it.
     if(hr!=S_OK){Log("Producer keyed mutex failed=%08lx",hr);p.Reset();p.retry=GetTickCount64()+5000;return;}
     p.context->CopyResource(p.shared.Get(),pair);
@@ -152,6 +163,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     }
     p.header->captureMode=p.f8.Next(linked);
     MemoryBarrier();hr=p.keyed->ReleaseSync(1);
+    if(timing){timing->released=FrameTiming::clockTicks();timing->release=uint32_t(hr);timing->outcome=FAILED(hr)?2:3;}
     if(FAILED(hr)){Log("Producer ReleaseSync failed=%08lx",hr);p.Reset();return;}
     // Read the still-owned game image only after releasing the shared texture.
     if(p.f8.pending) {
@@ -165,8 +177,14 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     // One game pair per OpenXR frame request. A bounded wait leaves the game
     // responsive if the headset is removed, the session stops, or the host exits.
     Transport::Tracking tracking{};
-    if(p.frameEvent && Transport::ReadTracking(p.header,tracking) && tracking.tick && GetTickCount64()-tracking.tick<250) {
-        HANDLE waits[]={p.frameEvent,p.process};WaitForMultipleObjects(2,waits,FALSE,100);
+    const bool read=p.frameEvent && Transport::ReadTracking(p.header,tracking);
+    const bool wait=read && tracking.tick && GetTickCount64()-tracking.tick<250;
+    if(timing){timing->read=!p.frameEvent?0:!read?1:!wait?2:3;timing->observed=tracking.id;}
+    if(wait){
+        HANDLE waits[]={p.frameEvent,p.process};
+        if(timing)timing->wait=FrameTiming::clockTicks();
+        const DWORD result=WaitForMultipleObjects(2,waits,FALSE,100);
+        if(timing){timing->done=FrameTiming::clockTicks();timing->result=result;}
     }
     auto now=GetTickCount64();
     if(!p.rateTick){p.rateTick=now;p.rateFrame=p.frame;p.rateSent=p.sent;}

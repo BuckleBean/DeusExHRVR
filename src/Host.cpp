@@ -1,5 +1,6 @@
 #include "NativeBridge.h"
 #include "SharedPair.h"
+#include "FrameTiming.h"
 #include <wrl/client.h>
 #include <cstdio>
 #include <cstdlib>
@@ -53,7 +54,12 @@ int wmain(int argc,wchar_t** argv) {
             height=desc.height;generation=next;
         }
         if(!keyed){Sleep(2);continue;}
+        const auto timingStart=FrameTiming::mark();
         HRESULT hr=keyed->AcquireSync(1,10);
+        if(timingStart){
+            FrameTiming::hostAcquire=timingStart;
+            FrameTiming::hostAcquired=FrameTiming::clockTicks();
+        }
         if(hr==WAIT_TIMEOUT){
             // Continue pumping XR from the last complete image if the game stalls.
             // Eligibility expires separately; stale state cannot accept edits.

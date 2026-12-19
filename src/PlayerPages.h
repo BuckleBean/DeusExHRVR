@@ -9,9 +9,9 @@
 namespace PlayerPages {
 enum Option : unsigned { InHand, Secretary, Loot, Gold, HideGun, HideCrosshair,
     Walking, Rotation, Pivot, Realign, ThirdPerson, Ladder,
-    AugRight, AugLeft, AugSilent, AugTyphoon, AugVibration, Device, News, Avatar, Crouch, Count };
+    AugRight, AugLeft, AugSilent, AugTyphoon, AugVibration, Device, News, Avatar, Crouch, PathFollow, Count };
 // Bits 19..28 encode gesture assignments and the body selection.
-constexpr unsigned bit(unsigned i){return 1u<<(i==Crouch?29:i);}
+constexpr unsigned bit(unsigned i){return 1u<<(i==Crouch?29:i==PathFollow?30:i);}
 constexpr unsigned reading=bit(Walking)-1, room=bit(AugRight)-1-reading;
 constexpr unsigned temples=bit(AugRight)|bit(AugLeft), shoulders=bit(AugSilent)|bit(AugTyphoon);
 constexpr unsigned augs=temples|shoulders, gestures=augs|bit(AugVibration);
@@ -32,7 +32,7 @@ inline constexpr const wchar_t* keys[]={
     L"ReaderHidesGun",L"ReaderHidesCrosshair",L"PhysicalWalking",L"PhysicalRotation",L"HeadCenteredTurning",
     L"SnapRealign",L"AlignThirdPerson",L"LeftGripLadder",L"AugGestureRight",L"AugGestureLeft",
     L"AugGestureSilent",L"AugGestureTyphoon",L"AugGestureVibration",
-    L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm",L"BodyView",L"PhysicalCrouch"};
+    L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm",L"BodyView",L"PhysicalCrouch",L"WalkPathFollow"};
 static_assert(sizeof(keys)/sizeof(*keys)==Count);
 struct Values {
     uint32_t flags{};
@@ -41,7 +41,7 @@ struct Values {
     bool on(unsigned i)const{return (flags&bit(i))!=0;}
     bool present()const{return flags||device||news;}
     bool valid()const{
-        if(flags&~((bit(Device)-1)|assignments|avatarMask|bit(Crouch)) || (flags&avatarMask)==avatarMask)return false;
+        if(flags&~((bit(Device)-1)|assignments|avatarMask|bit(Crouch)|bit(PathFollow)) || (flags&avatarMask)==avatarMask)return false;
         for(unsigned i=AugRight;i<AugVibration;++i)
             if(!on(i)&&(flags&(3u<<shift(i))))return false;
         return device>=20&&device<=150&&news>=20&&news<=150;
@@ -59,6 +59,7 @@ struct Values {
     }
     bool enabled(unsigned i)const{
         if(!valid())return false;
+        if(i==PathFollow)return on(Walking);
         if(i==Avatar||i==Crouch||i==InHand||(i>=Walking&&i<Device))return true;
         if(!on(InHand))return false;
         if(i==Loot||i==Gold)return on(Secretary);
@@ -81,6 +82,7 @@ inline Values Read(const wchar_t* path){
     const unsigned body=GetPrivateProfileIntW(L"VR",keys[Avatar],0,path);
     if(body<=2)v.flags|=body<<27;
     if(GetPrivateProfileIntW(L"VR",keys[Crouch],0,path)==1)v.flags|=bit(Crouch);
+    if(GetPrivateProfileIntW(L"VR",keys[PathFollow],0,path)==1)v.flags|=bit(PathFollow);
     return v;
 }
 struct Edit {

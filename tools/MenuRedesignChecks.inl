@@ -14,7 +14,7 @@
         click(MainRow(6));click(MainRow(7));click(MainRow(2));click(MainRow(3));
         click(MainPlus(4));click(MainMinus(5));assert(ui.Changes()==5&&ui.draftPages.device==31&&ui.draftPages.news==41);
         click(Back);assert(ui.tab==TabView);click(Tab(TabMovement));click(PageLink);
-        assert(ui.tab==TabRoom&&ui.HelpRows()==7);
+        assert(ui.tab==TabRoom&&ui.HelpRows()==8);
         for(int i=0;i<ui.HelpRows();++i)click(MainRow(i));
         assert(ui.Changes()==12&&ui.RoomChanged()&&ui.ReadingChanged()&&ui.draftPages.on(PlayerPages::Crouch));
         click(Back);assert(ui.tab==TabMovement);click(Discard);assert(!ui.Dirty()&&ui.draftPages==gm.pages);

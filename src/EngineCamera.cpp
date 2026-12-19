@@ -99,6 +99,7 @@
 #include "MuzzleQueryDiagnostic.h"
 #include "HandWeaponMotionDiagnostic.h"
 #include "LogState.h"
+#include "FrameTiming.h"
 #include "SaveNotices.h"
 #include "WaterEffects.h"
 #include "PlayerPages.h"
@@ -1553,7 +1554,7 @@ void RefreshScreenMode() {
 Transport::Pose reference{},recenterPose{};
 uint64_t referenceTick{};
 std::atomic<bool> headCenteredTurning{},physicalRotation{},physicalWalking{};
-bool walkSlideCredit{},snapPositionFollow{},walkRecovery{};
+bool walkSlideCredit{},snapPositionFollow{},walkRecovery{},walkPathFollow{};
 std::atomic<bool> snapRealign{},alignThirdPerson{};
 bool dialogueContinuity{};
 std::atomic<bool> bodyDirectionArrow{};
@@ -1809,6 +1810,7 @@ CameraMath::Matrix RenderBase(const CameraMath::Matrix& game) {
     return lockVerticalCamera?CameraMath::WithoutLookPitch(game):game;
 }
 struct Snapshot {
+    uint64_t timingSequence{};
     float scale=LiveWorldScale::Default;
     CameraMath::Matrix originalWorld,world,view,manager;
     CameraMath::Matrix controllerBase; // Same post-comfort-filter base used for headset and weapon targets.
@@ -8012,12 +8014,13 @@ void ApplyPlayerPages(){
         LadderGrip::gate.enabled.store(climb);
     }
     std::lock_guard lock(stateMutex);
-    if(physicalWalking!=v.on(Walking)||physicalRotation!=v.on(Rotation)||
+    if(walkPathFollow!=v.on(PathFollow)||physicalWalking!=v.on(Walking)||physicalRotation!=v.on(Rotation)||
        headCenteredTurning!=v.on(Pivot)||snapRealign!=v.on(Realign)){
         followBody.pause();
         turnPivot.pause();
     }
     physicalWalking=v.on(Walking);
+    walkPathFollow=v.on(PathFollow);
     if(PhysicalCrouch::enabled.exchange(v.on(Crouch))!=v.on(Crouch)){
         PhysicalCrouch::owned=0;
         PhysicalCrouch::latest.store({});
@@ -8030,10 +8033,13 @@ void ApplyPlayerPages(){
     alignThirdPerson=align;
 }
 void __fastcall UpdateHook(void* self,void*) {
+    std::optional<FrameTiming::Row> timingCamera;
+    const auto timingStart=FrameTiming::mark();
     ApplyPlayerPages();
     insideUpdate=true;
     originalUpdate(self);
     insideUpdate=false;
+    const auto timingOriginal=timingStart?FrameTiming::clockTicks():0;
     WaterEffects::sample();
     if((movementDirection!=DirectionConfig::Source::Mouse || movementResponse.load()) && (!walkAction.load() || !strafeAction.load())) {
         using FindAction=void*(__cdecl*)(const char*);
@@ -8042,6 +8048,7 @@ void __fastcall UpdateHook(void* self,void*) {
     }
     {
         std::lock_guard lock(stateMutex);
+        const auto timingLocked=timingStart?FrameTiming::clockTicks():0;
         bool calibrationUpdated=false;
         if(recenterRequested || !requested || screenReasons || gameMenuOpen)calibration.Cancel();
         const bool fromPlayer=!interactionScreen && !dialogueCamera && !recenterRequested &&
@@ -8087,6 +8094,7 @@ void __fastcall UpdateHook(void* self,void*) {
             auto data=weapon?*reinterpret_cast<unsigned char**>(weapon+0x7c):nullptr;
             scopeWeapon=data && data[0x425]!=0;
         }
+        const auto scopeReuseBefore=trackingReader.reused;
         bool scopeRead=trackingReader.Read(channel,scopeTracking,now);
         // Left-handed mode: the gun is in the left hand, so the scope comes up with the left
         // controller. The gesture (ImmersiveScope::Gesture) reads rightController; give it
@@ -8258,7 +8266,11 @@ void __fastcall UpdateHook(void* self,void*) {
                     CameraMath::Load(originalWorld(self)),held);
             }
         }
-        if(requested && !screenReasons && active && trackingReader.Read(channel,t,GetTickCount64())) {
+        if(requested && !screenReasons && active &&
+           FrameTiming::cameraRead(timingCamera,trackingReader,channel,t,frameId,current.timingSequence,
+               timingStart,timingOriginal,timingLocked,scopeTracking.id,
+               trackingReader.reused!=scopeReuseBefore,
+               unsigned(bool(wheelOpen))|(unsigned(bool(gameMenuOpen))<<1)|(unsigned(bool(dialogue))<<2))) {
             const float previousScale=liveWorldScale.Active();
             const float worldScale=liveWorldScale.BeginCamera();
             current.scale=worldScale;
@@ -8673,7 +8685,8 @@ void __fastcall UpdateHook(void* self,void*) {
                     auto body=sample;body.base={pos[0],pos[1],pos[2]};
                     const bool neutral=t.gamepad.valid&&GamepadBridge::MovementStick(t.gamepad).neutral()&&!NativeSprinting();
                     followBody.update(body,t.id,t.tick,t.head,reference,turnPivot,
-                        physicalRotation,physicalWalking&&neutral,feedback,snapRealign,walkSlideCredit,walkRecovery&&physicalWalking);
+                        physicalRotation,physicalWalking&&neutral,feedback,snapRealign,walkSlideCredit,walkRecovery&&physicalWalking,
+                        walkPathFollow,walkPathFollow?std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count():0.);
                 }else followBody.pause();
                 if(headCenteredTurning)pivotChange=turnPivot.update(sample,t.head,reference);
                 else turnPivot.pause();
@@ -9015,6 +9028,14 @@ void __fastcall UpdateHook(void* self,void*) {
                 if(ReadSprintMemory(turnActor+0x38,&measured,4))
                     current.facingArrow=RoomOrientation::arrow(measured,current.world);
             }
+            if(timingCamera){
+                auto& v=timingCamera->value;
+                const auto axes=GamepadBridge::MovementStick(t.gamepad);
+                v[14]|=(uint64_t(bool(feedback.issued))<<3)|(uint64_t(bool(feedback.blocked))<<4)|
+                       (uint64_t(t.gamepad.valid&&!axes.x&&!axes.y)<<5)|
+                       (uint64_t(immersiveScopeActive)<<6)|(uint64_t(roomRide!=0)<<7)|(uint64_t(roomReset!=0)<<8);
+                v[18]=uint32_t(cameraModeIndex.load());v[19]=1;
+            }
             auto& room=RoomscaleTrace::log;
             if(room.active.load()&&(feedback.snapStart||alignedEntry||resumedShop||feedback.turned||feedback.speed||feedback.issued||feedback.blocked||std::abs(pivotChange.radians)>.00001f||room.due(now,cameraModeIndex.load(),roomRide,roomReset))){
                 RoomscaleTrace::Row r{};
@@ -9033,6 +9054,8 @@ void __fastcall UpdateHook(void* self,void*) {
                 r.rotate=physicalRotation;r.walk=physicalWalking;r.follow=followBody.actor!=0;
                 r.turnDeg=feedback.turned*RoomscaleTrace::Degrees;r.speed=feedback.speed;
                 r.calls=feedback.calls;r.issued=feedback.issued;r.travelCm=feedback.travel*100;
+                r.path=walkPathFollow;r.paced=feedback.paced;r.corner=feedback.corner;r.retreat=feedback.retreat;
+                r.elapsedMs=feedback.elapsedMs;r.overBound=feedback.overBound;r.gap=feedback.gap;
                 const auto movementStick=GamepadBridge::MovementStick(t.gamepad);
                 r.blocked=feedback.blocked;r.stickX=movementStick.x;r.stickY=movementStick.y;
                 r.pad=t.gamepad.valid!=0;r.age=now>=t.tick?unsigned(now-t.tick):999;
@@ -9068,11 +9091,17 @@ void __fastcall UpdateHook(void* self,void*) {
             requested && !screenReasons && !gameMenuOpen && !wheelOpen);
         if(!calibrationUpdated)calibration.Cancel();
     }
+    if(timingCamera)timingCamera->value[15]=FrameTiming::clockTicks();
     if(RoomscaleTrace::log.active.load())RoomscaleTrace::log.drain(GetTickCount64());
     UpdateCoverTarget();
     UpdateHandPointers();
     UpdateCeilingRoom();
     UpdateThrowMarker();
+    if(timingCamera){
+        timingCamera->value[16]=FrameTiming::clockTicks();
+        timingCamera->value[17]=frameId.load();
+        FrameTiming::push(*timingCamera);
+    }
     if(budget.load()<=0)return;
     std::lock_guard lock(output);
     FILE* f{};if(fopen_s(&f,"DeusExHRVR-camera.log","a"))return;
@@ -9152,6 +9181,7 @@ void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* d
         if(device||MenuViewLocked()||WheelHandsLocked()){
             const auto& live=WheelSampleLocked().grips;
             snapshot=WheelViewLocked();
+            snapshot.timingSequence=0; // Live paused poses do not come from a gameplay camera read.
             if(device)snapshot.originalWorld=deviceRender.native;
             if(viewport&&(device||wheelHeadPending||menuLivePending)){
                 // A viewport may already hold the opening or previous
@@ -9323,6 +9353,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
         if(scopeLensPass){drawing=previous;drawnEyes=previousEyes;return;}
         std::lock_guard lock(stateMutex);
         if(pairInfo.mode==0){
+            if(FrameTiming::live())FrameTiming::pairCamera=drawing.timingSequence;
             pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;
             // GameMenuPointer::Plane uses head. OpenXR uses the two live eye poses.
             if(drawing.menuAnchored)pairInfo.tracking.head=drawing.menuAnchor;
@@ -9331,6 +9362,8 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
             pairInfo.coverState|=drawing.deviceTag;
         }
         if(pairInfo.tracking.id!=drawing.tracking.id)pairInfo.mode=2;
+        if(FrameTiming::live()&&FrameTiming::pairCamera!=drawing.timingSequence)
+            FrameTiming::pairCamera=0;
         pairInfo.eyeMask|=drawnEyes;
     }
     drawing=previous;drawnEyes=previousEyes;
@@ -10157,6 +10190,7 @@ void Install() {
     dialogueContinuity=GetPrivateProfileIntW(L"VR",L"DialogueContinuity",1,config)!=0;
     bodyDirectionArrow=GetPrivateProfileIntW(L"VR",L"BodyDirectionArrow",0,config)!=0;
     physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",1,config)!=0;
+    walkPathFollow=GetPrivateProfileIntW(L"VR",L"WalkPathFollow",0,config)==1;
     walkRecovery=GetPrivateProfileIntW(L"VR",L"WalkRecovery",1,config)!=0;
     walkSlideCredit=GetPrivateProfileIntW(L"VR",L"WalkSlideCredit",1,config)!=0;
     snapPositionFollow=GetPrivateProfileIntW(L"VR",L"SnapPositionFollow",1,config)!=0;
@@ -10327,6 +10361,8 @@ void Install() {
     }
     DiagnosticOptions::hands=GetPrivateProfileIntW(L"VR",L"HandDiagnosticLog",0,config)!=0;
     DiagnosticOptions::runtime=GetPrivateProfileIntW(L"VR",L"RuntimeDiagnosticLog",0,config)!=0;
+    static_assert(DeveloperSettings::FrameTimingLog==FrameTiming::Index);
+    FrameTiming::configure(GetPrivateProfileIntW(L"VR",L"FrameTimingLog",0,config)!=0);
     DiagnosticOptions::liveHandConfig=GetPrivateProfileIntW(L"VR",L"HandConfigLiveReload",0,config)!=0;
     HandWeaponMotionDiagnostic::enabled=GetPrivateProfileIntW(L"VR",L"HandWeaponMotionLog",0,config)!=0;
     coverCameraFollow=false;
@@ -10653,6 +10689,7 @@ void DrawScopeLens(ID3D11DeviceContext* ctx,ID3D11Texture2D* target,unsigned eye
 Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     static std::once_flag once;std::call_once(once,Install);
     frameId=frame;
+    if(FrameTiming::live())FrameTiming::presentStamp=FrameTiming::clockTicks();
     DeviceTrace::flush();
     if(DeviceTrace::live())DeviceTrace::frame=unsigned(frame);
     // Luma port: reset per-frame scheduling flags at frame start (mirrors
@@ -10688,6 +10725,10 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     if(effectsCapture){SaveEffects(frame);effectCount=0;shaderTrace.End();}effectsCapture=capture;
     if(capture)shaderTrace.Begin(frame+1);
     auto completed=pairInfo;pairInfo={};
+    if(FrameTiming::live()){
+        FrameTiming::presentCamera=completed.mode==1&&completed.eyeMask==3?FrameTiming::pairCamera:0;
+        FrameTiming::pairCamera=0;
+    }
     {
         // Only while the camera code keeps asking, so a menu or stall can never leave it dark.
         const auto tick=takedownDarkTick.load(std::memory_order_relaxed);const auto nowMs=GetTickCount64();
@@ -11082,6 +11123,7 @@ unsigned QuickBarSetting() {
 // No hook installation/removal while the player is in the menu.
 void ApplyDiagnostics(unsigned changed,unsigned saved){
     LogState::clear(changed);
+    if(changed&FrameTiming::Bit)FrameTiming::configure((saved&FrameTiming::Bit)!=0);
     SaveNotices::configureLogs(changed,saved);
     WaterEffects::configure(changed,saved);
     auto set=[&](unsigned i,std::atomic<bool>& flag,bool ready=true){
@@ -11144,7 +11186,8 @@ unsigned ActiveDiagnostics(){
     };
     unsigned mask=0;
     for(unsigned i=0;i<sizeof(enabled)/sizeof(enabled[0]);++i)if(enabled[i])mask|=1u<<i;
-    return mask|SaveNotices::active()|WaterEffects::active()|(FullBodyTrace::enabled?FullBodyTrace::Bit:0u);
+    return mask|SaveNotices::active()|WaterEffects::active()|(FullBodyTrace::enabled?FullBodyTrace::Bit:0u)|
+        (FrameTiming::requested.load()?FrameTiming::Bit:0u);
 }
 void SetBodyDirectionArrow(bool enabled) { bodyDirectionArrow=enabled; }
 void SetQuickBar(bool autoHide) {

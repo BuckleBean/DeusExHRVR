@@ -93,6 +93,66 @@ int main() {
     }
     {
         using namespace PhysicalFollow;
+        // Integrate actual offered motion. Tick deliberately repeats, as in the headset logs.
+        bool lean=true,walk=true,bend=true,credit=true,settle=true,old=true,halt=true;
+        for(int hz:{72,90,144})for(float scale:{300.f,316.f})for(bool enabled:{false,true}){
+            State st{};
+            HeadCenteredTurning::Pivot pivot{};
+            Transport::Pose h{},ref{};
+            h.orientation.w=ref.orientation.w=1;
+            pivot.reset(ref);
+            XY body{};
+            int frame=0;
+            auto step=[&](XY target,bool neutral=true,bool blocked=false){
+                const double seconds=1.+double(frame)/hz;
+                const uint64_t tick=1000+uint64_t(frame*64/hz)*1000/64;
+                h.position.x=target.x;h.position.z=-target.y;
+                HeadCenteredTurning::Sample s{1,2,tick,0,scale,{body.x*scale,body.y*scale,0}};
+                Feedback f{};
+                st.update(s,uint64_t(++frame),tick,h,ref,pivot,false,neutral,f,false,true,true,enabled,seconds);
+                pivot.update(s,h,ref);st.finishSnap(s,ref,f);
+                if(enabled&&!blocked)credit&=!f.overBound&&
+                    (body-XY{ref.position.x,-ref.position.z}).length()<.0003f;
+                float v[2]{};
+                if(st.offer(v)&&!blocked)body=body+XY{v[0],v[1]}*(1.f/(scale*hz));
+                return f;
+            };
+            for(int i=0;i<=hz;i++)step({.14f*std::sin(3.14159265f*float(i)/hz),0});
+            lean&=body.length()==0;
+            bool matched=false,steered=false;
+            for(int i=1;i<=4*hz;i++){
+                float d=float(i)*1.8f/hz;
+                auto f=step({std::min(3.6f,d),std::max(0.f,d-3.6f)});
+                matched|=f.paced&&f.speed>1.7f;
+                steered|=f.corner;
+                if(enabled)bend&=body.x>=3.56f||body.y<=.04f;
+                else old&=!f.paced&&!f.corner&&f.speed<=1.6f;
+            }
+            const XY end{3.6f,3.6f};
+            if(enabled){
+                walk&=matched&&steered&&(end-body).length()<.1f;
+                for(int i=0;i<hz;i++)step(end);
+                const auto stopped=body;
+                for(int i=0;i<hz;i++)step(end+XY{0,.135f*float(i)/hz});
+                settle&=(end-stopped).length()<.012f&&(body-stopped).length()<.003f;
+                for(int i=0;i<hz;i++)step(end+XY{0,.135f+float(i)/hz});
+                auto back=step(end+XY{0,1.115f});
+                halt&=back.retreat&&back.speed==0;
+                step(end+XY{0,1.09f},false);
+                halt&=!st.path.size&&!st.path.paced&&st.velocity.length()==0;
+                bool hit=false;
+                for(int i=0;i<hz;i++)hit|=step(end+XY{0,1.09f+.6f*float(i)/hz},true,true).blocked;
+                halt&=hit;
+                if(!walk||!bend||!halt)printf("path hz=%d match=%d steer=%d bend=%d retreat=%d gap=%.4f hit=%d\n",hz,matched,steered,bend,back.retreat,back.gap,hit);
+            }
+        }
+        Check(lean&&settle,"walk path: free lean before and after sustained walking");
+        Check(walk&&bend,"walk path: brisk pace and tight corners at 72, 90 and 144 Hz");
+        Check(credit,"walk path: credit fast steps once even with repeated millisecond ticks");
+        Check(old&&halt,"walk path: independent opt-out, retreat, stick priority and obstruction");
+    }
+    {
+        using namespace PhysicalFollow;
         State state{};
         Transport::Pose head{},ref{};
         head.orientation.w=ref.orientation.w=1;

@@ -1,5 +1,6 @@
 #pragma once
 #include "HeadCenteredTurning.h"
+#include <algorithm>
 
 // Camera, look and velocity callbacks share this state under stateMutex.
 // Tracking plane is (right, forward), in metres. Native XY is in game units.
@@ -23,8 +24,76 @@ struct Feedback {
     bool blocked{},slide{},snapStart{},catching{};
     XY request{},measured{};
     float progress{};
+    bool paced{},corner{},retreat{},overBound{};
+    float elapsedMs{},gap{};
+};
+// All positions are in the unchanged horizontal tracking plane, in metres.
+// Never replay a queue of steps. Only steer the current request toward a
+// recent bend that still advances toward the headset.
+struct Footpath {
+    struct Point { XY h; double time; };
+    Point history[48]{};
+    XY route[18]{};
+    unsigned first{},count{},begin{},size{};
+    XY previous{};
+    bool paced{},retreat{};
+    void clear(){first=count=begin=size=0; paced=retreat=false;}
+    XY at(unsigned i)const{return route[(begin+i)%18];}
+    void sample(XY h,XY error,double now){
+        const float gap=error.length();
+        while(count&&now-history[first].time>.70){first=(first+1)%48;--count;}
+        if(!count){previous=h;retreat=false;}
+        const XY step=h-previous;previous=h;
+        if(!count||now-history[(first+count-1)%48].time>=.016){
+            if(count==48){first=(first+1)%48;--count;}
+            history[(first+count)%48]={h,now};++count;
+        }
+        if(!size||(h-at(size-1)).length()>=(paced?.016f:.035f)){
+            if(size==18){begin=(begin+1)%18;--size;}
+            route[(begin+size)%18]=h;++size;
+        }
+        if(!paced&&gap>.145f&&(h-history[first].h).length()>.42f)paced=true;
+        if(paced){
+            XY recent=h,shortAgo=h;
+            for(unsigned i=0;i<count;++i){
+                const auto& p=history[(first+i)%48];
+                if(now-p.time>=.18)recent=p.h;
+                if(now-p.time>=.055)shortAgo=p.h;
+            }
+            const XY motion=h-shortAgo;
+            if(gap<.008f||(now-history[first].time>=.18&&(h-recent).length()<.025f)){
+                clear();return;
+            }
+            if(step.dot(error)<-.004f*gap||
+               (motion.length()>.012f&&motion.dot(error)<-.4f*gap*motion.length())){
+                clear();retreat=true;return;
+            }
+        }
+        if(gap<.05f)size=0;
+    }
+    XY steer(XY anchor,XY dir,float gap,bool& corner){
+        while(size>1){
+            const XY next=at(0)-anchor;
+            if(next.length()>=(paced?.015f:.065f)&&next.dot(dir)>0)break;
+            begin=(begin+1)%18;--size;
+        }
+        if(size<2)return dir;
+        const XY target=at(0)-anchor;
+        const float len=target.length();
+        if(len>=.23f||target.dot(dir)<=.10f*len)return dir;
+        for(unsigned i=0;i<size;++i){
+            const XY d=at(i)-anchor;
+            if(d.dot(dir)>0&&d.dot(dir)<gap&&std::abs(d.x*dir.y-d.y*dir.x)>.012f){
+                corner=true;return target*(1.f/len);
+            }
+        }
+        return dir;
+    }
 };
 struct State {
+    Footpath path{};
+    bool adaptive{};
+    double precise{};
     uintptr_t actor{},manager{};
     uint64_t tick{},id{},sample{},waiting{};
     XY lastHead{},anchor{},player{},velocity{};
@@ -59,21 +128,25 @@ struct State {
         v[0]=velocity.x;v[1]=velocity.y;++issued;return true;
     }
     void cancelWalk(XY h){
+        path.clear();
         anchor=h;waiting=catchUntil=0;accumulated=0;velocity={};snapPending=false;
     }
     void requestWalk(float yaw,const Transport::Pose& ref,Feedback& log){
         const XY error=lastHead-anchor;
         const float distance=error.length();
         velocity={};log.speed=0;log.catching=false;
-        if(!(distance>.145f)){waiting=catchUntil=0;accumulated=0;return;}
+        log.gap=distance;log.paced=adaptive&&path.paced;log.retreat=adaptive&&path.retreat;
+        log.corner=false;
+        if(log.retreat||!(distance>(log.paced?.008f:.145f))){waiting=catchUntil=0;accumulated=0;return;}
         if(!waiting)waiting=tick;
         if(tick-waiting>=220||(catchUntil&&tick>=catchUntil)){
             cancelWalk(lastHead);log.blocked=true;return;
         }
         mapping=yaw-2*std::atan2(ref.orientation.y,ref.orientation.w);
         log.catching=catchUntil!=0;
-        log.speed=std::fmin(1.6f,10.f*(distance-.14f));
-        velocity=error.rotated(mapping)*(log.speed*scale/distance);
+        log.speed=log.paced?std::fmin(2.1f,25.f*distance):std::fmin(1.6f,10.f*(distance-.14f));
+        if(!adaptive)velocity=error.rotated(mapping)*(log.speed*scale/distance);
+        else velocity=path.steer(anchor,error*(1.f/distance),distance,log.corner).rotated(mapping)*(log.speed*scale);
     }
     // Called after crediting the last movement and applying the headset pivot.
     // Realign via normal velocity only. Never relocate either the player or the eyes.
@@ -84,6 +157,7 @@ struct State {
         resumeWalk=false;
         if(!snapPending&&!resume)return;
         const bool snap=snapPending;
+        path.clear();
         snapPending=false;
         if(!ready(camera.actor,camera.manager,camera.tick)||camera.scale!=scale||log.blocked)return;
         if(resume){
@@ -104,7 +178,8 @@ struct State {
     }
     void update(const HeadCenteredTurning::Sample& s,uint64_t poseId,uint64_t stamp,
                 const Transport::Pose& head,Transport::Pose& ref,HeadCenteredTurning::Pivot& pivot,
-                bool rotate,bool walk,Feedback& log,bool snapAlign=false,bool slides=false,bool recover=false){
+                bool rotate,bool walk,Feedback& log,bool snapAlign=false,bool slides=false,bool recover=false,
+                bool improve=false,double seconds=0){
         const XY h{head.position.x,-head.position.z},p{s.base.x,s.base.y};
         const auto f=CameraMath::Rotate(head.orientation,{0,0,-1});
         const float yaw=std::atan2(-f.x,-f.z);
@@ -129,7 +204,12 @@ struct State {
             if(issued&&walk){
                 const XY d=(p-player)*(1.f/scale);
                 const float distance=d.length();
-                const float bound=.012f+2.2f*float(s.tick-tick)*.001f;
+                // A millisecond clock tick can span multiple camera updates.
+                const float dt=improve&&precise>0&&seconds>=precise&&seconds-precise<.1?
+                    float(seconds-precise):float(s.tick-tick)*.001f;
+                log.elapsedMs=dt*1000;
+                const float bound=.012f+2.2f*dt;
+                log.overBound=distance>bound;
                 const float speed=velocity.length();
                 const float along=d.dot(velocity);
                 log.request=velocity*(1.f/scale);log.measured=d;
@@ -138,7 +218,7 @@ struct State {
                 // Sliding along an obstruction can be nearly perpendicular. Credit
                 // the actual XY travel only on a plausible, forward-moving response.
                 // The clock can repeat between updates, allow one extra tick.
-                const float limit=.001f+(speed/scale)*(.016f+.001f*float(s.tick-tick));
+                const float limit=.001f+(speed/scale)*(.016f+dt);
                 const bool slide=slides&&!straight&&along>0&&distance<=limit;
                 if(distance<=bound&&(straight||slide)){
                     log.slide=slide;
@@ -158,6 +238,9 @@ struct State {
             turn=(rotate||snapAlign)&&horizontal&&std::isfinite(residual)&&std::abs(residual)>.00001f?residual:0;
         }
         calls=issued=0;
+        adaptive=improve;precise=seconds;
+        if(!improve||!walk||snapPending||interrupted||retryAt||catchUntil)path.clear();
+        else if(fresh)path.sample(h,h-anchor,seconds);
         tick=s.tick;id=poseId;sample=stamp;heading=yaw;level=horizontal;lastHead=h;player=p;
         if(!recover){
             retryAt=0;interrupted=resumeWalk=false;

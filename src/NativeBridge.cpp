@@ -3,6 +3,7 @@
 #include "PairHistory.h"
 #include "PairCapture.h"
 #include "FrameCapture.h"
+#include "FrameTiming.h"
 #include "WheelFrameStats.h"
 #include "ControllerInput.h"
 #include "DirectionConfig.h"
@@ -115,6 +116,7 @@ struct Bridge {
     std::vector<XrSwapchainImageD3D11KHR> images;
     XrPosef anchor{{0,0,0,1},{0,0,-2}};
     uint64_t pairs=0, sourceFrame=0, nextRetry=0;
+    uint64_t lastFreshSource{}; // sourceFrame is synthetic during an XR-only repeat.
     WheelFrameStats wheelFrames;
     HeadsetDisplay::Settings display{};
     PFN_xrGetDisplayRefreshRateFB getRefresh{};
@@ -363,7 +365,11 @@ struct Bridge {
             auto& m=trackingChannel->menu;m.hostTick=t.tick;m.blocked=menuUI.blocked;
             if(m.devReady){
                 DiagnosticOptions::runtime=(m.devActive&(1u<<16))!=0;
-                m.devHostAck=m.devActive&(1u<<16);
+                const bool wantTiming=(m.devActive&FrameTiming::Bit)&&
+                    !((m.devFull|m.devErrors)&FrameTiming::Bit);
+                if(FrameTiming::requested.load()!=wantTiming)FrameTiming::configure(wantTiming);
+                m.devHostAck=(m.devActive&(1u<<16))|
+                    (FrameTiming::live()?FrameTiming::Bit:wantTiming?FrameTiming::HostError:0u);
             }
             m.recenterRequest=menuRecenterRequest;
             m.requestedResponse=menuUI.requestedResponse;
@@ -610,6 +616,7 @@ struct Bridge {
         levelScreen=GetPrivateProfileIntW(L"VR",L"LevelScreen",1,config)!=0;
         Log("Virtual screen placement: %s",levelScreen?"level (LevelScreen=1)":"follows head tilt (LevelScreen=0)");
         DiagnosticOptions::runtime=GetPrivateProfileIntW(L"VR",L"RuntimeDiagnosticLog",0,config)!=0;
+        FrameTiming::configure(GetPrivateProfileIntW(L"VR",L"FrameTimingLog",0,config)!=0);
         int leftClickDelay=std::clamp(static_cast<int>(GetPrivateProfileIntW(L"VR",L"LeftStickClickDelayMs",150,config)),0,1000);
         controller.SetLeftClickDelayMs(static_cast<uint64_t>(leftClickDelay));
         Log("Left stick click delay: %d ms (LeftStickClickDelayMs)",leftClickDelay);
@@ -719,9 +726,14 @@ struct Bridge {
             Log("History save: frames=%u success=%d folder=%s",history.Count(),int(history.Save(context.Get(),folder)),folder);
         }
         if(!running){Sleep(10);return;}
+        std::optional<FrameTiming::Submission> timing;
+        if(FrameTiming::live())timing.emplace(FrameTiming::clockTicks(),lastFreshSource,fresh,renderInfo,
+            trackingChannel?trackingChannel->pid:0u);
         XrFrameWaitInfo wi{XR_TYPE_FRAME_WAIT_INFO}; XrFrameState fs{XR_TYPE_FRAME_STATE};
         if(trace)Log("XR startup: before xrWaitFrame");
-        if(!Good(xrWaitFrame(session,&wi,&fs),"xrWaitFrame")) {failed=true; return;}
+        const XrResult waitResult=xrWaitFrame(session,&wi,&fs);
+        if(timing)timing->waitDone=FrameTiming::clockTicks();
+        if(!Good(waitResult,"xrWaitFrame")) {failed=true; return;}
         if(trace)Log("XR startup: after xrWaitFrame shouldRender=%u",fs.shouldRender);
         if(fs.predictedDisplayPeriod!=lastPeriod) {
             lastPeriod=fs.predictedDisplayPeriod;
@@ -729,6 +741,11 @@ struct Bridge {
             if(pacingLog)Log("Runtime pacing: period=%.3f ms applicationTarget=%.3f Hz displayRefresh=%.3f Hz",double(lastPeriod)/1e6,lastPeriod>0?1e9/double(lastPeriod):0.,display.refreshHz);
         }
         Transport::Tracking tracking{};tracking.id=++trackingId;tracking.tick=GetTickCount64();tracking.displayTime=uint64_t(fs.predictedDisplayTime);
+        if(timing){
+            timing->located=tracking.id;
+            timing->predicted=tracking.displayTime;timing->period=uint64_t(fs.predictedDisplayPeriod);
+            timing->shouldRender=fs.shouldRender;timing->focused=state==XR_SESSION_STATE_FOCUSED;
+        }
         XrViewLocateInfo locate{XR_TYPE_VIEW_LOCATE_INFO};locate.viewConfigurationType=XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
         locate.displayTime=fs.predictedDisplayTime;locate.space=space;
         XrViewState viewsState{XR_TYPE_VIEW_STATE};XrView views[2]{{XR_TYPE_VIEW},{XR_TYPE_VIEW}};uint32_t viewCount=0;
@@ -745,7 +762,9 @@ struct Bridge {
             }
             tracking.valid=1;
         }
+        if(timing)timing->locateDone=FrameTiming::clockTicks();
         controller.Sample(session,space,fs.predictedDisplayTime,state==XR_SESSION_STATE_FOCUSED,tracking);
+        if(timing)timing->sampleDone=FrameTiming::clockTicks();
         controller.ApplyHitHaptics(session,state==XR_SESSION_STATE_FOCUSED,renderInfo.hitHaptics);
         if(controller.posesMissing && !controller.posesMissingReported) {
             controller.posesMissingReported=true;
@@ -754,6 +773,7 @@ struct Bridge {
                 "set this game's controller binding in SteamVR back to the default.",static_cast<unsigned long long>(ControllerInput::PosesMissingMs/1000));
         }
         const auto previousAug=menuGame.augFeedback;
+        if(timing)timing->menuStart=FrameTiming::clockTicks();
         MenuInput(tracking);
         if(menuUI.recenterPulse){recenter=true;Log("Menu recenter countdown completed");}
         tracking.reserved=(crosshairReady?1u:0u)|Transport::PackGrips(controller.raw.leftGrip,controller.raw.rightGrip);
@@ -761,7 +781,12 @@ struct Bridge {
         if((head.locationFlags&headTracked)==headTracked)tracking.reserved|=Transport::HeadTracked;
         if(controller.rightGripTracked)tracking.reserved|=Transport::RightTracked;
         if(controller.leftGripTracked)tracking.reserved|=Transport::LeftTracked;
-        Transport::WriteTracking(trackingChannel,tracking);
+        if(timing)timing->publishStart=FrameTiming::clockTicks();
+        const bool wrote=Transport::WriteTracking(trackingChannel,tracking);
+        if(timing){
+            timing->publishDone=FrameTiming::clockTicks();timing->wrote=wrote;
+            timing->headValid=tracking.valid?((tracking.reserved&Transport::HeadTracked)?2u:1u):0u;
+        }
         controller.ApplyAugHaptics(session,previousAug,menuGame,
             !recenter&&!menuUI.blocked&&state==XR_SESSION_STATE_FOCUSED,GetTickCount64());
         // Low-rate status for an ordinary later session; no calibration gesture needed.
@@ -772,7 +797,11 @@ struct Bridge {
                 Transport::Version,tracking.valid,tracking.rightController.valid,
                 tracking.leftGrip.valid,tracking.rightGrip.valid,int(state==XR_SESSION_STATE_FOCUSED),tracking.id,controller.hapticPulses);
         }
-        if(frameReadyEvent)SetEvent(frameReadyEvent);
+        if(frameReadyEvent){
+            if(timing)timing->signalBegin=FrameTiming::clockTicks();
+            const BOOL signaled=SetEvent(frameReadyEvent);
+            if(timing&&signaled)timing->signal=FrameTiming::clockTicks();
+        }
         XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
         if(!Good(xrBeginFrame(session,&bi),"xrBeginFrame")){failed=true;return;}
         if(trace)Log("XR startup: after xrBeginFrame tracking=%u",tracking.valid);
@@ -818,6 +847,7 @@ struct Bridge {
                             }
                             projection.space=space;projection.viewCount=2;projection.views=projectionViews;
                             layers[layerCount++]=reinterpret_cast<XrCompositionLayerBaseHeader*>(&projection);
+                            if(timing)timing->projection=1;
 
                             bool crosshair=(renderInfo.coverState&1) && EnsureCrosshair();
                             if(crosshair) {
@@ -944,7 +974,10 @@ struct Bridge {
         if(fs.shouldRender&&layerCount&&DrawMenu())layers[layerCount++]=reinterpret_cast<XrCompositionLayerBaseHeader*>(&menuLayer);
         XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO}; ei.displayTime=fs.predictedDisplayTime;
         ei.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE; ei.layerCount=layerCount; ei.layers=layers;
-        const bool ended=Good(xrEndFrame(session,&ei),"xrEndFrame");
+        if(timing){timing->layers=layerCount;timing->endStart=FrameTiming::clockTicks();}
+        const XrResult endResult=xrEndFrame(session,&ei);
+        if(timing){timing->endDone=FrameTiming::clockTicks();timing->ended=XR_SUCCEEDED(endResult)?1u:2u;timing->endResult=uint32_t(endResult);}
+        const bool ended=Good(endResult,"xrEndFrame");
         if((renderInfo.coverState&Transport::WheelFrameLog)||wheelFrames.lastTime){
             const auto now=std::chrono::steady_clock::now().time_since_epoch();
             wheelFrames.Observe(renderInfo,sourceFrame,fresh,std::chrono::duration_cast<std::chrono::microseconds>(now).count(),
@@ -988,6 +1021,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     if(bridge.owner && chain!=bridge.owner)return;
     bridge.sourceFrame=externalFrame?externalFrame:bridge.sourceFrame+1;
     const bool fresh=externalFrame!=0;
+    if(fresh)bridge.lastFreshSource=externalFrame;
     externalFrame=0;
     bool f8=(GetAsyncKeyState(VK_F8)&0x8000)!=0, f9=(GetAsyncKeyState(VK_F9)&0x8000)!=0;
     bool capture=receiver.Take(f8&&!f8Down,fresh),recenter=f9&&!f9Down; f8Down=f8; f9Down=f9;
@@ -1010,7 +1044,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     bridge.Frame(pair,h,swap,capture,recenter,fresh);
     if(bridge.failed) {bridge.Reset();bridge.failed=false;bridge.nextRetry=GetTickCount64()+5000;}
 }
-void Shutdown() {std::lock_guard lock(mutex);bridge.Reset();}
+void Shutdown() {std::lock_guard lock(mutex);bridge.Reset();FrameTiming::configure(false);}
 uint64_t SubmittedPairs() {std::lock_guard lock(mutex);return bridge.pairs;}
 void SetSourceFrame(uint64_t frame,uint32_t captureMode) {
     std::lock_guard lock(mutex);externalFrame=frame;
