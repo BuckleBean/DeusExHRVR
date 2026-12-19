@@ -190,6 +190,11 @@ MenuPointerProtectAB=1
 ; Keep dialogue skips out of shops and held Back, pointer clicks and scrolling
 ; out of gameplay until released. Set 0 and restart to disable.
 MenuWaitForRelease=1
+; Keep the first-person world and tracked hands live during the tabbed menu pause.
+; 0 restores the frozen view and the original blur. Read each time the menu opens.
+GameMenuLiveView=1
+; Skip the tabbed menu's blur with live view. 0 keeps the original effect.
+GameMenuNoBlur=1
 ; Hide the black frame outside the tabbed in-game menu. 0 restores it on the next opening.
 GameMenuHideBorder=1
 ; VR Settings > View & HUD > Pointers & menus: Menu pointer sets GameMenuPointer and TerminalPointer together.
@@ -562,9 +567,8 @@ WeaponCalibration=1
 ; on F9, so a head tilted up or down at that moment does not tilt the world.
 ; Position, including height, is still captured. 0 restores the old behavior.
 LevelRecenter=1
-; The view freezes while the in-game menu (map, objectives, inventory) or a
-; loading screen is up. Keep only the heading of that frozen pose so the screen
-; is level instead of tilted with the head. 0 restores the old behavior.
+; Level the tabbed menu at its opening heading and level frozen loading screens.
+; 0 keeps the opening head tilt. Live head movement is independent of this setting.
 LevelMenu=1
 ; Place the virtual screen (title and pause menus, terminals, videos) upright,
 ; 2 m straight ahead at head height, instead of tilted with the head.

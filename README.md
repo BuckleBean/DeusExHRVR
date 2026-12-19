@@ -215,7 +215,7 @@ The game's stereo separation/convergence sliders do not calibrate tracked VR: th
 
 `LevelRecenter=1` under `[VR]` (default) keeps only the heading of the head pose captured when tracking starts and on F9. A head tilted slightly up or down at that moment no longer tilts the world for the rest of the session; position, including height, is still taken from the captured pose. Set it to `0` for the previous behavior. The effect is most visible with `LockVerticalCamera=1`, where the native look pitch no longer masks the tilt.
 
-`LevelMenu=1` under `[VR]` (default) levels the in-game menu (map, objectives, inventory) and loading screens. The game stops updating its camera while these are up, so the view freezes at the head pose of that moment, and the screen, drawn in front of that pose, stayed tilted by however far the head was tilted. The frozen pose now keeps only its heading, the same as `LevelRecenter`: the screen comes out level, and the 3D view behind the in-game menu is kept. The in-game menu is leveled as it opens; any other frozen view is leveled once the camera has been stopped for 10 frames, so a brief stall in gameplay is left alone (in testing, every freeze outside the in-game menu lasted over 100 frames; loading screens show their first 10 frames tilted). The headset's recenter now also brings a frozen view in front of you, as it already did for the virtual screen. Set it to `0` for the previous leveling behavior.
+`LevelMenu=1` under `[VR]` (default) levels the in-game menu (map, objectives, inventory) and loading screens. The tabbed menu opens level at your current heading. With `GameMenuLiveView=1` you can still turn and lean. Frozen loading screens level after 10 frames to avoid reacting to a brief stall. Set `LevelMenu=0` to keep the original tilt.
 
 `LevelScreen=1` under `[VR]` (default) places the virtual screen used by the title and pause menus, terminals and videos upright, 2 m straight ahead at head height, keeping only the heading of the head pose when it is placed. Set it to `0` to place it tilted with the head, as before.
 
@@ -588,10 +588,21 @@ Set `MenuWaitForRelease=0` under `[VR]` and restart to disable these protections
 
 **Headset controls:** open **VR Settings > View & HUD > Pointers & menus**. This page groups the existing Hand pointers setting with **Menu pointer** and **Right stick scrolls**. Each new switch covers both the in-game menu and computers/keypads/hacking; Save & Back applies it immediately and saves both existing INI keys. Discard Changes restores the draft. Turning Menu pointer off leaves VR Settings, title, pause and game-over pointing available. If the paired INI keys differ, the row shows **Custom** and preserves that configuration until you choose On or Off. The panel controls and the pointer and scrolling features were accepted in the headset on December 7. DLL and companion must be updated together (transport 41).
 
+**Live view in the tabbed menu** (`[VR] GameMenuLiveView=1`, default). In first person,
+opening Inventory, Augmentations, Objectives, Map or Media Log pauses the action. The panel
+stays where it opened while you turn or lean. The pointer aims at that same panel. Tracked
+hands can move while your weapon is hidden. Your Hands only, + Arms or + Body choice still
+applies. The weapon wheel, readers, title and pause screens keep their own behavior.
+
+Set `GameMenuNoBlur=0` to keep the game's blur with live view. Set `GameMenuLiveView=0`
+to restore the frozen view and original blur. Both settings default to 1 and are read
+each time the menu opens. With `HandDiagnosticLog=1`, the GameMenu close line records
+live views, stereo mismatches, missing eyes, hand poses, hidden weapon draws and skipped blur.
+
 **In-game menu border** (`[VR] GameMenuHideBorder=1`, default). Hides the oversized black frame
 outside the tabbed Objectives, Inventory, Augmentations, Map and Media Log panel when the game
-draws the recognized frame. The menu's own backgrounds, controls, pause and camera behavior
-stay the same. Set `GameMenuHideBorder=0` to restore the frame. The setting is read each time
+draws the recognized frame. This leaves the panel backgrounds and controls intact.
+Set `GameMenuHideBorder=0` to restore the frame. The setting is read each time
 you open the menu. With `HandDiagnosticLog=1`, the GameMenu close line in `DeusExHRVR-camera.log`
 reports the setting and the number of suppressed draws per eye. No picture capture is needed.
 

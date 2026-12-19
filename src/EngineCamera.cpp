@@ -1808,6 +1808,9 @@ struct Snapshot {
 #endif
     Transport::Tracking tracking{};
     Transport::Tracking presentationTracking{};
+    // Only the menu and its pointer use the opening head. The world and both eyes stay live.
+    Transport::Pose menuAnchor{};
+    bool menuAnchored{};
     bool immersiveScoped{};
     uintptr_t managerAddress{};
     void* playerInstance{};
@@ -1834,6 +1837,12 @@ Snapshot current;
 // GameMenu screen is open, so the VR view freezes at the last head pose. These are
 // the inputs of the last tracked update, used to rebuild that pose level.
 std::atomic<bool> gameMenuOpen{};
+// The movie closes before the first resumed player update. Keep the render
+// override for that last paused scene, independently of input and blur.
+std::atomic<bool> menuLivePending{};
+std::atomic<void*> menuOwner{};
+std::atomic<bool> menuNoBlur{};
+std::atomic<unsigned> menuBlurSkipped{},menuLiveFrames{},pauseGeneration{};
 std::atomic<bool> hideMenuBorder{};
 std::atomic<unsigned> menuBorderDraws[2]{};
 MenuBorder::ColorMask menuBorderMask;
@@ -1861,6 +1870,7 @@ std::atomic<unsigned> wheelHandPoses{},wheelGunHidden{},wheelSamples{};
 std::atomic<unsigned> wheelSceneFrames{},wheelMixedPoses{},wheelMissingEye{};
 thread_local bool wheelHandDrawing{};
 struct WheelSample {
+    unsigned generation{};
     Transport::TrackingReader reader;
     Transport::Tracking grips{};
     Snapshot camera{};
@@ -6005,13 +6015,34 @@ CameraMath::Matrix MarkingsLensTransform(const Snapshot& s) {
 
 // Only the normal first-person camera. Never extend the lifetime of a weapon,
 // aim, interaction or camera pose to get around the tracking freshness check.
-bool WheelHandsLocked() {
-    return wheelHandsPending && current.active && requested && referenceValid &&
-        current.playerInstance && experimentalMotionControls && controllerHands &&
-        controllerHandsMode==15 && controllerHandsModelAlignment.load() &&
+bool PausedPlayerLocked() {
+    return current.active && requested && referenceValid && current.playerInstance &&
         activeCameraIsPlayer && cameraModeIndex.load()==0 && !handsSuspendedByMode &&
         !handsFarFromBody && !holdingPlayerBase && !conversationCamera && !readerOpen &&
-        !gameMenuOpen && !screenReasons && !immersiveScopeActive && !scopeScreen;
+        !screenReasons && !immersiveScopeActive && !scopeScreen;
+}
+bool PausedHandModels(){
+    return experimentalMotionControls && controllerHands &&
+        controllerHandsMode==15 && controllerHandsModelAlignment.load();
+}
+bool WheelHandsLocked(){
+    return wheelHandsPending && !gameMenuOpen && PausedPlayerLocked() && PausedHandModels();
+}
+bool MenuViewLocked(){
+    return menuLivePending && !wheelOpen && PausedPlayerLocked();
+}
+bool PausedHandsLocked(){
+    return WheelHandsLocked() || (MenuViewLocked() && PausedHandModels());
+}
+void BeginTrackedPause(){
+    ++pauseGeneration;
+    if(DiagnosticOptions::hands){
+        wheelHandPoses=0;wheelGunHidden=0;wheelSamples=0;
+        wheelSceneFrames=0;wheelMixedPoses=0;wheelMissingEye=0;
+    }
+    // Drop the support pose and steering without changing held buttons.
+    leftNearWeaponTick=0;leftSteerTick=0;++twoHandCancelGeneration;
+    PublishTwoHandHud(0,nullptr);PublishTwoHandHud(1,nullptr);
 }
 // Scaleform access stays on the game thread. Only the controller that
 // actually opened QuickSelector can move this movie or put it back.
@@ -6032,6 +6063,7 @@ void NoteWheel(bool open,void* self=nullptr){
         wheelMovie.Finish(live,HudIsolationCheck::Read,HudIsolationCheck::Write,GetTickCount64());
     }
     if(!open)return;
+    menuLivePending=false;
     wheelMovie={};
     const auto wheel=controllerHands&&controllerHandsMode==15&&controllerHandsModelAlignment&&!handsConfigPath.empty()
         ?WheelSettings::Read(handsConfigPath.c_str()):WheelSettings::Values{};
@@ -6039,14 +6071,7 @@ void NoteWheel(bool open,void* self=nullptr){
     wheelHeadPending=live&&self&&wheel.mode==WheelSettings::Values::on;
     wheelHandsPending=live;
     if(live){
-        if(DiagnosticOptions::hands){
-            wheelHandPoses=0;wheelGunHidden=0;wheelSamples=0;
-            wheelSceneFrames=0;wheelMixedPoses=0;wheelMissingEye=0;
-        }
-        // Drop the support pose and steering without changing the held
-        // buttons. Never snap a held grip onto a newly selected weapon.
-        leftNearWeaponTick=0;leftSteerTick=0;++twoHandCancelGeneration;
-        PublishTwoHandHud(0,nullptr);PublishTwoHandHud(1,nullptr);
+        BeginTrackedPause();
         if(wheelHeadPending){
             wheelMovie.owner=self;wheelMovie.left=leftHanded;
             wheelSceneSync=GetPrivateProfileIntW(L"VR",L"HandWheelSceneSync",1,handsConfigPath.c_str())!=0;
@@ -6069,7 +6094,8 @@ void BeginCameraPosesLocked(){
     weaponPose={};unarmedHandPose={};
     // Under the same lock that replaces current and resolves the new holder.
     // Closing the wheel alone still leaves the old camera in place.
-    if(wheelHandsPending && !wheelOpen){
+    if((wheelHandsPending && !wheelOpen) || (menuLivePending && !gameMenuOpen)){
+        menuLivePending=false;
         wheelHandsPending=false;wheelHeadPending=false;
         wheelSample={};
     }
@@ -6079,7 +6105,16 @@ void BeginCameraPosesLocked(){
 void WheelCameraLocked(const Transport::Tracking& live){
     auto& view=wheelSample.camera;
     if(view.active){wheelSample.priorWorld=view.world;wheelSample.havePrior=true;}
+    const bool menu=menuLivePending;
+    const bool opening=menu&&!view.menuAnchored;
+    const auto anchor=view.menuAnchor;
     view=current;
+    if(menu){
+        view.menuAnchored=true;
+        view.menuAnchor=opening?current.tracking.head:anchor;
+        if(opening&&levelMenu)view.menuAnchor.orientation=LevelHeading(view.menuAnchor.orientation);
+        if(DiagnosticOptions::hands)++menuLiveFrames;
+    }
     view.tracking=view.presentationTracking=live;
     view.world=CameraMath::HeadWorld(current.controllerBase,reference,live.head,current.scale);
     view.view=CameraMath::InverseRigid(view.world);
@@ -6101,7 +6136,7 @@ void WheelCameraLocked(const Transport::Tracking& live){
 uint64_t WheelSampleFrame(){
     const uint32_t presented=uint32_t(frameId.load());
 #if defined(_M_IX86)
-    if(base&&wheelHeadPending&&wheelSceneSync){
+    if(base&&(menuLivePending||(wheelHeadPending&&wheelSceneSync))){
         __try {
             const auto renderer=*reinterpret_cast<const uintptr_t*>(VA(0xeaab48));
             if(renderer>=0x10000&&renderer<=UINTPTR_MAX-0x5c&&!(renderer&3u)&&
@@ -6119,6 +6154,11 @@ uint64_t WheelSampleFrame(){
 }
 // One sample per game-built frame for the player, camera, both eyes and HUD.
 const WheelSample& WheelSampleLocked() {
+    const auto generation=pauseGeneration.load();
+    if(wheelSample.generation!=generation){
+        wheelSample={};
+        wheelSample.generation=generation;
+    }
     const auto frame=WheelSampleFrame();
     if(wheelSample.frame!=frame){
         wheelSample.frame=frame;
@@ -6130,16 +6170,16 @@ const WheelSample& WheelSampleLocked() {
                 if(DiagnosticOptions::hands)++wheelSamples;
             }
             wheelSample.grips=live;
-            if(wheelHeadPending&&!recenterRequested&&(live.reserved&Transport::HeadTracked))
+            if((wheelHeadPending||menuLivePending)&&!recenterRequested&&(live.reserved&Transport::HeadTracked))
                 WheelCameraLocked(live);
         }else wheelSample.grips={};
-        if(wheelOpen&&HandWheel::active.load(std::memory_order_relaxed)&&!recenterRequested)
+        if(wheelOpen&&!gameMenuOpen&&HandWheel::active.load(std::memory_order_relaxed)&&!recenterRequested)
             HandWheel::Observe(wheelSample.grips,GetTickCount64());
     }
     return wheelSample;
 }
 const Snapshot& WheelViewLocked(){
-    return wheelHeadPending&&!recenterRequested&&wheelSample.camera.active?wheelSample.camera:current;
+    return (wheelHeadPending||menuLivePending)&&!recenterRequested&&wheelSample.camera.active?wheelSample.camera:current;
 }
 void SubmitHandActor(void* self,void* matrix,void* args,void* owner,float scale,bool wheel) {
     handDrawScale=scale;
@@ -6188,12 +6228,12 @@ void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
            *reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8)==current.playerInstance)return;
     }
     if(experimentalMotionControls && (controllerHideArms || controllerHands)) {
-        if(wheelHandsPending){
+        if(wheelHandsPending||menuLivePending){
             auto instance=*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8);
             float scale{};
             {
                 std::lock_guard lock(stateMutex);
-                if(WheelHandsLocked() && instance==current.playerInstance)scale=current.scale;
+                if(PausedHandsLocked() && instance==current.playerInstance)scale=current.scale;
             }
             if(scale>0){
                 if(HandDrawDiagnostic::hookStatus.load()==1)
@@ -6456,7 +6496,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
 #endif
     {
         std::lock_guard lock(stateMutex);
-        if(wheel&&!WheelHandsLocked())return false;
+        if(wheel&&!PausedHandsLocked())return false;
         const auto& tracking=wheel?WheelSampleLocked().grips:current.tracking;
         const auto now=GetTickCount64();
         if(!requested || !current.active || !referenceValid || screenReasons || current.scale!=handDrawScale ||
@@ -6469,7 +6509,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
 #if defined(_M_IX86)
         if(BodyView::mode.load()&&leftValid&&activeCameraIsPlayer.load()&&!holdingPlayerBase&&
            !handsAsideForScope.load()&&!handsSuspendedByMode.load()&&!handsFarFromBody.load()&&
-           !gameMenuOpen&&!immersiveScopeActive&&current.playerInstance){
+           (wheel||!gameMenuOpen)&&!immersiveScopeActive&&current.playerInstance){
             const auto& view=wheel?WheelViewLocked():current;
             const auto& eye=view.world.m;
             BodyView::viewAxes(body,view.controllerBase,view.world,reference,view.tracking.head);
@@ -7559,9 +7599,9 @@ void __fastcall WeaponDrawHook(void* self,void*,void* matrix,void* args) {
     // Compare identities only. The gun can already be in the middle of being
     // replaced during close. Do not query its old muzzle or suppress other guns.
     bool wheel=false;
-    if(wheelHandsPending){
+    if(wheelHandsPending||menuLivePending){
         std::lock_guard lock(stateMutex);
-        wheel=WheelHandsLocked();
+        wheel=PausedHandsLocked();
         if(wheel && weaponPose.instance && weaponPose.owner==current.playerInstance &&
            *reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8)==weaponPose.instance){
             if(DiagnosticOptions::hands)++wheelGunHidden;
@@ -8762,6 +8802,8 @@ void __fastcall UpdateHook(void* self,void*) {
             if(!gameMenuOpen)menuUpdates=0;
             else if(++menuUpdates==30) {
                 gameMenuOpen=false;
+                menuOwner=nullptr;
+                if(menuLivePending.exchange(false))wheelSample={};
                 FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"gameMenu flag cleared: camera running frame=%llu\n",frameId.load());fclose(f);}
             }
             for(int col=0;col<3;col++) {
@@ -8894,7 +8936,7 @@ void* Get(void* self,Getter original,int kind,uintptr_t caller) {
     {
         std::lock_guard lock(stateMutex);
         if(current.active && current.managerAddress==reinterpret_cast<uintptr_t>(self)) {
-            const bool wheel=wheelHeadPending&&WheelHandsLocked();
+            const bool wheel=MenuViewLocked()||(wheelHeadPending&&WheelHandsLocked());
             if(wheel)WheelSampleLocked();
             const auto& view=wheel?WheelViewLocked():current;
             values[kind]=kind==0?view.world:kind==1?view.view:view.manager;
@@ -8929,10 +8971,10 @@ void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* d
     bool pausedMatch=false;
     {
         std::lock_guard lock(stateMutex);snapshot=current;
-        if(WheelHandsLocked()){
+        if(MenuViewLocked()||WheelHandsLocked()){
             const auto& live=WheelSampleLocked().grips;
             snapshot=WheelViewLocked();
-            if(viewport&&wheelHeadPending){
+            if(viewport&&(wheelHeadPending||menuLivePending)){
                 // A viewport may already hold the opening or previous
                 // managed camera. Replace it with this frame's view too.
                 const auto matrix=CameraMath::Load(static_cast<float*>(viewport)+12);
@@ -9099,7 +9141,13 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
         // (PrimitiveHook) but is not an eye of the pair.
         if(scopeLensPass){drawing=previous;drawnEyes=previousEyes;return;}
         std::lock_guard lock(stateMutex);
-        if(pairInfo.mode==0){pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;ExportThrowMarker(pairInfo,drawing);ExportCoverTarget(pairInfo,drawing);ExportHandPointers(pairInfo,drawing);pairInfo.handPointerState|=drawing.facingArrow;}
+        if(pairInfo.mode==0){
+            pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;
+            // GameMenuPointer::Plane uses head. OpenXR uses the two live eye poses.
+            if(drawing.menuAnchored)pairInfo.tracking.head=drawing.menuAnchor;
+            ExportThrowMarker(pairInfo,drawing);ExportCoverTarget(pairInfo,drawing);
+            ExportHandPointers(pairInfo,drawing);pairInfo.handPointerState|=drawing.facingArrow;
+        }
         if(pairInfo.tracking.id!=drawing.tracking.id)pairInfo.mode=2;
         pairInfo.eyeMask|=drawnEyes;
     }
@@ -9114,8 +9162,13 @@ void __fastcall MatricesHook(void* self,void*) {
     // Scaleform uses a perspective override here too. The correction operates
     // on its resulting clip coordinates, so the source projection may be either.
     unsigned eye=state[0x5ea]?0:1;
-    const bool fullHud=uiSnapshot.immersiveScoped||gameMenuOpen.load(std::memory_order_relaxed)||wheelOpen.load(std::memory_order_relaxed);
-    auto clipTransform=CameraMath::HudClipTransform(uiSnapshot.tracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
+    const bool fullHud=uiSnapshot.menuAnchored||uiSnapshot.immersiveScoped||gameMenuOpen.load(std::memory_order_relaxed)||wheelOpen.load(std::memory_order_relaxed);
+    Transport::Tracking anchored;
+    const auto* hudTracking=&uiSnapshot.tracking;
+    if(uiSnapshot.menuAnchored){
+        anchored=uiSnapshot.tracking;anchored.head=uiSnapshot.menuAnchor;hudTracking=&anchored;
+    }
+    auto clipTransform=CameraMath::HudClipTransform(*hudTracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
     if(uiWheel){
         auto vp=CameraMath::Multiply(CameraMath::Load(state+0x480),source);
         CameraMath::Matrix plane{};
@@ -9456,7 +9509,7 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
     bool scoped;float turnedDegrees{},offsetMetres{};
     {
         std::lock_guard lock(stateMutex);
-        scoped=gun?(current.scopeValid&&!WheelHandsLocked()):immersiveScopeActive;
+        scoped=gun?(current.scopeValid&&!PausedHandsLocked()):immersiveScopeActive;
         if(gun&&scoped) {
             const auto& h=current.tracking.head;const auto& s=current.scopeEye.pose;
             const auto r=CameraMath::Multiply(CameraMath::Inverse(h.orientation),s.orientation);
@@ -9555,6 +9608,7 @@ void __fastcall ReplayHook(void* self,void*,void* target,uint32_t flags) {
 // inputs. The eyes keep their offsets from the head, the game world stays where it
 // is and the screen comes out level. Runs under stateMutex, once per frozen pose.
 void LevelFrozenView(uint64_t frame) {
+    if(MenuViewLocked()){updatedSincePresent=false;presentsWithoutUpdate=0;return;}
     // Time spent choosing a weapon must not trigger loading-screen leveling
     // on the first present after release, before the camera has resumed.
     if(updatedSincePresent || !current.active || (wheelOpen&&wheelHandsPending))presentsWithoutUpdate=0;
@@ -9631,6 +9685,17 @@ void __cdecl NoteScreen(int index,void* self) {
             const DWORD length=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
             hideMenuBorder=length && length<MAX_PATH && GetPrivateProfileIntW(L"VR",L"GameMenuHideBorder",1,config)!=0;
             menuBorderDraws[0]=0;menuBorderDraws[1]=0;
+            const bool live=self && length && length<MAX_PATH && !wheelOpen &&
+                GetPrivateProfileIntW(L"VR",L"GameMenuLiveView",1,config)!=0;
+            if(!wheelOpen)wheelHandsPending=wheelHeadPending=false;
+            if(live)BeginTrackedPause();
+            menuLiveFrames=0;menuBlurSkipped=0;
+            menuLivePending=live;
+            menuNoBlur=live&&GetPrivateProfileIntW(L"VR",L"GameMenuNoBlur",1,config)!=0;
+            menuOwner=self;
+        }else{
+            if(menuOwner&&menuOwner!=self)return;
+            menuOwner=nullptr;
         }
         gameMenuOpen=open;
     }
@@ -9658,6 +9723,10 @@ void __cdecl NoteScreen(int index,void* self) {
         fprintf(f,"screen %s %s self=%p frame=%llu",screenHooks[index].name,screenHooks[index].event,self,frameId.load());
         if(index==1 && DiagnosticOptions::hands)
             fprintf(f," hideBorder=%d borderDraws=%u,%u",int(hideMenuBorder.load()),menuBorderDraws[0].load(),menuBorderDraws[1].load());
+        if(index==1 && menuLivePending && DiagnosticOptions::hands)
+            fprintf(f," liveViews=%u sceneFrames=%u mixedPoses=%u missingEye=%u handPoses=%u gunDrawsHidden=%u blurSkipped=%u",
+                menuLiveFrames.load(),wheelSceneFrames.load(),wheelMixedPoses.load(),wheelMissingEye.load(),
+                wheelHandPoses.load(),wheelGunHidden.load(),menuBlurSkipped.load());
         if(open && index>=2 && index<6)fprintf(f," leftHand=%d",int(readerLeftHand.load()));
         if(!open && index>=2 && index<6)fprintf(f," gunDrawsHidden=%llu",(unsigned long long)readerGunHidden.exchange(0));
         if(index==7 && wheelHandsPending && DiagnosticOptions::hands){
@@ -9727,6 +9796,49 @@ bool InstallWheelEffectLoad(){
     MH_RemoveHook(wheelLoad);
     return false;
 }
+// NsGameMenu has its own update and fade weight. Use its no-effect path
+// only for the open tabbed controller. Keep its fade and movie update intact.
+void* originalMenuEffectLoad{};
+uintptr_t menuEffectTest{};
+bool __cdecl SkipMenuBlur(void* self){
+    if(!self||self!=menuOwner||!gameMenuOpen||!menuLivePending||!menuNoBlur||wheelOpen||readerOpen)return false;
+    if(DiagnosticOptions::hands)++menuBlurSkipped;
+    return true;
+}
+__declspec(naked) void MenuEffectLoadStub(){
+    __asm {
+        pushad
+        pushfd
+        push esi
+        call SkipMenuBlur
+        add esp,4
+        test al,al
+        jnz noMenuEffect
+        popfd
+        popad
+        jmp dword ptr [originalMenuEffectLoad]
+    noMenuEffect:
+        popfd
+        popad
+        xor eax,eax
+        jmp dword ptr [menuEffectTest]
+    }
+}
+bool InstallMenuEffectLoad(){
+    // Verify ESI=self, the resource lookup, relocated manager and both
+    // original branches to the movie update before touching the six-byte load.
+    const uintptr_t manager=VA(0x1c90258);
+    if(memcmp((void*)VA(0x7e84f0),"\x51\x53\x56\x8b\xf1\x80\x7e\x41\x00",9)||
+       memcmp((void*)VA(0x7e858d),"\x6a\x01\xe8\xcc\x65\x03\x00\x83\xc4\x04\x85\xc0\x74\x1d\x8b\x80\x9c\x01\x00\x00\x85\xc0\x74\x13\xd9\x46\x44\x51\x8b\x0d",30)||
+       memcmp((void*)VA(0x7e85ab),&manager,sizeof(manager))||
+       memcmp((void*)VA(0x7e85af),"\xd9\x1c\x24\x50\xe8\xb8\xd3\xf3\xff\xd9\x44\x24\x10\x51\x8b\xce\xd9\x1c\x24\xe8\xf9\x80\xfd\xff",24))return false;
+    auto load=reinterpret_cast<void*>(VA(0x7e859b));
+    menuEffectTest=VA(0x7e85a1);
+    if(MH_CreateHook(load,(void*)&MenuEffectLoadStub,&originalMenuEffectLoad)!=MH_OK)return false;
+    if(MH_EnableHook(load)==MH_OK)return true;
+    MH_RemoveHook(load);
+    return false;
+}
 void InstallScreenHooks() {
     void* stubs[]={(void*)&ScreenStub0,(void*)&ScreenStub1,(void*)&ScreenStub2,(void*)&ScreenStub3,
                    (void*)&ScreenStub4,(void*)&ScreenStub5,(void*)&ScreenStub6,(void*)&ScreenStub7};
@@ -9742,6 +9854,8 @@ void InstallScreenHooks() {
     }
     const bool wheelEffect=screenOriginals[6]&&screenOriginals[7]&&InstallWheelEffectLoad();
     if(f&&DiagnosticOptions::hands)fprintf(f,"QuickSelector blur hook: %s\n",wheelEffect?"hooked":"skipped");
+    const bool menuEffect=screenOriginals[0]&&screenOriginals[1]&&InstallMenuEffectLoad();
+    if(f&&DiagnosticOptions::hands)fprintf(f,"GameMenu blur hook: %s\n",menuEffect?"hooked":"skipped");
     if(f)fclose(f);
 }
 #endif
@@ -10366,7 +10480,7 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     scenes.Complete(frame);
     lastWorld={};
     // Before the eye mask check, mode 2 means DrawHook saw different poses.
-    if(DiagnosticOptions::hands&&wheelOpen&&completed.mode){
+    if(DiagnosticOptions::hands&&(wheelOpen||(gameMenuOpen&&menuLivePending))&&completed.mode){
         if(completed.mode==2)++wheelMixedPoses;
         if(completed.eyeMask!=3)++wheelMissingEye;
     }
@@ -10458,7 +10572,10 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
 void SetChannel(Transport::Header* header){
     std::lock_guard lock(stateMutex);
     channel=header;trackingReader={};wheelSample={};
-    if(!header){current.active=false;referenceValid=false;wheelHandsPending=false;wheelHeadPending=false;HandWheel::Close(GetTickCount64());}
+    if(!header){
+        current.active=false;referenceValid=false;wheelHandsPending=false;wheelHeadPending=false;
+        menuLivePending=false;menuOwner=nullptr;HandWheel::Close(GetTickCount64());
+    }
 }
 // Local patch (snap turn): the game's own camera heading while full tracked VR
 // is showing gameplay. False in menus, terminals, scope and other screen modes.
