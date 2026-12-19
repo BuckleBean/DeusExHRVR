@@ -5,6 +5,10 @@
 // Included only in the 32-bit game module. Read native state, never issue or repeat a save.
 namespace SaveGateTrace {
 using namespace SessionTrace;
+// Use the same default at startup and when rechecking a pending removal.
+static bool cleanupRequested(const wchar_t* path){
+    return path&&*path&&GetPrivateProfileIntW(L"VR",L"QuickSaveCleanup",1,path)==1;
+}
 static uintptr_t baseAddress;
 static uintptr_t va(uintptr_t preferred){return baseAddress+preferred-0x400000;}
 static unsigned site(void* p){return unsigned(uintptr_t(p)-baseAddress+0x400000);}

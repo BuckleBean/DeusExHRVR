@@ -19,7 +19,7 @@ void start(const wchar_t* path,bool developer,uintptr_t base){
     using namespace SessionTrace;
     const bool q=GetPrivateProfileIntW(L"VR",L"QuickSaveLog",0,path)!=0;
     const bool c=GetPrivateProfileIntW(L"VR",L"CrashTraceLog",0,path)!=0;
-    const bool fix=GetPrivateProfileIntW(L"VR",L"QuickSaveCleanup",0,path)==1;
+    const bool fix=SaveGateTrace::cleanupRequested(path);
     if(q||developer||fix){
         SaveGateTrace::install(base);
         if(wcslen(path)<MAX_PATH){

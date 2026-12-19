@@ -12,7 +12,7 @@ using QuickCleanup::Cursor;
 static bool cleanupAvailable{},compatible{};
 static wchar_t ini[MAX_PATH]{};
 static bool enabled(){
-    return cleanupAvailable&&ini[0]&&GetPrivateProfileIntW(L"VR",L"QuickSaveCleanup",0,ini)==1;
+    return cleanupAvailable&&cleanupRequested(ini);
 }
 using Queue=void(__thiscall*)(void*);
 static Queue queueRemoval{};

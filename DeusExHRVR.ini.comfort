@@ -5,6 +5,7 @@
 ; never touches it again.
 WaterEffectReserve=1
 WaterCleanupLog=0
+QuickSaveCleanup=1
 QuickSaveLog=0
 CrashTraceLog=0
 ;
