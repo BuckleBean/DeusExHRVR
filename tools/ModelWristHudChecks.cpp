@@ -1,4 +1,5 @@
-#include "ModelWristHud.h"
+#include "BodyWristHud.h"
+#include "ModelHandAlignment.h"
 #include <cstdio>
 #include <cstdlib>
 static void Check(bool b,const char* s){if(!b){printf("FAIL %s\n",s);exit(1);}}
@@ -154,51 +155,100 @@ int main(){
         Check(ammoBottom>1.19f/scale && ammoBottom<1.21f/scale,"1.2-unit gap between ammo and consumable");
         Check(std::abs(Dot(Sub(centres[0],centres[1]),ammo.across))<1e-6f,"ammo straight above the consumable");
     }
-    using ModelWristHud::Sleeve;
-    using ModelWristHud::SleeveFor;
-    Check(SleeveFor(true,0)==Sleeve::None&&SleeveFor(true,99)==Sleeve::None,"no confirmed outfit keeps original HUD");
-    Check(SleeveFor(false,162)==Sleeve::None&&SleeveFor(false,223)==Sleeve::None,"independent sleeve switch");
-    Check(SleeveFor(true,162)==Sleeve::Shirt&&SleeveFor(true,223)==Sleeve::Coat,"outfit selection");
-    for(bool swap:{false,true})for(float scale:{100.f,300.f,500.f})for(bool coat:{false,true}){
+    // Deliberately turn and translate the rendered band away from the grip.
+    // Both eyes and both hand roles must follow the same physical cylinder.
+    using namespace BodyView::BandHud;
+    Draws cache{};
+    Pair pair{};pair.bones=162;pair.mode=1;
+    cache.record(pair,7,42);
+    Check(!cache.current(7,0,1)&&!cache.current(7,42,0),"no tracking or Hands only");
+    Check(cache.current(7,42,1)->bones==162,"shirt band selected");
+    pair.bones=223;cache.record(pair,7,42);
+    Check(cache.current(7,42,1)->bones==162,"late draw cannot change the other eye");
+    Check(cache.current(8,42,1)->bones==223,"same scene across present");
+    Check(!cache.current(8,43,1)&&!cache.current(9,42,1),"unrelated tracking and expired frames rejected");
+    cache.record(pair,9,42);
+    Check(!cache.current(9,42,1),"a late first hand draw waits until next pair");
+    Check(!cache.current(10,42,2),"mode mismatch rejected");
+    ModelWristHud::Cuff drawn{};
+    BodyView::Frame band{{1,0,0},{0,1,0},{0,0,1},{25,0,140}};
+    Check(project(band,BodyView::Frame{},300,drawn),"world band projected");
+    Check(!project(band,BodyView::Frame{},0,drawn),"invalid scale rejected");
+    // With no relative bend, the same reference cuff placed through the game
+    // camera and the original OpenXR grip path must project to the same place.
+    for(float scale:{100.f,300.f,500.f})for(bool left:{false,true}){
+        auto h=t;h.tick=84;h.valid=1;
+        h.head.position={.14f,1.7f,.06f};h.head.orientation={0,0,.6f,.8f};
+        Transport::Pose hand{pointing,{left?-.05f:.35f,1.35f,-.65f}};
+        h.leftGrip={hand,1};h.rightGrip={hand,1};
+        Transport::Pose ref{{0,.6f,0,.8f},{.3f,1.74f,-.2f}};
+        CameraMath::Matrix base{{0,-1,0,0, 0,0,-1,0, 1,0,0,0, 50,-200,600,1}},world{};
+        Check(ModelHandAlignment::PhysicalGripTarget(h,85,base,ref,scale,world,left),"physical wrist target");
+        auto axes=[](const CameraMath::Matrix& m)->BodyView::Frame{
+            return {{m.m[0],m.m[1],m.m[2]},{m.m[4],m.m[5],m.m[6]},
+                    {m.m[8],m.m[9],m.m[10]},{m.m[12],m.m[13],m.m[14]}};
+        };
+        auto v=[](CameraMath::Vector u)->BodyView::V{return {u.x,u.y,u.z};};
+        const auto local=ModelWristHud::Measured(left);
+        const auto palm=axes(world),view=axes(CameraMath::HeadWorld(base,ref,h.head,scale));
+        const BodyView::Frame actual{palm.rotate(v(local.back)),palm.rotate(v(local.across)),
+                                     palm.rotate(v(local.up)),palm.apply(v(local.center))};
+        ModelWristHud::Cuff projected{};
+        Check(project(actual,view,scale,projected),"rotated and translated camera");
+        CameraMath::BandFrame original{};
+        Check(ModelWristHud::Frame(h,0,hand,left?Piece::HealthEnergy:Piece::AugCross,scale,0,0,original),"unbent hand");
+        auto matches=[&](auto a,auto b){return BodyView::len(v(a)-v(b))<.00001f;};
+        Check(matches(original.axis,projected.center)&&matches(original.back,projected.back)&&
+              matches(original.across,projected.across)&&matches(original.up,projected.up),"same orientation and centre with head roll");
+    }
+    for(bool swap:{false,true})for(float scale:{100.f,300.f,500.f}){
         ModelWristHud::swapWrists=swap;
         for(auto p:{Piece::Ammo,Piece::Consumable,Piece::Radar,Piece::HealthEnergy,Piece::AugCross,Piece::MarkTrack}){
-            const bool left=ModelWristHud::LeftHand(p),radar=p==Piece::Radar;
-            const auto fit=coat?Sleeve::Coat:Sleeve::Shirt;
-            Transport::Pose hand{};hand.orientation=pointing;hand.position={left?-.15f:.15f,-.25f,-.68f};
             CameraMath::Vector first{};
             for(unsigned eye=0;eye<2;eye++){
                 CameraMath::BandFrame a{},b{};
-                Check(ModelWristHud::Frame(t,eye,hand,p,scale,midX,midY,a,perX,perY,400),"original fit");
-                Check(ModelWristHud::Frame(t,eye,hand,p,scale,midX,midY,b,perX,perY,400,fit),"sleeve fit");
-                Check(a.metresX==b.metresX&&a.metresY==b.metresY&&a.middleX==b.middleX&&a.middleY==b.middleY&&
-                      b.xShift==400&&Dot(a.up,b.up)>.9999f&&Dot(a.across,b.across)>.9999f&&Dot(a.back,b.back)>.9999f,
-                      "artwork size, offset and reading axes retained");
-                CameraMath::Vector old{},now{};
-                Check(CameraMath::BandPoint(a,midX-400,midY,old)&&CameraMath::BandPoint(b,midX-400,midY,now),"placed artwork centres");
-                if(eye==0)first=now;
-                else Check(Dot(Sub(now,first),Sub(now,first))<1e-12f,"one physical centre shared by both eyes");
-                auto shift=Scale(Sub(now,old),scale/.3f);
-                if(ModelWristHud::OnCuff(p)){
-                    Check(std::abs(b.radius*scale/.3f-(coat?60:55))<.001f&&std::abs(Dot(shift,b.up)-30)<.01f&&
-                          std::abs(Dot(shift,b.across))<.01f,"cuff radius and shift toward fingers");
+                Check(ModelWristHud::Frame(t,eye,grip,p,scale,midX,midY,a,perX,perY,400),"original fit");
+                Check(ModelWristHud::Frame(t,eye,grip,p,scale,midX,midY,b,perX,perY,400,&drawn),"drawn fit");
+                Check(std::abs(b.radius*scale-10.643747f)<.00001f&&b.metresX>0&&b.metresY<0&&
+                      a.xShift==b.xShift&&a.middleX==b.middleX&&a.middleY==b.middleY,"same metal radius and artwork origin");
+                CameraMath::Vector now{};
+                Check(CameraMath::BandPoint(b,midX-400,midY,now),"placed centre");
+                if(!eye)first=now;
+                else Check(Dot(Sub(now,first),Sub(now,first))<1e-12f,"one physical centre for both eyes");
+                auto equal=[](CameraMath::Vector a,CameraMath::Vector b){return a.x==b.x&&a.y==b.y&&a.z==b.z;};
+                if(p==Piece::HealthEnergy||p==Piece::AugCross){
+                    Check(equal(b.axis,drawn.center)&&equal(b.back,drawn.back)&&equal(b.across,drawn.across)&&
+                          equal(b.up,drawn.up)&&b.metresX==a.metresX&&b.metresY==a.metresY,"original back display");
                 }else{
-                    float inward=radar?(coat?110.f:106.f)+(left?0:36):(coat?90.f:80.f);
-                    Check(std::abs(Dot(shift,b.across)-(left?inward:-inward))<.01f&&
-                          std::abs(Dot(shift,b.up)-(radar?-30:15))<.01f&&std::abs(Dot(shift,b.back)-(radar?-30:0))<.01f,
-                          "palm side, ammo stack above centre, extra alarm timer room on physical right");
-                    Check(CameraMath::BandFacing(b,midX-400,midY)>0,"faces player while pointing");
+                    const bool gun=p==Piece::Ammo||p==Piece::Consumable;
+                    const float thumb=ModelWristHud::LeftHand(p)?1.f:-1.f;
+                    Check(Dot(b.back,drawn.across)*thumb>.4f&&Dot(b.back,drawn.back)<-.60f&&
+                          equal(b.up,drawn.up)&&std::abs(Dot(b.across,b.back))<.00001f&&
+                          Dot(Cross(b.back,b.across),Cross(drawn.back,drawn.across))>.99999f,"inward, upright, unmirrored");
+                    const float height=Dot(Sub(b.axis,drawn.center),b.up)*scale;
+                    Check((p==Piece::Ammo||p==Piece::Radar)?height>0:height<0,"primary toward fingers");
+                    const float px=b.metresX*20*scale;
+                    Check(b.metresX==-b.metresY&&px>.06f&&px<.12f,"uniform size");
+                    if(p==Piece::Ammo)Check(std::abs(px-ModelWristHud::kAmmoPerPixel)<.00001f,"keep ammo size");
+                    const float half=(gun?(p==Piece::Ammo?76.15f:45.2f):(p==Piece::Radar?188.5f:75.5f));
+                    CameraMath::Vector end{};
+                    Check(CameraMath::BandPoint(b,midX-400+20*half,midY,end),"including alarm timer within bend limit");
                 }
             }
         }
     }
     ModelWristHud::swapWrists=false;
-    puts("PASS sleeve layouts for all six panels, two outfits, both hands, three scales and both eyes");
+    for(bool gun:{true,false}){
+        const auto a=ModelWristHud::Connected(gun?Piece::Ammo:Piece::Radar);
+        const auto b=ModelWristHud::Connected(gun?Piece::Consumable:Piece::MarkTrack);
+        Check(a.sine==b.sine&&a.cosine==b.cosine&&
+            a.height-b.height-(gun?25.05f:70.f)*a.perPixel-(gun?34.35f:16.5f)*b.perPixel>.4f,"clear gap on each wrist");
+    }
+    puts("PASS six connected wrist displays, hand swap, stereo, spacing and expiry");
     CameraMath::BandFrame unused;
     Check(!ModelWristHud::Frame(t,0,grip,Piece::HealthEnergy,0,0,0,unused),"bad scale rejected");
     grip.position.z=.5f;
     Check(!ModelWristHud::Frame(t,0,grip,Piece::HealthEnergy,300,0,0,unused),"behind head stays hidden");
     Check(!ModelWristHud::Frame(t,0,grip,Piece::Radar,300,0,0,unused),"wrist end behind head stays hidden");
-    Check(!ModelWristHud::Frame(t,0,grip,Piece::Radar,300,0,0,unused,1,1,0,Sleeve::Coat),"fitted radar behind head stays hidden");
-    Check(!ModelWristHud::Frame(t,0,grip,Piece::AugCross,300,0,0,unused,1,1,0,Sleeve::Shirt),"fitted cross behind head stays hidden");
     puts("PASS measured cuff extent and health band; wrist ends centred on the rim's fitted circle: ammo above consumable (ammo larger, 1.2 apart), radar on the left end; upright, filling and inside the ring, hidden when turned away; world scale, stereo and hidden placement");
 }

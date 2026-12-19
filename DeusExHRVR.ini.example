@@ -578,11 +578,11 @@ YawOnlyCamera=0
 ; HUD on the screen. Also in the VR settings menu (HUD: DEFAULT / HANDS), where
 ; a change applies as soon as it is saved.
 HandHud=1
-; In + Arms and + Body, fit the wrist displays to the shirt or coat and
-; place ammo, the selected item and radar beside the forearms. Use 0 for
-; the original wrist layout. Hands only is unchanged. Read on startup
-; and when switching the HUD back to HANDS in VR Settings.
-HandHudSleeves=1
+; In + Arms and + Body, attach all six HUD displays to the metal wrist bands.
+; Use 0 to restore the original layout with ammo, item and radar on the ends.
+; Hands only keeps the original layout with either setting. Read at
+; startup and when switching the HUD back to HANDS in VR Settings.
+HandHudWristBand=1
 ; Cover: 1 (default) swings the cover camera around Jensen to follow where your
 ; right hand aims, left-right and up-down, once the aim moves past a small dead
 ; zone, as the mouse does. The gun stays in Jensen's hands and aims where the

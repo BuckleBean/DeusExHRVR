@@ -696,29 +696,26 @@ uint32_t handPrimTraceCount{};
 uint32_t handIdSamples{};
 bool handIdReported{};
 namespace WristLayout {
-using ModelWristHud::Sleeve;
+enum class Fit { Original, ShirtBand, CoatBand };
 std::atomic<bool> enabled{true};
 void Read(const wchar_t* path){
-    enabled=GetPrivateProfileIntW(L"VR",L"HandHudSleeves",1,path)!=0;
+    enabled=GetPrivateProfileIntW(L"VR",L"HandHudWristBand",1,path)!=0;
 }
-// Latch one fit for all HUD primitives in both eyes. World submissions and
-// UI can interleave, especially during tracking loss and outfit changes.
-Sleeve Current(){
-    static std::atomic<uint64_t> latched{};
-    const auto frame=frameId.load(std::memory_order_relaxed);
-    auto value=latched.load(std::memory_order_relaxed);
-    if((value>>2)!=frame+1){
-        const auto fit=ModelWristHud::SleeveFor(enabled.load(),BodyView::sleeveBones(frame));
-        const uint64_t next=((frame+1)<<2)|unsigned(fit);
-        if(latched.compare_exchange_strong(value,next,std::memory_order_relaxed))return fit;
+Fit Current(uint64_t tracking,const CameraMath::Matrix& view,float scale,bool right,ModelWristHud::Cuff& cuff){
+#if defined(_M_IX86)
+    if(enabled.load(std::memory_order_relaxed)){
+        const auto* pair=BodyView::BandHud::draws.current(frameId.load(),tracking,BodyView::mode.load());
+        if(pair&&BodyView::BandHud::project(pair->band[right?0:1],BodyView::skinFrame(view),scale,cuff))
+            return pair->bones==162?Fit::ShirtBand:Fit::CoatBand;
     }
-    return Sleeve(value&3);
+#endif
+    return Fit::Original;
 }
 // Cumulative prepared pieces, counted once per eye per frame. The existing
 // hand log worker samples these counters without render-thread file I/O.
 struct Counts {std::atomic<unsigned> placed[6]{},skipped{};};
 Counts counts[3];
-void Note(Sleeve fit,ModelWristHud::Piece piece,unsigned eye,bool placed){
+void Note(Fit fit,ModelWristHud::Piece piece,unsigned eye,bool placed){
     if(eye>1)return;
     static thread_local uint64_t previous{};
     static thread_local unsigned seen{};
@@ -731,7 +728,7 @@ void Note(Sleeve fit,ModelWristHud::Piece piece,unsigned eye,bool placed){
     (placed?c.placed[unsigned(piece)]:c.skipped).fetch_add(1,std::memory_order_relaxed);
 }
 void Report(FILE* f){
-    constexpr const char* names[]{"original","shirt","coat"};
+    constexpr const char* names[]{"original","shirtBand","coatBand"};
     for(unsigned i=0;i<3;i++){
         const auto& c=counts[i];const auto& p=c.placed;
         fprintf(f,"wristHUD fit=%s enabled=%d healthEnergy=%u ammo=%u item=%u radar=%u aug=%u track=%u noFrame=%u\n",
@@ -6611,7 +6608,8 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
 #if defined(_M_IX86)
     if(leftMoved&&body.owner&&!plan->human){
         body.gripBlend=onWeapon;
-        BodyView::activate(body,uintptr_t(model),*plan,uintptr_t(data),palette);
+        BodyView::activate(body,uintptr_t(model),*plan,uintptr_t(data),palette,
+                           {BodyView::skinFrame(frame),BodyView::skinFrame(leftFrame)});
     }
 #endif
 
@@ -8963,7 +8961,8 @@ ModelDraw originalModelDraw{};
 void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* stream,bool twice) {
     auto frame=frameId.load();
 #if defined(_M_IX86)
-    if(BodyView::draw(self,device,state,stream,twice,frame,originalModelDraw))return;
+    if(BodyView::draw(self,device,state,stream,twice,frame,originalModelDraw,
+                      drawing.active&&!scopeLensPass?drawing.tracking.id:0))return;
 #endif
     if(!FullBodyTrace::select(self,device,state,stream,twice,frame,originalModelDraw)) {
         originalModelDraw(self,device,state,stream,twice);
@@ -9218,7 +9217,7 @@ void __fastcall MatricesHook(void* self,void*) {
             float centreX=homeX,centreY=homeY;
             // Not while the piece plays an animation (reload, empty): see BandSteady.
             if(layout && HudIsolationCheck::BandSteady(band))HudIsolationCheck::BandSample(band,homeX,homeY);
-            // On the wrist ends each piece is centred on its own artwork
+            // The same artwork centres apply on both wrist ends and bands
             // (ModelWristHud: offsets from the game file).
             if(piece==ModelWristHud::Piece::Radar) {
                 if(HudIsolationCheck::BandMinOf(band,centreX,centreY)){centreX+=ModelWristHud::kRadarFromMin[0];centreY+=ModelWristHud::kRadarFromMin[1];}
@@ -9234,9 +9233,13 @@ void __fastcall MatricesHook(void* self,void*) {
                 // Smooth band: the replacement vertex shader (HandBand.h) bends
                 // every vertex round the wrist from its flat layout position.
                 CameraMath::BandFrame frame;
-                const auto sleeve=WristLayout::Current();
-                if(ModelWristHud::Frame(t,eye,TwoHandHudPose(right,grip.pose),piece,uiSnapshot.scale,centreX,centreY,frame,
-                        bandPerUnit[band][0],bandPerUnit[band][1],uiHandShift,sleeve)) {
+                ModelWristHud::Cuff cuff{};
+                const auto fit=WristLayout::Current(t.id,uiSnapshot.world,uiSnapshot.scale,right,cuff);
+                // A drawn cuff already includes two-handed aiming and the support pose.
+                const bool attached=fit!=WristLayout::Fit::Original;
+                const auto pose=attached?grip.pose:TwoHandHudPose(right,grip.pose);
+                if(ModelWristHud::Frame(t,eye,pose,piece,uiSnapshot.scale,centreX,centreY,frame,
+                        bandPerUnit[band][0],bandPerUnit[band][1],uiHandShift,attached?&cuff:nullptr)) {
                     HandBand::renderer.Prepare(HandBand::Pack(frame));
                     // Fail-safe: the game's own shader is given the hiding
                     // transform. Only the band shader, which places vertices
@@ -9250,7 +9253,7 @@ void __fastcall MatricesHook(void* self,void*) {
                     panel=CameraMath::HiddenHudTransform();
                     placed=true;
                 } else ++HudIsolationCheck::pieceNoFrame[uiHandTag-1];
-                if(DiagnosticOptions::hands)WristLayout::Note(sleeve,piece,eye,placed);
+                if(DiagnosticOptions::hands)WristLayout::Note(fit,piece,eye,placed);
             } else {
                 if(!layout)++HudIsolationCheck::pieceNoLayout[uiHandTag-1];
                 else ++HudIsolationCheck::pieceNoRenderer[uiHandTag-1];

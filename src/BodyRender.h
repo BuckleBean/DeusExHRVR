@@ -1,5 +1,6 @@
 #pragma once
 #include "BodyGeometry.h"
+#include "BodyWristHud.h"
 #include "HandOnlyGeometry.h"
 #include "FullBodyTrace.h"
 #include "CameraMath.h"
@@ -19,16 +20,6 @@
 // with the palette ticket, never in a global "current eye" buffer.
 namespace BodyView {
 inline std::atomic<unsigned> mode{};
-// Only a successful extra geometry draw is evidence of sleeves. The HUD
-// can run before the world in the next frame. Never infer this from mode
-// alone (hands-only fallback and the pre-surgery mesh can use the same mode).
-inline std::atomic<uint64_t> lastSleeveDraw{};
-inline unsigned sleeveBones(uint64_t frame){
-    if(!mode.load(std::memory_order_relaxed))return 0;
-    const auto stamp=lastSleeveDraw.load(std::memory_order_relaxed);
-    const auto source=stamp>>8;
-    return frame>=source&&frame-source<=1?unsigned(stamp&255):0;
-}
 #if defined(_M_IX86)
 using Microsoft::WRL::ComPtr;
 using Buffer=ComPtr<ID3D11Buffer>;
@@ -39,6 +30,7 @@ struct Resource {
     Buffer indices;
 };
 struct Packet {
+    BandHud::Pair cuffs;
     std::shared_ptr<Resource> resource;
     Buffer vertices;
     unsigned handBase{};
@@ -297,7 +289,7 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
     b.nearTorso=stats.nearest;b.front=stats.front;
 }
 inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan& plan,uintptr_t palette,
-                                         const CameraMath::Matrix* skin,unsigned selection,BodyObservation& trace){
+                                         const CameraMath::Matrix* skin,unsigned selection,BodyObservation& trace,const BandHud::Grips& grips){
     using Stage=FullBodyTrace::Stage;
     trace.value.stage=Stage::Busy;
     std::unique_lock lock(poseGuard,std::try_to_lock);
@@ -327,6 +319,7 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
     const auto packing=trace.active?Clock::now():Clock::time_point{};
     trace.value.stage=Stage::Buffer;
     auto q=std::make_shared<Packet>();q->resource=r;q->frame=input.frame;q->palette=palette;
+    q->cuffs=BandHud::place(m.bind.data(),p,grips,m.count,selection);
     Bytes packed;packed.reserve(1100000);
     for(unsigned b=0;b<m.nb;b++)if(!result.vertices[b].empty()){
         auto stride=m.batch[b].stride;
@@ -365,7 +358,7 @@ inline void invalidate(uintptr_t palette){
     for(auto& q:queued)if(q&&q->palette==palette)q.reset();
 }
 inline void activate(Input input,uintptr_t model,const Plan& plan,uintptr_t palette,
-                     CameraMath::Matrix* skin)noexcept{
+                     CameraMath::Matrix* skin,const BandHud::Grips& grips)noexcept{
     const auto sel=mode.load();
     if(!sel||!ready||!currentActor||!input.owner||currentActor->owner!=input.owner)return;
     currentActor->ticket=nullptr;
@@ -373,7 +366,7 @@ inline void activate(Input input,uintptr_t model,const Plan& plan,uintptr_t pale
     uint32_t flags[2]{};
     if(!HandMeshDiagnostic::Read(input.owner+0x228,flags,sizeof flags)||(flags[0]|flags[1])!=2)return;
     try{
-        auto q=makePacket(input,model,plan,palette,skin,sel,trace);
+        auto q=makePacket(input,model,plan,palette,skin,sel,trace,grips);
         if(!q){++fallback;return;}
         trace.value.stage=FullBodyTrace::Stage::Queue;
         std::lock_guard lock(queueGuard);
@@ -451,7 +444,6 @@ static __declspec(naked) void groupHook(){
 }
 inline void configure(unsigned setting,uintptr_t base){
     mode=0;
-    lastSleeveDraw=0;
     if(!setting||setting>2)return;
     if(!ready){
         auto site=reinterpret_cast<void*>(base+0x541656-0x400000);
@@ -478,7 +470,7 @@ struct Binding {
     unsigned pad[2]{},indexOffset{};
 };
 static_assert(sizeof(Binding)==28);
-template<class Draw> bool draw(void* drawable,void* device,void* state,void* stream,bool twice,uint64_t frame,Draw original){
+template<class Draw> bool draw(void* drawable,void* device,void* state,void* stream,bool twice,uint64_t frame,Draw original,uint64_t tracking=0){
     if(!ready.load(std::memory_order_relaxed)||!stream)return false;
     const uint32_t* cmd=static_cast<const uint32_t*>(drawable);
     if(!cmd||!cmd[8]||!cmd[3])return false;
@@ -513,6 +505,7 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
             alignas(16) uint32_t copy[14];
             std::memcpy(copy,item,sizeof copy);copy[5]=uintptr_t(batch);
             original(copy,dev,st,data,two);
+            BandHud::draws.record(q->cuffs,frame,tracking);
         };
         return FullBodyTrace::select(drawable,device,state,stream,twice,frame,emit,true);
     }
@@ -554,7 +547,6 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
         }
         ++drawn;
     }
-    if(end>id)lastSleeveDraw.store((frame<<8)|m.count,std::memory_order_relaxed);
     return true;
 }
 #else
