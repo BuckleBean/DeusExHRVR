@@ -323,13 +323,13 @@ int wmain(int argc,wchar_t** argv) {
             click(680,row);assert(s.draftPages.value(PlayerPages::Avatar)==2);
             s.ResetTabDrafts();assert(s.draftPages.value(PlayerPages::Avatar)==0);
             s.tab=SettingsMenu::TabRoom;
-            assert(s.HelpRows()==8&&s.PageOption(6)==PlayerPages::Crouch&&s.PageOption(7)==PlayerPages::PathFollow);
-            click(990,float(SettingsMenu::MainRowY(6)+20));
+            assert(s.HelpRows()==9&&s.PageOption(8)==PlayerPages::Stabilize&&s.PageOption(6)==PlayerPages::Crouch&&s.PageOption(7)==PlayerPages::PathFollow);
+            click(990,float(SettingsMenu::ViewRowY(6)+20));
             assert(s.RoomChanged()&&s.Dirty()&&s.draftPages.valid()&&s.draftPages.on(PlayerPages::Crouch));
             assert(!s.GesturesChanged()&&s.draftPages.value(PlayerPages::Avatar)==0);
             s.ResetTabDrafts();assert(!s.draftPages.on(PlayerPages::Crouch));
             s.draftPages.flags|=PlayerPages::bit(PlayerPages::Walking);
-            click(990,float(SettingsMenu::MainRowY(7)+20));
+            click(990,float(SettingsMenu::ViewRowY(7)+20));
             assert(s.draftPages.on(PlayerPages::PathFollow)&&s.draftPages.valid()&&s.RoomChanged());
             s.ResetTabDrafts();assert(!s.draftPages.on(PlayerPages::PathFollow));
             s.tab=SettingsMenu::TabView;

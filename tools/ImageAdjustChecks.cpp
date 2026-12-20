@@ -153,6 +153,44 @@ int main() {
     }
     {
         using namespace PhysicalFollow;
+        // One accepted 8 mm step, then a 4 mm continuation while the game
+        // reports nonzero velocity. The extra travel must be counted once.
+        auto trial=[](int scenario,bool adaptive,float scale){
+            State st{};HeadCenteredTurning::Pivot pivot{};Transport::Pose h{},ref{};
+            ref.orientation.w=h.orientation.w=1;pivot.reset(ref);
+            auto update=[&](int ms,float x,float y=0,float z=0,bool walk=true){
+                HeadCenteredTurning::Sample s{1,2,1000u+unsigned(ms),0,scale,{x*scale,y*scale,z*scale}};
+                Feedback f{};st.update(s,ms+1,s.tick,h,ref,pivot,false,walk,f,false,true,true,
+                                        adaptive,1.+.001*ms,scenario!=1);
+                pivot.update(s,h,ref);st.finishSnap(s,ref,f);return f;
+            };
+            update(0,0);h.position.x=.23f;update(10,0);
+            float v[2]{};
+            if(scenario!=10&&!st.offer(v))return false;
+            auto first=update(20,.008f);
+            if(scenario!=10&&!Near(first.travel,.008f))return false;
+            float occupied[2]{.4f*scale,0};
+            if(st.offer(occupied)||occupied[0]!=.4f*scale)return false;
+            if(scenario==7)st.snapPending=true;
+            if(scenario==8)h.position.x=0;
+            if(scenario==9)st.pause();
+            auto f=update(scenario==2?56:30,scenario==3?.004f:scenario==4?.12f:.012f,
+                          scenario==5?.01f:0,scenario==6?-.01f:0,scenario!=11);
+            if(scenario)return !f.continued&&f.travel==0;
+            if(!f.continued||!Near(f.travel,.004f)||!Near(ref.position.x,.012f))return false;
+            if(update(40,.012f).travel!=0||!update(50,.016f).continued)return false;
+            return !update(60,.02f).continued&&Near(ref.position.x,.016f);
+        };
+        bool credit=true,reject=true;
+        for(float scale:{300.f,316.f,320.f})for(bool adaptive:{false,true}){
+            credit&=trial(0,adaptive,scale);
+            for(int i=1;i<=11;i++)reject&=trial(i,adaptive,scale);
+        }
+        Check(credit,"walk stabilization: same step, no double count, no self renewal, both walking modes");
+        Check(reject,"walk stabilization: off, expiry, reverse, impulse, lateral, fall, snap, return, pause, no prior step, stick");
+    }
+    {
+        using namespace PhysicalFollow;
         State state{};
         Transport::Pose head{},ref{};
         head.orientation.w=ref.orientation.w=1;

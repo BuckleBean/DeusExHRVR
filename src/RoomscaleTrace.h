@@ -37,6 +37,7 @@ struct Row {
     bool rotate{},walk{},follow{},blocked{},pad{};
     int stickX{},stickY{};
     unsigned calls{},issued{},age{};
+    bool stabilize{},continued{};float continuationMs{};
     bool path{},paced{},corner{},retreat{},overBound{};
     float elapsedMs{},gap{};
     float turnDeg{},speed{},travelCm{},bodyYaw=999;
@@ -55,6 +56,7 @@ struct Row {
             rotate,walk,follow,turnDeg,bodyYaw,speed,calls,issued,travelCm,blocked,pad,stickX,stickY,age);
         fprintf(f," path=%d paced=%d corner=%d retreat=%d gapM=%.4f movementMs=%.3f overBound=%d",
             path,paced,corner,retreat,gap,elapsedMs,overBound);
+        fprintf(f," stabilize=%d continued=%d continuationMs=%.3f",stabilize,continued,continuationMs);
         fprintf(f," pivotOn=%d pivotReady=%d pivotDeg=%.4f avoidedCm=%.3f viewStepCm=%.3f",
             pivotOn,pivotReady,pivotDeg,savedCm,viewStepCm);
         fprintf(f," ladderNative=%u ladderSense=%u ladderView=%u mappedXDown=%u lastForwardYaw=%.2f\n",queries[0],queries[1],queries[2],presses,lastForwardYaw);

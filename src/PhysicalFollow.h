@@ -26,6 +26,7 @@ struct Feedback {
     float progress{};
     bool paced{},corner{},retreat{},overBound{};
     float elapsedMs{},gap{};
+    bool continued{};float continuationMs{};
 };
 // All positions are in the unchanged horizontal tracking plane, in metres.
 // Never replay a queue of steps. Only steer the current request toward a
@@ -90,7 +91,30 @@ struct Footpath {
         return dir;
     }
 };
+// Only a confirmed physical step can start this short window. Observing
+// additional travel never renews it. No velocity or actor position writes.
+struct Continuation {
+    XY command{};
+    double started{};
+    bool active{};
+    void clear(){active=false;}
+    void start(XY v,double now){command=v;started=now;active=true;}
+    bool accepts(XY d,XY pending,double now,float dt){
+        if(!active)return false;
+        const float distance=d.length(),speed=command.length();
+        if(!(now>=started&&now-started<=.035&&dt>=0&&dt<=.035f&&speed>0&&
+             pending.dot(command)>0&&distance<=.012f+2.2f*dt&&
+             distance<=.001f+speed*(.016f+dt))){
+            clear();return false;
+        }
+        if(distance<=.00005f)return false;
+        if(d.dot(command)<.8f*distance*speed||d.dot(pending)<=0){clear();return false;}
+        return true;
+    }
+};
 struct State {
+    Continuation tail{};
+    float playerZ{};
     Footpath path{};
     bool adaptive{};
     double precise{};
@@ -128,7 +152,7 @@ struct State {
         v[0]=velocity.x;v[1]=velocity.y;++issued;return true;
     }
     void cancelWalk(XY h){
-        path.clear();
+        tail.clear();path.clear();
         anchor=h;waiting=catchUntil=0;accumulated=0;velocity={};snapPending=false;
     }
     void requestWalk(float yaw,const Transport::Pose& ref,Feedback& log){
@@ -156,6 +180,7 @@ struct State {
         const bool resume=resumeWalk;
         resumeWalk=false;
         if(!snapPending&&!resume)return;
+        tail.clear();
         const bool snap=snapPending;
         path.clear();
         snapPending=false;
@@ -179,7 +204,7 @@ struct State {
     void update(const HeadCenteredTurning::Sample& s,uint64_t poseId,uint64_t stamp,
                 const Transport::Pose& head,Transport::Pose& ref,HeadCenteredTurning::Pivot& pivot,
                 bool rotate,bool walk,Feedback& log,bool snapAlign=false,bool slides=false,bool recover=false,
-                bool improve=false,double seconds=0){
+                bool improve=false,double seconds=0,bool stabilize=false){
         const XY h{head.position.x,-head.position.z},p{s.base.x,s.base.y};
         const auto f=CameraMath::Rotate(head.orientation,{0,0,-1});
         const float yaw=std::atan2(-f.x,-f.z);
@@ -201,7 +226,12 @@ struct State {
             // Multiple native reads are one request. Credit measured motion
             // only once, in the coordinate frame used to request it.
             log.calls=calls;log.issued=issued;
-            if(issued&&walk){
+            const bool levelStep=std::abs(s.base.z-playerZ)<=.1f;
+            const bool eligible=stabilize&&walk&&levelStep&&!snapPending&&!interrupted&&!retryAt&&!catchUntil&&
+                seconds>0&&precise>0&&seconds>=precise&&seconds-precise<=.035&&
+                std::abs(std::remainder(s.yaw-2*std::atan2(ref.orientation.y,ref.orientation.w)-mapping,Tau))<.01f;
+            if(!eligible||issued)tail.clear();
+            if(walk&&(issued||tail.active)){
                 const XY d=(p-player)*(1.f/scale);
                 const float distance=d.length();
                 // A millisecond clock tick can span multiple camera updates.
@@ -220,8 +250,16 @@ struct State {
                 // The clock can repeat between updates, allow one extra tick.
                 const float limit=.001f+(speed/scale)*(.016f+dt);
                 const bool slide=slides&&!straight&&along>0&&distance<=limit;
-                if(distance<=bound&&(straight||slide)){
-                    log.slide=slide;
+                if(!issued){
+                    log.continuationMs=float((seconds-tail.started)*1000);
+                    const XY remaining=(h-anchor).rotated(mapping);
+                    if(remaining.dot(velocity)<=0)tail.clear();
+                    log.continued=tail.accepts(d,log.request,seconds,float(seconds-precise));
+                }
+                if((issued&&distance<=bound&&(straight||slide))||log.continued){
+                    if(issued&&eligible&&straight&&distance>.00005f&&distance<=limit)
+                        tail.start(log.request,seconds);
+                    log.slide=issued&&slide;
                     const XY moved=d.rotated(-mapping);
                     anchor=anchor+moved;
                     pivot.originX+=moved.x;pivot.originZ-=moved.y;
@@ -241,7 +279,7 @@ struct State {
         adaptive=improve;precise=seconds;
         if(!improve||!walk||snapPending||interrupted||retryAt||catchUntil)path.clear();
         else if(fresh)path.sample(h,h-anchor,seconds);
-        tick=s.tick;id=poseId;sample=stamp;heading=yaw;level=horizontal;lastHead=h;player=p;
+        tick=s.tick;id=poseId;sample=stamp;heading=yaw;level=horizontal;lastHead=h;player=p;playerZ=s.base.z;
         if(!recover){
             retryAt=0;interrupted=resumeWalk=false;
             if(!walk)cancelWalk(h);
@@ -258,6 +296,7 @@ struct State {
             requestWalk(s.yaw,ref,log);
             if(log.blocked)retryAt=tick+350;
         }
+        if(!(velocity.length()>0)||velocity.dot(tail.command)<=0)tail.clear();
     }
     void confirmed(float step){applied+=step;}
 };

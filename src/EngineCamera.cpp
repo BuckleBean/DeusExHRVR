@@ -1555,7 +1555,7 @@ void RefreshScreenMode() {
 Transport::Pose reference{},recenterPose{};
 uint64_t referenceTick{};
 std::atomic<bool> headCenteredTurning{},physicalRotation{},physicalWalking{};
-bool walkSlideCredit{},snapPositionFollow{},walkRecovery{},walkPathFollow{};
+bool walkStabilize{},walkSlideCredit{},snapPositionFollow{},walkRecovery{},walkPathFollow{};
 bool independentTracking{};
 IndependentTracking::Camera independentCamera;
 std::atomic<bool> snapRealign{},alignThirdPerson{};
@@ -8024,12 +8024,13 @@ void ApplyPlayerPages(){
         LadderGrip::gate.enabled.store(climb);
     }
     std::lock_guard lock(stateMutex);
-    if(walkPathFollow!=v.on(PathFollow)||physicalWalking!=v.on(Walking)||physicalRotation!=v.on(Rotation)||
+    if(walkStabilize!=v.on(Stabilize)||walkPathFollow!=v.on(PathFollow)||physicalWalking!=v.on(Walking)||physicalRotation!=v.on(Rotation)||
        headCenteredTurning!=v.on(Pivot)||snapRealign!=v.on(Realign)){
         followBody.pause();
         turnPivot.pause();
     }
     physicalWalking=v.on(Walking);
+    walkStabilize=v.on(Stabilize);
     walkPathFollow=v.on(PathFollow);
     independentTracking=v.on(Independent);
     if(!independentTracking)independentCamera.clear(channel?&channel->preview:nullptr);
@@ -8713,7 +8714,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     const bool neutral=t.gamepad.valid&&GamepadBridge::MovementStick(t.gamepad).neutral()&&!NativeSprinting();
                     followBody.update(body,t.id,t.tick,t.head,reference,turnPivot,
                         physicalRotation,physicalWalking&&neutral,feedback,snapRealign,walkSlideCredit,walkRecovery&&physicalWalking,
-                        walkPathFollow,walkPathFollow?std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count():0.);
+                        walkPathFollow,(walkPathFollow||walkStabilize)?std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count():0.,walkStabilize);
                 }else followBody.pause();
                 if(headCenteredTurning)pivotChange=turnPivot.update(sample,t.head,reference);
                 else turnPivot.pause();
@@ -9083,6 +9084,7 @@ void __fastcall UpdateHook(void* self,void*) {
                 r.turnDeg=feedback.turned*RoomscaleTrace::Degrees;r.speed=feedback.speed;
                 r.calls=feedback.calls;r.issued=feedback.issued;r.travelCm=feedback.travel*100;
                 r.path=walkPathFollow;r.paced=feedback.paced;r.corner=feedback.corner;r.retreat=feedback.retreat;
+                r.stabilize=walkStabilize;r.continued=feedback.continued;r.continuationMs=feedback.continuationMs;
                 r.elapsedMs=feedback.elapsedMs;r.overBound=feedback.overBound;r.gap=feedback.gap;
                 const auto movementStick=GamepadBridge::MovementStick(t.gamepad);
                 r.blocked=feedback.blocked;r.stickX=movementStick.x;r.stickY=movementStick.y;
@@ -10264,6 +10266,7 @@ void Install() {
     dialogueContinuity=GetPrivateProfileIntW(L"VR",L"DialogueContinuity",1,config)!=0;
     bodyDirectionArrow=GetPrivateProfileIntW(L"VR",L"BodyDirectionArrow",0,config)!=0;
     physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",1,config)!=0;
+    walkStabilize=GetPrivateProfileIntW(L"VR",L"WalkStabilize",0,config)==1;
     walkPathFollow=GetPrivateProfileIntW(L"VR",L"WalkPathFollow",0,config)==1;
     independentTracking=GetPrivateProfileIntW(L"VR",L"IndependentTracking",0,config)==1;
     walkRecovery=GetPrivateProfileIntW(L"VR",L"WalkRecovery",1,config)!=0;

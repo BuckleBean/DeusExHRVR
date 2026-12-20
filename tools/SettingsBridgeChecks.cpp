@@ -711,6 +711,19 @@ int wmain(int argc,wchar_t** argv) {
             }
             assert(h.menu.pages==beforeTracking);
             puts("PASS IndependentTracking off by default, live on/off and preserved movement settings");
+            assert(!h.menu.pages.on(PlayerPages::Stabilize));
+            for(unsigned value:{1u,0u}){
+                const unsigned id=19008-value;
+                h.menu.requestedPages=h.menu.pages;
+                h.menu.requestedPages.flags^=PlayerPages::bit(PlayerPages::Stabilize);
+                request(id,30);
+                for(int n=0;n<200&&h.menu.saved!=id;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+                assert(h.menu.saved==id&&PlayerPages::Read(path.c_str())==h.menu.requestedPages);
+                assert(h.menu.pages.value(PlayerPages::Stabilize)==value&&PlayerPages::pending.exchange({})==h.menu.pages);
+                assert(GetPrivateProfileIntW(L"VR",L"WalkStabilize",999,path.c_str())==value);
+            }
+            assert(h.menu.pages==beforeTracking);
+            puts("PASS walking stabilization defaults off and saves independently on and off");
             const auto beforeGestures=h.menu.pages;
             assert(!(beforeGestures.flags&PlayerPages::gestures));
             h.menu.requestedPages=beforeGestures;

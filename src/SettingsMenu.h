@@ -35,7 +35,7 @@ inline constexpr Rect MainRow(int i){return {650,MainRowY(i),390,52};}
 inline constexpr Rect MainMinus(int i){return {650,MainRowY(i),70,52};}
 inline constexpr Rect MainPlus(int i){return {970,MainRowY(i),70,52};}
 inline constexpr Rect PageLink=MainRow(6);
-// Keep full-height targets with nine rows on View & HUD.
+// Keep full-height targets with nine rows on View & HUD and Roomscale.
 inline constexpr int ViewRowY(int i){return 216+i*58;}
 inline constexpr Rect ViewRow(int i){return {650,ViewRowY(i),390,52};}
 inline constexpr Rect ViewMinus(int i){return {650,ViewRowY(i),70,52};}
@@ -211,24 +211,25 @@ struct State {
         return ((draftPages.flags^originalPages.flags)&PlayerPages::reading)||
             draftPages.device!=originalPages.device||draftPages.news!=originalPages.news;
     }
-    bool RoomChanged()const{return ((draftPages.flags^originalPages.flags)&(PlayerPages::room|PlayerPages::bit(PlayerPages::Crouch)|PlayerPages::bit(PlayerPages::PathFollow)))!=0;}
+    bool RoomChanged()const{return ((draftPages.flags^originalPages.flags)&(PlayerPages::room|PlayerPages::bit(PlayerPages::Crouch)|PlayerPages::bit(PlayerPages::PathFollow)|PlayerPages::bit(PlayerPages::Stabilize)))!=0;}
     bool GesturesChanged()const{return ((draftPages.flags^originalPages.flags)&PlayerPages::gestureMask)!=0;}
     unsigned PageOption(int i)const{
         if(tab==TabReading)return readingRows[i];
+        if(tab==TabRoom&&i==8)return PlayerPages::Stabilize;
         if(tab==TabRoom&&i==7)return PlayerPages::PathFollow;
         if(tab==TabRoom&&i==6)return PlayerPages::Crouch;
         return (tab==TabGestures?PlayerPages::AugRight:PlayerPages::Walking)+unsigned(i);
     }
     void ClickPage(){
         for(int i=0;i<HelpRows();++i){
-            if(!MainRow(i).Has(x,y))continue;
+            if(!(tab==TabRoom?ViewRow(i):MainRow(i)).Has(x,y))continue;
             const unsigned option=PageOption(i);
             if(!draftPages.enabled(option))return;
             if(PlayerPages::location(option)){
                 const auto current=PlayerPages::assigned(draftPages.flags,option);
                 const unsigned step=MainMinus(i).Has(x,y)?4:1;
                 draftPages.assign(option,PlayerPages::Action((unsigned(current)+step)%5));
-            }else if(option<PlayerPages::Device||option==PlayerPages::Crouch||option==PlayerPages::PathFollow)draftPages.flags^=PlayerPages::bit(option);
+            }else if(option<PlayerPages::Device||option==PlayerPages::Crouch||option==PlayerPages::PathFollow||option==PlayerPages::Stabilize)draftPages.flags^=PlayerPages::bit(option);
             else if(MainMinus(i).Has(x,y)||MainPlus(i).Has(x,y)){
                 auto& cm=option==PlayerPages::Device?draftPages.device:draftPages.news;
                 cm=uint8_t(std::clamp(int(cm)+(MainPlus(i).Has(x,y)?1:-1),20,150));
@@ -242,7 +243,7 @@ struct State {
         if(!developer&&tab==TabView)return 9;
         if(!developer&&tab==TabControls)return 8;
         if(!developer&&tab==TabWheel)return 2;
-        if(!developer&&tab==TabRoom)return 8;
+        if(!developer&&tab==TabRoom)return 9;
         if(!developer&&tab==TabMovement)return 8;
         if(developer)return devTab==1?2:std::min(DevRows,int(DeveloperSettings::Count)-devPage*DevRows);
         if(tab==TabImage&&originalImage.scale)return 4;
@@ -364,7 +365,7 @@ struct State {
         if(!visible||!in.active||!open)recenterAt=0;
         const bool wasOpen=open;
         if(open&&pointer&&!remapping&&!holdPage&&!scalePage&&!exitConfirm&&!devExitConfirm)
-            for(int i=0;i<HelpRows();++i)if(Rect{220,!developer&&tab==TabView?ViewRowY(i):MainRowY(i),820,52}.Has(x,y))helpRow=i;
+            for(int i=0;i<HelpRows();++i)if(Rect{220,!developer&&(tab==TabView||tab==TabRoom)?ViewRowY(i):MainRowY(i),820,52}.Has(x,y))helpRow=i;
 
         // Stick navigation owns focus until deliberate aim movement or a trigger.
         if(!open&&(std::abs(in.leftX)>.2f||std::abs(in.leftY)>.2f)){
