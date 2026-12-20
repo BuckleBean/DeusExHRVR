@@ -663,6 +663,13 @@ If the game skips its player request, the usual fallback remains available.
 Set `DeviceSelectiveHands=0` for the previous per-view behavior on the next
 interaction. Requires `DeviceHands=1`. Screen placement and controls stay the same.
 
+**Keypads and dedicated terminals** (`[VR] DeviceKeypadSurface=1`, default).
+The digits and terminal controls stay on the device as you turn or lean.
+Aim the right controller at a key and pull RT, or use the existing controller
+controls. The saved code appears beside the keys. Hacking uses its own board.
+Set `DeviceKeypadSurface=0` to return to the previous floating keypad and
+pointer on the next visit. Requires DeviceSurface and DeviceLiveView.
+
 **Computer screens and hacking** (`[VR] DeviceSurface=1`, default). Recognized computer
 pages draw directly on the monitor. The hacking board stays where the game places
 it in the room. The cursor and extra interface layers follow the active surface
@@ -678,7 +685,7 @@ against that surface so a nearer hand can cover the map. Mask draws, the
 desktop, other menus and input stay unchanged. Set `DeviceBoardDepth=0` for
 the original board drawing order at the next interaction. Requires `DeviceSurface=1`.
 
-**Computer and hacking panel depth** (`[VR] DevicePanelDepth=1`, default).
+**Device panel depth** (`[VR] DevicePanelDepth=1`, default).
 Panels and notices placed on a recognized device surface can pass behind a
 nearer hand. Requires `DeviceSurface=1` and matching player depth for that eye
 and frame. Set `DevicePanelDepth=0` to restore the previous overlay behavior
@@ -694,10 +701,10 @@ menu opens at device exit. It requires `DeviceSurface=1` and a live tabbed
 menu. Set to `0` to restore the previous transition. Both settings are
 read at the next device interaction and work with capture off.
 
-**Saved passwords** (`[VR] DeviceFlatCode=1`, default). The saved password
-card faces the computer monitor's plane. Set `DeviceFlatCode=0` to keep the
-game's tilt. Applies at the next interaction with DeviceSurface enabled.
-Keypad cards keep their original angle.
+**Saved passwords and codes** (`[VR] DeviceFlatCode=1`, default). The card
+aligns with the computer monitor or sits beside the keypad or dedicated
+terminal. Set `DeviceFlatCode=0` for the game's original angle and layout.
+Applies at the next interaction with DeviceSurface enabled.
 
 **Temporary notifications** (`[VR] DeviceNotifications=1`, default). XP and reward
 messages appear above the active computer screen or hacking board. Saved passwords
@@ -705,8 +712,8 @@ stay on the screen. Set `DeviceNotifications=0` to restore the original message
 placement on the next interaction. Requires `DeviceSurface=1`.
 
 `TerminalPointer=0` still turns pointing off. Set `DeviceSurface=0` to go
-back to the previous floating panel and pointer at the next interaction. Keypads
-and unrecognized pages keep their previous placement.
+back to the previous floating panel and pointer at the next interaction.
+Unrecognized pages keep their previous placement.
 
 Set `DeviceLiveView=0` to use the previous virtual screen on the next interaction.
 The virtual screen also remains available when the camera or player cannot be identified.

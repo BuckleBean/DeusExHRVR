@@ -2,6 +2,8 @@
 // account data. The login movie, saved code and XP logger are separate.
 namespace DeviceCard {
 inline std::atomic<bool> enabled{};
+inline std::atomic<uint64_t> taggedUntil{};
+inline std::atomic<unsigned> taggedPage{};
 struct Owner {uintptr_t root{};unsigned tag{};char path[224]{};};
 thread_local Owner known{};
 thread_local bool applying{};
@@ -66,7 +68,10 @@ void before(void* root,const DeviceTrace::Origin& movie,DeviceTrace::Rotation& s
     // root. A standalone CodeCollector movie uses its own root instead.
     const char* path=child?known.path:"_root.CodeCollector.codeBox_mc._yrotation";
     double angle{};
-    if(!HudIsolationCheck::Read(root,path,angle)||std::abs(angle+10)>.01){
+    const bool compactScreen=DeviceSurface::smallDisplay(page.resource);
+    const bool keypad=page.resource==9622;
+    if(!HudIsolationCheck::Read(root,path,angle)||!std::isfinite(angle)||
+       std::abs(angle-(keypad?10.:-10.))>.01){
         DeviceStatus::event(DeviceStatus::Card,frame,0,1,child);
         return;
     }
@@ -78,6 +83,17 @@ void before(void* root,const DeviceTrace::Origin& movie,DeviceTrace::Rotation& s
         DeviceStatus::event(DeviceStatus::Card,frame,0,2,child);
         return;
     }
+    // Mark only the code box during submission. Its root can also own
+    // the cursor, controller prompts and other unrelated HUD artwork.
+    if(compactScreen){
+        strcpy_s(saved.position,path);
+        saved.position[strlen(saved.position)-strlen("rotation")]=0; // _yrotation -> _y
+        if(HudIsolationCheck::Read(root,saved.position,saved.y)&&
+           std::abs(saved.y-(keypad?440.:100.))<1.&&
+           HudIsolationCheck::Write(root,saved.position,saved.y+DeviceSurface::codeShift)){
+            taggedPage=tag;taggedUntil=GetTickCount64()+250;
+        }else saved.position[0]=0;
+    }
     if(DeviceStatus::live()){
         double check{};
         const bool flat=HudIsolationCheck::Read(root,path,check)&&std::abs(check)<.01;
@@ -85,6 +101,7 @@ void before(void* root,const DeviceTrace::Origin& movie,DeviceTrace::Rotation& s
     }
 }
 void restore(void* root,const DeviceTrace::Rotation& saved){
+    if(saved.position[0])HudIsolationCheck::Write(root,saved.position,saved.y);
     const bool restored=HudIsolationCheck::Write(root,saved.path,saved.home);
     if(DeviceStatus::live()){
         double check{};

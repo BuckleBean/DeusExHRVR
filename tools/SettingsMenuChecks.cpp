@@ -573,7 +573,29 @@ int wmain(int argc,wchar_t** argv) {
         assert(identify(9583,30,0x701fda,1024,1024,0)==Kind::Monitor);
         assert(identify(9581,25,0x72d79c,1024,1024,16)==Kind::Board);
         assert(identify(9581,25,0x72d79c,1024,1024,0)==Kind::Other);
+        keypadEnabled=false;
         assert(identify(9622,30,0x701fda,512,512,1)==Kind::Other);
+        keypadEnabled=true;
+        for(unsigned id:{9622u,9621u}){
+            const unsigned owner=id==9622?1u:4u;
+            assert(identify(id,30,0x701fda,512,512,owner)==Kind::Monitor);
+            assert(identify(id,30,0x701fda,1024,1024,owner)==Kind::Other);
+            assert(identify(id,30,0x701fda,512,1024,owner)==Kind::Other);
+            assert(identify(id,30,0x72d79c,512,512,owner)==Kind::Other);
+            assert(identify(id,25,0x701fda,512,512,owner)==Kind::Other);
+            assert(identify(id,30,0x701fda,512,512,owner|16u)==Kind::Other);
+            assert(identify(id,30,0x701fda,512,512,owner^5u)==Kind::Other);
+            assert(textureSize(id)==512&&textureSize(9580)==1024);
+            assert(codeRow(codeUnits+440*20)&&!codeRow(noticeUnits)&&!noticeRow(codeUnits));
+            const auto card=beside(upright,id==9622);
+            const float left=id==9622?767.f:-18.f;
+            assert((left/640-1)*card.m[0]+card.m[12]>1.1f);
+            assert(std::abs(card.m[0]/card.m[5]-1280.f/720.f)<.0001f);
+        }
+        assert(identify(25226,30,0x701fda,512,512,128)==Kind::Other);
+        assert(identify(9581,25,0x72d79c,1024,1024,16)==Kind::Board);
+        keypadEnabled=false;
+        std::puts("PASS keypad and dedicated terminal owner, shape, card and rollback checks");
         assert(identify(9580,30,0x701fda,1024,1024,66)==Kind::Other);
         Source page{256,1,9580,Kind::Monitor,1000};
         auto view=CameraMath::Rotation({0,0,0,1});view.m[12]=-0.f;
@@ -597,6 +619,21 @@ int wmain(int argc,wchar_t** argv) {
         monitorAxes(pos,roll,page.axes);assert(!page.axes[3]);
         monitorAxes(pos,yaw,page.axes);
         assert(std::abs(page.axes[0]-64.0371f)<.001f&&std::abs(page.axes[5]+133.21055f)<.001f);
+        {
+            const float a[]={1.57079633f,1.57079633f,0};
+            float face[12]{};
+            smallInstance(pos,a,face);
+            assert(std::abs(face[0]-18.68074f)<.001f&&std::abs(face[2]-78.34536f)<.001f);
+            auto bad=upright;bad.m[4]=1;assert(!smallAxes(bad.m,face));
+            assert(smallAxes(upright.m,face));
+            Ray finger{{0,48.34536f,90,1},{0,0,-1,0}};
+            for(float u:{.27f,.5f,.73f})for(float v:{.41f,.57f,.73f,.89f}){
+                finger.origin[0]=(u-.5f)*79.4609f;
+                finger.origin[1]=48.34536f+(.5f-v)*80.645f;
+                auto at=board(face,finger);
+                assert(at.valid()&&std::abs(at.x-u)<.0001f&&std::abs(at.y-v)<.0001f);
+            }
+        }
         // Device centre two metres ahead. Each eye sees the same point
         // at the opposite signed disparity, with the UI stencil depth.
         Transport::Tracking t{};t.valid=1;t.head.orientation.w=1;

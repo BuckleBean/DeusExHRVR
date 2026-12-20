@@ -226,6 +226,9 @@ DeviceSelectiveHands=1
 ; Use the computer monitor and native hacking board for display and pointing.
 ; 0 restores the floating panel on next entry. Requires DeviceLiveView.
 DeviceSurface=1
+; Place keypad and dedicated terminal artwork and pointing on the physical device.
+; 0 restores their floating panel on the next visit. Requires DeviceSurface.
+DeviceKeypadSurface=1
 ; Allow hands in front of the hacking map to cover it. Requires DeviceSurface.
 ; 0 restores the original map depth behavior on the next interaction.
 DeviceBoardDepth=1
@@ -235,14 +238,14 @@ DeviceKeepBoardDepth=1
 ; Hide the outgoing hacking board while Inventory or another tab is open.
 ; 0 restores the previous handoff. Requires DeviceSurface. Read at device entry.
 DeviceHideOutgoingBoard=1
-; Apply hand depth to matched computer and hacking overlays and notices.
+; Apply hand depth to matched device overlays and notices.
 ; 0 restores the previous overlay behavior on next entry. Requires DeviceSurface.
 DevicePanelDepth=1
 ; Place temporary messages above the active screen. Requires DeviceSurface.
 ; 0 restores their original placement on the next interaction.
 DeviceNotifications=1
-; Straighten the saved password on the computer. Requires DeviceSurface.
-; 0 restores the original angle. Keypads keep their original angle.
+; Align saved passwords on computers and put codes beside the keypad.
+; 0 restores the original angle and layout. Requires DeviceSurface.
 DeviceFlatCode=1
 ; Optional login, hand draw, depth and lighting logs, 320 KiB + 3 MiB per run.
 ; Includes one sample on return to play within two seconds of device exit.

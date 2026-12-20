@@ -1988,6 +1988,7 @@ thread_local Snapshot lastWorld;
 thread_local Snapshot uiSnapshot;
 thread_local bool uiDeviceBoard{};
 thread_local bool uiDeviceNotice{};
+thread_local bool uiDeviceCode{};
 thread_local bool uiDrawing{};
 // Hand HUD (HandHud setting; was the quiet marker). 0 = the draw in progress
 // is ordinary HUD; 1 health, 2 energy, 3 ammo = a parked element that
@@ -6357,6 +6358,7 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             const bool status=GetPrivateProfileIntW(L"VR",L"DeviceStatusLog",0,path)==1;
             const auto hooks=base&&(surfaces||trace||status)?DeviceTrace::install(base):0u;
             DeviceSurface::reset(surfaces&&hooks==1);
+            DeviceSurface::keypadEnabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceKeypadSurface",1,path);
             DeviceLogger::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceNotifications",1,path);
             deviceRender.hands=base&&GetPrivateProfileIntW(L"VR",L"DeviceHands",1,path)&&DeviceHands::install();
             deviceRender.selective=GetPrivateProfileIntW(L"VR",L"DeviceSelectiveHands",1,path)!=0;
@@ -9772,11 +9774,13 @@ void __fastcall MatricesHook(void* self,void*) {
     }
     else if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
     else if(uiSnapshot.deviceTag&&DeviceSurface::enabled&&!uiHandTag&&!uiReaderDraw&&!scopeLensPass&&
-            (uiDeviceNotice||DeviceSurface::stage(source,CameraMath::Load(state+0x480),CameraMath::Load(state+0x500)))){
+            (uiDeviceNotice||uiDeviceCode||DeviceSurface::stage(source,CameraMath::Load(state+0x480),CameraMath::Load(state+0x500)))){
         const auto page=DeviceSurface::current(uiSnapshot.deviceTag,GetTickCount64());
         devicePlane=DeviceSurface::overlay(page,uiSnapshot.world,uiSnapshot.tracking,eye,uiSnapshot.scale,clipTransform);
         if(devicePlane&&uiDeviceNotice)
             clipTransform=DeviceSurface::above(clipTransform);
+        if(devicePlane&&uiDeviceCode&&DeviceSurface::smallDisplay(page.resource))
+            clipTransform=DeviceSurface::beside(clipTransform,page.resource==9622);
     }
     else if(!uiHandTag && !fullHud && readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed)) {
         // ReaderOnly: once the moved reader's draws are being recognised, only they go to the hand
@@ -10049,7 +10053,7 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
             // 0x532c70 uses the active target. Confirm the actual viewport
             // and texture before bypassing the HUD transform on the late pass.
             const bool board=kind==DeviceSurface::Kind::Board;
-            const bool monitor=kind==DeviceSurface::Kind::Monitor&&DeviceTrace::monitorTarget(menuBorderMask.TraceContext());
+            const bool monitor=kind==DeviceSurface::Kind::Monitor&&DeviceTrace::monitorTarget(menuBorderMask.TraceContext(),page.resource);
             if(status)status->surface|=board?DeviceStatus::Results::Board:monitor?DeviceStatus::Results::Direct:
                 kind==DeviceSurface::Kind::Monitor?DeviceStatus::Results::WrongTarget:DeviceStatus::Results::OtherMatrix;
             if(board||monitor){
@@ -10097,22 +10101,27 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
         const auto depthRow=*reinterpret_cast<const float* const*>(primitiveState+0x20);
         for(int i=0;i<4;i++)uiReaderDepth[i]=depthRow&&std::isfinite(depthRow[i])?depthRow[i]:0.f;
     }
-    bool noticeDraw=false;
+    bool noticeDraw=false,codeDraw=false;
 #if defined(_M_IX86)
-    if(!readerDraw&&!wheelDraw&&!scopeLensPass&&DeviceLogger::taggedUntil.load(std::memory_order_relaxed)){
+    if(!readerDraw&&!wheelDraw&&!scopeLensPass&&
+       (DeviceLogger::taggedUntil.load(std::memory_order_relaxed)||DeviceCard::taggedUntil.load(std::memory_order_relaxed))){
         auto rows=*reinterpret_cast<const float* const*>(primitiveState+0x1c);
         auto projection=*reinterpret_cast<float**>(state+0x540);
         auto world=reinterpret_cast<float*>(state+0x500);
-        if(rows&&DeviceSurface::noticeRow(rows[7])&&GetTickCount64()<=DeviceLogger::taggedUntil&&
+        const bool code=rows&&DeviceSurface::codeRow(rows[7])&&GetTickCount64()<=DeviceCard::taggedUntil;
+        const bool notice=rows&&DeviceSurface::noticeRow(rows[7])&&GetTickCount64()<=DeviceLogger::taggedUntil;
+        if((code||notice)&&
            DeviceSurface::stage(CameraMath::Load(projection?projection:reinterpret_cast<float*>(state+0x440)),
                                 CameraMath::Load(state+0x480),CameraMath::Load(world))){
+            if(code&&(!snapshot.deviceTag||snapshot.deviceTag!=DeviceCard::taggedPage||
+                      snapshot.deviceTag!=DeviceScreen::session.pointer()))return;
             memcpy(readerSaved,world,64);
-            world[13]=-DeviceSurface::noticeUnits;state[0x544]=1;
-            noticeDraw=true;
+            world[13]=code?-DeviceSurface::codeUnits:-DeviceSurface::noticeUnits;state[0x544]=1;
+            noticeDraw=notice;codeDraw=code;
         }
     }
 #endif
-    const bool movedMovie=readerDraw||wheelDraw||noticeDraw;
+    const bool movedMovie=readerDraw||wheelDraw||noticeDraw||codeDraw;
     if(handHud && !movedMovie)HudIsolationCheck::PrepareFix(self,handFix);
     if(handHud && !handFix.tag && !movedMovie && HudIsolationCheck::verbose)HudIsolationCheck::RadarAreaSample(self);
     // Step 4: the moved reticle movie. Dropped in the eyes; in the lens's view put back and placed
@@ -10139,6 +10148,7 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     uiHandOriginValid=handFix.applied && HudIsolationCheck::DrawOrigin(self,uiHandOrigin,handFix.tag>=5 || handFix.backup)!=0;
     uiLensMarkings=markingsDraw;uiReaderDraw=readerDraw;
     const auto priorNotice=uiDeviceNotice;uiDeviceNotice=noticeDraw;
+    const auto priorCode=uiDeviceCode;uiDeviceCode=codeDraw;
     auto previousWheel=uiWheel;uiWheel=wheelDraw?&ring:nullptr;
 #if defined(_M_IX86)
     DevicePass::Late late(snapshot);
@@ -10154,6 +10164,7 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     menuBorderMask.Restore();
     uiWheel=previousWheel;
     uiDeviceNotice=priorNotice;
+    uiDeviceCode=priorCode;
     uiLensMarkings=false;uiReaderDraw=false;
     if(movedMovie){memcpy(state+0x500,readerSaved,64);state[0x544]=1;}
     if(markingsDraw){memcpy(state+0x500,markingsSaved,64);state[0x544]=1;++markingsLensDrawn;}

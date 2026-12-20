@@ -14,13 +14,22 @@ struct Source {
     Kind kind{};
     uint64_t tick{};
     float axes[12]{};
+    bool meshPose{};
 };
+inline std::atomic<bool> keypadEnabled{};
+inline bool smallDisplay(unsigned id){return id==9622||id==9621;}
+inline unsigned textureSize(unsigned id){return smallDisplay(id)?512u:1024u;}
 inline bool recent(uint64_t time,uint64_t now){return time&&now>=time&&now-time<120;}
 inline bool same(const Source& a,const Source& b){
     return a.tag&&a.tag==b.tag&&a.wrapper==b.wrapper&&a.resource==b.resource&&a.kind==b.kind;
 }
 inline Kind identify(unsigned id,unsigned flags,unsigned caller,unsigned w,unsigned h,unsigned pages){
     using DeviceScreen::Page;
+    if(smallDisplay(id)){
+        const auto owner=id==9622?Page::Keypad:Page::Terminal;
+        return keypadEnabled&&flags==30&&caller==0x701fda&&w==512&&h==512&&
+            pages==(1u<<unsigned(owner))?Kind::Monitor:Kind::Other;
+    }
     if(w!=1024||h!=1024)return Kind::Other;
     if(id==9581&&flags==25&&caller==0x72d79c&&pages==(1u<<unsigned(Page::Hacking)))return Kind::Board;
     if(flags!=30||caller!=0x701fda)return Kind::Other;
@@ -78,6 +87,33 @@ inline void monitorAxes(const float* pos,const float* angles,float* axes){
         -38.61437f*s,38.61437f*c,64.43830f,75.12235f};
     memcpy(axes,fit,sizeof fit);
 }
+// Meshes 11460 and 9619 have the same square display. The face is in
+// local XY. Fit the full UV span, including the inset around the artwork.
+// Only secondary panels use these axes. Native code textures and hits
+// stay on the game's mesh even if the attachment pose is unavailable.
+inline bool smallAxes(const float* m,float* axes){
+    for(int i=0;i<16;i++)if(!std::isfinite(m[i]))return false;
+    if(m[3]||m[7]||m[11]||m[15]!=1)return false;
+    for(int i=0;i<3;++i)for(int j=0;j<=i;++j)
+        if(std::abs(dot(m+i*4,m+j*4)-(i==j?1.f:0.f))>.005f)return false;
+    for(int j=0;j<3;++j){
+        axes[j]=m[12+j]+48.34536f*m[4+j]+8.68074f*m[8+j];
+        axes[4+j]=39.73045f*m[j];
+        axes[8+j]=40.3225f*m[4+j];
+    }
+    axes[3]=1;axes[7]=39.73045f;axes[11]=40.3225f;
+    return true;
+}
+// The game can draw before its first ray query. Use the authored XYZ
+// orientation until we see the actual transform passed to the mesh.
+inline void smallInstance(const float* pos,const float* a,float* axes){
+    const float x=std::sin(a[0]),y=std::sin(a[1]),z=std::sin(a[2]);
+    const float X=std::cos(a[0]),Y=std::cos(a[1]),Z=std::cos(a[2]);
+    const float m[]={Y*Z,X*z+x*y*Z,x*z-X*y*Z,0,
+                     -Y*z,X*Z-x*y*z,x*Z+X*y*z,0,
+                     y,-x*Y,X*Y,0,pos[0],pos[1],pos[2],1};
+    smallAxes(m,axes);
+}
 // Secondary Scaleform movies use the same 1280 x 720 stage (20 units per
 // pixel) with different projections. Preserve each movie's own subrectangle
 // inside the image. Exclude native textures, world geometry and other views.
@@ -114,6 +150,20 @@ inline bool overlay(const Source& page,const Matrix& world,const Transport::Trac
 // Only the tagged MainLogger clip takes this path. Its authored content
 // ends at y=498 on the 720px stage. Leave a gap above the monitor.
 inline constexpr float noticeShift=12000.f;
+inline constexpr float codeShift=18000.f,codeUnits=codeShift*20;
+inline bool codeRow(float y){return std::abs(y-codeUnits)<30000.f;}
+// The keypad code box is about 395 x 148 on a separate 1280 x 720
+// stage. Preserve its aspect, level with the keypad, clear of all keys.
+inline Matrix beside(const Matrix& clip,bool keypad){
+    Matrix m{};
+    m.m[0]=1280.f/512.f;m.m[5]=720.f/512.f;
+    m.m[10]=m.m[15]=1;
+    // The authored keypad box spans x=767..1164, y=437..585.
+    // Terminal codes use the same clip at (350,100) instead of (1135,440).
+    m.m[12]=1.12f-((keypad?767.f:-18.f)-640.f)/256.f;
+    m.m[13]=((keypad?511.f:171.f)-360.f)/256.f;
+    return CameraMath::Multiply(m,clip);
+}
 inline constexpr float noticeUnits=20.f*noticeShift;
 inline bool noticeRow(float y){return std::abs(y-noticeUnits)<30000.f;}
 inline Matrix above(const Matrix& clip){
@@ -206,7 +256,17 @@ inline void observe(const Source& s){
     std::lock_guard lock(guard);
     if(!enabled||!s.tag||s.tag!=DeviceScreen::session.pointer())return;
     if(!same(s,page)){latest={};driven={};confirmedBoard=0;}
+    else if(page.meshPose&&recent(page.tick,s.tick)){page.tick=s.tick;return;}
     page=s;
+}
+inline void meshPlacement(const Source& s,const float* matrix){
+    if(!smallDisplay(s.resource)||!matrix)return;
+    float fit[12]{};
+    if(!smallAxes(matrix,fit))return;
+    std::lock_guard lock(guard);
+    if(!enabled||!same(s,page)||s.tag!=DeviceScreen::session.pointer())return;
+    memcpy(page.axes,fit,sizeof fit);
+    page.meshPose=true;
 }
 inline Source current(unsigned tag,uint64_t now){
     if(!enabled||!tag||tag!=DeviceScreen::session.pointer())return {};
