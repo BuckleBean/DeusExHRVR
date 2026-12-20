@@ -651,9 +651,15 @@ retain their usual view.
 
 **Tracked hands at devices** (`[VR] DeviceHands=1`, default). Matching
 player views share one tracked pose per frame, including the arms and body
-when enabled. Each view still gets its own draw. The mod can retry at
-scene close if the model was unavailable earlier.
+when enabled. The mod can retry at scene close if the model was unavailable earlier.
 Set `DeviceHands=0` to rely on the game's normal player draw on the next interaction.
+
+**Selective device draws** (`[VR] DeviceSelectiveHands=1`, default). After a
+successful player request or its retry, skip later automatic copies of that
+same tracked player. Earlier copies and genuine game requests remain eligible.
+If the game skips its player request, the usual fallback remains available.
+Set `DeviceSelectiveHands=0` for the previous per-view behavior on the next
+interaction. Requires `DeviceHands=1`. Screen placement and controls stay the same.
 
 **Computer screens and hacking** (`[VR] DeviceSurface=1`, default). Recognized computer
 pages draw directly on the monitor. The hacking board stays where the game places
@@ -684,13 +690,17 @@ The virtual screen also remains available when the camera or player cannot be id
 `HandDiagnosticLog=1`, the camera log reports stereo pairs, hand poses, hidden weapon
 draws and frame masks on exit.
 
-**Login and hand diagnostic** (`[VR] DeviceStatusLog=0`, default off).
+**Login, hand and rendering diagnostic** (`[VR] DeviceStatusLog=0`, default off).
 Set to `1` to record page changes, login visibility, saved-card alignment,
 monitor matching and hand and body draw decisions in live device views.
-The game folder gets one rolling 320 KiB `DeusExHRVR-deviceStatus-*.bin`
-file per run while enabled. No images, credentials, text, controller poses
-or button presses are saved. Set to `0` to stop. Read at each device entry,
-independently of DeviceTrace and the buffer diagnostic.
+The game folder gets a rolling 320 KiB `DeusExHRVR-deviceStatus-*.bin`
+and a 3 MiB `DeusExHRVR-devicePass-*.bin` per enabled run. The second file
+samples draw order, lighting resources, eye targets, depth and stencil state
+on page changes and about once per second. It also samples one tracking
+update on return to gameplay within two seconds of exit. No images, credentials,
+text, controller poses, button presses or process addresses are saved. Set
+to `0` to disable both files at the next device entry. Independent of
+DeviceTrace, SlowFrameLog and the buffer diagnostic.
 
 **Device placement trace** (`[VR] DeviceTrace=0`, default off). Set to `1` for
 the next live computer, keypad or hacking visit. This samples the camera, eye

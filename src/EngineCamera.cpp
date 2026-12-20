@@ -38,6 +38,9 @@
 #include "DeviceScreen.h"
 #include "DeviceTraceNative.h"
 #include "DeviceStatus.h"
+#if defined(_M_IX86)
+#include "DevicePass.h"
+#endif
 #include "EngineCamera.h"
 #include "DialogueCamera.h"
 #include "CameraMath.h"
@@ -1839,6 +1842,8 @@ struct Snapshot {
     uint64_t deviceFrame{};
     unsigned deviceScene{};
     bool handsBusy{},handsQueued{}; // builder flags for this scene, under stateMutex
+    bool handsRequested{};
+    unsigned handSource{}; // DeviceStatus::Source, retained for the render worker
     bool hideDeviceBorder{};
     bool immersiveScoped{};
     uintptr_t managerAddress{};
@@ -1879,6 +1884,7 @@ struct Prepared {
     PoseKey key{};
     unsigned char* data{};
     std::weak_ptr<BodyView::Packet> body;
+    bool playerQueued{};
 };
 }
 #endif
@@ -1892,6 +1898,7 @@ struct DeviceRender {
     void* weaponInstance{};
     bool hideBorder{};
     bool hands{};
+    bool selective{true};
     unsigned sceneCount{};
     unsigned pairs{},incomplete{};
 };
@@ -6284,6 +6291,7 @@ void EndDeviceViewLocked(){
 #if defined(_M_IX86)
     DeviceLogger::enabled=false;
     DeviceCard::enabled=false;
+    DevicePass::end();
     if(DeviceStatus::live()){
         DeviceStatus::event(DeviceStatus::Gate,unsigned(frameId.load()),0,screenReasons,
             unsigned(cameraModeIndex.load()),unsigned(activeCameraIsPlayer.load())|(unsigned(conversationCamera.load()!=nullptr)<<1));
@@ -6326,8 +6334,10 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             DeviceSurface::reset(surfaces&&hooks==1);
             DeviceLogger::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceNotifications",1,path);
             deviceRender.hands=base&&GetPrivateProfileIntW(L"VR",L"DeviceHands",1,path)&&DeviceHands::install();
+            deviceRender.selective=GetPrivateProfileIntW(L"VR",L"DeviceSelectiveHands",1,path)!=0;
             DeviceCard::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceFlatCode",1,path);
             DeviceStatus::begin(status,unsigned(frameId.load()),hooks,deviceRender.hands);
+            DevicePass::begin(DeviceStatus::live());
             if(base&&trace){
                 DeviceTrace::begin(DeviceScreen::session.pointer(),unsigned(frameId.load()),hooks,
                     screenReasons,cameraModeIndex.load(),DeviceTrace::owners());
@@ -8085,6 +8095,10 @@ void __fastcall RenderStateHook(void* self,void*) {
                           state[0x5ea]?0:1);
     if(effectsCapture)shaderTrace.Record(state,drawing.active);
     if(uiDrawing)ApplyMenuBorder(state);
+#if defined(_M_IX86)
+    if(DevicePass::current)
+        DevicePass::bound(menuBorderMask.TraceContext(),state[0x5ea]?0:1,shader,EffectShader::UsesCentreViewMatrix(shader));
+#endif
     // Upload copied the corrected constants. Restore the engine's centre-view
     // copy so subsequent draws/eyes cannot accumulate the eye transform.
     if(instance){memcpy(instance,saved.m,64);state[0x5c8]=1;state[0x1c]=1;}
@@ -9478,13 +9492,20 @@ void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* st
     // Count only selected draws actually forwarded. Extra body geometry
     // has a private render descriptor, hand runs retain the original.
     const auto emit=[&](void* item,void* dev,void* st,void* data,bool both){
+        if(!DevicePass::current&&!DeviceStatus::drawing){
+            originalModelDraw(item,dev,st,data,both);return;
+        }
+        const bool selected=data&&item!=self;
+        const bool hand=selected&&static_cast<unsigned*>(item)[3]==static_cast<unsigned*>(self)[3];
+        DevicePass::Mark mark(selected?(hand?DevicePass::Hand:DevicePass::Body):DevicePass::Kind{},
+            selected&&DevicePass::current?static_cast<void**>(self)[6]:nullptr);
         originalModelDraw(item,dev,st,data,both);
         auto result=DeviceStatus::drawing;
-        if(!result||!data||item==self)return;
+        if(!result||!selected)return;
         const auto graphics=DeviceTrace::link(reinterpret_cast<void*>(VA(0x12ab940)),0);
         unsigned char eye{};
         const unsigned bit=DeviceTrace::read(DeviceTrace::link(graphics,0x150),0x5ea,&eye,1)?(eye?1u:2u):4u;
-        if(static_cast<unsigned*>(item)[3]==static_cast<unsigned*>(self)[3])result->hands|=bit;
+        if(hand)result->hands|=bit;
         else result->body|=bit;
     };
     if(BodyView::draw(self,device,state,stream,twice,frame,emit,
@@ -9602,6 +9623,9 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     }
     drawnEyes=0;
     DeviceStatus::Scope status(drawing.active&&drawing.deviceTag&&!scopeLensPass&&DeviceStatus::live());
+#if defined(_M_IX86)
+    DevicePass::SceneScope passLog(drawing.active&&!scopeLensPass,drawing,static_cast<unsigned char*>(self)-4,pass);
+#endif
     SlowFrame::Span drawTime(SlowFrame::SceneDraw,0,drawing.slowSequence,drawing.active&&!scopeLensPass);
     if(drawTime.token)drawTime.frame=frameId.load()+1;
     const bool gpuDraw=drawTime.token&&SlowFrame::gpu.beginDraw(drawTime.frame-1,drawTime.seq,scopeLensProbe);
@@ -9651,6 +9675,7 @@ void __fastcall MatricesHook(void* self,void*) {
     if(uiDeviceBoard&&source.m[11]==1&&source.m[15]==0){
         auto p=DeviceSurface::boardProjection(source,uiSnapshot.tracking,eye,uiSnapshot.scale,effectsFix&&eyeViewFix);
 #if defined(_M_IX86)
+        DevicePass::projected(eye,p.m,true);
         if(DeviceTrace::currentProbe){
             const CameraMath::Matrix noPanel{};
             DeviceTrace::currentProbe->matrices(source.m,p.m,noPanel.m,state);
@@ -9854,6 +9879,7 @@ void __fastcall MatricesHook(void* self,void*) {
     }
     auto projected=CameraMath::Multiply(source,clipTransform);
 #if defined(_M_IX86)
+    DevicePass::projected(eye,projected.m,false);
     if(DeviceTrace::currentProbe)DeviceTrace::currentProbe->matrices(source.m,projected.m,clipTransform.m,state);
 #endif
     auto stereoEnabled=state[0x5e9];
@@ -9942,6 +9968,8 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
                 const auto prior=uiDrawing,priorBoard=uiDeviceBoard;
                 const auto saved=uiSnapshot;
                 uiDrawing=uiDeviceBoard=board;
+                DevicePass::Late late(snapshot);
+                DevicePass::Mark mark(board?DevicePass::Board:DevicePass::Monitor);
                 if(board){uiSnapshot=snapshot;MatricesHook(state,nullptr);}
                 originalPrimitive(self,stream,backBeforeFront,flags);
                 menuBorderMask.Restore();
@@ -10022,6 +10050,11 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     uiLensMarkings=markingsDraw;uiReaderDraw=readerDraw;
     const auto priorNotice=uiDeviceNotice;uiDeviceNotice=noticeDraw;
     auto previousWheel=uiWheel;uiWheel=wheelDraw?&ring:nullptr;
+#if defined(_M_IX86)
+    DevicePass::Late late(snapshot);
+    DevicePass::Mark mark(snapshot.deviceTag&&!scopeLensPass&&!uiHandTag&&!uiReaderDraw&&!uiWheel&&!uiLensMarkings?
+        (noticeDraw?DevicePass::Notice:DevicePass::Panel):DevicePass::Kind{});
+#endif
     MatricesHook(state,nullptr);
     originalPrimitive(self,stream,backBeforeFront,flags);
     menuBorderMask.Restore();
@@ -10050,6 +10083,9 @@ void __cdecl StereoHook(float* projection,bool firstEye,float width,float plane)
         unsigned eye=firstEye?0:1;
         auto source=CameraMath::Load(projection);
         auto p=effectsFix&&eyeViewFix?CameraMath::EyeFrustum(source,drawing.tracking,eye):CameraMath::EyeProjection(source,drawing.tracking,eye,drawing.scale);
+#if defined(_M_IX86)
+        DevicePass::stereo(eye,p.m);
+#endif
         if(DeviceTrace::live())DeviceTrace::projection(eye,unsigned(drawing.tracking.id),drawing.deviceTag,
             effectsFix&&eyeViewFix,source.m,p.m);
         memcpy(projection,p.m,64);drawnEyes|=1u<<eye;

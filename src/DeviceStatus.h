@@ -12,7 +12,8 @@ namespace DeviceStatus {
 enum Event : unsigned { Begin=1,End,Page,Movie,Login,Card,Player,Submit,Draw,Surface,Gate };
 enum Outcome : unsigned { Queued=1,Already,Unsupported,Inactive,Suspended,Far,NoSample,
     NoGrip,OtherView,StalePage,WrongPlayer,WrongPose,Owner,Instance,Model,Skeleton,
-    Masks,Allocation,Bones,Palette,InProgress };
+    Masks,Allocation,Bones,Palette,InProgress,SkippedCopy };
+enum Source : unsigned { NoSource, ActorRequest, ActorRetry, Automatic, Suppressed };
 struct Row {
     LONG serial;
     DWORD ms,tag,pages,kind,frame,scene,a,b,c;

@@ -23,7 +23,7 @@ struct PoseScope {
     }
 };
 
-DeviceStatus::Outcome enqueue(void* renderer,PoseKey key,Prepared& pose){
+DeviceStatus::Outcome enqueue(void* renderer,PoseKey key,Prepared& pose,bool player,bool selective){
     auto owner=key.owner;
     // Re-resolve the selected outfit and its live render instance just as
     // 60C9B0 does. Require the back-reference and both renderer identities.
@@ -73,6 +73,10 @@ DeviceStatus::Outcome enqueue(void* renderer,PoseKey key,Prepared& pose){
     const bool reuse=pose.data&&pose.key==key&&
         HandOnlyGeometry::Match(uintptr_t(pose.data),now)==plan&&
         (!key.mode||plan->human||scope.actor.reuseDevice(pose.body,uintptr_t(pose.data),uintptr_t(instance),now));
+    // Only suppress a later automatic copy. Keep every native actor request,
+    // including a retry of a failed request. For arms/body require evidence
+    // that the mesh also reached material admission. A pose alone isn't enough.
+    if(selective&&!player&&reuse&&pose.playerQueued)return DeviceStatus::SkippedCopy;
     // Same frame allocator, layout and lifetime as 5380D0. 5412D0 queues
     // the palette pointer at skin+10, never the local skin wrapper.
     const auto bytes=16+80*n;
@@ -105,6 +109,8 @@ DeviceStatus::Outcome enqueue(void* renderer,PoseKey key,Prepared& pose){
     restore.slot=viewMasks;
     submit(instance,skin);
     if(!reuse)pose={key,data,scope.actor.hold};
+    if(player&&(!key.mode||plan->human||(scope.actor.hold&&scope.actor.hold->submitted.load())))
+        pose.playerQueued=true;
     return DeviceStatus::Queued;
 }
 // Only the device player uses this route. The game can call the actor for a
@@ -115,8 +121,10 @@ void complete(void* renderer,bool fromActor=false){
     const auto frame=at<unsigned>(renderer,0x58);
     const auto id=(uint64_t(uintptr_t(renderer))<<32)|frame;
     auto key=link(renderer,0x7c);
+    unsigned source=fromActor?ActorRequest:Automatic;
+    bool selective=false;
     const auto report=[&](Outcome result,unsigned ordinal=0,unsigned mode=0){
-        event(fromActor?DeviceStatus::Player:DeviceStatus::Submit,frame,ordinal,result,mode);
+        event(fromActor?DeviceStatus::Player:DeviceStatus::Submit,frame,ordinal,result,mode,source);
     };
     if(handDrawing||wheelHandDrawing||!originalSkeleton||HandDrawDiagnostic::hookStatus!=1||
        controllerHandsForceFallback||at<uintptr_t>(renderer,0)!=VA(0xa976fc)||
@@ -140,13 +148,16 @@ void complete(void* renderer,bool fromActor=false){
         if(scene->playerInstance!=current.playerInstance){report(WrongPlayer,ordinal);return;}
         if(scene->deviceFrame!=id||scene->tracking.id!=sample.grips.id){report(WrongPose,ordinal);return;}
         if(scene->handsQueued||scene->handsBusy){report(scene->handsQueued?Already:InProgress,ordinal);return;}
+        if(fromActor)scene->handsRequested=true;
+        else if(scene->handsRequested)source=ActorRetry;
+        selective=deviceRender.selective;
         request.frame=id;request.tracking=sample.grips.id;request.tag=tag;
         request.owner=scene->playerInstance;request.scale=scene->scale;
         request.mode=BodyView::mode.load();
         pose=deviceRender.pose;
         scene->handsBusy=true;
     }
-    const auto result=enqueue(renderer,request,pose);
+    const auto result=enqueue(renderer,request,pose,source!=Automatic,selective);
     {
         std::lock_guard lock(stateMutex);
         // The engine can recycle an address. Never write a completion into a
@@ -155,6 +166,8 @@ void complete(void* renderer,bool fromActor=false){
         if(scene&&scene->deviceFrame==id&&scene->deviceScene==ordinal&&scene->deviceTag==tag){
             scene->handsBusy=false;
             scene->handsQueued=result==Queued;
+            if(result==Queued)scene->handSource=source;
+            else if(result==SkippedCopy)scene->handSource=Suppressed;
             if(result==Queued&&wheelSample.frame==id&&tag==DeviceScreen::session.pointer())
                 deviceRender.pose=pose;
         }
