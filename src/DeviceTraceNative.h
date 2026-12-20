@@ -1,6 +1,7 @@
 #pragma once
 #include "DeviceTrace.h"
 #include "DeviceScreen.h"
+#include "DeviceStatus.h"
 #include "DeviceSurface.h"
 #include "CameraMath.h"
 #include <d3d11.h>
@@ -118,6 +119,9 @@ inline HitFn originalBoard{},originalSurface{};
 // to the live movie. No wrapper is retained by the renderer.
 inline bool (*moveLogger)(void*,double&){};
 inline void (*restoreLogger)(void*,double){};
+struct Rotation {char path[224]{};double home{};};
+inline void (*beforeCard)(void*,const Origin&,Rotation&){};
+inline void (*restoreCard)(void*,const Rotation&){};
 inline bool monitor(void* component,void* movie){
     if(!component||link(component,4)!=movie||va(link(component,0))!=0xaaebe0)return false;
     auto draw=link(component,8);
@@ -159,15 +163,19 @@ inline unsigned __fastcall movieHook(void* self,void*,unsigned a,unsigned b){
     const auto id=active.load();
     const auto caller=va(_ReturnAddress());
     const bool place=DeviceSurface::enabled&&(caller==0x701fda||caller==0x72d79c);
-    if(!id&&!place)return originalMovie(self,a,b);
+    const bool status=DeviceStatus::live()&&caller==0x701fda;
+    if(!id&&!place&&!status)return originalMovie(self,a,b);
     const auto o=origin(id,self,caller);
     if(place)observeMovie(self,o);
+    Rotation card{};
+    if((place||status)&&beforeCard&&restoreCard)beforeCard(self,o,card);
     double home{};
     const bool moved=place&&moveLogger&&restoreLogger&&moveLogger(self,home);
     const auto saved=producer;
     if(id)producer=o;
     const unsigned result=originalMovie(self,a,b);
     if(moved)restoreLogger(self,home);
+    if(card.path[0])restoreCard(self,card);
     if(!id)return result;
     const auto current=producer;producer=saved;
     inspect(self,current);

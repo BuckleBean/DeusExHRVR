@@ -37,6 +37,7 @@
 #include "MenuBorder.h"
 #include "DeviceScreen.h"
 #include "DeviceTraceNative.h"
+#include "DeviceStatus.h"
 #include "EngineCamera.h"
 #include "DialogueCamera.h"
 #include "CameraMath.h"
@@ -1833,6 +1834,9 @@ struct Snapshot {
     Transport::Pose menuAnchor{};
     bool menuAnchored{};
     uint32_t deviceTag{};
+    uint64_t deviceFrame{};
+    unsigned deviceScene{};
+    bool handsBusy{},handsQueued{}; // builder flags for this scene, under stateMutex
     bool hideDeviceBorder{};
     bool immersiveScoped{};
     uintptr_t managerAddress{};
@@ -1863,7 +1867,7 @@ struct DeviceRender {
     void* weaponInstance{};
     bool hideBorder{};
     bool hands{};
-    uint64_t handsFrame=UINT64_MAX;
+    unsigned sceneCount{};
     unsigned pairs{},incomplete{};
 };
 DeviceRender deviceRender; // stateMutex
@@ -6155,7 +6159,8 @@ void* WheelWrapper(void* self){
     return HudIsolationCheck::LiveWrapper(*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+0x20));
 }
 #if defined(_M_IX86)
-namespace DeviceHands {bool install();}
+namespace DeviceHands {bool install();void complete(void*,bool);}
+#include "DeviceCard.inl"
 namespace DeviceLogger {
 std::atomic<bool> enabled{};
 std::atomic<uint64_t> taggedUntil{};
@@ -6199,6 +6204,7 @@ void restore(void* live,double home){
 void MovieAfterUpdate(void* self){
 #if defined(_M_IX86)
     DeviceLogger::observe(self);
+    DeviceCard::observe(self);
 #endif
     if(!self||self!=wheelMovie.owner){ReaderAfterUpdate(self);return;}
     wheelMovie.Update(WheelWrapper(self),HudIsolationCheck::Read,HudIsolationCheck::Write,
@@ -6252,6 +6258,12 @@ void EndDeviceViewLocked(){
     if(!DeviceScreen::session.live.exchange(false))return;
 #if defined(_M_IX86)
     DeviceLogger::enabled=false;
+    DeviceCard::enabled=false;
+    if(DeviceStatus::live()){
+        DeviceStatus::event(DeviceStatus::Gate,unsigned(frameId.load()),0,screenReasons,
+            unsigned(cameraModeIndex.load()),unsigned(activeCameraIsPlayer.load())|(unsigned(conversationCamera.load()!=nullptr)<<1));
+        DeviceStatus::end(unsigned(frameId.load()),screenReasons);
+    }
 #endif
     DeviceSurface::reset(false);
     if(DeviceTrace::live())DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1]);
@@ -6284,10 +6296,13 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
 #if defined(_M_IX86)
             const bool surfaces=GetPrivateProfileIntW(L"VR",L"DeviceSurface",1,path)!=0;
             const bool trace=DeviceTrace::enabled(path);
-            const auto hooks=base&&(surfaces||trace)?DeviceTrace::install(base):0u;
+            const bool status=GetPrivateProfileIntW(L"VR",L"DeviceStatusLog",0,path)==1;
+            const auto hooks=base&&(surfaces||trace||status)?DeviceTrace::install(base):0u;
             DeviceSurface::reset(surfaces&&hooks==1);
             DeviceLogger::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceNotifications",1,path);
             deviceRender.hands=base&&GetPrivateProfileIntW(L"VR",L"DeviceHands",1,path)&&DeviceHands::install();
+            DeviceCard::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceFlatCode",1,path);
+            DeviceStatus::begin(status,unsigned(frameId.load()),hooks,deviceRender.hands);
             if(base&&trace){
                 DeviceTrace::begin(DeviceScreen::session.pointer(),unsigned(frameId.load()),hooks,
                     screenReasons,cameraModeIndex.load(),DeviceTrace::owners());
@@ -6314,6 +6329,7 @@ void WheelCameraLocked(const Transport::Tracking& live){
     view=current;
     if(device){
         view.active=true;view.deviceTag=device;
+        view.deviceFrame=wheelSample.frame;deviceRender.sceneCount=0;
         view.hideDeviceBorder=deviceRender.hideBorder;
         view.originalWorld=deviceRender.native;
     }
@@ -6441,11 +6457,24 @@ void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
         if(wheelHandsPending||menuLivePending||DeviceScreen::session.live){
             auto instance=*reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8);
             float scale{};
+#if defined(_M_IX86)
+            void* renderer{};
+#endif
             {
                 std::lock_guard lock(stateMutex);
                 if(PausedHandsLocked() && instance==current.playerInstance)scale=current.scale;
+#if defined(_M_IX86)
+                // One owner for the tracked player mesh in device mode. A
+                // normal actor visit and the end of the scene can both ask
+                // for it, but only this player view can consume its draw.
+                if(scale>0&&deviceRender.hands&&!controllerHandsForceFallback&&DeviceViewLocked())
+                    renderer=reinterpret_cast<void*>(uintptr_t(WheelSampleFrame()>>32));
+#endif
             }
             if(scale>0){
+#if defined(_M_IX86)
+                if(renderer){DeviceHands::complete(renderer,true);return;}
+#endif
                 if(HandDrawDiagnostic::hookStatus.load()==1)
                     SubmitHandActor(self,matrix,args,instance,scale,true);
                 return;
@@ -6700,7 +6729,6 @@ void LeftHandedSummary() {
 }
 bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n) {
     CameraMath::Matrix target{},leftTarget{};bool leftValid=false;uint32_t gripBits{};
-    uint64_t deviceFrame=UINT64_MAX;
     const bool wheel=wheelHandDrawing;
 #if defined(_M_IX86)
     BodyView::Input body{};
@@ -6711,7 +6739,6 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         const auto& tracking=wheel?WheelSampleLocked().grips:current.tracking;
         const auto now=GetTickCount64();
         const bool device=wheel&&DeviceViewLocked()&&wheelSample.camera.active;
-        if(device&&deviceRender.hands)deviceFrame=wheelSample.frame;
         if(!requested || (!device&&(!current.active||screenReasons)) || !referenceValid || current.scale!=handDrawScale ||
            !ModelHandAlignment::GripTarget(tracking,now,current.controllerBase,reference,current.scale,target)) {
             if(DiagnosticOptions::hands)++modelHandNoGrip;return false;
@@ -6873,10 +6900,6 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
 
     if(DiagnosticOptions::hands){++modelHandApplied;if(wheel)++wheelHandPoses;}
     if(wheel&&DeviceTrace::live())++DeviceTrace::applied;
-    if(deviceFrame!=UINT64_MAX){
-        std::lock_guard lock(stateMutex);
-        if(deviceRender.hands&&wheelSample.frame==deviceFrame)deviceRender.handsFrame=deviceFrame;
-    }
     return true;
 }
 void __cdecl SkeletonHook(void* model,void* bones,uint32_t flags,uint32_t count,void* state) {
@@ -9356,6 +9379,8 @@ void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* d
     void* result=originalCreate(self,viewport,target,depth,source,sourceDepth,flags);
     {
         std::lock_guard lock(stateMutex);
+        if(snapshot.deviceTag&&snapshot.active&&result&&viewport)
+            snapshot.deviceScene=++deviceRender.sceneCount;
         if(snapshot.active && result) {scenes.Store(result,snapshot,frameId.load()+1);++taggedScenes;}
         else scenes.Erase(result);
         if(trace.fov>0 && trace.farZ>1000){trace.frame=frameId.load()+1;trace.tick=GetTickCount64();trace.scene=reinterpret_cast<uintptr_t>(result);trace.cached=uint32_t(scenes.Size());Trace(trace);}
@@ -9378,10 +9403,24 @@ ModelDraw originalModelDraw{};
 void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* stream,bool twice) {
     auto frame=frameId.load();
 #if defined(_M_IX86)
-    if(BodyView::draw(self,device,state,stream,twice,frame,originalModelDraw,
+    // Count only selected draws actually forwarded. Extra body geometry
+    // has a private render descriptor, hand runs retain the original.
+    const auto emit=[&](void* item,void* dev,void* st,void* data,bool both){
+        originalModelDraw(item,dev,st,data,both);
+        auto result=DeviceStatus::drawing;
+        if(!result||!data||item==self)return;
+        const auto graphics=DeviceTrace::link(reinterpret_cast<void*>(VA(0x12ab940)),0);
+        unsigned char eye{};
+        const unsigned bit=DeviceTrace::read(DeviceTrace::link(graphics,0x150),0x5ea,&eye,1)?(eye?1u:2u):4u;
+        if(static_cast<unsigned*>(item)[3]==static_cast<unsigned*>(self)[3])result->hands|=bit;
+        else result->body|=bit;
+    };
+    if(BodyView::draw(self,device,state,stream,twice,frame,emit,
                       drawing.active&&!scopeLensPass?drawing.tracking.id:0))return;
+#else
+    const auto emit=originalModelDraw;
 #endif
-    if(!FullBodyTrace::select(self,device,state,stream,twice,frame,originalModelDraw)) {
+    if(!FullBodyTrace::select(self,device,state,stream,twice,frame,emit)) {
         originalModelDraw(self,device,state,stream,twice);
         if(DiagnosticOptions::hands)HandDrawDiagnostic::Observe(self,stream,twice,frame);
     }
@@ -9486,7 +9525,15 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
         }
     }
     drawnEyes=0;
+    DeviceStatus::Scope status(drawing.active&&drawing.deviceTag&&!scopeLensPass&&DeviceStatus::live());
     originalDraw(self,pass,other);
+    if(DeviceStatus::drawing){
+        const auto& result=status.value;
+        DeviceStatus::event(DeviceStatus::Draw,unsigned(drawing.deviceFrame),drawing.deviceScene,
+            result.hands,result.body,drawnEyes|(drawing.handsQueued?8u:0u)|(pass<<8));
+        if(result.surface)DeviceStatus::event(DeviceStatus::Surface,unsigned(drawing.deviceFrame),
+            drawing.deviceScene,result.surface,drawnEyes,drawing.deviceTag);
+    }
     if(drawing.active && drawnEyes) {
         lastWorld=drawing;
         // The lens scope probe's extra replay records the view for its own HUD pieces
@@ -9797,6 +9844,7 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
         const auto page=DeviceSurface::current(snapshot.deviceTag,now);
         const auto projection=*reinterpret_cast<float**>(state+0x540);
         float rows[8]{};
+        auto status=DeviceStatus::drawing;
         if(page.tag&&DeviceTrace::read(DeviceTrace::link(primitiveState,0x20),0,rows,sizeof rows)){
             const auto kind=DeviceSurface::classify(page,snapshot.deviceTag,now,rows,
                 CameraMath::Load(projection?projection:reinterpret_cast<float*>(state+0x440)),
@@ -9804,7 +9852,10 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
             // 0x532c70 uses the active target. Confirm the actual viewport
             // and texture before bypassing the HUD transform on the late pass.
             const bool board=kind==DeviceSurface::Kind::Board;
-            if(board||(kind==DeviceSurface::Kind::Monitor&&DeviceTrace::monitorTarget(menuBorderMask.TraceContext()))){
+            const bool monitor=kind==DeviceSurface::Kind::Monitor&&DeviceTrace::monitorTarget(menuBorderMask.TraceContext());
+            if(status)status->surface|=board?DeviceStatus::Results::Board:monitor?DeviceStatus::Results::Direct:
+                kind==DeviceSurface::Kind::Monitor?DeviceStatus::Results::WrongTarget:DeviceStatus::Results::OtherMatrix;
+            if(board||monitor){
                 const auto prior=uiDrawing,priorBoard=uiDeviceBoard;
                 const auto saved=uiSnapshot;
                 uiDrawing=uiDeviceBoard=board;
@@ -9815,7 +9866,7 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
                 if(board){state[0x546]=1;originalMatrices(state);}
                 return;
             }
-        }
+        }else if(status)status->surface|=page.tag?DeviceStatus::Results::NoRows:DeviceStatus::Results::OldOrMissing;
     }
 #endif
     // ReaderOnly: a draw of the moved reader movie is put back by a World translation that undoes
@@ -10120,6 +10171,7 @@ void __cdecl NoteScreen(int index,void* self) {
     bool open=index%2==0;
     if(index>=8){
         DeviceScreen::session.movie(DeviceScreen::Page((index-8)/2),open,self);
+        DeviceStatus::event(DeviceStatus::Page,unsigned(frameId.load()),0,unsigned((index-8)/2),open);
         if(DeviceTrace::live())DeviceTrace::page(DeviceScreen::session.serial.load(),(index-8)/2,open,self,DeviceTrace::owners());
         return;
     }
@@ -10381,6 +10433,8 @@ void Install() {
         TerminalKeyboard::Install(base,hudConfig);
         DeviceTrace::moveLogger=&DeviceLogger::move;
         DeviceTrace::restoreLogger=&DeviceLogger::restore;
+        DeviceTrace::beforeCard=&DeviceCard::before;
+        DeviceTrace::restoreCard=&DeviceCard::restore;
         InstallInstanceBuffer(hudConfig);
         if(DeviceTrace::enabled(hudConfig)||GetPrivateProfileIntW(L"VR",L"DeviceSurface",1,hudConfig))
             DeviceTrace::install(base);

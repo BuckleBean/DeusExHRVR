@@ -12,6 +12,10 @@ public:
     Snapshot Find(void* scene) const {
         auto it=entries.find(scene);return it==entries.end()?Snapshot{}:it->second.snapshot;
     }
+    // Only valid under the caller's lock. Do not retain across engine calls.
+    Snapshot* FindMutable(void* scene) {
+        auto it=entries.find(scene);return it==entries.end()?nullptr:&it->second.snapshot;
+    }
     void Erase(void* scene) { entries.erase(scene); }
     size_t Size() const { return entries.size(); }
     void Complete(uint64_t frame) {

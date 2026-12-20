@@ -23,37 +23,37 @@ struct PoseScope {
     }
 };
 
-void enqueue(void* renderer,void* owner,float scale,uint32_t frame){
+DeviceStatus::Outcome enqueue(void* renderer,void* owner,float scale,uint32_t frame){
     // Re-resolve the selected outfit and its live render instance just as
     // 60C9B0 does. Require the back-reference and both renderer identities.
     uint32_t model{},bones{};
-    if(!NativeHandWeapon::OwnerModel(uintptr_t(owner),HandMeshDiagnostic::Read,model,bones))return;
+    if(!NativeHandWeapon::OwnerModel(uintptr_t(owner),HandMeshDiagnostic::Read,model,bones))return DeviceStatus::Owner;
     auto actor=link(owner,0x23c);
     const auto index=at<int8_t>(owner,0x220);
-    if(index<0||index>31||at<uintptr_t>(actor,0)!=VA(0xaaf48c)||link(actor,8)!=owner)return;
+    if(index<0||index>31||at<uintptr_t>(actor,0)!=VA(0xaaf48c)||link(actor,8)!=owner)return DeviceStatus::Owner;
     auto instance=link(link(actor,0x14),4u*index);
     auto nativeSkin=link(actor,0x24);
     const auto device=uintptr_t(renderer)-0x10;
     if(at<uintptr_t>(instance,0)!=VA(0xa97bac)||at<uintptr_t>(instance,0x4c)!=device||
        !link(instance,0x2c)||at<uintptr_t>(nativeSkin,0)!=VA(0xa97524)||
-       at<uintptr_t>(nativeSkin,0x18)!=device)return;
+       at<uintptr_t>(nativeSkin,0x18)!=device)return DeviceStatus::Instance;
     auto plan=HandOnlyGeometry::Prepare(reinterpret_cast<void*>(model));
-    if(!plan||at<uintptr_t>(instance,4)!=plan->render)return;
+    if(!plan||at<uintptr_t>(instance,4)!=plan->render)return DeviceStatus::Model;
     const auto n=plan->boneCount;
     auto skeleton=link(reinterpret_cast<void*>(model),0x68);
-    if(!skeleton||at<unsigned>(skeleton,0)!=n||!link(skeleton,4))return;
+    if(!skeleton||at<unsigned>(skeleton,0)!=n||!link(skeleton,4))return DeviceStatus::Skeleton;
 
     // First-person groups only. Keep the player's visibility, shared skin,
     // and material data intact even if the game has hidden all groups.
     const auto groups=at<uint16_t>(reinterpret_cast<void*>(plan->mesh),0x64);
-    if(!groups||groups>25)return;
+    if(!groups||groups>25)return DeviceStatus::Masks;
     auto masks=link(instance,0x24);
     auto source=link(reinterpret_cast<void*>(plan->render),0x3c);
     unsigned local[25][4]{},normal[25][4]{};
-    if(!DeviceTrace::read(masks,0,local,groups*16)||!DeviceTrace::read(source,0,normal,groups*16))return;
+    if(!DeviceTrace::read(masks,0,local,groups*16)||!DeviceTrace::read(source,0,normal,groups*16))return DeviceStatus::Masks;
     for(unsigned i=0;i<groups;++i){
         auto visibility=at<unsigned>(reinterpret_cast<void*>(plan->groups),64*i+32);
-        if(visibility!=1&&visibility!=2)return;
+        if(visibility!=1&&visibility!=2)return DeviceStatus::Masks;
         local[i][0]=(local[i][0]&~3u)|(visibility==1?0u:1u);
         local[i][2]=visibility==1?normal[i][2]:0;
     }
@@ -61,17 +61,17 @@ void enqueue(void* renderer,void* owner,float scale,uint32_t frame){
     // the palette pointer at skin+10, never the local skin wrapper.
     const auto bytes=16+80*n;
     auto data=static_cast<unsigned char*>(allocate(renderer,bytes+groups*16,7));
-    if(!data||(uintptr_t(data)&15))return;
+    if(!data||(uintptr_t(data)&15))return DeviceStatus::Allocation;
     *reinterpret_cast<unsigned*>(data)=n;
-    if(!DeviceTrace::read(reinterpret_cast<void*>(bones),0,data+16,64))return;
+    if(!DeviceTrace::read(reinterpret_cast<void*>(bones),0,data+16,64))return DeviceStatus::Bones;
     auto vectors=data+16+64*n;
     if(auto extra=link(actor,0x2c)){
-        if(!DeviceTrace::read(extra,0,vectors,16*n))return;
+        if(!DeviceTrace::read(extra,0,vectors,16*n))return DeviceStatus::Bones;
     }else memset(vectors,0,16*n);
     alignas(16) uintptr_t skin[]{VA(0xa97524),VA(0xa97564),0,device,uintptr_t(data),frame,device,0};
     PoseScope pose(owner,scale);
     SkeletonHook(reinterpret_cast<void*>(model),reinterpret_cast<void*>(bones),0,n,skin);
-    if(HandOnlyGeometry::Match(uintptr_t(data),frameId.load())!=plan)return;
+    if(HandOnlyGeometry::Match(uintptr_t(data),frameId.load())!=plan)return DeviceStatus::Palette;
     // Expose the temporary masks only to this synchronous model submission.
     // Deferred work retains renderer-owned data and the real instance.
     memcpy(data+bytes,local,groups*16);
@@ -81,26 +81,55 @@ void enqueue(void* renderer,void* owner,float scale,uint32_t frame){
     } restore{static_cast<void**>(instance)[9],masks};
     restore.slot=data+bytes;
     submit(instance,skin);
+    return DeviceStatus::Queued;
 }
-void complete(void* renderer){
+// Only the device player uses this route. The game can call the actor for a
+// different view, or never call it at all. Both the actor and scene close
+// request the same validated first-person submission. A pose is not a draw.
+void complete(void* renderer,bool fromActor=false){
+    using namespace DeviceStatus;
+    const auto frame=at<unsigned>(renderer,0x58);
+    const auto id=(uint64_t(uintptr_t(renderer))<<32)|frame;
+    auto key=link(renderer,0x7c);
+    const auto report=[&](Outcome result,unsigned ordinal=0,unsigned mode=0){
+        event(fromActor?DeviceStatus::Player:DeviceStatus::Submit,frame,ordinal,result,mode);
+    };
     if(handDrawing||wheelHandDrawing||!originalSkeleton||HandDrawDiagnostic::hookStatus!=1||
        controllerHandsForceFallback||at<uintptr_t>(renderer,0)!=VA(0xa976fc)||
-       !at<unsigned char>(renderer,0x42)||!link(renderer,0x84))return;
+       !at<unsigned char>(renderer,0x42)||!link(renderer,0x84)){report(Unsupported);return;}
     void* player{};float scale{};
-    const auto frame=at<unsigned>(renderer,0x58);
+    unsigned ordinal{},tag{};
     {
         std::lock_guard lock(stateMutex);
-        if(!deviceRender.hands||!DeviceViewLocked()||!PausedHandsLocked())return;
+        if(!deviceRender.hands||!DeviceViewLocked()){report(Inactive);return;}
+        if(!PausedHandsLocked()){report(handsFarFromBody?Far:Suspended);return;}
         const auto& sample=wheelSample;
-        if(sample.frame!=((uint64_t(uintptr_t(renderer))<<32)|frame)||sample.frame==deviceRender.handsFrame||
-           !sample.camera.active||!sample.grips.valid||!sample.grips.rightGrip.valid)return;
-        const auto scene=scenes.Find(link(renderer,0x7c));
-        if(!scene.active||scene.deviceTag!=DeviceScreen::session.pointer()||
-           scene.playerInstance!=current.playerInstance||scene.tracking.id!=sample.grips.id)return;
-        player=scene.playerInstance;scale=scene.scale;
-        deviceRender.handsFrame=sample.frame;
+        if(sample.frame!=id||!sample.camera.active){report(NoSample);return;}
+        if(!sample.grips.valid||!sample.grips.rightGrip.valid){report(NoGrip);return;}
+        // Only CreateHook's camera-matched views can admit a submission.
+        // A CCTV, shadow or reflection without the player camera has no tag.
+        auto scene=scenes.FindMutable(key);
+        if(!scene||!scene->active||!scene->deviceTag||!scene->deviceScene){report(OtherView);return;}
+        ordinal=scene->deviceScene;tag=scene->deviceTag;
+        if(tag!=DeviceScreen::session.pointer()){report(StalePage,ordinal);return;}
+        if(scene->playerInstance!=current.playerInstance){report(WrongPlayer,ordinal);return;}
+        if(scene->deviceFrame!=id||scene->tracking.id!=sample.grips.id){report(WrongPose,ordinal);return;}
+        if(scene->handsQueued||scene->handsBusy){report(scene->handsQueued?Already:InProgress,ordinal);return;}
+        player=scene->playerInstance;scale=scene->scale;
+        scene->handsBusy=true;
     }
-    enqueue(renderer,player,scale,frame);
+    const auto result=enqueue(renderer,player,scale,frame);
+    {
+        std::lock_guard lock(stateMutex);
+        // The engine can recycle an address. Never write a completion into a
+        // replacement view, and release a failed reservation for scene close.
+        auto scene=scenes.FindMutable(key);
+        if(scene&&scene->deviceFrame==id&&scene->deviceScene==ordinal&&scene->deviceTag==tag){
+            scene->handsBusy=false;
+            scene->handsQueued=result==Queued;
+        }
+    }
+    report(result,ordinal,BodyView::mode.load());
 }
 bool __fastcall finish(void* self,void*){
     if(DeviceScreen::session.live)complete(self);

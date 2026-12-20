@@ -648,8 +648,10 @@ The game still handles code entry, passwords and hacking timers. The trigger, bu
 email scrolling and hacking zoom keep their existing controls. Shops and dialogue
 retain their usual view.
 
-**Tracked hands at devices** (`[VR] DeviceHands=1`, default). When the game skips
-the player model, the mod draws the tracked hands with your selected body view.
+**Tracked hands at devices** (`[VR] DeviceHands=1`, default). Each tracked
+player view gets its own hand and body submission. Looking at a security
+feed no longer lets another view use up the player's hand draw. The mod
+can retry at scene close if the model was unavailable earlier.
 Set `DeviceHands=0` to rely on the game's normal player draw on the next interaction.
 
 **Computer screens and hacking** (`[VR] DeviceSurface=1`, default). Recognized computer
@@ -660,6 +662,11 @@ to click. To zoom out on the hacking map, point off the board or navigate with
 the left stick, then hold RT. Release RT to zoom back in. Move the pointer
 deliberately over the board to resume clicking. A held press keeps its original
 action even if your hand crosses the edge.
+
+**Saved passwords** (`[VR] DeviceFlatCode=1`, default). The saved password
+card faces the computer monitor's plane. Set `DeviceFlatCode=0` to keep the
+game's tilt. Applies at the next interaction with DeviceSurface enabled.
+Keypad cards keep their original angle.
 
 **Temporary notifications** (`[VR] DeviceNotifications=1`, default). XP and reward
 messages appear above the active computer screen or hacking board. Saved passwords
@@ -675,6 +682,14 @@ The virtual screen also remains available when the camera or player cannot be id
 `GameMenuHideBorder` controls the same outer frame if it appears here. With
 `HandDiagnosticLog=1`, the camera log reports stereo pairs, hand poses, hidden weapon
 draws and frame masks on exit.
+
+**Login and hand diagnostic** (`[VR] DeviceStatusLog=0`, default off).
+Set to `1` to record page changes, login visibility, saved-card alignment,
+monitor matching and hand and body draw decisions in live device views.
+The game folder gets one rolling 320 KiB `DeusExHRVR-deviceStatus-*.bin`
+file per run while enabled. No images, credentials, text, controller poses
+or button presses are saved. Set to `0` to stop. Read at each device entry,
+independently of DeviceTrace and the buffer diagnostic.
 
 **Device placement trace** (`[VR] DeviceTrace=0`, default off). Set to `1` for
 the next live computer, keypad or hacking visit. This samples the camera, eye

@@ -214,7 +214,7 @@ GameMenuNoBlur=1
 ; Keep the room and tracked hands visible on first-person keypads, computers and hacking.
 ; 0 restores the virtual screen. Read when the interaction starts.
 DeviceLiveView=1
-; Draw tracked hands if the game skips the player model. Read at device entry.
+; Submit tracked hands once per matched player view, even if the actor is hidden.
 DeviceHands=1
 ; Use the computer monitor and native hacking board for display and pointing.
 ; 0 restores the floating panel on next entry. Requires DeviceLiveView.
@@ -222,6 +222,12 @@ DeviceSurface=1
 ; Place temporary messages above the active screen. Requires DeviceSurface.
 ; 0 restores their original placement on the next interaction.
 DeviceNotifications=1
+; Straighten the saved password on the computer. Requires DeviceSurface.
+; 0 restores the original angle. Keypads keep their original angle.
+DeviceFlatCode=1
+; Optional login visibility and hand draw log, 320 KiB per run.
+; No text, images, poses or input. Read at each live device entry.
+DeviceStatusLog=0
 ; Temporary numeric device placement and input trace. Read at each live device entry.
 DeviceTrace=0
 ; Hide the recognized black frame on the tabbed menu and live device views.
