@@ -18,6 +18,7 @@
 #include "RoomOrientation.h"
 #include "HandPointer.h"
 #include "ImagePass.h"
+#include "InterfaceStereo.h"
 #include "RenderScale.h"
 #include <windows.h>
 #include <openxr/openxr.h>
@@ -125,6 +126,8 @@ struct Bridge {
     XrDuration lastPeriod{};
     PairHistory history;
     ImagePass imagePass;
+    InterfaceCapture::Stereo interfaceStereo;
+    unsigned interfaceTicket{};
     ImageAdjust::Settings imageSaved{};
     bool imagePassLogged{};
     ControllerInput controller;
@@ -504,6 +507,7 @@ struct Bridge {
         overlap.reset(); // Finish any XR work before destroying spaces or changing sessions.
         wheelFrames.Finish(ReportWheelFrames);
         history.Reset();historyArmed=false;f10Down=false;
+        interfaceStereo.reset();interfaceTicket=0;
         DestroySwapchain();
         menuImages.clear();if(menuChain)xrDestroySwapchain(menuChain);menuChain=XR_NULL_HANDLE;
         if(markerChain)xrDestroySwapchain(markerChain);markerChain=XR_NULL_HANDLE;markerReady=markerFailed=markerWasShown=false;
@@ -828,6 +832,10 @@ struct Bridge {
         XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
         if(!Good(xrBeginFrame(session,&bi),"xrBeginFrame")){failed=true;return;}
         if(trace)Log("XR startup: after xrBeginFrame tracking=%u",tracking.valid);
+        auto shot=interfaceStereo.begin(device.Get(),context.Get(),fresh?interfaceTicket:0,
+            trackingChannel?trackingChannel->pid:0u,unsigned(sourceFrame));
+        HRESULT sampled=E_PENDING;
+        unsigned shotFlags=0;
         XrCompositionLayerQuad quads[2]{{XR_TYPE_COMPOSITION_LAYER_QUAD},{XR_TYPE_COMPOSITION_LAYER_QUAD}};
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         XrCompositionLayerProjectionView projectionViews[2]{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
@@ -851,6 +859,10 @@ struct Bridge {
                         if(adjusted&&imagePass.Failed()&&!imagePassLogged){imagePassLogged=true;Log("Brightness/contrast unavailable; using the plain image");}
                         D3D11_BOX box{0,srcEye*h,0,d.Width,(srcEye+1)*h,1};
                         context->CopySubresourceRegion(images[index].texture,eye,0,0,0,pair,0,&box);
+                    }
+                    if(shot){
+                        shotFlags=unsigned(adjusted)|(unsigned(imagePass.Failed())<<1)|(unsigned(visibility<1.f)<<2);
+                        sampled=interfaceStereo.record(*shot,device.Get(),context.Get(),images[index].texture);
                     }
                     context->Flush();
                     XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
@@ -999,6 +1011,17 @@ struct Bridge {
         ei.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE; ei.layerCount=layerCount; ei.layers=layers;
         if(timing){timing->layers=layerCount;timing->endStart=FrameTiming::clockTicks();}
         const XrResult endResult=xrEndFrame(session,&ei);
+        if(shot){
+            unsigned mask=0;
+            for(unsigned i=0;i<layerCount;++i){
+                const void* layer=layers[i];
+                mask|=layer==&projection?1u:layer==&quads[0]?2u:layer==&quads[1]?4u:
+                    layer==&crosshairLayer?8u:layer==&pointerLayers[0]?16u:layer==&pointerLayers[1]?32u:
+                    layer==&markerLayer?64u:layer==&compassPanel?128u:layer==&menuLayer?256u:512u;
+            }
+            InterfaceCapture::Stereo::finish(shot,sampled,layerCount,mask,unsigned(endResult),
+                renderInfo.mode,renderInfo.eyeMask,unsigned(renderInfo.tracking.id),swap,shotFlags);
+        }
         if(timing){timing->endDone=FrameTiming::clockTicks();timing->ended=XR_SUCCEEDED(endResult)?1u:2u;timing->endResult=uint32_t(endResult);}
         const bool ended=Good(endResult,"xrEndFrame");
         if((renderInfo.coverState&Transport::WheelFrameLog)||wheelFrames.lastTime){
@@ -1082,8 +1105,9 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
 }
 void Shutdown() {std::lock_guard lock(mutex);bridge.Reset();FrameTiming::configure(false);}
 uint64_t SubmittedPairs() {std::lock_guard lock(mutex);return bridge.pairs;}
-void SetSourceFrame(uint64_t frame,uint32_t captureMode) {
+void SetSourceFrame(uint64_t frame,uint32_t captureMode,uint32_t interfaceTicket) {
     std::lock_guard lock(mutex);externalFrame=frame;
+    bridge.interfaceTicket=interfaceTicket;
     receiver.mode=static_cast<FrameCapture::Mode>(captureMode);
 }
 void SetTrackingChannel(Transport::Header* shared) {

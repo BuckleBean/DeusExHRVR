@@ -4,6 +4,9 @@
 #include "FrameCapture.h"
 #include "FrameTiming.h"
 #include "SlowFrameGpu.h"
+#if defined(_M_IX86)
+#include "InterfaceRecorder.h"
+#endif
 #include "EngineCamera.h"
 #include "GamepadBridge.h"
 #include "DisplayFollow.h"
@@ -150,7 +153,18 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
         if(!p.Init(dev.Get(),d,h)){p.Reset();p.retry=GetTickCount64()+5000;return;}
         p.owner=chain;
     }
-    // CPU readback is opt-in; automatic captures stall at headset resolution.
+    // Tag only the pair actually transferred. Resume recording after the
+    // transport's own copies. A dropped pair cannot tag a later image.
+    unsigned interfaceTicket=0;
+#if defined(_M_IX86)
+    InterfaceRecorder::Resume nextInterval;
+    if(InterfaceRecorder::requested()){
+        const auto reasons=EngineCamera::InterfaceReasons();
+        interfaceTicket=InterfaceRecorder::tick(p.context.Get(),unsigned(p.frame),reasons,
+            (reasons&1)?DeviceStatus::owners():0,rendered.eyeMask|(rendered.mode<<8),unsigned(rendered.tracking.id),
+            DeviceScreen::tag(rendered.coverState));
+    }
+#endif
     if(capture&&!linked&&!menuShot) {
         Log("Capture native frame=%llu success=%d",p.frame,int(CaptureNativePair(p.device.Get(),p.context.Get(),pair,h,p.frame)));
     }
@@ -172,6 +186,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     p.context->Flush();
     flush.end();
     p.header->frameId=p.frame;p.header->swapEyes=swap;
+    p.header->interfaceTicket=interfaceTicket;
     p.header->rendered=rendered;
     if(p.f8.menu&&(rendered.mode!=1||rendered.eyeMask!=3||EngineCamera::CurrentScreenReasons())){
         Log("VR settings F8 cancelled on screen change");p.f8.pending=false;

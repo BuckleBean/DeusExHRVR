@@ -721,6 +721,31 @@ text, controller poses, button presses or process addresses are saved. Set
 to `0` to disable both files at the next device entry. Independent of
 DeviceTrace, SlowFrameLog and the buffer diagnostic.
 
+**Automatic interface capture** (`[VR] InterfaceCapture=0`, default off).
+Set to `1` for a diagnostic run. This saves **pictures that can show in-game
+passwords, messages and other visible text** locally in the game directory.
+It samples interfaces automatically without F8. Leave it off for ordinary
+play. Set to `0` to stop new recordings within about one second. Existing
+files remain. This is separate from DeviceStatusLog, SlowFrameLog and F8.
+
+The recorder reserves samples for hacking, the tabbed menu, other device
+pages and other screen modes. It saves up to 24 draw sequences and 26 stereo
+previews per game process (under 135 MiB total). The first two tabbed menu
+openings can include an extra preview of the handoff frame. A selected
+frame may take longer. Files are named `DeusExHRVR-interface-*.bin`.
+Use `python tools/InterfaceReport.py FOLDER GAME_PID --out OUTPUT` to export
+CSV and PNG files. Omit `--out OUTPUT` for a summary without image export.
+
+Each trace records up to 12,288 immediate-context operations, including
+unidentified draws, clear and copy calls, bound targets, shader inputs,
+depth, stencil and blending. Selected surfaces have color samples across
+the viewport at 60% of its height. The game can reuse resources or combine
+several windows in one movie. An ID or a strip alone cannot identify a
+specific window. Command lists appear as single submissions. The companion
+samples the two eye textures after image adjustments and before release to
+OpenXR. Separate overlay layers are flagged, and the headset compositor
+and real-world camera are outside the capture.
+
 **Device placement trace** (`[VR] DeviceTrace=0`, default off). Set to `1` for
 the next live computer, keypad or hacking visit. This samples the camera, eye
 projections, interface placement, render target sizes, pointing and stick input.

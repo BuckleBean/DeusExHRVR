@@ -40,6 +40,7 @@
 #include "DeviceStatus.h"
 #if defined(_M_IX86)
 #include "DevicePass.h"
+#include "InterfaceRecorder.h"
 #include "DeviceBoardDepth.h"
 #endif
 #include "EngineCamera.h"
@@ -8141,6 +8142,10 @@ void __fastcall RenderStateHook(void* self,void*) {
     if(uiDrawing&&uiSnapshot.panelDepth&&(DevicePass::category==DevicePass::Panel||DevicePass::category==DevicePass::Notice)&&
        uiSnapshot.deviceTag&&DeviceScreen::session.pointer()==uiSnapshot.deviceTag)
         boardResult=DeviceBoardDepth::renderer.applyPanel(menuBorderMask.TraceContext(),state[0x5ea]?0:1,DeviceBoardDepth::panel);
+    InterfaceRecorder::label(state[0x5ea]?0:1,shader,
+        (uiDrawing?1u:0u)|(uiWheel?2u:0u)|(uiReaderDraw?4u:0u)|(uiHandTag?8u:0u)|
+        (scopeLensPass?16u:0u)|(drawing.active?32u:0u)|(uiLensMarkings?64u:0u)|
+        (EffectShader::UsesCentreViewMatrix(shader)?128u:0u),boardResult);
     if(DevicePass::current)
         DevicePass::bound(menuBorderMask.TraceContext(),state[0x5ea]?0:1,shader,EffectShader::UsesCentreViewMatrix(shader),boardResult);
 #endif
@@ -9537,7 +9542,7 @@ void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* st
     // Count only selected draws actually forwarded. Extra body geometry
     // has a private render descriptor, hand runs retain the original.
     const auto emit=[&](void* item,void* dev,void* st,void* data,bool both){
-        if(!DevicePass::current&&!DeviceStatus::drawing&&!DeviceBoardDepth::scene.key.tag){
+        if(!DevicePass::current&&!DeviceStatus::drawing&&!DeviceBoardDepth::scene.key.tag&&!InterfaceRecorder::live()){
             originalModelDraw(item,dev,st,data,both);return;
         }
         const bool selected=data&&item!=self;
@@ -9670,6 +9675,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     DeviceStatus::Scope status(drawing.active&&drawing.deviceTag&&!scopeLensPass&&DeviceStatus::live());
 #if defined(_M_IX86)
     DevicePass::SceneScope passLog(drawing.active&&!scopeLensPass,drawing,static_cast<unsigned char*>(self)-4,pass);
+    InterfaceRecorder::Scene interfaceScene(drawing.deviceScene,pass);
     DeviceBoardDepth::Key boardKey{};
     if(drawing.active&&!scopeLensPass&&(drawing.boardDepth||drawing.panelDepth)&&drawing.deviceTag&&drawing.tracking.valid&&
        drawing.deviceTag==DeviceScreen::session.pointer()&&
@@ -9968,6 +9974,7 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     bool isUI=stream && snapshot.active && primitiveState && *reinterpret_cast<void**>(primitiveState+0x20);
 #if defined(_M_IX86)
     DeviceTrace::Probe probe(primitiveState,isUI,unsigned(snapshot.tracking.id),snapshot.deviceTag,stream!=nullptr);
+    InterfaceRecorder::Primitive interfacePrimitive(self,stream?primitiveState:nullptr,isUI);
 #endif
     if(effectsCapture && stream && primitiveState && !*reinterpret_cast<void**>(primitiveState+0x20) && effectCount<effectTrace.size()) {
         auto device=*reinterpret_cast<unsigned char**>(VA(0x12ab940));auto state=*reinterpret_cast<unsigned char**>(device+0x150);
@@ -11418,6 +11425,7 @@ bool LeftHandOwnsPrompt(){const auto tick=leftPromptTick.load(std::memory_order_
 void NoteDetonatePress(uint64_t heldMs){NoteDetonate("press passed through as RB",heldMs);}
 void SetMovementDirection(unsigned value){if(value<=3)movementDirection.store(static_cast<DirectionConfig::Source>(value));}
 unsigned CurrentScreenReasons(){std::lock_guard lock(stateMutex);return screenReasons|(gameMenuOpen?32u:0u)|(readerOpen?64u:0u)|(wheelOpen?128u:0u);}
+unsigned InterfaceReasons(){return CurrentScreenReasons()|(conversationCamera.load()?256u:0u);}
 bool NativeCoverControls(){return NativeCoverActive();}
 const char* AugGestureBlock(uint64_t sampleTick){
     std::lock_guard lock(stateMutex);

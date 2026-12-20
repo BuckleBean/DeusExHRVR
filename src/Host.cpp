@@ -72,10 +72,11 @@ int wmain(int argc,wchar_t** argv) {
         uint64_t frame=header->frameId;bool swap=header->swapEyes!=0;
         auto rendered=header->rendered;
         const auto captureMode=header->captureMode;
+        const auto interfaceTicket=header->interfaceTicket;
         ctx->CopyResource(pair.Get(),shared.Get());ctx->Flush();
         if(FAILED(keyed->ReleaseSync(0)))break;
         // Private snapshot remains stable even while producer writes the next pair.
-        NativeBridge::SetSourceFrame(frame,captureMode);
+        NativeBridge::SetSourceFrame(frame,captureMode,interfaceTicket);
         NativeBridge::SetRenderInfo(rendered);
         haveFrame=true;lastSwap=swap;NativeBridge::Present(nullptr,pair.Get(),height,swap);
     }

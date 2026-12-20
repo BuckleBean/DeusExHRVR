@@ -11,7 +11,7 @@ void Present(IDXGISwapChain* chain, ID3D11Texture2D* nativePair, UINT eyeHeight,
 void DisplayReplaced(IDXGISwapChain* oldChain, IDXGISwapChain* newChain);
 void Shutdown(); // Outside DllMain, on render thread only.
 uint64_t SubmittedPairs();
-void SetSourceFrame(uint64_t frame,uint32_t captureMode);
+void SetSourceFrame(uint64_t frame,uint32_t captureMode,uint32_t interfaceTicket=0);
 void SetTrackingChannel(Transport::Header* shared);
 void SetRenderInfo(const Transport::RenderInfo& info);
 bool ValidatePair(const D3D11_TEXTURE2D_DESC& desc, UINT eyeHeight);

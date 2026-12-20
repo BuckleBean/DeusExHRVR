@@ -148,7 +148,7 @@ static_assert(sizeof(Preview)==312 && offsetof(Preview,pose)==16);
 // Identical ABI in the x86 game and x64 companion. GPU keyed mutex protects
 // texture contents + frameId; generation publishes a new texture description.
 struct alignas(8) Header {
-    uint32_t magic,version,pid,reserved;
+    uint32_t magic,version,pid,interfaceTicket; // previously reserved. Same layout, zero unless opted in.
     volatile LONG generation;
     uint32_t width,height,format;
     uint64_t sharedHandle;

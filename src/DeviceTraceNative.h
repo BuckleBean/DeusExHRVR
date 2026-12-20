@@ -80,6 +80,9 @@ struct Origin {
     unsigned visit,serial,frame,wrapper,resource,flags,call;
 };
 inline thread_local Origin producer{};
+// Also try to associate a movie with geometry during an automatic capture.
+// Only reuse the numeric binding cache. This does not start DeviceTrace.
+inline std::atomic<bool> interfaceBindings{};
 inline Origin origin(unsigned id,void* movie,unsigned caller){
     auto desc=link(movie,8);
     unsigned flags=(at<unsigned char>(movie,0x1bd)?1u:0u)|(link(movie,0x2f8)?2u:0u)|
@@ -164,7 +167,8 @@ inline unsigned __fastcall movieHook(void* self,void*,unsigned a,unsigned b){
     const auto caller=va(_ReturnAddress());
     const bool place=DeviceSurface::enabled&&(caller==0x701fda||caller==0x72d79c);
     const bool status=DeviceStatus::live()&&caller==0x701fda;
-    if(!id&&!place&&!status)return originalMovie(self,a,b);
+    const bool binding=interfaceBindings.load(std::memory_order_relaxed);
+    if(!id&&!place&&!status&&!binding)return originalMovie(self,a,b);
     const auto o=origin(id,self,caller);
     if(place)observeMovie(self,o);
     Rotation card{};
@@ -172,12 +176,12 @@ inline unsigned __fastcall movieHook(void* self,void*,unsigned a,unsigned b){
     double home{};
     const bool moved=place&&moveLogger&&restoreLogger&&moveLogger(self,home);
     const auto saved=producer;
-    if(id)producer=o;
+    if(id||binding)producer=o;
     const unsigned result=originalMovie(self,a,b);
     if(moved)restoreLogger(self,home);
     if(card.path[0])restoreCard(self,card);
-    if(!id)return result;
     const auto current=producer;producer=saved;
+    if(!id)return result;
     inspect(self,current);
     return result;
 }
@@ -195,7 +199,7 @@ inline void upload(void* builder,unsigned index,unsigned caller,unsigned id){
     // Invalidate on the first row, including unrelated reuse of the same memory.
     const auto address=key(data);const auto bucket=address%4096;
     Binding record{};record.storage=address;
-    if(index&&owner.visit==id){
+    if(index&&owner.wrapper&&owner.visit==id){
         record.o=owner;record.count=index+1;record.source=caller;
         if(!read(data,0,record.values,16*record.count))return;
     }
@@ -209,7 +213,8 @@ inline void upload(void* builder,unsigned index,unsigned caller,unsigned id){
 }
 inline unsigned __fastcall rowHook(void* self,void*,unsigned index,const void* src){
     const auto result=originalRow(self,index,src);
-    if(const auto id=active.load())upload(self,index,va(_ReturnAddress()),id);
+    if(const auto id=active.load();id||interfaceBindings.load(std::memory_order_relaxed))
+        upload(self,index,va(_ReturnAddress()),id);
     return result;
 }
 inline Binding lookup(const void* data,unsigned id){

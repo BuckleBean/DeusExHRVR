@@ -242,6 +242,9 @@ DeviceFlatCode=1
 ; Follows the tabbed menu if opened within two seconds of leaving a hack.
 ; No text, images, poses or input. Read at each live device entry.
 DeviceStatusLog=0
+; Automatic local stereo interface pictures and draw history. May include
+; visible passwords and game text. Under 135 MiB per run. Polled each second.
+InterfaceCapture=0
 ; Temporary numeric device placement and input trace. Read at each live device entry.
 DeviceTrace=0
 ; Hide the recognized black frame on the tabbed menu and live device views.
