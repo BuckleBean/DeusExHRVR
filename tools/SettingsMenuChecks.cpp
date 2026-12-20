@@ -563,6 +563,48 @@ int wmain(int argc,wchar_t** argv) {
         assert(hit.x==.75f&&hit.y==.25f&&hit.distance==2);
         ray.direction[2]=1;assert(!board(axes,ray).valid());
         ray.direction[2]=-1;ray.origin[0]=2;assert(!board(axes,ray).valid());
+        auto stageView=view;stageView.m[5]=stageView.m[10]=-1;
+        stageView.m[12]=-12800;stageView.m[13]=7200;stageView.m[14]=-24588;
+        auto stageP=p;stageP.m[11]=-1;stageP.m[15]=0;
+        assert(stage(stageP,stageView,view)&&!stage(p,stageView,view)&&!stage(stageP,stageView,stageView));
+        assert(!stage(stageP,view,view));
+        const float pos[]={10,20,30},yaw[]={0,0,-1.57079633f},roll[]={.1f,0,0};
+        monitorAxes(pos,roll,page.axes);assert(!page.axes[3]);
+        monitorAxes(pos,yaw,page.axes);
+        assert(std::abs(page.axes[0]-64.0371f)<.001f&&std::abs(page.axes[5]+133.21055f)<.001f);
+        // Device centre two metres ahead. Each eye sees the same point
+        // at the opposite signed disparity, with the UI stencil depth.
+        Transport::Tracking t{};t.valid=1;t.head.orientation.w=1;
+        auto camera=view;camera.m[5]=camera.m[10]=-1;
+        page.kind=Kind::Board;memcpy(page.axes,axes,sizeof axes);
+        for(unsigned i:{0u,1u}){
+            auto& eye=t.eyes[i];eye.pose.orientation.w=1;eye.pose.position.x=i?.03f:-.03f;
+            eye.left=eye.down=-.78539816f;eye.right=eye.up=.78539816f;
+            auto clip=view;
+            assert(!overlay({},camera,t,i,1,clip)&&identity(clip));
+            assert(overlay(page,camera,t,i,1,clip));
+            assert(std::abs(clip.m[12]+eye.pose.position.x)<.0001f&&clip.m[15]==2);
+            assert(clip.m[14]==0&&std::abs(clip.m[5]-.5f)<.0001f);
+        }
+        std::puts("PASS device UI follows the monitor or board in stereo, with guarded stage and fallback");
+    }
+    {
+        GameMenuPointer::State g;
+        auto step=[&](bool active,bool hit,bool pad,float rt){
+            Transport::Gamepad out{};out.rightTrigger=uint8_t(rt*255);
+            g.Update(active,hit,rt,active,pad);g.Filter(out,active);
+            assert(!(g.down&&out.rightTrigger));
+            return out.rightTrigger;
+        };
+        assert(!step(true,false,true,1)); // entering with RT down
+        assert(!step(true,false,true,0)&&step(true,false,true,.8f)==204);
+        assert(step(true,true,false,1)==255&&!g.pointer); // crossing while zoomed
+        assert(!step(true,true,false,0)&&!step(true,true,false,1)&&g.down);
+        assert(!step(true,false,true,1)&&!g.down); // dragging off cannot zoom
+        assert(!step(true,true,false,0)&&step(true,true,true,1)==255);
+        assert(!step(false,false,false,1)&&!step(false,false,false,0));
+        assert(step(false,false,false,1)==255);
+        std::puts("PASS device RT stays with the pointer or controller through release and exit");
     }
     {
         // In-game menu pointer: exactly the in-game menu; hits on the HUD plane 2 m ahead of the rendered head.

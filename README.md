@@ -642,8 +642,14 @@ retain their usual view.
 
 **Computer screens and hacking** (`[VR] DeviceSurface=1`, default). Recognized computer
 pages draw directly on the monitor. The hacking board stays where the game places
-it in the room. Aim the right controller at the screen or board and use the usual
-trigger. `TerminalPointer=0` still turns pointing off. Set `DeviceSurface=0` to go
+it in the room. The cursor and extra interface layers follow the active surface
+when its position is known. Aim the right controller at the screen and pull RT
+to click. To zoom out on the hacking map, point off the board or navigate with
+the left stick, then hold RT. Release RT to zoom back in. Move the pointer
+deliberately over the board to resume clicking. A held press keeps its original
+action even if your hand crosses the edge.
+
+`TerminalPointer=0` still turns pointing off. Set `DeviceSurface=0` to go
 back to the previous floating panel and pointer at the next interaction. Keypads
 and unrecognized pages keep their previous placement.
 

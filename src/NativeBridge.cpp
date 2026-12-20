@@ -348,7 +348,15 @@ struct Bridge {
             if(frozenShift){XrPosef pose{};memcpy(&pose,&hud,sizeof(pose));pose=Shift(pose);memcpy(&hud,&pose,sizeof(hud));}
             gameRay=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,hud,gx,gy);
         }
-        gamePointer.Update(gameMenu,gameRay,controller.raw.rightTrigger);
+        const auto flags=menuGame.pointerEligible;
+        const bool trackedSurface=devicePicture&&(route&DeviceScreen::Surface)&&
+            t.rightController.valid&&controller.rightGripTracked;
+        // On the board also catch a left-stick move sampled with the trigger,
+        // before the game can return the cursor's navigation decision.
+        const bool navigating=(flags&DeviceScreen::Board)&&((flags&DeviceScreen::Pad)||
+            std::abs(int(t.gamepad.leftX))>16000||std::abs(int(t.gamepad.leftY))>16000);
+        gamePointer.Update(gameMenu,gameRay,controller.raw.rightTrigger,trackedSurface,
+            (flags&DeviceScreen::Miss)||navigating);
         gamePointer.Filter(t.gamepad,gameMenu||(device&&renderInfo.mode!=0));
         menuUI.FilterTrigger(t.gamepad,controller.raw,menuWaitForRelease);
         if(gameMenu!=gamePointerWasActive||gamePointer.down!=gamePointerWasDown) {

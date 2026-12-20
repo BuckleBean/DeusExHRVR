@@ -950,9 +950,18 @@ void MenuTick(unsigned screenReasons) {
     const auto device=terminalPointer&&screenReasons==1u?DeviceScreen::session.pointer():0u;
     DeviceSurface::Sample sample{};
     const auto surface=DeviceSurface::request(device,now,sample);
+    // Use the same navigation and deliberate-motion decision as the native
+    // cursor. A still hand over the board must not take RT back after a stick
+    // move. Keep the choice through a held zoom while the cursor is inactive.
+    static bool boardPad{};
+    if(previousDevice!=(device|DeviceScreen::Surface)||!(surface&DeviceScreen::Board)||
+       !DeviceScreen::contact(surface)||!NativeMenuPointer::cursorMode)boardPad=false;
+    else if(NativeMenuPointer::padInputTick.load()!=NativeMenuPointer::padSeen||MenuABHeld(now))boardPad=true;
+    else if(NativeMenuPointer::cursorState.engaged)boardPad=false;
     m.pointerEligible=(SettingsMenu::PointerEligible(screenReasons)&&(terminalPointer||!(screenReasons&1u))?GameMenuPointer::FlatScreen:0u)|
-        (gameMenuPointer&&GameMenuPointer::Eligible(screenReasons)?GameMenuPointer::InGameMenu:0u)|device|surface;
-    if(DeviceScreen::route(m.pointerEligible)!=previousDevice||surface==DeviceScreen::Surface)
+        (gameMenuPointer&&GameMenuPointer::Eligible(screenReasons)?GameMenuPointer::InGameMenu:0u)|device|surface|
+        (boardPad?DeviceScreen::Pad:0u);
+    if(DeviceScreen::route(m.pointerEligible)!=previousDevice||(surface&&!DeviceScreen::contact(surface)))
         m.pointerActive=m.pointerDown=0;
     m.dialogue=EngineCamera::DialogueEnabled();m.dialogueAvailable=EngineCamera::DialogueAvailable();
     m.handHud=EngineCamera::HandHudConfigured()?2:1;m.activeHandHud=EngineCamera::HandHudActive()?2:1;

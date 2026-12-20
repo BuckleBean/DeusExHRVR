@@ -9440,6 +9440,11 @@ void __fastcall MatricesHook(void* self,void*) {
         HandWheel::Placed(*uiWheel,eye,ok);
     }
     else if(uiLensMarkings)clipTransform=MarkingsLensTransform(uiSnapshot);
+    else if(uiSnapshot.deviceTag&&DeviceSurface::enabled&&!uiHandTag&&!uiReaderDraw&&!scopeLensPass&&
+            DeviceSurface::stage(source,CameraMath::Load(state+0x480),CameraMath::Load(state+0x500))){
+        const auto page=DeviceSurface::current(uiSnapshot.deviceTag,GetTickCount64());
+        DeviceSurface::overlay(page,uiSnapshot.world,uiSnapshot.tracking,eye,uiSnapshot.scale,clipTransform);
+    }
     else if(!uiHandTag && !fullHud && readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed)) {
         // ReaderOnly: once the moved reader's draws are being recognised, only they go to the hand
         // (uiReaderDraw); everything else stays on the HUD plane. Until then, or if that gave up,

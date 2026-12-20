@@ -41,8 +41,20 @@ struct StickScroll {
 // game until it is released.
 struct State {
     bool pointer{},down{},captured{},armed{},releaseGate{};
-    void Update(bool active,bool ray,float trigger) {
+    bool deviceReady{},nativeTrigger{};
+    void Update(bool active,bool ray,float trigger,bool device=false,bool usePad=false) {
         pointer=down=false;
+        // Decide once per pull. A held zoom cannot wake the mouse, and a
+        // click dragged off the device cannot turn into zoom or gameplay fire.
+        if(!active||!device||trigger<.05f){
+            if(nativeTrigger&&trigger>=.05f)releaseGate=true;
+            nativeTrigger=false;
+            deviceReady=active&&device&&trigger<.05f;
+        }else if(deviceReady&&trigger>.05f){
+            deviceReady=false;
+            nativeTrigger=usePad&&!releaseGate;
+        }
+        if(nativeTrigger){armed=captured=false;return;}
         if(!active||!ray) {
             if(captured||(active&&trigger>.05f))releaseGate=true;
             captured=armed=false;
@@ -55,9 +67,9 @@ struct State {
         down=captured&&trigger>.5f;
         if(trigger>.05f)releaseGate=true;
     }
-    // The trigger is the pointer's click on this menu; keep it from the game.
+    // Only an explicitly controller-owned device press passes through.
     void Filter(Transport::Gamepad& pad,bool active) const {
-        if(active||releaseGate||captured)pad.rightTrigger=0;
+        if(!nativeTrigger&&(active||releaseGate||captured))pad.rightTrigger=0;
     }
 };
 }

@@ -128,7 +128,12 @@ inline void observeMovie(void* movie,const Origin& o){
     if(!serial||kind==DeviceSurface::Kind::Other)return;
     Source s{serial,o.wrapper,o.resource,kind,GetTickCount64()};
     if(kind==DeviceSurface::Kind::Monitor){
-        if(!monitor(link(movie,0x2f8),movie))return;
+        const auto component=link(movie,0x2f8);
+        if(!monitor(component,movie))return;
+        const auto instance=link(link(component,8),8);
+        float pos[3],angles[3];
+        if(read(instance,0x20,pos,sizeof pos)&&read(instance,0x30,angles,sizeof angles))
+            monitorAxes(pos,angles,s.axes);
     }else if(!read(movie,0x1c0,s.axes,sizeof s.axes)||!(s.axes[3]==1&&s.axes[7]>0&&s.axes[11]>0))return;
     observe(s);
 }

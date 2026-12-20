@@ -31,14 +31,14 @@ inline Kind identify(unsigned id,unsigned flags,unsigned caller,unsigned w,unsig
        (id==22558&&pages==(1u<<unsigned(Page::Security))))return Kind::Monitor;
     return Kind::Other;
 }
+inline bool identity(const Matrix& m){
+    for(int i=0;i<16;++i)if(m.m[i]!=(i%5==0?1.f:0.f))return false;
+    return true;
+}
 inline Kind classify(const Source& src,unsigned tag,uint64_t now,const float* rows,
                      const Matrix& p,const Matrix& view,const Matrix& world){
     if(!tag||tag!=src.tag||!recent(src.tick,now)||!rows)return Kind::Other;
     // Inverting a flat view produces negative zeros in its translation.
-    const auto identity=[](const Matrix& m){
-        for(int i=0;i<16;++i)if(m.m[i]!=(i%5==0?1.f:0.f))return false;
-        return true;
-    };
     if(!identity(world))return Kind::Other;
     if(src.kind==Kind::Board&&p.m[11]==1&&p.m[15]==0&&
        !memcmp(rows,src.axes,32))return Kind::Board;
@@ -63,6 +63,54 @@ struct Contact {
     }
 };
 inline float dot(const float* a,const float* b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+// The computer, security hub and white room monitors share mesh 9578's
+// screen geometry. Fit its texture coordinates, including the inset at the
+// bezel, to centre / half-right / half-up in the board movie's convention.
+// Only yaw is established for these instances. Never change the native
+// texture or the game's collision query if the overlay fit is unavailable.
+inline void monitorAxes(const float* pos,const float* angles,float* axes){
+    for(int i=0;i<3;++i)if(!std::isfinite(pos[i])||!std::isfinite(angles[i]))return;
+    if(std::abs(angles[0])>.0001f||std::abs(angles[1])>.0001f)return;
+    const float c=std::cos(angles[2]),s=std::sin(angles[2]);
+    const float fit[]={
+        pos[0]-.589255f*c-54.0371f*s,pos[1]-.589255f*s+54.0371f*c,pos[2]+132.34707f,1,
+        133.21055f*c,133.21055f*s,0,133.21055f,
+        -38.61437f*s,38.61437f*c,64.43830f,75.12235f};
+    memcpy(axes,fit,sizeof fit);
+}
+// Secondary Scaleform movies use the same 1280 x 720 stage (20 units per
+// pixel) with different projections. Preserve each movie's own subrectangle
+// inside the image. Exclude native textures, world geometry and other views.
+inline bool stage(const Matrix& p,const Matrix& view,const Matrix& world){
+    if(p.m[11]!=-1||p.m[15]!=0||!identity(world))return false;
+    constexpr float expected[]={1,0,0,0,0,-1,0,0,0,0,-1,0,-12800,7200};
+    for(int i=0;i<14;++i)if(view.m[i]!=expected[i])return false;
+    return view.m[14]<0&&view.m[15]==1;
+}
+inline bool overlay(const Source& page,const Matrix& world,const Transport::Tracking& t,
+                    unsigned eye,float scale,Matrix& clip){
+    const auto a=page.axes;
+    if(!page.tag||page.kind==Kind::Other||!t.valid||!(scale>0)||
+       !(a[3]==1&&a[7]>0&&a[11]>0))return false;
+    // Subtract the camera position before rotating to avoid cancellation
+    // in large maps. The camera is right/down/forward, EyeProjection uses up.
+    const float delta[]={a[0]-world.m[12],a[1]-world.m[13],a[2]-world.m[14]};
+    Matrix plane{};
+    for(int j=0;j<3;++j){
+        const auto axis=world.m+4*j;
+        const float k=(j==1?-1.f:1.f)/scale;
+        plane.m[j]=k*dot(a+4,axis);
+        plane.m[4+j]=k*dot(a+8,axis);
+        plane.m[12+j]=k*dot(delta,axis);
+    }
+    plane.m[15]=1;
+    auto projected=CameraMath::Multiply(plane,CameraMath::EyeProjection({},t,eye,1.f));
+    for(float v:projected.m)if(!std::isfinite(v))return false;
+    // Retain the existing near-depth stencil ordering, with real stereo W.
+    for(int i=0;i<4;++i)projected.m[i*4+2]=0;
+    clip=projected;
+    return true;
+}
 inline Aim controller(unsigned tag,const Transport::Tracking& t,const Matrix& world,float scale){
     constexpr auto tracked=Transport::HeadTracked|Transport::RightTracked;
     if(!tag||!t.valid||!t.rightController.valid||(t.reserved&tracked)!=tracked||!(scale>0))return {};
@@ -134,10 +182,11 @@ inline Aim pointing(const Source& s,uint64_t now){
 inline Contact publish(const Source& s,const Aim& a,Contact hit,uint64_t now){
     std::lock_guard lock(guard);
     if(!same(s,page)||!enabled||s.tag!=DeviceScreen::session.pointer())return {};
-    if(a.tag!=s.tag||aim.tag!=s.tag||!recent(a.tick,now)||!hit.valid()){
+    if(a.tag!=s.tag||aim.tag!=s.tag||!recent(a.tick,now)){
         latest={};driven={};return {};
     }
     latest={s,hit,a.tick};
+    if(!hit.valid()){driven={};return {};}
     return same(driven.source,s)&&recent(driven.tick,now)?driven.hit:Contact{};
 }
 inline unsigned request(unsigned tag,uint64_t now,Sample& sample){
@@ -147,10 +196,11 @@ inline unsigned request(unsigned tag,uint64_t now,Sample& sample){
     // A miss stays on the native route, never arming the inventory plane.
     if(!same(latest.source,page)||!recent(latest.tick,now)||!recent(page.tick,now))return DeviceScreen::Surface;
     sample=latest;
-    return DeviceScreen::Surface|DeviceScreen::Hit;
+    return DeviceScreen::Surface|(page.kind==Kind::Board?DeviceScreen::Board:0u)|
+        (sample.hit.valid()?DeviceScreen::Hit:DeviceScreen::Miss);
 }
 inline void engage(const Sample& s,bool active){
     std::lock_guard lock(guard);
-    driven=active&&same(page,s.source)&&same(page,latest.source)?s:Sample{};
+    driven=active&&s.hit.valid()&&same(page,s.source)&&same(page,latest.source)?s:Sample{};
 }
 }
