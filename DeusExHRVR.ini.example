@@ -448,6 +448,9 @@ ControllerHandsInteractCurl=1
 ControllerHandsUnarmed=1
 ; Use Jensen's human hands before surgery. Set to 0 to skip this model.
 ControllerHandsHuman=1
+; Apply + Arms or + Body before surgery. Set 0 for tracked human hands only.
+; The augmented outfits and your BodyView setting are unchanged.
+BodyViewHuman=1
 ; Keep both tracked hands free and hide the held gun while the weapon wheel
 ; pauses gameplay. Set to 0 for the previous visuals. Checked each time it opens.
 WheelHands=1

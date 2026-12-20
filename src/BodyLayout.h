@@ -32,4 +32,20 @@ inline constexpr Group groupsShirt[]={
 inline constexpr Run runsShirt[]={
     {2,0,3713},{5,0,1881},{14,0,2265},{15,0,3388}
 };
+// Pre-surgery 33105. Keep the coat, undershirt, legs and exposed neck.
+// Group 11 also contains two third-person hands. Omit both islands and
+// leave the original first-person hands in 14 to HandOnlyGeometry.
+inline constexpr Group groupsHuman[]={
+    {2,0,6456,1085,2321,52,2,0x4f22885au},
+    {3,1,9711,1239,1201,52,2,0x608a7525u},
+    {4,2,13428,1550,1436,52,2,0x8073a62bu},
+    {5,3,18078,42,47,52,2,0x6094a1ceu},
+    {9,4,27804,2265,4344,48,2,0xe3052391u},
+    {10,4,34599,760,4344,48,2,0xa2723fa1u},
+    {11,5,36879,1756,1235,48,2,0x7f4bb849u},
+};
+inline constexpr Run runsHuman[]={
+    {2,0,1085},{3,0,1239},{4,0,1550},{5,0,42},
+    {9,0,2265},{10,0,760},{11,1021,8},{11,1471,4},{11,1486,270}
+};
 }

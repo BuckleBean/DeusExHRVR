@@ -34,11 +34,11 @@ inline bool identify(Model& r,uintptr_t model){
     if(model<65536 || model>UINT32_MAX-0x68 || !Read(model+0x64,&render,4) ||
        !render || render>UINT32_MAX-0x18 || !Read(render+0x18,&mesh,4) ||
        !Read(mesh,h,sizeof(h)) || h[0]!=0x6873654d ||
-       !((h[26]==162 && h[25]==0x00050013) || (h[26]==223 && h[25]==0x00090019)) ||
+       !((h[26]==162 && h[25]==0x00050013) || (h[26]==223 && (h[25]==0x00090019 || (h[25]==0x0008000f && h[3]==69957)))) ||
        !h[21] || !h[22] || !Read(model+0x68,&list,4) || !Read(list,header,sizeof(header)) ||
        header[0]!=h[26] || !header[1])return false;
     if(r.valid && r.model==model && r.render==render && r.table==header[1] &&
-       r.count==h[26] && r.groups==h[21] && r.batches==h[22])return true;
+       r.count==h[26] && r.ng==(h[25]&65535) && r.nb==(h[25]>>16) && r.groups==h[21] && r.batches==h[22])return true;
     unsigned char raw[223][64];
     if(!Read(header[1],raw,header[0]*64))return false;
     std::array<ModelHandAlignment::Segment,223> segments{};
@@ -185,7 +185,12 @@ struct Sample {
     unsigned serial{},lost{},actorCalls{},actorProbes{},poseCount{},drawCount{},groups{},unknown{};
     Camera camera{};
     uintptr_t ownerModel{},ownerBones{},ownerRender{};
-    unsigned ownerCount{};
+    unsigned ownerCount{},ownerLayout{};
+    struct HumanEvent {
+        const char* status{};
+        unsigned flags{},group{},mask{},active{};
+    } humanEvents[12]{};
+    unsigned humanCount{};
     Motion actor{};
     Pose poses[4]{};
     Draw draws[24]{};
@@ -212,6 +217,16 @@ inline void configure(bool on){
     if(on&&issued==Limit)LogState::full.fetch_or(Bit);
 }
 inline Sample& current(){return queue[(first+size-1)%Capacity];}
+// Only literal reasons, copied into the active sample without waiting for the writer.
+inline void human(uint64_t frame,const char* reason,unsigned flags=0,unsigned group=0,
+                  unsigned mask=0,unsigned active=0){
+    if(!sampling(frame))return;
+    std::unique_lock lock(mutex,std::try_to_lock);
+    if(!lock||!size||!sampling(frame))return;
+    auto& s=current();
+    if(s.humanCount==std::size(s.humanEvents)){++s.lost;return;}
+    s.humanEvents[s.humanCount++]={reason,flags,group,mask,active};
+}
 inline void generated(const Generated& result){
     std::unique_lock lock(mutex,std::try_to_lock);
     if(!lock){++contention;return;}
@@ -240,7 +255,7 @@ template<class Fill> __declspec(noinline) bool start(uint64_t now,uint64_t frame
     if(actor && actor<=UINT32_MAX-0x220 && NativeHandWeapon::OwnerModel(actor,Read,model,bones)){
         s.ownerModel=model;s.ownerBones=bones;
         if(identify(models[0],model)){
-            auto& r=models[0];s.ownerRender=r.render;s.ownerCount=r.count;targets[0]=r.render;
+            auto& r=models[0];s.ownerRender=r.render;s.ownerCount=r.count;s.ownerLayout=(r.nb<<16)|r.ng;targets[0]=r.render;
             motion(s.actor,r,bones,false);
         }
     }
@@ -248,9 +263,10 @@ template<class Fill> __declspec(noinline) bool start(uint64_t now,uint64_t frame
     if(auto plan=HandOnlyGeometry::cached.load()){
         if(plan->render!=s.ownerRender){
             targets[1]=plan->render;
-            if(models[1].render!=plan->render){
+            const unsigned groups=plan->human?15:plan->boneCount==223?25:19;
+            if(models[1].render!=plan->render||models[1].groups!=plan->groups||models[1].ng!=groups){
                 models[1]={};models[1].render=plan->render;models[1].groups=plan->groups;
-                models[1].ng=plan->boneCount==223?25:19;
+                models[1].ng=groups;
             }
         }
     }
@@ -431,7 +447,13 @@ inline void write(FILE* f,const Sample& s){
     fprintf(f," actorCalls=%u poses=%u groups=%u buckets=%u lost=%u unknown=%u\n",
         s.actorCalls,s.poseCount,s.groups,s.drawCount,s.lost,s.unknown);
     fprintf(f,"owner model=%u render=%u bones=%u count=%u",n.id(s.ownerModel),n.id(s.ownerRender),n.id(s.ownerBones),s.ownerCount);
-    printMotion(f,"actor",s.actor);fputc('\n',f);
+    printMotion(f,"actor",s.actor);
+    fprintf(f," layout=%08x\n",s.ownerLayout);
+    for(unsigned i=0;i<s.humanCount;i++){
+        const auto& h=s.humanEvents[i];
+        fprintf(f,"human result=%s flags=%x group=%u mask=%x active=%x\n",
+            h.status,h.flags,h.group,h.mask,h.active);
+    }
     for(unsigned i=0;i<s.poseCount;++i){
         const auto& p=s.poses[i];
         fprintf(f,"pose frame=%llu actor=%u model=%u render=%u bones=%u palette=%u count=%u flags=%x kind=%u complete=%d",
@@ -526,7 +548,7 @@ inline void flush(){
     if(LogState::open(Index,&file,path,"a")){
         configure(false);return;
     }
-    fprintf(file,"# FullBodyLog v14 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole elbowArc=signedDegreesSinceLastSample chestEdgeGaze=minDegrees chestEdgeDistance=minUnits peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=coreToPalmPivotUnits jointStrain=maxFractionalEdgeChange prepareUs=cpuModelSolveShapeAndPrivateBuffer vertexBytes=privateVertexBufferSize gripBlend=supportWeight chestTurn=degrees elbowOut=signedOutsideReachUnits sameFrameSteps=newCameraSameFrameAndTick travelSpeed=unitsPerSec peakShoulder=eyeRelativeStepUnits peakKnee=bodyLocalStepUnits peakAnkle=bodyLocalXYStepUnits sprintInputSource=rawButton ridgeError=bandOffShaftDegrees palmRollGap=handBeyondBandDegrees wristGroups=privateHandMask wristShareAndKnuckleBend=degrees rimHeight=radialExcessUnits acrossAndFlex=handLocalDegrees shaftLength=elbowToPalmPivotUnits quietElbow=pathUnitsDuringHandSpeedBelow15UnitsAnd0.70RadPerSec guideStep=peakDegrees seamSpan=bandChordUnits cuffSetback=hemBehindPivotUnitsShirtZero totals=packets,groups,fallbacks,refusals widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
+    fprintf(file,"# FullBodyLog v15 pid=%lu contention=%u joints=2,3,4,5,8,9,10,15,96,99,101,125,128,130 axes=2,101,130 body=shoulder,elbow,wrist,[hip,knee,ankle],bendNormal pairs=right,left edges=count,under0.5,over1.6,min,max,rmsDeviation elbowGuideAndSwivel=degreesFromRestPole elbowArc=signedDegreesSinceLastSample chestEdgeGaze=minDegrees chestEdgeDistance=minUnits peakElbow=bodyLocalStepUnits cuffMinRestArea=0.25cm2 tipOffsetAndSlide=80pctSectionUnits jointSpan=coreToPalmPivotUnits jointStrain=maxFractionalEdgeChange prepareUs=cpuModelSolveShapeAndPrivateBuffer vertexBytes=privateVertexBufferSize gripBlend=supportWeight chestTurn=degrees elbowOut=signedOutsideReachUnits sameFrameSteps=newCameraSameFrameAndTick travelSpeed=unitsPerSec peakShoulder=eyeRelativeStepUnits peakKnee=bodyLocalStepUnits peakAnkle=bodyLocalXYStepUnits sprintInputSource=rawButton ridgeError=bandOffShaftDegrees palmRollGap=handBeyondBandDegrees wristGroups=privateHandMask wristShareAndKnuckleBend=degrees rimHeight=radialExcessUnits acrossAndFlex=handLocalDegrees shaftLength=elbowToPalmPivotUnits quietElbow=pathUnitsDuringHandSpeedBelow15UnitsAnd0.70RadPerSec guideStep=peakDegrees seamSpan=bandChordUnits cuffSetback=hemBehindPivotUnitsShirtZero totals=packets,groups,fallbacks,refusals widths=ratioToRest cuff=panels,pairs,underHalfArea,over60deg,minAreaRatio,maxAreaRatio,maxAddedFoldDeg missing=-1\n",
             GetCurrentProcessId(),contention.load());
     unsigned count=0;
     do {write(file,s);++count;}while(count<Capacity&&take(s,GetTickCount64()));

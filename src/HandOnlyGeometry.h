@@ -177,15 +177,24 @@ inline std::shared_ptr<const Plan> Prepare(void* model) {
     uint32_t render{},mesh{};
     if(!HandMeshDiagnostic::Read(uintptr_t(model)+0x64,&render,4) ||
        !HandMeshDiagnostic::Read(render+0x18,&mesh,4))return {};
+    // Loading another outfit may reuse both addresses. Check the layout
+    // and group table before using cached hand ranges across that transition.
+    auto matches=[&](const std::shared_ptr<const Plan>& old){
+        if(!old||old->render!=render||old->mesh!=mesh)return false;
+        uint32_t info[6]{};
+        return HandMeshDiagnostic::Read(mesh+21*4,info,sizeof info)&&info[0]==old->groups&&
+            info[4]==(old->human?0x8000fu:old->boneCount==223?0x90019u:0x50013u)&&
+            info[5]==old->boneCount;
+    };
     auto old=cached.load();
-    if(old && old->render==render && old->mesh==mesh)return old;
+    if(matches(old))return old;
     // Loading can expose an incomplete mesh. Never make that transient failure
     // permanent for the launch. Serialize builders and retry failures at most
     // once per second, keeping every geometry validation below intact.
     std::unique_lock lock(prepareMutex,std::try_to_lock);
     if(!lock.owns_lock())return {};
     old=cached.load();
-    if(old && old->render==render && old->mesh==mesh)return old;
+    if(matches(old))return old;
     if(GetTickCount64()<retryAfter)return {};
     if(DiagnosticOptions::hands)++builds;
     unsigned stage=1;

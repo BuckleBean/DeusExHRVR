@@ -57,15 +57,15 @@ struct Fixture {
     struct Data {unsigned head[4];CameraMath::Matrix m[223];} data{};
     Bytes blob;
     std::shared_ptr<const Plan> plan;
-    Fixture(bool shirt){
-        std::ifstream mesh(shirt?"2026-10-18-hand-models/mesh-10233.bin":"2026-10-15-hand-mesh-diagnostic/mesh-fixture.bin",std::ios::binary);
+    Fixture(bool shirt,bool human=false){
+        std::ifstream mesh(human?"build-current/human-hands/mesh.bin":shirt?"2026-10-18-hand-models/mesh-10233.bin":"2026-10-15-hand-mesh-diagnostic/mesh-fixture.bin",std::ios::binary);
         blob.assign(std::istreambuf_iterator<char>(mesh),{});
         assert(blob.size()>100000);
         auto h=reinterpret_cast<unsigned*>(blob.data());
         for(int i:{21,22,24})h[i]+=ptr(h);
         for(unsigned j=0;j<(h[25]>>16);j++)for(int k:{14,15,19})
             reinterpret_cast<unsigned*>(h[22]+96*j)[k]+=ptr(h);
-        std::ifstream sk(shirt?"2026-10-18-hand-models/skeleton-87362.bin":"2026-10-16-model-alignment/skeleton.bin",std::ios::binary);
+        std::ifstream sk(human?"build-current/human-hands/joints.bin":shirt?"2026-10-18-hand-models/skeleton-87362.bin":"2026-10-16-model-alignment/skeleton.bin",std::ios::binary);
         for(unsigned i=0;i<h[26];i++){
             sk.read(reinterpret_cast<char*>(raw[i]+0x20),12);
             sk.read(reinterpret_cast<char*>(raw[i]+0x38),4);
@@ -83,8 +83,19 @@ struct Fixture {
         data.m[101].m[12]=-48;data.m[130].m[12]=48;
     }
 };
-static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
-    Fixture f(shirt);
+static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context,bool human=false){
+    Fixture f(shirt,human);
+    assert(f.plan->human==human);
+    if(human){
+        // A recycled model, render and mesh address must not reuse the human
+        // selector when the layout changes, even with the same bone count.
+        auto header=reinterpret_cast<unsigned*>(f.blob.data());
+        header[25]=0x90019;
+        assert(!HandOnlyGeometry::Prepare(f.model));
+        header[25]=0x8000f;
+        HandOnlyGeometry::retryAfter=0;
+        assert(HandOnlyGeometry::Prepare(f.model)==f.plan);
+    }
     const auto palette=ptr(&f.data);
     Input in{};in.owner=ptr(f.player);in.frame=54;in.tick=17000;in.height=555;
     in.motionSeconds=17;
@@ -124,6 +135,10 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     HandOnlyGeometry::Activate(palette,54,f.plan,f.data.m[130].m,true);
     Actor actor(in.owner);
     auto submit=[&]{activate(in,ptr(f.model),*f.plan,palette,f.data.m,grips);};
+    if(human){
+        assert(Trace::current().ownerLayout==0x8000f);
+        humanEnabled=false;submit();assert(!actor.ticket);humanEnabled=true;
+    }
     // The whole palette must survive a private wrist draw unchanged.
     for(int h:{100,129})for(int i:{3,7,11,15})f.data.m[h].m[i]=float(10*h+i);
     const auto before=f.data;
@@ -140,7 +155,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert(observation.elbow.count&&observation.wristBand.count);
     assert(observation.elbow.count+observation.wristBand.count+observation.other.count==observation.tested);
     assert(observation.elbow.rms>0&&observation.wristBand.rms>0);
-    for(int j=0;j<2;j++){
+    for(int j=0;!human&&j<2;j++){
         assert(observation.middle[j].count&&observation.middle[j].rms>0);
         assert(observation.offset[j]>=0&&observation.width[j]>.5f&&observation.width[j]<1.5f);
         assert(observation.narrowest[j]>.5f&&observation.narrowest[j]<=observation.width[j]);
@@ -182,9 +197,21 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     auto& packet=*actor.ticket;
     auto& m=packet.resource->mesh;
     assert(!BandHud::draws.seenPose); // admitted but no hand draw yet
-    assert(packet.cuffs.mode==style&&packet.cuffs.bones==m.count);
+    assert(m.human==human);
+    if(human){
+        assert(!packet.cuffs.mode&&m.handSource.empty()&&m.hands()==14&&m.ng==15);
+        assert(!m.part[12].count&&!m.part[13].count&&!m.part[14].count);
+        assert(m.part[4].count&&m.part[11].count);
+        assert(m.indices.size()==3*(style==2?7223u:2600u));
+        for(auto index:m.batch[m.part[11].batch].nodes)assert(std::abs(m.nodes[index].rest.x)<190);
+        assert(m.part[9].count==(style==2?2265u:0u));
+        f.live[13][2]=0;
+        assert(!masksFor(packet,ptr(f.instance))&&!packet.instance);
+        assert(sample.humanCount==4&&std::string(sample.humanEvents[3].status)=="activeMask");
+        f.live[13][2]=f.source[13][2];
+    }else assert(packet.cuffs.mode==style&&packet.cuffs.bones==m.count);
     assert(!std::memcmp(&before,&f.data,sizeof before));
-    assert(m.ridges[0].size()==712&&m.ridges[1].size()==706);
+    if(!human)assert(m.ridges[0].size()==712&&m.ridges[1].size()==706);
     D3D11_BUFFER_DESC readDesc{};packet.vertices->GetDesc(&readDesc);
     assert(observation.prepareUs>0&&observation.vertexBytes==readDesc.ByteWidth);
     readDesc.Usage=D3D11_USAGE_STAGING;readDesc.BindFlags=0;
@@ -193,45 +220,53 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     context->CopyResource(copy.Get(),packet.vertices.Get());
     D3D11_MAPPED_SUBRESOURCE map{};
     assert(SUCCEEDED(context->Map(copy.Get(),0,D3D11_MAP_READ,0,&map)));
-    const auto data=static_cast<const uint8_t*>(map.pData)+52*packet.handBase;
-    assert(readDesc.ByteWidth==packet.handBase*52+m.handSource.size());
-    std::vector<bool> turned(m.handSource.size()/52);
-    for(int j=0;j<2;j++){
-        const int h=j?101:130;
-        const auto palm=skinFrame(f.data.m[h]);
-        const V from=unit(m.bind[h]-m.bind[h-2]);
-        const auto e=observation.joint[j][1];
-        const V at=palm.apply(m.bind[h]),axis=unit(at-V{e.x,e.y,e.z});
-        // Every metal vertex must keep the same position relative to the HUD
-        // cylinder after the private vertex buffer is skinned by the game.
-        const auto c=ModelWristHud::Measured(j!=0);
-        auto v=[](CameraMath::Vector a)->V{return {a.x,a.y,a.z};};
-        const Frame rest{v(c.back),v(c.across),v(c.up),v(c.center)};
-        for(unsigned i:m.ridges[j]){
-            V p0,p1;
-            std::memcpy(&p0,m.handSource.data()+52*i,12);
-            std::memcpy(&p1,data+52*i,12);
-            const auto v0=p0-m.bind[h],v1=palm.apply(p1)-at;
-            assert(std::abs(len(v0)-len(v1))<.02f);
-            assert(std::abs(dot(from,v0)-dot(axis,v1))<.02f);
-            assert(!std::memcmp(m.handSource.data()+52*i+28,data+52*i+28,16));
-            const auto local=rest.undo(grips[j].undo(p0-from*wristAdvance));
-            assert(len(packet.cuffs.band[j].apply(local)-palm.apply(p1))<.002f);
-            turned[i]=true;
+    if(!human){
+        const auto data=static_cast<const uint8_t*>(map.pData)+52*packet.handBase;
+        assert(readDesc.ByteWidth==packet.handBase*52+m.handSource.size());
+        std::vector<bool> turned(m.handSource.size()/52);
+        for(int j=0;j<2;j++){
+            const int h=j?101:130;
+            const auto palm=skinFrame(f.data.m[h]);
+            const V from=unit(m.bind[h]-m.bind[h-2]);
+            const auto e=observation.joint[j][1];
+            const V at=palm.apply(m.bind[h]),axis=unit(at-V{e.x,e.y,e.z});
+            // Every metal vertex must keep the same position relative to the HUD
+            // cylinder after the private vertex buffer is skinned by the game.
+            const auto c=ModelWristHud::Measured(j!=0);
+            auto v=[](CameraMath::Vector a)->V{return {a.x,a.y,a.z};};
+            const Frame rest{v(c.back),v(c.across),v(c.up),v(c.center)};
+            for(unsigned i:m.ridges[j]){
+                V p0,p1;
+                std::memcpy(&p0,m.handSource.data()+52*i,12);
+                std::memcpy(&p1,data+52*i,12);
+                const auto v0=p0-m.bind[h],v1=palm.apply(p1)-at;
+                assert(std::abs(len(v0)-len(v1))<.02f);
+                assert(std::abs(dot(from,v0)-dot(axis,v1))<.02f);
+                assert(!std::memcmp(m.handSource.data()+52*i+28,data+52*i+28,16));
+                const auto local=rest.undo(grips[j].undo(p0-from*wristAdvance));
+                assert(len(packet.cuffs.band[j].apply(local)-palm.apply(p1))<.002f);
+                turned[i]=true;
+            }
         }
+        for(unsigned i=0;i<turned.size();i++)if(!turned[i])
+            assert(!std::memcmp(m.handSource.data()+52*i,data+52*i,52));
     }
-    for(unsigned i=0;i<turned.size();i++)if(!turned[i])
-        assert(!std::memcmp(m.handSource.data()+52*i,data+52*i,52));
     context->Unmap(copy.Get(),0);
     auto right=skinFrame(f.data.m[130]).apply(m.bind[130]);
     auto got=observation.joint[0][2];
     assert(len(right-V{got.x,got.y,got.z})<.01f);
-    unsigned first=shirt?2:1;
+    unsigned first=human?4:shirt?2:1;
     auto attempt=[&](unsigned id,unsigned pose,unsigned mask=0u){return gate(ptr(f.instance),id,m.groups+id*64,pose,mask);};
     assert(!attempt(first,palette+4)&&!packet.submitted);
     assert(attempt(first,palette,7)==7&&!packet.submitted);
     for(unsigned i=0;i<m.ng;i++)assert(attempt(i,palette)==(m.part[i].count?0xfffffdff:0));
     assert(packet.submitted);
+    if(human){
+        assert(sample.humanCount==5);
+        const auto& e=sample.humanEvents;
+        assert(std::string(e[0].status)=="disabled"&&e[1].flags==1&&e[2].flags==2);
+        assert(e[3].group==13&&std::string(e[4].status)=="admitted"&&e[4].group==14);
+    }
     // A terminal may build nine matching views across the prior Present.
     // Each view must reach admission without consuming another queue slot.
     const std::weak_ptr<Packet> prepared=actor.hold;
@@ -283,18 +318,29 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
             assert(f.live[j][2]==0&&f.render[14]==0);
         }
         unsigned handMask=0;
-        for(unsigned j=m.hands();j<m.hands()+2;j++){
+        for(unsigned j=m.hands();j<m.hands()+(human?1:2);j++){
             cmd[5]=m.batches+96*m.batchOf[j];cmd[6]=m.groups+64*j;cmd[13]=m.original[j]<<8;
             unsigned count=0;
             auto handDraw=[&](void* item,void*,void*,void*,bool two){
                 const auto words=static_cast<unsigned*>(item);
                 assert(two&&words[3]==m.render&&words[8]==palette);
+                if(human){
+                    assert(words[5]==m.batches+7*96);
+                    count+=words[13]>>8;
+                    return;
+                }
                 const auto vb=reinterpret_cast<Binding*>(reinterpret_cast<unsigned*>(words[5])[16]);
                 assert(vb->handle()==packet.vertices.Get()&&vb->baseVertex()==packet.handBase&&vb->stride()==52);
                 const auto group=reinterpret_cast<unsigned*>(words[6]);
                 assert(group[5]==words[13]>>8);
                 count+=group[5];
             };
+            if(human){
+                assert(!draw(cmd,context,context,context,true,frame,handDraw,200));
+                assert(Trace::select(cmd,context,context,context,true,frame,handDraw));
+                assert(count==6748&&!BandHud::draws.current(frame,200,style));
+                continue;
+            }
             assert(draw(cmd,context,context,context,true,frame,handDraw,200));
             const auto* selected=BandHud::draws.current(frame,200,style);
             assert(selected&&selected->bones==m.count&&BandHud::draws.seenFrame==frame);
@@ -308,7 +354,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         assert(!delivered.bodySkipped&&delivered.palette==palette);
     }
     assert(triangles*3==2*m.indices.size());
-    if(!shirt){
+    if(!shirt&&!human){
         // The jacket and lining share a batch. Both must survive in + Arms
         // as well as + Body, including a combined command from the engine.
         assert(m.part[1].count&&m.part[2].count);
@@ -319,13 +365,20 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
         assert(triangles==priorTriangles+m.part[1].count+m.part[2].count);
         assert(refused.load()==rejected);
     }
+    if(human){
+        HandOnlyGeometry::Activate(palette,54,f.plan,f.data.m[130].m,false);
+        const auto beforeMissing=draws;
+        assert(drawFrame(55)&&draws==beforeMissing); // lost left hand
+        HandOnlyGeometry::Activate(palette,54,f.plan,f.data.m[130].m,true);
+    }
     const auto priorRefused=refused.load();
     unsigned prior=draws;
     assert(drawFrame(56)&&draws==prior);
     assert(!BandHud::draws.current(57,200,style)); // rejected draws cannot extend the HUD fit
     f.data.m[130].m[12]++;
     assert(drawFrame(55)&&draws==prior);
-    assert(sample.drawCount==3&&sample.draws[2].bodySkipped&&!sample.draws[2].bodyTriangles);
+    assert(sample.drawCount==3&&sample.draws[sample.drawCount-1].bodySkipped&&
+           !sample.draws[sample.drawCount-1].bodyTriangles);
     assert(!sample.lost&&!sample.unknown);
     invalidate(palette);assert(!drawFrame(55));
     {Actor retired(in.owner,true);assert(!retired.reuseDevice(prepared,palette,ptr(f.instance),55));}
@@ -356,7 +409,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     std::filesystem::current_path(root);
     assert(!Trace::size&&!Trace::sampling(54)&&!(LogState::errors&Trace::Bit));
     printf("PASS %s mode %u, %u private WARP buffer draws, both eyes, age, camera and stale palette guards\n",
-           shirt?"shirt":"coat",style,draws);
+           human?"human":shirt?"shirt":"coat",style,draws);
 }
 int main(){
     checkViewAxes();
@@ -365,6 +418,8 @@ int main(){
     assert(SUCCEEDED(hr));setDevice(device.Get());
     resumeGroup=reinterpret_cast<void*>(&afterGroup);
     for(bool shirt:{false,true})for(unsigned k:{1,2})exercise(shirt,k,ctx.Get());
+    for(unsigned k:{1,2})exercise(false,k,ctx.Get(),true);
+    exercise(false,2,ctx.Get()); // Same bone count, different outfit after surgery.
     setDevice(nullptr);
-    assert(Trace::issued==4&&Trace::contention==0);
+    assert(Trace::issued==7&&Trace::contention==0);
 }

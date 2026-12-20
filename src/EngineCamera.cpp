@@ -6969,7 +6969,9 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
     }
     HandOnlyGeometry::Activate(uintptr_t(data),frameId.load(),plan,palette[130].m,leftMoved);
 #if defined(_M_IX86)
-    if(leftMoved&&body.owner&&!plan->human){
+    if(plan->human&&(!leftMoved||!body.owner))
+        FullBodyTrace::human(frameId.load(),!leftMoved?"noLeftPose":"noBodyInput");
+    if(leftMoved&&body.owner){
         body.gripBlend=onWeapon;
         SlowFrame::Span bodyTime(SlowFrame::Body,frameId.load(),handTime.seq,!wheel);
         BodyView::activate(body,uintptr_t(model),*plan,uintptr_t(data),palette,
@@ -10884,6 +10886,7 @@ void Install() {
     controllerHandsInteractCurl=GetPrivateProfileIntW(L"VR",L"ControllerHandsInteractCurl",1,config)!=0;
     controllerHandsUnarmed=GetPrivateProfileIntW(L"VR",L"ControllerHandsUnarmed",1,config)!=0;
     HandOnlyGeometry::humanEnabled=GetPrivateProfileIntW(L"VR",L"ControllerHandsHuman",1,config)!=0;
+    BodyView::humanEnabled=GetPrivateProfileIntW(L"VR",L"BodyViewHuman",1,config)!=0;
     handGripClose=GetPrivateProfileIntW(L"VR",L"HandGripClose",1,config)!=0;
     {wchar_t crosshairText[32]{};GetPrivateProfileStringW(L"VR",L"Crosshair",L"ThirdPerson",crosshairText,32,config);crosshairMode=CoverCrosshair::Parse(crosshairText);}
     keepScopeReticle=GetPrivateProfileIntW(L"VR",L"KeepScopeReticle",1,config)!=0;

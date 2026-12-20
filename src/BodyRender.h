@@ -21,6 +21,7 @@
 // with the palette ticket, never in a global "current eye" buffer.
 namespace BodyView {
 inline std::atomic<unsigned> mode{};
+inline bool humanEnabled=true; // BodyViewHuman, independent of tracked human hands
 #if defined(_M_IX86)
 using Microsoft::WRL::ComPtr;
 using Buffer=ComPtr<ID3D11Buffer>;
@@ -34,7 +35,7 @@ struct Packet {
     BandHud::Pair cuffs;
     std::shared_ptr<Resource> resource;
     Buffer vertices;
-    unsigned handBase{};
+    unsigned handBase{},actorFlags{};
     unsigned base[9]{},masks[25]{};
     uint64_t frame{};
     uintptr_t palette{},instance{};
@@ -64,7 +65,7 @@ inline std::shared_ptr<Resource> resource(uintptr_t model,const Plan& plan,unsig
        header[0]!=plan.boneCount||!header[1]||!gameDevice)return {};
     if(cachedResource){
         auto& m=cachedResource->mesh;
-        if(m.mode==selection&&m.model==model&&m.render==plan.render&&m.mesh==plan.mesh&&
+        if(m.human==plan.human&&m.mode==selection&&m.model==model&&m.render==plan.render&&m.mesh==plan.mesh&&
            m.groups==plan.groups&&m.table==header[1]&&m.count==plan.boneCount)return cachedResource;
     }
     if(GetTickCount64()<nextAttempt)return {};
@@ -84,7 +85,7 @@ inline std::shared_ptr<Resource> resource(uintptr_t model,const Plan& plan,unsig
         }
         if(!(len(m.bind[i])<2000))return {};
     }
-    if(!prepare(m,HandOnlyGeometry::ReadBlock)||m.groups!=plan.groups)return {};
+    if(!prepare(m,HandOnlyGeometry::ReadBlock)||m.groups!=plan.groups||m.human!=plan.human)return {};
     if(!immutable(r->device.Get(),r->indices,D3D11_BIND_INDEX_BUFFER,m.indices.data(),2*m.indices.size()))return {};
     cachedResource=r;nextAttempt=0;return r;
 }
@@ -229,7 +230,8 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         return FullBodyTrace::EdgeStats{r.count,r.shortened,r.lengthened,r.low,r.high,r.rms()};
     };
     b.elbow=copy(stats.elbow);b.wristBand=copy(stats.wrist);b.other=copy(stats.other);
-    for(int j=0;j<2;j++){
+    // Human sleeves have no metal shaft, collar or wrist ridges.
+    for(int j=0;!m.human&&j<2;j++){
         const auto arm=profile(m,s,p.arm[j],j);
         b.middle[j]=copy(stats.middle[j]);b.offset[j]=arm.offset;
         b.width[j]=arm.width;b.narrowest[j]=arm.narrowest;
@@ -320,7 +322,7 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
     const auto packing=trace.active?Clock::now():Clock::time_point{};
     trace.value.stage=Stage::Buffer;
     auto q=std::make_shared<Packet>();q->resource=r;q->frame=input.frame;q->palette=palette;
-    q->cuffs=BandHud::place(m.bind.data(),p,grips,m.count,selection);
+    if(!m.human)q->cuffs=BandHud::place(m.bind.data(),p,grips,m.count,selection);
     Bytes packed;packed.reserve(1100000);
     for(unsigned b=0;b<m.nb;b++)if(!result.vertices[b].empty()){
         auto stride=m.batch[b].stride;
@@ -328,11 +330,13 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
         packed.resize(q->base[b]*stride);
         auto& v=result.vertices[b];packed.insert(packed.end(),v.begin(),v.end());
     }
-    q->handBase=unsigned((packed.size()+51)/52);
-    packed.resize(q->handBase*52);
-    Bytes hands;
-    if(!handVertices(m,p,hands))return {};
-    packed.insert(packed.end(),hands.begin(),hands.end());
+    if(!m.human){
+        q->handBase=unsigned((packed.size()+51)/52);
+        packed.resize(q->handBase*52);
+        Bytes hands;
+        if(!handVertices(m,p,hands))return {};
+        packed.insert(packed.end(),hands.begin(),hands.end());
+    }
     SlowFrame::Span bufferTime(SlowFrame::BodyBuffer,input.frame);
     const bool created=immutable(r->device.Get(),q->vertices,D3D11_BIND_VERTEX_BUFFER,packed.data(),packed.size());
     bufferTime.end(unsigned(created),packed.size());
@@ -380,17 +384,26 @@ inline void invalidate(uintptr_t palette){
 inline void activate(Input input,uintptr_t model,const Plan& plan,uintptr_t palette,
                      CameraMath::Matrix* skin,const BandHud::Grips& grips)noexcept{
     const auto sel=mode.load();
-    if(!sel||!ready||!currentActor||!input.owner||currentActor->owner!=input.owner)return;
+    if(!sel||!ready||!currentActor||!input.owner||currentActor->owner!=input.owner){
+        if(plan.human)FullBodyTrace::human(input.frame,!sel?"handsOnly":!ready?"notReady":"ownerMismatch");
+        return;
+    }
     currentActor->ticket=nullptr;
+    if(plan.human&&!humanEnabled){FullBodyTrace::human(input.frame,"disabled");return;}
     BodyObservation trace(input,palette,sel,plan.boneCount);
     uint32_t flags[2]{};
     // Device-only submission supplies its own first-person material masks.
     // masksFor still verifies every group before consuming the packet.
     if(!currentActor->deviceMasks&&
-       (!HandMeshDiagnostic::Read(input.owner+0x228,flags,sizeof flags)||(flags[0]|flags[1])!=2))return;
+       (!HandMeshDiagnostic::Read(input.owner+0x228,flags,sizeof flags)||(flags[0]|flags[1])!=2)){
+        if(plan.human)FullBodyTrace::human(input.frame,"actorFlags",flags[0]|flags[1]);
+        return;
+    }
+    if(plan.human)FullBodyTrace::human(input.frame,currentActor->deviceMasks?"device":"player",flags[0]|flags[1]);
     try{
         auto q=makePacket(input,model,plan,palette,skin,sel,trace,grips);
         if(!q){++fallback;return;}
+        q->actorFlags=flags[0]|flags[1];
         trace.value.stage=FullBodyTrace::Stage::Queue;
         std::lock_guard lock(queueGuard);
         for(auto& old:queued)if(old&&old->frame+2<input.frame)old.reset();
@@ -405,20 +418,25 @@ inline void activate(Input input,uintptr_t model,const Plan& plan,uintptr_t pale
 inline bool masksFor(Packet& q,uintptr_t instance)noexcept{
     const auto& m=q.resource->mesh;
     uint32_t obj[10]{},source{},active[25][4]{},original[25][4]{};
+    auto report=[&](const char* why,unsigned id){
+        if(m.human)FullBodyTrace::human(q.frame,why,q.actorFlags,id,original[id][2],active[id][2]);
+        return false;
+    };
     auto read=HandMeshDiagnostic::Read;
     if(!read(instance,obj,sizeof obj)||obj[1]!=m.render||!obj[9]||
        !read(m.render+0x3c,&source,4)||!source||
-       !read(source,original,m.ng*16)||!read(obj[9],active,m.ng*16))return false;
+       !read(source,original,m.ng*16)||!read(obj[9],active,m.ng*16))return report("maskRead",0);
     const unsigned hands=original[m.hands()][2];
-    if(!hands)return false;
+    if(!hands)return report("noHandMask",m.hands());
     for(unsigned i=0;i<m.ng;i++){
-        if(active[i][2]!=(m.visibility[i]==1?original[i][2]:0u))return false;
-        if(m.hand(i)&&original[i][2]!=hands)return false;
+        if(active[i][2]!=(m.visibility[i]==1?original[i][2]:0u))return report("activeMask",i);
+        if(m.hand(i)&&original[i][2]!=hands)return report("handMask",i);
         if(m.part[i].count){
             q.masks[i]=hands&original[i][2];
-            if(!q.masks[i])return false;
+            if(!q.masks[i])return report("noSharedPass",i);
         }
     }
+    if(m.human)report("admitted",m.hands());
     q.instance=instance;return true;
 }
 // This point follows the native per-material pass query. The mask is still
@@ -499,7 +517,9 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
     if(!plan||cmd[3]!=plan->render||cmd[6]<plan->groups||(cmd[6]-plan->groups)%64)return false;
     unsigned id=(cmd[6]-plan->groups)/64;
     if(id>=25||id==plan->hiddenGroups[0]||id==plan->hiddenGroups[1])return false;
-    const bool hand=id==plan->groupIds[0]||id==plan->groupIds[1];
+    // The human hand uses its native 48-byte stream and normal hand selector.
+    if(plan->human&&id==plan->groupIds[0])return false;
+    const bool hand=id==plan->groupIds[0]||(plan->partCount>1&&id==plan->groupIds[1]);
     if(!hand&&plan->partCount==3&&id==plan->groupIds[2])return false;
     std::shared_ptr<Packet> q;
     {
