@@ -1841,7 +1841,7 @@ struct Snapshot {
     bool menuAnchored{};
     uint32_t deviceTag{};
     uint64_t deviceFrame{};
-    bool boardDepth{};
+    bool boardDepth{},panelDepth{};
     unsigned deviceScene{};
     bool handsBusy{},handsQueued{}; // builder flags for this scene, under stateMutex
     bool handsRequested{};
@@ -1901,7 +1901,7 @@ struct DeviceRender {
     bool hideBorder{};
     bool hands{};
     bool selective{true};
-    bool boardDepth{};
+    bool boardDepth{},panelDepth{};
     unsigned sceneCount{};
     unsigned pairs{},incomplete{};
 };
@@ -1976,6 +1976,7 @@ thread_local CameraMath::Matrix controllerDelta;
 thread_local WeaponPose motionDrawPose;
 SceneCache<Snapshot> scenes;
 Transport::RenderInfo pairInfo{};
+bool menuPairAnchored{}; // diagnostic alongside pairInfo, cleared on Present
 uint64_t taggedScenes{},stereoCalls{};
 uint64_t hudDraws{},hudMatrices{};
 thread_local bool insideUpdate{};
@@ -6165,6 +6166,24 @@ bool WheelHandsLocked(){
 bool MenuViewLocked(){
     return menuLivePending && !wheelOpen && PausedPlayerLocked();
 }
+// Same predicates as the live menu path, plus the picture actually
+// submitted. Numeric flags only. The diagnostic never selects a view.
+void MenuSampleLocked(unsigned frame,const Transport::RenderInfo& pair,bool anchored,bool mixed){
+    if(!DeviceStatus::follow.tag)return;
+    const auto bit=[](bool value,unsigned n){return unsigned(value)<<n;};
+    const bool open=gameMenuOpen;
+    unsigned state=bit(current.active,0)|bit(requested,1)|bit(referenceValid,2)|bit(current.playerInstance,3)|
+        bit(activeCameraIsPlayer,4)|bit(handsSuspendedByMode,5)|bit(handsFarFromBody,6)|bit(holdingPlayerBase,7)|
+        bit(conversationCamera.load()!=nullptr,8)|bit(readerOpen,9)|bit(immersiveScopeActive,10)|bit(scopeScreen,11)|
+        bit(wheelOpen,12)|bit(menuLivePending,13)|bit(MenuViewLocked(),14)|bit(current.leveled,15)|
+        ((unsigned(cameraModeIndex.load())&255u)<<16)|((screenReasons&255u)<<24);
+    unsigned picture=(pair.mode&3u)|((pair.eyeMask&3u)<<2)|bit(anchored,4)|bit(mixed,5)|
+        bit(DeviceScreen::tag(pair.coverState)!=0,6)|bit(wheelSample.camera.menuAnchored,7)|
+        bit(hideMenuBorder,8)|bit(menuBorderDraws[0]!=0,9)|bit(menuBorderDraws[1]!=0,10)|
+        bit(menuNoBlur,11)|bit(menuBlurSkipped!=0,12)|bit(menuOwner.load()!=nullptr,13)|
+        bit(DeviceScreen::session.live,14)|bit(recenterRequested,15);
+    DeviceStatus::follow.sample(GetTickCount64(),open,frame,state,picture,unsigned(pair.tracking.id));
+}
 bool DeviceViewLocked(){
     return DeviceScreen::session.live && screenReasons==1u && interactionScreen &&
         requested && referenceValid && !recenterRequested && current.playerInstance &&
@@ -6339,6 +6358,7 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             deviceRender.hands=base&&GetPrivateProfileIntW(L"VR",L"DeviceHands",1,path)&&DeviceHands::install();
             deviceRender.selective=GetPrivateProfileIntW(L"VR",L"DeviceSelectiveHands",1,path)!=0;
             deviceRender.boardDepth=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceBoardDepth",1,path)!=0;
+            deviceRender.panelDepth=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DevicePanelDepth",1,path)!=0;
             DeviceCard::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceFlatCode",1,path);
             DeviceStatus::begin(status,unsigned(frameId.load()),hooks,deviceRender.hands);
             DevicePass::begin(DeviceStatus::live());
@@ -6373,6 +6393,7 @@ void WheelCameraLocked(const Transport::Tracking& live){
 #endif
         view.deviceFrame=wheelSample.frame;deviceRender.sceneCount=0;
         view.boardDepth=deviceRender.boardDepth;
+        view.panelDepth=deviceRender.panelDepth;
         view.hideDeviceBorder=deviceRender.hideBorder;
         view.originalWorld=deviceRender.native;
     }
@@ -8110,13 +8131,16 @@ void __fastcall RenderStateHook(void* self,void*) {
         auto ctx=menuBorderMask.TraceContext();
         if(DevicePass::category==DevicePass::Hand||DevicePass::category==DevicePass::Body)
             DeviceBoardDepth::renderer.observe(ctx,eye);
-        else if(uiDeviceBoard&&DevicePass::category==DevicePass::Board&&
+        else if(uiDeviceBoard&&uiSnapshot.boardDepth&&DevicePass::category==DevicePass::Board&&
                 DeviceScreen::session.pointer()==DeviceBoardDepth::scene.key.tag){
             const auto& p=DevicePass::layer;
             boardResult=p.type==2&&p.eye==eye+1?DeviceBoardDepth::renderer.apply(ctx,eye,{p.a,p.b}):
                 DeviceBoardDepth::WrongProjection;
         }
     }
+    if(uiDrawing&&uiSnapshot.panelDepth&&(DevicePass::category==DevicePass::Panel||DevicePass::category==DevicePass::Notice)&&
+       uiSnapshot.deviceTag&&DeviceScreen::session.pointer()==uiSnapshot.deviceTag)
+        boardResult=DeviceBoardDepth::renderer.applyPanel(menuBorderMask.TraceContext(),state[0x5ea]?0:1,DeviceBoardDepth::panel);
     if(DevicePass::current)
         DevicePass::bound(menuBorderMask.TraceContext(),state[0x5ea]?0:1,shader,EffectShader::UsesCentreViewMatrix(shader),boardResult);
 #endif
@@ -9647,8 +9671,9 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
 #if defined(_M_IX86)
     DevicePass::SceneScope passLog(drawing.active&&!scopeLensPass,drawing,static_cast<unsigned char*>(self)-4,pass);
     DeviceBoardDepth::Key boardKey{};
-    if(drawing.active&&!scopeLensPass&&drawing.boardDepth&&drawing.deviceTag&&drawing.tracking.valid&&
-       drawing.deviceTag==DeviceScreen::session.pointer()&&DeviceStatus::owners()==(1u<<unsigned(DeviceScreen::Page::Hacking)))
+    if(drawing.active&&!scopeLensPass&&(drawing.boardDepth||drawing.panelDepth)&&drawing.deviceTag&&drawing.tracking.valid&&
+       drawing.deviceTag==DeviceScreen::session.pointer()&&
+       (drawing.panelDepth||DeviceStatus::owners()==(1u<<unsigned(DeviceScreen::Page::Hacking))))
         boardKey={drawing.deviceTag,drawing.deviceFrame,drawing.tracking.id};
     DeviceBoardDepth::Scope boardScope(boardKey);
 #endif
@@ -9677,6 +9702,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
             pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;
             // GameMenuPointer::Plane uses head. OpenXR uses the two live eye poses.
             if(drawing.menuAnchored)pairInfo.tracking.head=drawing.menuAnchor;
+            menuPairAnchored=drawing.menuAnchored;
             ExportThrowMarker(pairInfo,drawing);ExportCoverTarget(pairInfo,drawing);
             ExportHandPointers(pairInfo,drawing);pairInfo.handPointerState|=drawing.facingArrow;
             pairInfo.coverState|=drawing.deviceTag;
@@ -9720,6 +9746,7 @@ void __fastcall MatricesHook(void* self,void*) {
         anchored=uiSnapshot.tracking;anchored.head=uiSnapshot.menuAnchor;hudTracking=&anchored;
     }
     auto clipTransform=CameraMath::HudClipTransform(*hudTracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
+    bool devicePlane=false;
     if(uiWheel){
         auto vp=CameraMath::Multiply(CameraMath::Load(state+0x480),source);
         CameraMath::Matrix plane{};
@@ -9731,7 +9758,8 @@ void __fastcall MatricesHook(void* self,void*) {
     else if(uiSnapshot.deviceTag&&DeviceSurface::enabled&&!uiHandTag&&!uiReaderDraw&&!scopeLensPass&&
             (uiDeviceNotice||DeviceSurface::stage(source,CameraMath::Load(state+0x480),CameraMath::Load(state+0x500)))){
         const auto page=DeviceSurface::current(uiSnapshot.deviceTag,GetTickCount64());
-        if(DeviceSurface::overlay(page,uiSnapshot.world,uiSnapshot.tracking,eye,uiSnapshot.scale,clipTransform)&&uiDeviceNotice)
+        devicePlane=DeviceSurface::overlay(page,uiSnapshot.world,uiSnapshot.tracking,eye,uiSnapshot.scale,clipTransform);
+        if(devicePlane&&uiDeviceNotice)
             clipTransform=DeviceSurface::above(clipTransform);
     }
     else if(!uiHandTag && !fullHud && readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed)) {
@@ -9905,6 +9933,12 @@ void __fastcall MatricesHook(void* self,void*) {
     }
     auto projected=CameraMath::Multiply(source,clipTransform);
 #if defined(_M_IX86)
+    if(uiSnapshot.panelDepth&&(DevicePass::category==DevicePass::Panel||DevicePass::category==DevicePass::Notice)){
+        DeviceBoardDepth::panel={{},eye,DeviceBoardDepth::NoPlane};
+        if(devicePlane&&uiSnapshot.deviceTag==DeviceScreen::session.pointer())
+            DeviceBoardDepth::panel=DeviceBoardDepth::renderer.prepare(
+                {uiSnapshot.deviceTag,uiSnapshot.deviceFrame,uiSnapshot.tracking.id},eye,uiSnapshot.scale,source.m,projected.m);
+    }
     DevicePass::projected(eye,projected.m,false);
     if(DeviceTrace::currentProbe)DeviceTrace::currentProbe->matrices(source.m,projected.m,clipTransform.m,state);
 #endif
@@ -10081,9 +10115,13 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     DevicePass::Late late(snapshot);
     DevicePass::Mark mark(snapshot.deviceTag&&!scopeLensPass&&!uiHandTag&&!uiReaderDraw&&!uiWheel&&!uiLensMarkings?
         (noticeDraw?DevicePass::Notice:DevicePass::Panel):DevicePass::Kind{});
+    DeviceBoardDepth::PanelScope panelScope;
 #endif
     MatricesHook(state,nullptr);
     originalPrimitive(self,stream,backBeforeFront,flags);
+#if defined(_M_IX86)
+    DeviceBoardDepth::renderer.restore();
+#endif
     menuBorderMask.Restore();
     uiWheel=previousWheel;
     uiDeviceNotice=priorNotice;
@@ -10447,7 +10485,7 @@ void* originalMenuEffectLoad{};
 uintptr_t menuEffectTest{};
 bool __cdecl SkipMenuBlur(void* self){
     if(!self||self!=menuOwner||!gameMenuOpen||!menuLivePending||!menuNoBlur||wheelOpen||readerOpen)return false;
-    if(DiagnosticOptions::hands)++menuBlurSkipped;
+    ++menuBlurSkipped;
     return true;
 }
 __declspec(naked) void MenuEffectLoadStub(){
@@ -11158,7 +11196,10 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
         if(completed.mode==2)++wheelMixedPoses;
         if(completed.eyeMask!=3)++wheelMissingEye;
     }
+    const bool mixedMenuPose=completed.mode==2;
     if(completed.mode==1 && completed.eyeMask!=3)completed.mode=2;
+    MenuSampleLocked(unsigned(frame),completed,menuPairAnchored,mixedMenuPose);
+    menuPairAnchored=false;
     if(DeviceTrace::live())DeviceTrace::pair(unsigned(frame),completed,screenReasons);
     if(DiagnosticOptions::hands&&DeviceScreen::session.live){
         if(completed.mode==1&&DeviceScreen::tag(completed.coverState))++deviceRender.pairs;
@@ -11256,6 +11297,7 @@ void SetChannel(Transport::Header* header){
         DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1],1);
         DeviceTrace::flush();
         DeviceSurface::reset(false);DeviceScreen::session.reset();deviceRender={};
+        DeviceStatus::follow={};menuPairAnchored=false;
         current.active=false;referenceValid=false;wheelHandsPending=false;wheelHeadPending=false;
         menuLivePending=false;menuOwner=nullptr;HandWheel::Close(GetTickCount64());
     }

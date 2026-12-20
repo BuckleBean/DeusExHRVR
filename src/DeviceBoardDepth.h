@@ -27,7 +27,20 @@ struct Scope {
 };
 enum Result : unsigned {
     Inactive, Applied, NoPlayer, WrongProjection, NativeState, NoColor, WrongSurface,
-    WrongViewport, Unavailable
+    WrongViewport, Unavailable, NoPlane
+};
+// A panel can be submitted after its scene has returned. Only a successful
+// placement on a live device plane can provide this primitive's depth.
+struct Panel {
+    Key key{};
+    unsigned eye{};
+    Result result{Inactive};
+};
+inline thread_local Panel panel{};
+struct PanelScope {
+    Panel saved=panel;
+    PanelScope(){panel={};}
+    ~PanelScope(){panel=saved;}
 };
 inline bool compatible(const D3D11_VIEWPORT& a,const D3D11_VIEWPORT& b){
     return a.TopLeftX==b.TopLeftX&&a.TopLeftY==b.TopLeftY&&a.Width==b.Width&&a.Height==b.Height&&
@@ -145,11 +158,39 @@ public:
         D3D11_VIEWPORT vp{};
         if(viewport(ctx,vp))s={scene.key,scene.player[eye],target,vp,ctx};
     }
+    // The overlay transform maps a homogeneous movie position onto a
+    // plane in metres. W after projection is eye distance times the
+    // original movie W. Recover Z in the player's units without changing
+    // X, Y or either W. This must happen before the matrix upload.
+    Panel prepare(Key key,unsigned eye,float scale,const float* source,float* projected)const{
+        if(!key.tag||eye>1)return {};
+        const auto& s=player[eye];
+        if(s.key!=key)return {key,eye,NoPlayer};
+        const auto p=s.projection;
+        if(!(std::abs(p.a-.1f)<.001f&&p.b<0&&scale>0&&std::isfinite(scale)))
+            return {key,eye,WrongProjection};
+        float z[4]{};
+        for(int i=0;i<4;i++){
+            z[i]=p.a*projected[4*i+3]+(p.b/scale)*source[4*i+3];
+            if(!std::isfinite(z[i]))return {key,eye,WrongProjection};
+        }
+        for(int i=0;i<4;i++)projected[4*i+2]=z[i];
+        return {key,eye,Applied};
+    }
     Result apply(ID3D11DeviceContext* ctx,unsigned eye,Projection board){
-        if(!scene.key.tag||eye>1)return Inactive;
+        return compare(ctx,eye,scene.key,&board);
+    }
+    Result applyPanel(ID3D11DeviceContext* ctx,unsigned eye,const Panel& p){
+        if(p.result!=Applied)return p.result;
+        if(eye!=p.eye)return WrongProjection;
+        return compare(ctx,eye,p.key,nullptr);
+    }
+private:
+    Result compare(ID3D11DeviceContext* ctx,unsigned eye,Key key,const Projection* board){
+        if(!key.tag||eye>1)return Inactive;
         if(!ctx||active)return Unavailable;
         const auto& s=player[eye];
-        if(s.key!=scene.key||s.context!=ctx)return NoPlayer;
+        if(s.key!=key||s.context!=ctx)return NoPlayer;
         ComPtr<ID3D11DepthStencilState> state;
         UINT ref{};
         ctx->OMGetDepthStencilState(&state,&ref);
@@ -166,12 +207,12 @@ public:
         D3D11_VIEWPORT vp{};
         if(!viewport(ctx,vp)||!compatible(s.viewport,vp))return WrongViewport;
         original=vp;
-        if(!align(s.projection,board,vp))return WrongProjection;
+        if(board&&!align(s.projection,*board,vp))return WrongProjection;
         auto test=lookup(state.Get(),d);
         if(!test)return Unavailable;
         previous=state;reference=ref;active=ctx;
         ctx->OMSetDepthStencilState(test,ref);
-        ctx->RSSetViewports(1,&vp);
+        if(board)ctx->RSSetViewports(1,&vp);
         return Applied;
     }
 };

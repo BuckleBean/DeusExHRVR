@@ -70,8 +70,9 @@ int main(){
     ComPtr<ID3D11RasterizerState> raster;
     assert(SUCCEEDED(dev->CreateRasterizerState(&rs,&raster)));ctx->RSSetState(raster.Get());
     ctx->RSSetViewports(1,&vp);
+    float mapZ=depth(board,21);
     auto draw=[&](float layer,LONG x,LONG y,LONG right,LONG bottom){
-        float data[]={depth(hand,12),depth(hand,32),depth(board,21),layer};
+        float data[]={depth(hand,12),depth(hand,32),mapZ,layer};
         ctx->UpdateSubresource(cb.Get(),0,nullptr,data,0,0);
         D3D11_RECT r{x,y,right,bottom};ctx->RSSetScissorRects(1,&r);ctx->Draw(3,0);
     };
@@ -90,7 +91,7 @@ int main(){
     CD3D11_BLEND_DESC blend(D3D11_DEFAULT);blend.RenderTarget[0].RenderTargetWriteMask=0;
     ComPtr<ID3D11BlendState> hidden;assert(SUCCEEDED(dev->CreateBlendState(&blend,&hidden)));
     auto bind=[&](ID3D11DepthStencilView* ds){ctx->OMSetRenderTargets(1,rt.GetAddressOf(),ds);};
-    for(unsigned eye:{0u,1u})for(bool masked:{false,true})for(bool enabled:{false,true}){
+    for(bool late:{false,true})for(unsigned eye:{0u,1u})for(bool masked:{false,true})for(bool enabled:{false,true}){
         renderer.reset();
         auto writable=view(z.Get(),eye,0),ro=view(z.Get(),eye,D3D11_DSV_READ_ONLY_DEPTH);
         auto native=state(false,masked,false);
@@ -123,9 +124,33 @@ int main(){
         draw(2,0,0,64,16);
         ctx->OMSetDepthStencilState(native.Get(),1);ctx->OMSetBlendState(nullptr,nullptr,~0u);
         {
-            Scope active(enabled?key:Key{});
+            // Late UI has no live scene. Reconstruct depth from the snapshot
+            // and the original movie W, independently of the board switch.
+            Scope active(enabled&&!late?key:Key{});
+            PanelScope guard;
+            mapZ=depth(board,21);
+            if(late){
+                float source[16]{},flat[16]{};
+                source[11]=-1;flat[11]=-.0254f*21;
+                source[15]=10635;flat[15]=10635*.0254f*21;
+                flat[0]=1;flat[5]=2;
+                assert(renderer.prepare(key,eye,0,source,flat).result==WrongProjection);
+                assert(renderer.prepare({key.tag,key.frame+1,key.tracking},eye,316,source,flat).result==NoPlayer);
+                assert(!flat[10]&&!flat[14]);
+                if(enabled)panel=renderer.prepare(key,eye,316,source,flat);
+                assert(panel.result==(enabled?Applied:Inactive));
+                assert(flat[0]==1&&flat[5]==2&&flat[11]==-.0254f*21&&flat[15]==10635*.0254f*21);
+                mapZ=flat[14]/flat[15];
+                assert(std::abs(mapZ-(enabled?depth(hand,21):0.f))<1e-6f);
+                if(enabled){
+                    assert(renderer.applyPanel(ctx.Get(),1-eye,panel)==WrongProjection);
+                    PanelScope nested;assert(panel.result==Inactive);
+                }
+            }
             for(int i=0;i<2;++i){
-                assert(apply()==(enabled?Applied:Inactive));
+                auto result=late?renderer.applyPanel(ctx.Get(),eye,panel):apply();
+                assert(result==(enabled?Applied:Inactive));
+                if(late){D3D11_VIEWPORT v{};assert(viewport(ctx.Get(),v)&&compatible(v,vp));}
                 draw(2,0,0,64,32);renderer.restore();
                 ComPtr<ID3D11DepthStencilState> after;UINT ref{},n=1;D3D11_VIEWPORT restored{};
                 ctx->OMGetDepthStencilState(&after,&ref);ctx->RSGetViewports(&n,&restored);
@@ -147,5 +172,5 @@ int main(){
         renderer.reset();assert(renderer.apply(ctx.Get(),1-eye,board)==NoPlayer);
     }
     renderer.reset();
-    puts("PASS WARP 16384 pixels, both eyes, front/behind, stencil, on/off, state restoration and rejection cases");
+    puts("PASS WARP 32768 pixels, board and late panels, both eyes, front/behind, stencil, on/off, state restoration and rejection cases");
 }

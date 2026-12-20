@@ -230,7 +230,7 @@ inline void bound(ID3D11DeviceContext* ctx,unsigned eye,uint64_t hash,bool proje
     }
     r.color=r.depth=r.colorView=r.depthView=r.vs=r.ps=r.input0=r.input6=0;
     r.shader=unsigned(hash);r.shaderHigh=unsigned(hash>>32);r.light=DeviceLighting::identify(hash);
-    r.piece=kind==Board?boardResult:piece;r.projected=projected;r.detail=n;
+    r.piece=(kind==Board||kind==Panel||kind==Notice)?boardResult:piece;r.projected=projected;r.detail=n;
     if(!ctx){r.detail|=0x80000000u;emit(r);return;}
     ComPtr<ID3D11RenderTargetView> rt;
     ComPtr<ID3D11DepthStencilView> ds;

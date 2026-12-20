@@ -228,6 +228,9 @@ DeviceSurface=1
 ; Allow hands in front of the hacking map to cover it. Requires DeviceSurface.
 ; 0 restores the original map depth behavior on the next interaction.
 DeviceBoardDepth=1
+; Apply hand depth to matched computer and hacking overlays and notices.
+; 0 restores the previous overlay behavior on next entry. Requires DeviceSurface.
+DevicePanelDepth=1
 ; Place temporary messages above the active screen. Requires DeviceSurface.
 ; 0 restores their original placement on the next interaction.
 DeviceNotifications=1
@@ -236,6 +239,7 @@ DeviceNotifications=1
 DeviceFlatCode=1
 ; Optional login, hand draw, depth and lighting logs, 320 KiB + 3 MiB per run.
 ; Includes one sample on return to play within two seconds of device exit.
+; Follows the tabbed menu if opened within two seconds of leaving a hack.
 ; No text, images, poses or input. Read at each live device entry.
 DeviceStatusLog=0
 ; Temporary numeric device placement and input trace. Read at each live device entry.
