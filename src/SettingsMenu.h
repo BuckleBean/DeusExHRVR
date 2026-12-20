@@ -450,8 +450,8 @@ struct State {
                 else if(Save.Has(x,y)&&Dirty())Submit();
                 else if(Discard.Has(x,y)){if(committed){open=false;armed=false;}else ResetDraft();}
                 else if(ScaleReset.Has(x,y))draftScale=LiveWorldScale::Default;
-                else if(ScaleMinus.Has(x,y))draftScale=std::clamp(draftScale-10.f,10.f,1000.f);
-                else if(ScalePlus.Has(x,y))draftScale=std::clamp(draftScale+10.f,10.f,1000.f);
+                else if(ScaleMinus.Has(x,y))draftScale=std::clamp(draftScale-1.f,10.f,1000.f);
+                else if(ScalePlus.Has(x,y))draftScale=std::clamp(draftScale+1.f,10.f,1000.f);
             }
             else if(holdPage&&!saving){
                 if(ListBack.Has(x,y))holdPage=false;

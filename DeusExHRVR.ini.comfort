@@ -134,8 +134,8 @@ WeaponCalibration=0
 ; World scale
 ; ---------------------------------------------------------------------------
 ; Higher values make the world look smaller and increase close-range depth.
-; 300 is the tested value; the accepted range is 10-1000.
-WorldUnitsPerMetre=300
+; Default 316. Adjust by 1 in Movement > World scale. Accepted range 10-1000.
+WorldUnitsPerMetre=316
 
 
 ; ---------------------------------------------------------------------------

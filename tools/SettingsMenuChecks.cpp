@@ -77,19 +77,21 @@ int wmain(int argc,wchar_t** argv) {
         LiveWorldScale loaded;loaded.Request(value);
         assert(value==expected&&loaded.BeginCamera()==expected);
     };
-    LiveWorldScale defaults;assert(defaults.Configured()==300&&defaults.Active()==300);
-    readScale("",300);
+    LiveWorldScale defaults;assert(defaults.Configured()==316&&defaults.Active()==316);
+    readScale("",316);
     for(const char* invalid:{"", "garbage", "0", "1001", "nan", "inf"}){
         const auto entry=std::string("WorldUnitsPerMetre=")+invalid;
-        readScale(entry.c_str(),300);
+        readScale(entry.c_str(),316);
     }
     readScale("WorldUnitsPerMetre=100",100);
     readScale("WorldUnitsPerMetre=300",300);
+    readScale("WorldUnitsPerMetre=316",316);
+    readScale("WorldUnitsPerMetre=320",320);
     readScale("WorldUnitsPerMetre=275.5",275.5f);
     readScale("WorldUnitsPerMetre=10",10);
     readScale("WorldUnitsPerMetre=1000",1000);
     std::filesystem::remove(config);
-    assert(WorldScaleConfig::Read(config.c_str())==300); // absent INI
+    assert(WorldScaleConfig::Read(config.c_str())==316); // absent INI
     Transport::Header h{};h.magic=Transport::Magic;h.version=9;h.pid=42;
     assert(!Transport::Compatible(&h,42));h.version=Transport::Version;assert(Transport::Compatible(&h,42));
     assert(Transport::LockMenu(&h));Transport::MenuState read{};assert(!Transport::ReadMenu(&h,read));Transport::UnlockMenu(&h);

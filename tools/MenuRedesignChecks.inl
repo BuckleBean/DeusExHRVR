@@ -6,6 +6,27 @@
             input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
             input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
         };
+        click(Entry);click(Tab(TabMovement));click(WorldScale);
+        assert(ui.scalePage&&ui.draftScale==300);
+        click(ScalePlus);assert(ui.draftScale==301);
+        click(ScaleMinus);assert(ui.draftScale==300&&!ui.Dirty());
+        click(ScaleReset);assert(ui.draftScale==316);
+        click(ScaleMinus);assert(ui.draftScale==315);
+        click(Discard);assert(ui.draftScale==300);
+        ui.scalePage=true;
+        ui.draftScale=10;click(ScaleMinus);assert(ui.draftScale==10);
+        ui.draftScale=1000;click(ScalePlus);assert(ui.draftScale==1000);
+        click(ScaleReset);click(Save);assert(ui.requestedScale==316);
+        printf("PASS world scale: single steps, bounds, discard, reset and save 316\n");
+    }
+    {
+        using namespace SettingsMenu;
+        State ui; Transport::MenuState gm{}; GamepadMapping::Input input{};input.active=true;
+        gm.pages={0xfff,30,42};gm.degrees=30;gm.worldScale=gm.activeWorldScale=300;
+        auto click=[&](Rect r){
+            input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
+            input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,gm);
+        };
         click(Entry);click(Tab(TabView));click(ViewRow(6));
         assert(ui.tab==TabReading&&ui.HelpRows()==8&&!ui.Dirty());
         click(MainRow(0));click(MainRow(1));click(MainPlus(4));assert(ui.Changes()==1&&ui.draftPages.device==30);

@@ -7,7 +7,7 @@
 // retain that snapshot's scale, including across a later camera update.
 class LiveWorldScale {
 public:
-    static constexpr float Default=300.f;
+    static constexpr float Default=316.f;
 private:
     std::atomic<float> requested{Default},active{Default};
 public:

@@ -36,7 +36,7 @@ void Subpage(const SettingsMenu::State& s,const Transport::MenuState& game){
         wchar_t value[80];swprintf_s(value,L"%.6g",double(s.draftScale));
         Text(value,560,330,480,70,true);
         control(ScaleMinus,L"-",s.draftScale>10);control(ScalePlus,L"+",s.draftScale<1000);
-        Paragraph(L"Adjust in steps of 10",565,418,470,40,RGB(180,177,155));
+        Paragraph(L"Adjust by 1 per press",565,418,470,40,RGB(180,177,155));
         swprintf_s(value,L"RESET TO %.6g",double(LiveWorldScale::Default));
         control(ScaleReset,value,s.draftScale!=LiveWorldScale::Default);
         swprintf_s(value,L"Active this session: %.6g",double(game.activeWorldScale));
