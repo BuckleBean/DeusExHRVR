@@ -1,0 +1,151 @@
+// Standalone D3D11 WARP checks. No hooks, game or headset.
+#include "../src/DeviceBoardDepth.h"
+#include <d3dcompiler.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cassert>
+#include <initializer_list>
+
+using namespace DeviceBoardDepth;
+constexpr Projection hand{.10000025481f,-.80001032352f},board{1.0000025034f,-40.000102997f};
+constexpr D3D11_VIEWPORT vp{0,0,64,32,0,.98f};
+constexpr Key key{1024,2035,2659};
+static float depth(Projection p,float inches){return p.a+p.b/(316*.0254f*inches);}
+static void math(){
+    auto mapped=vp;
+    assert(align(hand,board,mapped));
+    unsigned comparisons=0;
+    for(int i=8;i<=48;i++)for(int j=8;j<=48;j++)if(i!=j){
+        float a=vp.MaxDepth*depth(hand,float(i));
+        float b=mapped.MinDepth+(mapped.MaxDepth-mapped.MinDepth)*depth(board,float(j));
+        assert((a<b)==(i<j));comparisons++;
+    }
+    assert(comparisons==1640&&!align(hand,hand,mapped)&&!align(board,board,mapped));
+    assert(!align(hand,{1,NAN},mapped)&&!align({.1f,0},board,mapped)&&!align(hand,{1,-1},mapped));
+    printf("PASS %u distances, board depth %.8f to %.8f\n",comparisons,mapped.MinDepth,mapped.MaxDepth);
+}
+int main(){
+    _set_error_mode(_OUT_TO_STDERR);
+    setvbuf(stdout,nullptr,_IONBF,0);
+    math();
+    ComPtr<ID3D11Device> dev;ComPtr<ID3D11DeviceContext> ctx;
+    assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
+        D3D11_SDK_VERSION,&dev,nullptr,&ctx)));
+    D3D11_TEXTURE2D_DESC t{};t.Width=64;t.Height=32;t.MipLevels=1;t.ArraySize=1;t.SampleDesc.Count=1;
+    t.Format=DXGI_FORMAT_R8G8B8A8_UNORM;t.BindFlags=D3D11_BIND_RENDER_TARGET;
+    ComPtr<ID3D11Texture2D> color,copy,z,other;
+    assert(SUCCEEDED(dev->CreateTexture2D(&t,nullptr,&color)));
+    ComPtr<ID3D11RenderTargetView> rt;
+    assert(SUCCEEDED(dev->CreateRenderTargetView(color.Get(),nullptr,&rt)));
+    t.BindFlags=0;t.Usage=D3D11_USAGE_STAGING;t.CPUAccessFlags=D3D11_CPU_ACCESS_READ;
+    assert(SUCCEEDED(dev->CreateTexture2D(&t,nullptr,&copy)));
+    t.Format=DXGI_FORMAT_D24_UNORM_S8_UINT;t.BindFlags=D3D11_BIND_DEPTH_STENCIL;
+    t.ArraySize=2;t.Usage=D3D11_USAGE_DEFAULT;t.CPUAccessFlags=0;
+    assert(SUCCEEDED(dev->CreateTexture2D(&t,nullptr,&z)));
+    assert(SUCCEEDED(dev->CreateTexture2D(&t,nullptr,&other)));
+    auto view=[&](ID3D11Texture2D* tex,UINT slice,UINT flags){
+        CD3D11_DEPTH_STENCIL_VIEW_DESC d(D3D11_DSV_DIMENSION_TEXTURE2DARRAY,t.Format,0,slice,1,flags);
+        ComPtr<ID3D11DepthStencilView> ds;
+        assert(SUCCEEDED(dev->CreateDepthStencilView(tex,&d,&ds)));return ds;
+    };
+    const char* source=R"(
+        cbuffer Plane : register(b0){float nearZ,farZ,midZ,layer;}
+        float4 vs(uint id:SV_VertexID):SV_Position {
+            return float4(id==2?3:-1,id==1?3:-1,layer==0?nearZ:layer==1?farZ:midZ,1);
+        }
+        float4 ps():SV_Target {return layer<2?float4(1,0,0,1):float4(0,1,0,1);}
+    )";
+    ComPtr<ID3DBlob> v,p;ComPtr<ID3D11VertexShader> vs;ComPtr<ID3D11PixelShader> ps;
+    assert(SUCCEEDED(D3DCompile(source,strlen(source),nullptr,nullptr,nullptr,"vs","vs_5_0",0,0,&v,nullptr)));
+    assert(SUCCEEDED(D3DCompile(source,strlen(source),nullptr,nullptr,nullptr,"ps","ps_5_0",0,0,&p,nullptr)));
+    assert(SUCCEEDED(dev->CreateVertexShader(v->GetBufferPointer(),v->GetBufferSize(),nullptr,&vs)));
+    assert(SUCCEEDED(dev->CreatePixelShader(p->GetBufferPointer(),p->GetBufferSize(),nullptr,&ps)));
+    ctx->VSSetShader(vs.Get(),nullptr,0);ctx->PSSetShader(ps.Get(),nullptr,0);
+    ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ComPtr<ID3D11Buffer> cb;CD3D11_BUFFER_DESC bd(16,D3D11_BIND_CONSTANT_BUFFER);
+    assert(SUCCEEDED(dev->CreateBuffer(&bd,nullptr,&cb)));
+    ctx->VSSetConstantBuffers(0,1,cb.GetAddressOf());ctx->PSSetConstantBuffers(0,1,cb.GetAddressOf());
+    CD3D11_RASTERIZER_DESC rs(D3D11_DEFAULT);rs.ScissorEnable=TRUE;rs.CullMode=D3D11_CULL_NONE;
+    ComPtr<ID3D11RasterizerState> raster;
+    assert(SUCCEEDED(dev->CreateRasterizerState(&rs,&raster)));ctx->RSSetState(raster.Get());
+    ctx->RSSetViewports(1,&vp);
+    auto draw=[&](float layer,LONG x,LONG y,LONG right,LONG bottom){
+        float data[]={depth(hand,12),depth(hand,32),depth(board,21),layer};
+        ctx->UpdateSubresource(cb.Get(),0,nullptr,data,0,0);
+        D3D11_RECT r{x,y,right,bottom};ctx->RSSetScissorRects(1,&r);ctx->Draw(3,0);
+    };
+    auto state=[&](bool player,bool stencil,bool write){
+        CD3D11_DEPTH_STENCIL_DESC d(D3D11_DEFAULT);
+        d.DepthFunc=player?D3D11_COMPARISON_LESS_EQUAL:D3D11_COMPARISON_ALWAYS;
+        if(!player)d.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ZERO;
+        d.StencilEnable=stencil;
+        if(write)d.FrontFace.StencilPassOp=D3D11_STENCIL_OP_REPLACE;
+        else if(stencil)d.FrontFace.StencilFunc=D3D11_COMPARISON_EQUAL;
+        d.BackFace=d.FrontFace;
+        ComPtr<ID3D11DepthStencilState> st;
+        assert(SUCCEEDED(dev->CreateDepthStencilState(&d,&st)));return st;
+    };
+    auto fill=state(true,false,false),mask=state(false,true,true);
+    CD3D11_BLEND_DESC blend(D3D11_DEFAULT);blend.RenderTarget[0].RenderTargetWriteMask=0;
+    ComPtr<ID3D11BlendState> hidden;assert(SUCCEEDED(dev->CreateBlendState(&blend,&hidden)));
+    auto bind=[&](ID3D11DepthStencilView* ds){ctx->OMSetRenderTargets(1,rt.GetAddressOf(),ds);};
+    for(unsigned eye:{0u,1u})for(bool masked:{false,true})for(bool enabled:{false,true}){
+        renderer.reset();
+        auto writable=view(z.Get(),eye,0),ro=view(z.Get(),eye,D3D11_DSV_READ_ONLY_DEPTH);
+        auto native=state(false,masked,false);
+        bind(writable.Get());ctx->ClearDepthStencilView(writable.Get(),D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL,1,0);
+        ctx->OMSetDepthStencilState(fill.Get(),0);
+        {
+            Scope player(key);scene.player[eye]=hand;
+            renderer.observe(ctx.Get(),eye);draw(0,0,0,32,32);draw(1,32,0,64,32);
+        }
+        assert(!scene.key.tag);
+        Scope boardScope(key);
+        auto apply=[&](){return renderer.apply(ctx.Get(),eye,board);};
+        ctx->OMSetDepthStencilState(native.Get(),1);
+        assert(apply()==WrongSurface);
+        bind(view(other.Get(),eye,D3D11_DSV_READ_ONLY_DEPTH).Get());assert(apply()==WrongSurface);
+        bind(view(z.Get(),1-eye,D3D11_DSV_READ_ONLY_DEPTH).Get());assert(apply()==WrongSurface);
+        bind(ro.Get());
+        assert(renderer.apply(ctx.Get(),1-eye,board)==NoPlayer);
+        assert(renderer.apply(ctx.Get(),eye,{})==WrongProjection);
+        for(auto k:{Key{key.tag+256,key.frame,key.tracking},Key{key.tag,key.frame+1,key.tracking},
+                    Key{key.tag,key.frame,key.tracking+1},Key{key.tag,key.frame+(1ull<<32),key.tracking}}){
+            Scope stale(k);assert(apply()==NoPlayer);
+        }
+        auto shifted=vp;shifted.TopLeftX=1;ctx->RSSetViewports(1,&shifted);
+        assert(apply()==WrongViewport);ctx->RSSetViewports(1,&vp);
+        const D3D11_VIEWPORT two[]{vp,shifted};ctx->RSSetViewports(2,two);
+        assert(apply()==WrongViewport);ctx->RSSetViewports(1,&vp);
+        ctx->OMSetBlendState(hidden.Get(),nullptr,~0u);assert(apply()==NoColor);
+        ctx->OMSetDepthStencilState(mask.Get(),1);assert(apply()==NativeState);
+        draw(2,0,0,64,16);
+        ctx->OMSetDepthStencilState(native.Get(),1);ctx->OMSetBlendState(nullptr,nullptr,~0u);
+        {
+            Scope active(enabled?key:Key{});
+            for(int i=0;i<2;++i){
+                assert(apply()==(enabled?Applied:Inactive));
+                draw(2,0,0,64,32);renderer.restore();
+                ComPtr<ID3D11DepthStencilState> after;UINT ref{},n=1;D3D11_VIEWPORT restored{};
+                ctx->OMGetDepthStencilState(&after,&ref);ctx->RSGetViewports(&n,&restored);
+                assert(ref==1&&after==native&&n==1&&compatible(vp,restored));
+            }
+        }
+        bind(nullptr);ctx->OMSetRenderTargets(0,nullptr,nullptr);ctx->CopyResource(copy.Get(),color.Get());
+        D3D11_MAPPED_SUBRESOURCE m{};assert(SUCCEEDED(ctx->Map(copy.Get(),0,D3D11_MAP_READ,0,&m)));
+        for(unsigned y=0;y<32;y++)for(unsigned x=0;x<64;x++){
+            auto pixel=static_cast<unsigned char*>(m.pData)+y*m.RowPitch+x*4;
+            bool green=(!masked||y<16)&&(!enabled||x>=32);
+            assert(pixel[green?1:0]==255&&pixel[green?0:1]==0);
+        }
+        ctx->Unmap(copy.Get(),0);
+        bind(writable.Get());ctx->OMSetDepthStencilState(fill.Get(),0);
+        scene.player[1-eye]=hand;renderer.observe(ctx.Get(),1-eye);
+        bind(ro.Get());ctx->OMSetDepthStencilState(native.Get(),1);
+        assert(apply()==NoPlayer&&renderer.apply(ctx.Get(),1-eye,board)==Applied);
+        renderer.reset();assert(renderer.apply(ctx.Get(),1-eye,board)==NoPlayer);
+    }
+    renderer.reset();
+    puts("PASS WARP 16384 pixels, both eyes, front/behind, stencil, on/off, state restoration and rejection cases");
+}

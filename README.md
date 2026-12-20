@@ -670,6 +670,12 @@ the left stick, then hold RT. Release RT to zoom back in. Move the pointer
 deliberately over the board to resume clicking. A held press keeps its original
 action even if your hand crosses the edge.
 
+**Hacking board depth** (`[VR] DeviceBoardDepth=1`, default). When a tracked
+hand or body has written depth for the same eye and frame, the board tests
+against that surface so a nearer hand can cover the map. Mask draws, the
+desktop, other menus and input stay unchanged. Set `DeviceBoardDepth=0` for
+the original board drawing order at the next interaction. Requires `DeviceSurface=1`.
+
 **Saved passwords** (`[VR] DeviceFlatCode=1`, default). The saved password
 card faces the computer monitor's plane. Set `DeviceFlatCode=0` to keep the
 game's tilt. Applies at the next interaction with DeviceSurface enabled.
@@ -696,7 +702,10 @@ monitor matching and hand and body draw decisions in live device views.
 The game folder gets a rolling 320 KiB `DeusExHRVR-deviceStatus-*.bin`
 and a 3 MiB `DeusExHRVR-devicePass-*.bin` per enabled run. The second file
 samples draw order, lighting resources, eye targets, depth and stencil state
-on page changes and about once per second. It also samples one tracking
+on page changes and about once per second. Version 2 records the board depth
+decision and texture slot 6, used for deferred lighting on the observed player
+materials. It records bindings only, without measuring brightness or reading
+depth pixels. It also samples one tracking
 update on return to gameplay within two seconds of exit. No images, credentials,
 text, controller poses, button presses or process addresses are saved. Set
 to `0` to disable both files at the next device entry. Independent of

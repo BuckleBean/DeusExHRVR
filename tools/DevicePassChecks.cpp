@@ -19,6 +19,9 @@ int main(){
     DeviceScreen::session.begin();s.deviceTag=DeviceScreen::session.pointer();
     DevicePass::begin(false);
     {SceneScope a(true,s,scene,1);assert(!current&&!storage);}
+    {Mark m(Board);float p[16]{};p[10]=1;p[14]=-40;
+     projected(1,p,true);assert(layer.eye==2&&layer.type==2&&layer.b==-40);}
+    assert(!layer.type&&!current);
     ComPtr<ID3D11Device> device;ComPtr<ID3D11DeviceContext> ctx;
     assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
         D3D11_SDK_VERSION,&device,nullptr,&ctx)));
@@ -50,7 +53,7 @@ int main(){
         const auto sample=record().sample;
         float matrix[16]{};matrix[10]=1.001f;matrix[14]=-40;
         DevicePass::stereo(eye,matrix);
-        ctx->PSSetShaderResources(3,1,ComPtr<ID3D11ShaderResourceView>().GetAddressOf());
+        ctx->PSSetShaderResources(6,1,ComPtr<ID3D11ShaderResourceView>().GetAddressOf());
         ctx->OMSetRenderTargets(1,lightRT.GetAddressOf(),nullptr);
         ctx->OMSetDepthStencilState(nullptr,0);
         bound(ctx.Get(),eye,shader,false);
@@ -64,11 +67,14 @@ int main(){
         assert(SUCCEEDED(device->CreateDepthStencilView(z.Get(),&a,&ds)));
         ctx->OMSetRenderTargets(1,rt.GetAddressOf(),ds.Get());ctx->OMSetDepthStencilState(state.Get(),7);
         ctx->PSSetShaderResources(3,1,input.GetAddressOf());
+        {Mark m(Hand);bound(ctx.Get(),eye,0,false);assert(!record().input6);}
+        ctx->PSSetShaderResources(3,1,ComPtr<ID3D11ShaderResourceView>().GetAddressOf());
+        ctx->PSSetShaderResources(6,1,input.GetAddressOf());
         {
             Mark m(Body,list);
             bound(ctx.Get(),eye,0x12345678,false);
             auto p=record();
-            assert(p.order>l.order&&p.input3==l.color&&p.color!=l.color&&p.kind==Body&&p.piece);
+            assert(p.version==2&&p.order>l.order&&p.input6==l.color&&p.color!=l.color&&p.kind==Body&&p.piece);
             assert(p.projection==1&&p.projectionEye==eye+1&&p.depthOffset==-40);
             assert(p.depth&&p.depthSlice==eye&&p.colorSlice==eye&&p.test==0x10141);
             assert(p.colorFormat==28&&p.depthFormat==45&&p.samples==1&&p.size==(64|(32<<16)));
@@ -87,7 +93,8 @@ int main(){
         {
             SceneScope overlay(true,s,scene,2);assert(record().source==DeviceStatus::Suppressed);
             ctx->OMSetRenderTargets(1,rt.GetAddressOf(),nullptr);
-            Mark m(Board);DevicePass::projected(eye,matrix,true);bound(ctx.Get(),eye,0,false);
+            Mark m(Board);DevicePass::projected(eye,matrix,true);bound(ctx.Get(),eye,0,false,3);
+            assert(record().piece==3);
             assert(record().projection==2&&record().depthScale==matrix[10]);
             assert(record().kind==Board&&!record().depth&&record().order>l.order);
             auto before=sequence;
@@ -97,7 +104,7 @@ int main(){
         assert(current==&sc.row);
         s.deviceScene=1;s.handsQueued=s.handsRequested=true;s.handSource=DeviceStatus::ActorRequest;
     }
-    assert(!current&&record().kind==Finish&&record().input3>10000);
+    assert(!current&&record().kind==Finish&&record().input6>10000);
     {Late late(s);assert(current);Mark m(Notice);float flat[16]{};
      DevicePass::projected(1,flat,false);bound(ctx.Get(),1,0,false);
      assert(record().scene==0&&record().kind==Notice&&record().projection==3);}
@@ -118,10 +125,10 @@ int main(){
     {SceneScope expired(true,s,scene,1);assert(!current&&!visit);}
     auto before=sequence;DevicePass::begin(false);
     {SceneScope off(true,s,scene,1);assert(!current&&sequence==before);}
-    printf("PASS depth, stencil, target, eye slices, t3 lighting, order, caps and restored state. %ld records.\n",sequence);
+    printf("PASS depth, stencil, target, eye slices, t6 lighting, t3 ignored, order, caps and restored state. %ld records.\n",sequence);
     if(__argc>1){
         DevicePass::begin(true);
-        Row row{};row.visit=visit;row.version=1;row.kind=Scene;
+        Row row{};row.visit=visit;row.version=2;row.kind=Scene;
         for(unsigned i=0;i<capacity+49;i++){row.detail=i;emit(row);}
         DevicePass::begin(false);emit(row);assert(sequence==before+capacity+49);
         puts("PASS wraparound and stale writer");

@@ -1,0 +1,179 @@
+#pragma once
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <cmath>
+#include <cstdint>
+
+// The hacking board is a late perspective draw. The player and board use
+// different depth projections even on the same depth surface. Do not touch
+// generic movies, mask generation or the projections used for pointing.
+namespace DeviceBoardDepth {
+using Microsoft::WRL::ComPtr;
+struct Key {
+    uint32_t tag{};
+    uint64_t frame{},tracking{};
+    bool operator==(const Key&) const = default;
+};
+struct Projection {float a{},b{};};
+struct Scene {
+    Key key;
+    Projection player[2];
+};
+inline thread_local Scene scene{};
+struct Scope {
+    Scene saved=scene;
+    explicit Scope(Key key){scene={key,{}};}
+    ~Scope(){scene=saved;}
+};
+enum Result : unsigned {
+    Inactive, Applied, NoPlayer, WrongProjection, NativeState, NoColor, WrongSurface,
+    WrongViewport, Unavailable
+};
+inline bool compatible(const D3D11_VIEWPORT& a,const D3D11_VIEWPORT& b){
+    return a.TopLeftX==b.TopLeftX&&a.TopLeftY==b.TopLeftY&&a.Width==b.Width&&a.Height==b.Height&&
+        a.Width>0&&a.Height>0&&a.MinDepth==b.MinDepth&&a.MaxDepth==b.MaxDepth&&a.MaxDepth>a.MinDepth;
+}
+inline bool viewport(ID3D11DeviceContext* ctx,D3D11_VIEWPORT& out){
+    // Request two so a multiple-viewport draw can never look like a single one.
+    D3D11_VIEWPORT v[2]{};UINT n=2;
+    ctx->RSGetViewports(&n,v);
+    if(n!=1)return false;
+    out=v[0];return true;
+}
+// For a perspective draw z/w = a + b/viewZ. Express the board's z/w
+// in the player's range by changing only viewport MinDepth and MaxDepth.
+// Clip coordinates (including the near plane), XY and W stay untouched.
+inline bool align(Projection player,Projection board,D3D11_VIEWPORT& vp){
+    if(!(std::abs(player.a-.1f)<.001f&&player.b<0&&std::abs(board.a-1.f)<.001f&&board.b<0))return false;
+    const float ratio=player.b/board.b,shift=player.a-ratio*board.a;
+    const float span=vp.MaxDepth-vp.MinDepth;
+    const float lo=vp.MinDepth+span*shift,hi=lo+span*ratio;
+    if(!(ratio>0&&shift>=0&&lo>=0&&hi<=1&&lo<hi))return false;
+    vp.MinDepth=lo;vp.MaxDepth=hi;
+    return true;
+}
+inline bool keep(const D3D11_DEPTH_STENCILOP_DESC& f){
+    return f.StencilFailOp==D3D11_STENCIL_OP_KEEP&&f.StencilDepthFailOp==D3D11_STENCIL_OP_KEEP&&
+        f.StencilPassOp==D3D11_STENCIL_OP_KEEP;
+}
+inline bool colorPass(const D3D11_DEPTH_STENCIL_DESC& d){
+    return d.DepthEnable&&d.DepthFunc==D3D11_COMPARISON_ALWAYS&&d.DepthWriteMask==D3D11_DEPTH_WRITE_MASK_ZERO&&
+        (!d.StencilEnable||(keep(d.FrontFace)&&keep(d.BackFace)));
+}
+struct Surface {
+    // Comparison token only, valid within one builder frame. Do not hold
+    // references to the game's depth textures across resize or device exit.
+    uintptr_t token{};
+    UINT mip{},slice{};
+    bool operator==(const Surface&) const = default;
+    bool read(ID3D11DeviceContext* ctx,bool board){
+        ComPtr<ID3D11DepthStencilView> ds;
+        ComPtr<ID3D11RenderTargetView> rt;
+        ctx->OMGetRenderTargets(1,&rt,&ds);
+        if(!ds||!rt)return false;
+        D3D11_DEPTH_STENCIL_VIEW_DESC d{};ds->GetDesc(&d);
+        if(d.Format!=DXGI_FORMAT_D24_UNORM_S8_UINT||
+           d.Flags!=(board?D3D11_DSV_READ_ONLY_DEPTH:0u))return false;
+        if(d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2D){
+            mip=d.Texture2D.MipSlice;slice=0;
+        }else if(d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DARRAY&&d.Texture2DArray.ArraySize==1){
+            mip=d.Texture2DArray.MipSlice;slice=d.Texture2DArray.FirstArraySlice;
+        }else return false;
+        ComPtr<ID3D11Resource> resource;
+        ds->GetResource(&resource);
+        token=reinterpret_cast<uintptr_t>(resource.Get());
+        return token!=0;
+    }
+};
+class Renderer {
+    struct Sample {
+        Key key;
+        Projection projection;
+        Surface surface;
+        D3D11_VIEWPORT viewport;
+        ID3D11DeviceContext* context;
+    } player[2]{};
+    struct Entry {ComPtr<ID3D11DepthStencilState> native,test;};
+    Entry cache[4]{};
+    unsigned next{};
+    ID3D11DeviceContext* active{};
+    D3D11_VIEWPORT original{};
+    ComPtr<ID3D11DepthStencilState> previous;
+    UINT reference{};
+    ID3D11DepthStencilState* lookup(ID3D11DepthStencilState* state,D3D11_DEPTH_STENCIL_DESC d){
+        for(auto& e:cache)if(e.native.Get()==state)return e.test.Get();
+        ComPtr<ID3D11Device> device;
+        state->GetDevice(&device);
+        d.DepthFunc=D3D11_COMPARISON_LESS_EQUAL;
+        ComPtr<ID3D11DepthStencilState> test;
+        if(!device||FAILED(device->CreateDepthStencilState(&d,&test)))return nullptr;
+        auto& entry=cache[next++%4];
+        entry.native=state;entry.test=test;
+        return entry.test.Get();
+    }
+public:
+    // Immediate render context only. Restore between submissions as well
+    // as on primitive exit. The engine caches its own native state.
+    void restore(){
+        if(!active)return;
+        active->RSSetViewports(1,&original);
+        active->OMSetDepthStencilState(previous.Get(),reference);
+        previous.Reset();active=nullptr;
+    }
+    void reset(){
+        restore();
+        for(auto& s:player)s={};
+        for(auto& e:cache)e={};
+        next=0;
+    }
+    void observe(ID3D11DeviceContext* ctx,unsigned eye){
+        if(!ctx||eye>1||!scene.key.tag||!scene.player[eye].a)return;
+        auto& s=player[eye];
+        if(s.key==scene.key&&s.context==ctx)return;
+        ComPtr<ID3D11DepthStencilState> state;
+        ctx->OMGetDepthStencilState(&state,nullptr);
+        if(!state)return;
+        D3D11_DEPTH_STENCIL_DESC d{};state->GetDesc(&d);
+        if(!d.DepthEnable||d.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ALL||
+           d.DepthFunc!=D3D11_COMPARISON_LESS_EQUAL)return;
+        Surface target{};
+        if(!target.read(ctx,false))return;
+        // The engine may reuse the same texture and slice serially for
+        // both eyes. A later write invalidates the other eye's evidence.
+        auto& other=player[1-eye];
+        if(other.surface==target)other={};
+        D3D11_VIEWPORT vp{};
+        if(viewport(ctx,vp))s={scene.key,scene.player[eye],target,vp,ctx};
+    }
+    Result apply(ID3D11DeviceContext* ctx,unsigned eye,Projection board){
+        if(!scene.key.tag||eye>1)return Inactive;
+        if(!ctx||active)return Unavailable;
+        const auto& s=player[eye];
+        if(s.key!=scene.key||s.context!=ctx)return NoPlayer;
+        ComPtr<ID3D11DepthStencilState> state;
+        UINT ref{};
+        ctx->OMGetDepthStencilState(&state,&ref);
+        if(!state)return NativeState;
+        D3D11_DEPTH_STENCIL_DESC d{};state->GetDesc(&d);
+        if(!colorPass(d))return NativeState;
+        ComPtr<ID3D11BlendState> blend;UINT mask{};
+        ctx->OMGetBlendState(&blend,nullptr,&mask);
+        D3D11_BLEND_DESC b=CD3D11_BLEND_DESC(D3D11_DEFAULT);
+        if(blend)blend->GetDesc(&b);
+        if(!mask||!(b.RenderTarget[0].RenderTargetWriteMask&7u))return NoColor;
+        Surface target{};
+        if(!target.read(ctx,true)||target!=s.surface)return WrongSurface;
+        D3D11_VIEWPORT vp{};
+        if(!viewport(ctx,vp)||!compatible(s.viewport,vp))return WrongViewport;
+        original=vp;
+        if(!align(s.projection,board,vp))return WrongProjection;
+        auto test=lookup(state.Get(),d);
+        if(!test)return Unavailable;
+        previous=state;reference=ref;active=ctx;
+        ctx->OMSetDepthStencilState(test,ref);
+        ctx->RSSetViewports(1,&vp);
+        return Applied;
+    }
+};
+inline Renderer renderer;
+}

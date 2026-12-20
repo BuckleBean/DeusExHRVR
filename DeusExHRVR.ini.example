@@ -225,6 +225,9 @@ DeviceSelectiveHands=1
 ; Use the computer monitor and native hacking board for display and pointing.
 ; 0 restores the floating panel on next entry. Requires DeviceLiveView.
 DeviceSurface=1
+; Allow hands in front of the hacking map to cover it. Requires DeviceSurface.
+; 0 restores the original map depth behavior on the next interaction.
+DeviceBoardDepth=1
 ; Place temporary messages above the active screen. Requires DeviceSurface.
 ; 0 restores their original placement on the next interaction.
 DeviceNotifications=1

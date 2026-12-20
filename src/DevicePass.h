@@ -14,7 +14,7 @@ struct Row {
     unsigned color,depth,colorView,depthView,colorSlice,depthSlice,colorFormat,depthFormat;
     unsigned size,samples,colorWrites,test,stencil,front,back;
     float minDepth,maxDepth,width,height;
-    unsigned shader,vs,ps,input0,input3,detail;
+    unsigned shader,vs,ps,input0,input6,detail;
     unsigned shaderHigh,light,piece,projected;
     unsigned projection,projectionEye;
     float depthScale,depthOffset;
@@ -90,7 +90,9 @@ struct Projection {
 };
 inline thread_local Projection layer{};
 inline void projected(unsigned eye,const float* m,bool board){
-    if(!current)return;
+    // The live board depth test uses the primitive's projection even with
+    // diagnostics off. Mark scopes this value to that primitive.
+    if(!current&&!board)return;
     // Only store depth coefficients of a perspective board. For generic UI
     // retain a zero/nonzero classification, never movie transforms.
     if(board)layer={2,eye+1,m[10],m[14]};
@@ -130,7 +132,7 @@ struct SceneScope {
         const unsigned builder=s.deviceTag?unsigned(s.deviceFrame):0u;
         if(!group.select(v,s.deviceTag,builder,unsigned(s.tracking.id),now)||group.scenes>=48)return;
         ++group.scenes;
-        row.version=1;row.visit=v;row.tick=DWORD(now);row.tag=s.deviceTag;
+        row.version=2;row.visit=v;row.tick=DWORD(now);row.tag=s.deviceTag;
         row.pages=DeviceStatus::owners();row.builder=builder;row.tracking=unsigned(s.tracking.id);
         row.sample=group.sample;row.scene=s.deviceScene;row.pass=pass;row.source=s.handSource;
         row.kind=Scene;row.order=++group.order;
@@ -150,7 +152,7 @@ struct SceneScope {
             for(int eye=0;eye<2;++eye)for(unsigned k=Hand;k<Finish;k++){
                 total+=group.calls[eye][k];kept+=group.kept[eye][k];
             }
-            row.input3=total;row.detail=kept;
+            row.input6=total;row.detail=kept;
             emit(row);
         }
         current=saved;category=previous;
@@ -166,7 +168,7 @@ struct Late {
         if(current||!s.deviceTag||!group.sample||group.token!=visit.load()||group.tag!=s.deviceTag||
            group.builder!=unsigned(s.deviceFrame)||group.tracking!=unsigned(s.tracking.id)||
            DeviceScreen::session.pointer()!=s.deviceTag)return;
-        row.version=1;row.visit=group.token;row.tick=GetTickCount();row.tag=group.tag;
+        row.version=2;row.visit=group.token;row.tick=GetTickCount();row.tag=group.tag;
         row.pages=DeviceStatus::owners();row.builder=group.builder;row.tracking=group.tracking;
         row.sample=group.sample;current=&row;
     }
@@ -206,7 +208,7 @@ inline unsigned slice(const D3D11_DEPTH_STENCIL_VIEW_DESC& d){
     default:return ~0u;
     }
 }
-inline void bound(ID3D11DeviceContext* ctx,unsigned eye,uint64_t hash,bool projected){
+inline void bound(ID3D11DeviceContext* ctx,unsigned eye,uint64_t hash,bool projected,unsigned boardResult=0){
     if(!current||current->sample!=group.sample||eye>1)return;
     unsigned order=++group.order;
     Kind kind=category;
@@ -226,9 +228,9 @@ inline void bound(ID3D11DeviceContext* ctx,unsigned eye,uint64_t hash,bool proje
         r.projection=layer.type;r.projectionEye=layer.eye;
         r.depthScale=layer.a;r.depthOffset=layer.b;
     }
-    r.color=r.depth=r.colorView=r.depthView=r.vs=r.ps=r.input0=r.input3=0;
+    r.color=r.depth=r.colorView=r.depthView=r.vs=r.ps=r.input0=r.input6=0;
     r.shader=unsigned(hash);r.shaderHigh=unsigned(hash>>32);r.light=DeviceLighting::identify(hash);
-    r.piece=piece;r.projected=projected;r.detail=n;
+    r.piece=kind==Board?boardResult:piece;r.projected=projected;r.detail=n;
     if(!ctx){r.detail|=0x80000000u;emit(r);return;}
     ComPtr<ID3D11RenderTargetView> rt;
     ComPtr<ID3D11DepthStencilView> ds;
@@ -264,8 +266,9 @@ inline void bound(ID3D11DeviceContext* ctx,unsigned eye,uint64_t hash,bool proje
     ctx->PSGetShader(&ps,nullptr,nullptr);ctx->VSGetShader(&vs,nullptr,nullptr);
     r.ps=group.id(ps.Get());r.vs=group.id(vs.Get());
     ComPtr<ID3D11ShaderResourceView> tex,lighting;
-    ctx->PSGetShaderResources(0,1,&tex);ctx->PSGetShaderResources(3,1,&lighting);
-    r.input0=resource(tex.Get());r.input3=resource(lighting.Get());
+    // The five observed player color shaders declare DeferredBufferTexture at t6.
+    ctx->PSGetShaderResources(0,1,&tex);ctx->PSGetShaderResources(6,1,&lighting);
+    r.input0=resource(tex.Get());r.input6=resource(lighting.Get());
     emit(r);
 }
 }
