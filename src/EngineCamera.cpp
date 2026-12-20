@@ -1818,6 +1818,7 @@ CameraMath::Matrix RenderBase(const CameraMath::Matrix& game) {
 }
 struct Snapshot {
     float heightOffset{};
+    float bodyHeightOffset{};
     uint64_t timingSequence{};
     float scale=LiveWorldScale::Default;
     CameraMath::Matrix originalWorld,world,view,manager;
@@ -6731,7 +6732,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
                 body.motionSeconds=wheel?wheelSample.seconds:current.bodySeconds;
                 body.world.p={eye[12],eye[13],body.player.z};
                 body.height=eye[14]-body.player.z;
-                body.heightOffset=view.heightOffset;
+                body.heightOffset=view.bodyHeightOffset;
                 body.down=-std::asin(std::clamp(eye[10],-1.f,1.f))/BodyView::rad;
                 body.tick=GetTickCount64();body.frame=frameId.load();
             }else body.owner=0;
@@ -8161,6 +8162,7 @@ void __fastcall UpdateHook(void* self,void*) {
         current.active=false;
         current.nativeHeading=false;
         current.heightOffset=0;
+        current.bodyHeightOffset=0;
         current.leveled=false;
         current.inputIndex=~0u;
         BeginCameraPosesLocked();
@@ -8702,7 +8704,7 @@ void __fastcall UpdateHook(void* self,void*) {
                        !dialogue&&!roomEntry.sequenceUntil&&referenceValid&&t.valid){
                         const float nativeEye=renderBase.m[14]-*reinterpret_cast<const float*>(guardEntity+0x28);
                         const float lift=crouchEnabled&&crouchCamera.height.following?crouchLift:0.f;
-                        current.heightOffset=StandingEye::offset(standingEyeCm,worldScale,nativeEye+lift);
+                        current.heightOffset=StandingEye::offset(standingEyeCm,worldScale,nativeEye+lift,crouchLift-lift);
                     }
                     if(!ceilingGuardOn.load()||!guardEntity){ceiling.Reset();ceilingCrouched=false;}
                     else if(coverCamera.held||dialogue||handsSuspendedByMode.load())renderBase.m[14]-=ceiling.Release(ms);
@@ -8716,6 +8718,7 @@ void __fastcall UpdateHook(void* self,void*) {
                         else if(std::isfinite(eye))renderBase.m[14]-=ceiling.Update(eye,ceilingRoom.load(),ceilingMarginMetres*worldScale,.5f*worldScale+crouchLift,ms);
                         else renderBase.m[14]-=ceiling.Hold(ms);
                     }
+                    current.bodyHeightOffset=StandingEye::bodyOffset(current.heightOffset,ceiling.drop);
                     renderBase.m[14]+=crouchLift+current.heightOffset;
                 }
                 {

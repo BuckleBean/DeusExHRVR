@@ -18,7 +18,60 @@ bool Near(float a,float b){return std::abs(a-b)<0.0001f;}
 #include "SessionTrace.h"
 #include "WaterChecks.h"
 #include "PhysicalCrouch.h"
+#include "StandingEye.h"
+#include "CeilingGuard.h"
+static void CheckCrouchHeight(){
+    using namespace StandingEye;
+    for(float scale:{10.f,230.f,275.f,300.f,316.f,333.f,360.f,450.f,1000.f}){
+        for(unsigned code=0;code<=200;code++){
+            if(!supported(code,scale))continue;
+            const float d=delta(code,scale);
+            Check(offset(code,scale,260)==0&&Near(offset(code,scale,native),d),"crouch endpoints");
+            float previous=350.f;
+            for(int i=1;i<=760;i++){
+                const float stance=350.f+i*.25f,shift=offset(code,scale,stance);
+                Check(stance+shift-previous>.011f,"lower height cannot reverse or stall a crouch");
+                previous=stance+shift;
+                const float t=(stance-350.f)/190.f;
+                if(d>=-90.f)Check(Near(shift,d*t*t*(3-2*t)),"ordinary height fade unchanged");
+            }
+        }
+    }
+    for(float lean:{.1f,.25f,.35f,.55f}){
+        float previous=0;
+        for(int i=0;i<=1226;i++){
+            const float stance=260.f+i*.25f;
+            const float compensation=PhysicalCrouch::manualLift(lean,stance,316);
+            const float change=offset(encode(-50),316,stance,compensation);
+            const float eye=stance+compensation+change-lean*316;
+            Check(eye>previous,"lean compensation cannot reverse a button crouch");
+            Check(stance>268||change==0,"fully crouched height while leaning");
+            Check(offset(encode(35),316,stance,compensation)==offset(encode(35),316,stance),"raising height cannot amplify lean compensation");
+            previous=eye;
+        }
+    }
+    const float lift=offset(encode(35),316,native);
+    const float eye=native+lift-.55f*316;
+    CeilingGuard::State guard{};
+    const float drop=guard.Update(eye,320,63.2f,464.5f,100);
+    Check(eye-drop-lift<165&&Near(eye-drop-bodyOffset(lift,drop),256.8f),"low ceiling preserves body pose");
+    Check(guard.Hold(900)==drop&&bodyOffset(lift,guard.drop)==0,"paused ceiling fit");
+    Check(bodyOffset(0,drop)==0&&bodyOffset(-50,drop)==-50,"ceiling leaves neutral and lower settings alone");
+    bool partial=false;
+    for(int ms=910;ms<=3000;ms+=10){
+        const float down=guard.Release(ms),fit=bodyOffset(lift,down);
+        if(down>0&&down<lift){
+            partial=true;
+            Check(Near(fit+down,lift),"release restores exactly the remaining lift");
+        }
+    }
+    Check(partial&&bodyOffset(lift,guard.drop)==lift,"ceiling release restores full height");
+    guard.Update(eye,320,63.2f,464.5f,4000);
+    guard.Reset();
+    Check(bodyOffset(lift,guard.drop)==lift,"no stale fit after ceiling reset");
+}
 int main(int argc,char** argv) {
+    CheckCrouchHeight();
     {
         using namespace PhysicalCrouch;
         Input input{};

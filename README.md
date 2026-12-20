@@ -202,7 +202,7 @@ Shared lighting-depth reconstruction uses the same eye frusta as world geometry.
 
 In **VR Settings > Movement > Scale & Height**, adjust **Player Height** by feel. If the floor feels too far away, use minus to lower yourself. Use plus to feel taller. The buttons move you by 1 or 5 cm. **Reset to Default** returns you to Jensen's original height (0 cm). Select **Save & Back** and resume play.
 
-Your view, hands and weapon move together. The visible body adapts while the game keeps its original collision and stance rules. Physical crouching retains the adjustment. Button crouching gradually returns to the game's low viewpoint. The available range depends on world scale. The panel warns you if a change in scale puts a saved height outside that range.
+Your view, hands and weapon move together. The visible body adapts while the game keeps its original collision and stance rules. Physical crouching retains the adjustment. If a low ceiling pushes your view down, + Arms and + Body use only the extra height that still fits. Button crouching lowers your view to the game's low viewpoint even at the shortest setting. The available range depends on world scale. The panel warns you if a change in scale puts a saved height outside that range.
 
 The setting is `PlayerHeightOffsetCm` under `[VR]`. Older `StandingEyeCm` values remain effective until you adjust or reset player height. The panel shows their nearest whole centimetre relative to Jensen.
 

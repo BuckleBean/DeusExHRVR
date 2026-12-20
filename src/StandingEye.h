@@ -31,9 +31,31 @@ inline int adjust(int code,float scale,int step){
 }
 // Use the game's stance after physical crouch cancellation but before
 // adding HMD motion. A button crouch returns to the native low viewpoint.
-inline float offset(unsigned cm,float scale,float stance){
+inline float offset(unsigned cm,float scale,float stance,float leanLift=0){
     if(!cm||!supported(cm,scale)||!std::isfinite(stance)||stance>710)return 0;
+    const float d=delta(cm,scale);
+    // A button crouch while leaning already slows the descent. Fade a
+    // reduction against that slower motion. Still finish by the native
+    // crouched stance (253-268), even during a very deep bend.
+    if(d<0)stance+=std::min(leanLift,350.f-270.f);
     const float t=std::clamp((stance-350.f)/190.f,0.f,1.f);
-    return delta(cm,scale)*t*t*(3-2*t);
+    const float ordinary=d*t*t*(3-2*t);
+    if(d>=-90.f||t<=0||t>=1)return ordinary;
+
+    // Large reductions can fade faster than the native camera descends.
+    // Ramp the fade speed up, hold it, then ramp down symmetrically.
+    // Each ramp takes width w, so peak speed is |d| / (190 * (1-w)).
+    const float w=std::clamp(1.f+d/(.95f*190.f),.001f,1.f/3.f);
+    const float q=std::min(t,1.f-t);
+    const float half=(q<w?q*q/(2*w):q-.5f*w)/(1-w);
+    const float limited=d*(t>.5f?1-half:half);
+    // Finish blending before the ordinary curve reaches the speed limit.
+    const float blend=std::clamp((-d-90.f)/28.f,0.f,1.f);
+    return ordinary+(limited-ordinary)*blend*blend*(3-2*blend);
+}
+// Fit only the remaining lift. The ceiling guard already lowered the view
+// and both hands, so undoing the full lift again can invalidate the pose.
+inline float bodyOffset(float offset,float ceilingDrop){
+    return offset>0?std::max(0.f,offset-std::max(0.f,ceilingDrop)):offset;
 }
 }
