@@ -640,6 +640,10 @@ The game still handles code entry, passwords and hacking timers. The trigger, bu
 email scrolling and hacking zoom keep their existing controls. Shops and dialogue
 retain their usual view.
 
+**Tracked hands at devices** (`[VR] DeviceHands=1`, default). When the game skips
+the player model, the mod draws the tracked hands with your selected body view.
+Set `DeviceHands=0` to rely on the game's normal player draw on the next interaction.
+
 **Computer screens and hacking** (`[VR] DeviceSurface=1`, default). Recognized computer
 pages draw directly on the monitor. The hacking board stays where the game places
 it in the room. The cursor and extra interface layers follow the active surface
@@ -648,6 +652,11 @@ to click. To zoom out on the hacking map, point off the board or navigate with
 the left stick, then hold RT. Release RT to zoom back in. Move the pointer
 deliberately over the board to resume clicking. A held press keeps its original
 action even if your hand crosses the edge.
+
+**Temporary notifications** (`[VR] DeviceNotifications=1`, default). XP and reward
+messages appear above the active computer screen or hacking board. Saved passwords
+stay on the screen. Set `DeviceNotifications=0` to restore the original message
+placement on the next interaction. Requires `DeviceSurface=1`.
 
 `TerminalPointer=0` still turns pointing off. Set `DeviceSurface=0` to go
 back to the previous floating panel and pointer at the next interaction. Keypads

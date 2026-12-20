@@ -348,7 +348,8 @@ struct Actor {
     uintptr_t owner{};
     Packet* ticket{};
     std::shared_ptr<Packet> hold;
-    explicit Actor(uintptr_t player):outer(currentActor),owner(player){currentActor=this;}
+    bool deviceMasks{};
+    explicit Actor(uintptr_t player,bool device=false):outer(currentActor),owner(player),deviceMasks(device){currentActor=this;}
     ~Actor(){if(hold)InterlockedDecrement(&submitting);currentActor=outer;}
 };
 inline void invalidate(uintptr_t palette){
@@ -364,7 +365,10 @@ inline void activate(Input input,uintptr_t model,const Plan& plan,uintptr_t pale
     currentActor->ticket=nullptr;
     BodyObservation trace(input,palette,sel,plan.boneCount);
     uint32_t flags[2]{};
-    if(!HandMeshDiagnostic::Read(input.owner+0x228,flags,sizeof flags)||(flags[0]|flags[1])!=2)return;
+    // Device-only submission supplies its own first-person material masks.
+    // masksFor still verifies every group before consuming the packet.
+    if(!currentActor->deviceMasks&&
+       (!HandMeshDiagnostic::Read(input.owner+0x228,flags,sizeof flags)||(flags[0]|flags[1])!=2))return;
     try{
         auto q=makePacket(input,model,plan,palette,skin,sel,trace,grips);
         if(!q){++fallback;return;}

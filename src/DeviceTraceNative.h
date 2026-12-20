@@ -114,6 +114,10 @@ using HitFn=unsigned(__thiscall*)(void*,float*,float*,float*);
 inline MovieFn originalMovie{};
 inline RowFn originalRow{};
 inline HitFn originalBoard{},originalSurface{};
+// Set by the game-thread HUD hook. The token exists only for this call
+// to the live movie. No wrapper is retained by the renderer.
+inline bool (*moveLogger)(void*,double&){};
+inline void (*restoreLogger)(void*,double){};
 inline bool monitor(void* component,void* movie){
     if(!component||link(component,4)!=movie||va(link(component,0))!=0xaaebe0)return false;
     auto draw=link(component,8);
@@ -158,10 +162,13 @@ inline unsigned __fastcall movieHook(void* self,void*,unsigned a,unsigned b){
     if(!id&&!place)return originalMovie(self,a,b);
     const auto o=origin(id,self,caller);
     if(place)observeMovie(self,o);
-    if(!id)return originalMovie(self,a,b);
+    double home{};
+    const bool moved=place&&moveLogger&&restoreLogger&&moveLogger(self,home);
     const auto saved=producer;
-    producer=o;
+    if(id)producer=o;
     const unsigned result=originalMovie(self,a,b);
+    if(moved)restoreLogger(self,home);
+    if(!id)return result;
     const auto current=producer;producer=saved;
     inspect(self,current);
     return result;

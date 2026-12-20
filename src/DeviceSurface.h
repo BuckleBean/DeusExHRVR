@@ -111,6 +111,18 @@ inline bool overlay(const Source& page,const Matrix& world,const Transport::Trac
     clip=projected;
     return true;
 }
+// Only the tagged MainLogger clip takes this path. Its authored content
+// ends at y=498 on the 720px stage. Leave a gap above the monitor.
+inline constexpr float noticeShift=12000.f;
+inline constexpr float noticeUnits=20.f*noticeShift;
+inline bool noticeRow(float y){return std::abs(y-noticeUnits)<30000.f;}
+inline Matrix above(const Matrix& clip){
+    Matrix remap{};
+    remap.m[0]=remap.m[5]=.8f;
+    remap.m[10]=remap.m[15]=1;
+    remap.m[13]=1.46f;
+    return CameraMath::Multiply(remap,clip);
+}
 inline Aim controller(unsigned tag,const Transport::Tracking& t,const Matrix& world,float scale){
     constexpr auto tracked=Transport::HeadTracked|Transport::RightTracked;
     if(!tag||!t.valid||!t.rightController.valid||(t.reserved&tracked)!=tracked||!(scale>0))return {};

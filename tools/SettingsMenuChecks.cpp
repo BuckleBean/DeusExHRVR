@@ -544,6 +544,15 @@ int wmain(int argc,wchar_t** argv) {
     {
         // A real monitor uses an offscreen texture. Hacking uses an attached board.
         using namespace DeviceSurface;
+        assert(noticeRow(noticeUnits+498*20)&&noticeRow(noticeUnits-720*20));
+        assert(!noticeRow(0)&&!noticeRow(120000)&&!noticeRow(-120000));
+        const auto upright=CameraMath::Rotation({0,0,0,1});
+        auto raised=above(upright);
+        for(float y:{34.5f,163.f,350.f,498.f}){
+            const float clipY=1.f-2.f*y/720.f;
+            assert(clipY*raised.m[5]+raised.m[13]>1.05f);
+        }
+        assert(raised.m[0]==raised.m[5]&&raised.m[0]>.75f&&raised.m[15]==1.f&&upright.m[13]==0);
         assert(identify(9580,30,0x701fda,1024,1024,2)==Kind::Monitor);
         assert(identify(9583,30,0x701fda,1024,1024,0)==Kind::Monitor);
         assert(identify(9581,25,0x72d79c,1024,1024,16)==Kind::Board);
