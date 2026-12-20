@@ -232,6 +232,23 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert(attempt(first,palette,7)==7&&!packet.submitted);
     for(unsigned i=0;i<m.ng;i++)assert(attempt(i,palette)==(m.part[i].count?0xfffffdff:0));
     assert(packet.submitted);
+    // A terminal may build nine matching views across the prior Present.
+    // Each view must reach admission without consuming another queue slot.
+    const std::weak_ptr<Packet> prepared=actor.hold;
+    const auto used=std::count_if(queued.begin(),queued.end(),[](const auto& q){return bool(q);});
+    const auto active=submitting;
+    for(unsigned view=1;view<9;++view){
+        Actor next(in.owner,true);
+        assert(!next.reuseDevice(prepared,palette+4,ptr(f.instance),54));
+        assert(!next.reuseDevice(prepared,palette,ptr(f.instance)+4,54));
+        assert(!next.reuseDevice(prepared,palette,ptr(f.instance),56));
+        assert(next.reuseDevice(prepared,palette,ptr(f.instance),view<3?54:55));
+        assert(next.ticket==&packet&&submitting==active+1&&attempt(first,palette)==0xfffffdff);
+        assert(!next.reuseDevice(prepared,palette,ptr(f.instance),55));
+    }
+    assert(currentActor==&actor&&submitting==active);
+    assert(used==std::count_if(queued.begin(),queued.end(),[](const auto& q){return bool(q);}));
+    {Actor native(in.owner);assert(!native.reuseDevice(prepared,palette,ptr(f.instance),54));}
     unsigned draws=0,triangles=0;
     unsigned cmd[14]{};cmd[3]=m.render;cmd[8]=palette;
     auto emit=[&](void* temp,void*,void*,void*,bool two){
@@ -311,6 +328,7 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context){
     assert(sample.drawCount==3&&sample.draws[2].bodySkipped&&!sample.draws[2].bodyTriangles);
     assert(!sample.lost&&!sample.unknown);
     invalidate(palette);assert(!drawFrame(55));
+    {Actor retired(in.owner,true);assert(!retired.reuseDevice(prepared,palette,ptr(f.instance),55));}
     assert(refused.load()==priorRefused+2);
     const auto off=f.data;
     mode=0;submit();assert(!actor.ticket);

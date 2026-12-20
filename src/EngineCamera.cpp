@@ -1862,9 +1862,32 @@ struct Snapshot {
     float scopeMarkTan{};
 };
 Snapshot current;
+#if defined(_M_IX86)
+namespace DeviceHands {
+// The renderer owns the palette until its builder frame has been consumed.
+// The queue alone retains the GPU resources for deferred draws.
+struct PoseKey {
+    uint64_t frame{},tracking{};
+    unsigned tag{},mode{};
+    float scale{};
+    void *owner{},*actor{},*instance{},*nativeSkin{},*extra{},*table{};
+    uint32_t model{},bones{};
+    unsigned groups{},materials[25]{};
+    bool operator==(const PoseKey&)const=default;
+};
+struct Prepared {
+    PoseKey key{};
+    unsigned char* data{};
+    std::weak_ptr<BodyView::Packet> body;
+};
+}
+#endif
 // During an interaction current.active stays false. The last first-person
 // base remains in current, separate from the game's moving device camera.
 struct DeviceRender {
+#if defined(_M_IX86)
+    DeviceHands::Prepared pose;
+#endif
     CameraMath::Matrix native{};
     void* weaponInstance{};
     bool hideBorder{};
@@ -6331,6 +6354,9 @@ void WheelCameraLocked(const Transport::Tracking& live){
     view=current;
     if(device){
         view.active=true;view.deviceTag=device;
+#if defined(_M_IX86)
+        deviceRender.pose={};
+#endif
         view.deviceFrame=wheelSample.frame;deviceRender.sceneCount=0;
         view.hideDeviceBorder=deviceRender.hideBorder;
         view.originalWorld=deviceRender.native;

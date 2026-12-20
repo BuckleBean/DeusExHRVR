@@ -23,7 +23,8 @@ struct PoseScope {
     }
 };
 
-DeviceStatus::Outcome enqueue(void* renderer,void* owner,float scale,uint32_t frame){
+DeviceStatus::Outcome enqueue(void* renderer,PoseKey key,Prepared& pose){
+    auto owner=key.owner;
     // Re-resolve the selected outfit and its live render instance just as
     // 60C9B0 does. Require the back-reference and both renderer identities.
     uint32_t model{},bones{};
@@ -41,7 +42,8 @@ DeviceStatus::Outcome enqueue(void* renderer,void* owner,float scale,uint32_t fr
     if(!plan||at<uintptr_t>(instance,4)!=plan->render)return DeviceStatus::Model;
     const auto n=plan->boneCount;
     auto skeleton=link(reinterpret_cast<void*>(model),0x68);
-    if(!skeleton||at<unsigned>(skeleton,0)!=n||!link(skeleton,4))return DeviceStatus::Skeleton;
+    auto table=link(skeleton,4);
+    if(!skeleton||at<unsigned>(skeleton,0)!=n||!table)return DeviceStatus::Skeleton;
 
     // First-person groups only. Keep the player's visibility, shared skin,
     // and material data intact even if the game has hidden all groups.
@@ -56,31 +58,53 @@ DeviceStatus::Outcome enqueue(void* renderer,void* owner,float scale,uint32_t fr
         if(visibility!=1&&visibility!=2)return DeviceStatus::Masks;
         local[i][0]=(local[i][0]&~3u)|(visibility==1?0u:1u);
         local[i][2]=visibility==1?normal[i][2]:0;
+        key.materials[i]=normal[i][2];
     }
+    key.actor=actor;key.instance=instance;key.nativeSkin=nativeSkin;
+    key.extra=link(actor,0x2c);key.table=table;
+    key.model=model;key.bones=bones;key.groups=groups;
+
+    // A single builder frame can contain more player views than the entire
+    // body queue. Share its pose, never the decision to submit a given view.
+    // Present can advance between views. The palette witness and age checks
+    // still apply even when the builder frame and tracking sample match.
+    PoseScope scope(owner,key.scale);
+    const auto now=frameId.load();
+    const bool reuse=pose.data&&pose.key==key&&
+        HandOnlyGeometry::Match(uintptr_t(pose.data),now)==plan&&
+        (!key.mode||plan->human||scope.actor.reuseDevice(pose.body,uintptr_t(pose.data),uintptr_t(instance),now));
     // Same frame allocator, layout and lifetime as 5380D0. 5412D0 queues
     // the palette pointer at skin+10, never the local skin wrapper.
     const auto bytes=16+80*n;
-    auto data=static_cast<unsigned char*>(allocate(renderer,bytes+groups*16,7));
+    auto data=reuse?pose.data:static_cast<unsigned char*>(allocate(renderer,bytes+groups*16,7));
     if(!data||(uintptr_t(data)&15))return DeviceStatus::Allocation;
-    *reinterpret_cast<unsigned*>(data)=n;
-    if(!DeviceTrace::read(reinterpret_cast<void*>(bones),0,data+16,64))return DeviceStatus::Bones;
-    auto vectors=data+16+64*n;
-    if(auto extra=link(actor,0x2c)){
-        if(!DeviceTrace::read(extra,0,vectors,16*n))return DeviceStatus::Bones;
-    }else memset(vectors,0,16*n);
-    alignas(16) uintptr_t skin[]{VA(0xa97524),VA(0xa97564),0,device,uintptr_t(data),frame,device,0};
-    PoseScope pose(owner,scale);
-    SkeletonHook(reinterpret_cast<void*>(model),reinterpret_cast<void*>(bones),0,n,skin);
-    if(HandOnlyGeometry::Match(uintptr_t(data),frameId.load())!=plan)return DeviceStatus::Palette;
+    alignas(16) uintptr_t skin[]{VA(0xa97524),VA(0xa97564),0,device,uintptr_t(data),uint32_t(key.frame),device,0};
+    auto viewMasks=data+bytes;
+    if(!reuse){
+        *reinterpret_cast<unsigned*>(data)=n;
+        if(!DeviceTrace::read(reinterpret_cast<void*>(bones),0,data+16,64))return DeviceStatus::Bones;
+        auto vectors=data+16+64*n;
+        if(key.extra){
+            if(!DeviceTrace::read(key.extra,0,vectors,16*n))return DeviceStatus::Bones;
+        }else memset(vectors,0,16*n);
+        SkeletonHook(reinterpret_cast<void*>(model),reinterpret_cast<void*>(bones),0,n,skin);
+        if(HandOnlyGeometry::Match(uintptr_t(data),frameId.load())!=plan)return DeviceStatus::Palette;
+        memcpy(viewMasks,local,groups*16);
+    }else if(memcmp(viewMasks,local,groups*16)){
+        // A view may have its own flags. Never overwrite an earlier view's masks.
+        viewMasks=static_cast<unsigned char*>(allocate(renderer,groups*16,7));
+        if(!viewMasks||(uintptr_t(viewMasks)&15))return DeviceStatus::Allocation;
+        memcpy(viewMasks,local,groups*16);
+    }
     // Expose the temporary masks only to this synchronous model submission.
     // Deferred work retains renderer-owned data and the real instance.
-    memcpy(data+bytes,local,groups*16);
     struct Restore {
         void*& slot;void* saved;
         ~Restore(){slot=saved;}
     } restore{static_cast<void**>(instance)[9],masks};
-    restore.slot=data+bytes;
+    restore.slot=viewMasks;
     submit(instance,skin);
+    if(!reuse)pose={key,data,scope.actor.hold};
     return DeviceStatus::Queued;
 }
 // Only the device player uses this route. The game can call the actor for a
@@ -97,7 +121,8 @@ void complete(void* renderer,bool fromActor=false){
     if(handDrawing||wheelHandDrawing||!originalSkeleton||HandDrawDiagnostic::hookStatus!=1||
        controllerHandsForceFallback||at<uintptr_t>(renderer,0)!=VA(0xa976fc)||
        !at<unsigned char>(renderer,0x42)||!link(renderer,0x84)){report(Unsupported);return;}
-    void* player{};float scale{};
+    PoseKey request{};
+    Prepared pose;
     unsigned ordinal{},tag{};
     {
         std::lock_guard lock(stateMutex);
@@ -115,10 +140,13 @@ void complete(void* renderer,bool fromActor=false){
         if(scene->playerInstance!=current.playerInstance){report(WrongPlayer,ordinal);return;}
         if(scene->deviceFrame!=id||scene->tracking.id!=sample.grips.id){report(WrongPose,ordinal);return;}
         if(scene->handsQueued||scene->handsBusy){report(scene->handsQueued?Already:InProgress,ordinal);return;}
-        player=scene->playerInstance;scale=scene->scale;
+        request.frame=id;request.tracking=sample.grips.id;request.tag=tag;
+        request.owner=scene->playerInstance;request.scale=scene->scale;
+        request.mode=BodyView::mode.load();
+        pose=deviceRender.pose;
         scene->handsBusy=true;
     }
-    const auto result=enqueue(renderer,player,scale,frame);
+    const auto result=enqueue(renderer,request,pose);
     {
         std::lock_guard lock(stateMutex);
         // The engine can recycle an address. Never write a completion into a
@@ -127,6 +155,8 @@ void complete(void* renderer,bool fromActor=false){
         if(scene&&scene->deviceFrame==id&&scene->deviceScene==ordinal&&scene->deviceTag==tag){
             scene->handsBusy=false;
             scene->handsQueued=result==Queued;
+            if(result==Queued&&wheelSample.frame==id&&tag==DeviceScreen::session.pointer())
+                deviceRender.pose=pose;
         }
     }
     report(result,ordinal,BodyView::mode.load());

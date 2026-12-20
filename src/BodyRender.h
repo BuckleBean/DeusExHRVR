@@ -355,6 +355,21 @@ struct Actor {
     bool deviceMasks{};
     explicit Actor(uintptr_t player,bool device=false):outer(currentActor),owner(player),deviceMasks(device){currentActor=this;}
     ~Actor(){if(hold)InterlockedDecrement(&submitting);currentActor=outer;}
+    void attach(const std::shared_ptr<Packet>& q){
+        if(!hold)InterlockedIncrement(&submitting);
+        hold=q;ticket=q.get();
+    }
+    // Re-enter material admission for a second view of the same device pose.
+    // Never resurrect a retired packet or extend the draw's age limit.
+    bool reuseDevice(const std::weak_ptr<Packet>& previous,uintptr_t palette,uintptr_t instance,uint64_t frame){
+        if(!deviceMasks||hold||!ready)return false;
+        auto q=previous.lock();
+        if(!q||q->palette!=palette||frame<q->frame||frame-q->frame>1||
+           (q->instance&&q->instance!=instance)||q->resource->mesh.mode!=mode.load())return false;
+        std::lock_guard lock(queueGuard);
+        for(const auto& slot:queued)if(slot==q){attach(q);return true;}
+        return false;
+    }
 };
 inline void invalidate(uintptr_t palette){
     if(!ready.load(std::memory_order_relaxed))return;
@@ -380,9 +395,7 @@ inline void activate(Input input,uintptr_t model,const Plan& plan,uintptr_t pale
         std::lock_guard lock(queueGuard);
         for(auto& old:queued)if(old&&old->frame+2<input.frame)old.reset();
         for(auto& old:queued)if(!old){
-            if(!currentActor->hold)InterlockedIncrement(&submitting);
-
-            old=q;currentActor->hold=q;currentActor->ticket=q.get();
+            old=q;currentActor->attach(q);
             trace.value.stage=FullBodyTrace::Stage::Ready;
             return;
         }

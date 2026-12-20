@@ -649,10 +649,10 @@ The game still handles code entry, passwords and hacking timers. The trigger, bu
 email scrolling and hacking zoom keep their existing controls. Shops and dialogue
 retain their usual view.
 
-**Tracked hands at devices** (`[VR] DeviceHands=1`, default). Each tracked
-player view gets its own hand and body submission. Looking at a security
-feed no longer lets another view use up the player's hand draw. The mod
-can retry at scene close if the model was unavailable earlier.
+**Tracked hands at devices** (`[VR] DeviceHands=1`, default). Matching
+player views share one tracked pose per frame, including the arms and body
+when enabled. Each view still gets its own draw. The mod can retry at
+scene close if the model was unavailable earlier.
 Set `DeviceHands=0` to rely on the game's normal player draw on the next interaction.
 
 **Computer screens and hacking** (`[VR] DeviceSurface=1`, default). Recognized computer

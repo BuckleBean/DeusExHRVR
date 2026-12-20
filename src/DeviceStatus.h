@@ -39,12 +39,12 @@ inline void event(Event kind,unsigned frame,unsigned scene=0,unsigned a=0,unsign
     const unsigned mask=owners();
     // Keep changes, plus a heartbeat for a stationary screen. Scene is a
     // small ordinal in this builder frame, never a scene pointer.
-    static thread_local Row last[16][8]{};
-    // Interleaved desktop/login movies, eyes and passes should not
-    // masquerade as state changes and flush the whole history.
-    const unsigned lane=kind==Movie?a:kind==Draw?scene*4u+(c&3u):
-        kind==Surface?scene*4u+(b&3u):scene;
-    auto& prev=last[kind][lane%8];
+    // Nine views per frame are common at security terminals. Keep each
+    // eye separate so stable views don't evict earlier login events.
+    static thread_local Row last[Gate+1][16]{},eyes[2][16][4]{};
+    auto& prev=kind==Draw?eyes[0][scene%16][c&3u]:
+               kind==Surface?eyes[1][scene%16][b&3u]:
+               last[kind][(kind==Movie?a:scene)%16];
     if(kind!=Begin&&kind!=End&&kind!=Page&&prev.kind==kind&&prev.scene==scene&&
        prev.tag==tag&&prev.pages==mask&&prev.a==a&&prev.b==b&&prev.c==c&&now-prev.ms<1000)return;
     if(writing.test_and_set(std::memory_order_acquire)){++missed;return;}
