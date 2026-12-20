@@ -1903,6 +1903,7 @@ struct DeviceRender {
     bool hands{};
     bool selective{true};
     bool boardDepth{},panelDepth{};
+    bool hideOutgoing{};
     unsigned sceneCount{};
     unsigned pairs{},incomplete{};
 };
@@ -6320,8 +6321,9 @@ void EndDeviceViewLocked(){
             unsigned(cameraModeIndex.load()),unsigned(activeCameraIsPlayer.load())|(unsigned(conversationCamera.load()!=nullptr)<<1));
         DeviceStatus::end(unsigned(frameId.load()),screenReasons);
     }
+    DeviceBoardDepth::keepRequested=false;
 #endif
-    DeviceSurface::reset(false);
+    DeviceSurface::reset(false,deviceRender.hideOutgoing,GetTickCount64());
     if(DeviceTrace::live())DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1]);
     if(DiagnosticOptions::hands){
         FILE* f{};
@@ -6359,6 +6361,8 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             deviceRender.hands=base&&GetPrivateProfileIntW(L"VR",L"DeviceHands",1,path)&&DeviceHands::install();
             deviceRender.selective=GetPrivateProfileIntW(L"VR",L"DeviceSelectiveHands",1,path)!=0;
             deviceRender.boardDepth=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceBoardDepth",1,path)!=0;
+            DeviceBoardDepth::keepRequested=deviceRender.boardDepth&&GetPrivateProfileIntW(L"VR",L"DeviceKeepBoardDepth",1,path)!=0;
+            deviceRender.hideOutgoing=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceHideOutgoingBoard",1,path)!=0;
             deviceRender.panelDepth=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DevicePanelDepth",1,path)!=0;
             DeviceCard::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceFlatCode",1,path);
             DeviceStatus::begin(status,unsigned(frameId.load()),hooks,deviceRender.hands);
@@ -8031,6 +8035,7 @@ void InstallInstanceBuffer(const wchar_t* path){
 #endif
 void __fastcall RenderStateHook(void* self,void*) {
 #if defined(_M_IX86)
+    if(DevicePass::category!=DevicePass::Board)DeviceBoardDepth::scene.boardEye=0;
     DeviceBoardDepth::renderer.restore();
 #endif
     menuBorderMask.Restore(); // also handle multiple submissions within one primitive
@@ -8134,6 +8139,8 @@ void __fastcall RenderStateHook(void* self,void*) {
             DeviceBoardDepth::renderer.observe(ctx,eye);
         else if(uiDeviceBoard&&uiSnapshot.boardDepth&&DevicePass::category==DevicePass::Board&&
                 DeviceScreen::session.pointer()==DeviceBoardDepth::scene.key.tag){
+            auto& board=DeviceBoardDepth::scene;
+            if(board.keep&&!board.boardEye&&!InterfaceRecorder::installClear(ctx))board.keep=false;
             const auto& p=DevicePass::layer;
             boardResult=p.type==2&&p.eye==eye+1?DeviceBoardDepth::renderer.apply(ctx,eye,{p.a,p.b}):
                 DeviceBoardDepth::WrongProjection;
@@ -9681,7 +9688,8 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
        drawing.deviceTag==DeviceScreen::session.pointer()&&
        (drawing.panelDepth||DeviceStatus::owners()==(1u<<unsigned(DeviceScreen::Page::Hacking))))
         boardKey={drawing.deviceTag,drawing.deviceFrame,drawing.tracking.id};
-    DeviceBoardDepth::Scope boardScope(boardKey);
+    DeviceBoardDepth::Scope boardScope(boardKey,boardKey.tag&&drawing.boardDepth&&
+        DeviceBoardDepth::keepRequested.load(std::memory_order_relaxed));
 #endif
     SlowFrame::Span drawTime(SlowFrame::SceneDraw,0,drawing.slowSequence,drawing.active&&!scopeLensPass);
     if(drawTime.token)drawTime.frame=frameId.load()+1;
@@ -10015,6 +10023,17 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     auto device=*reinterpret_cast<unsigned char**>(VA(0x12ab940));
     auto state=*reinterpret_cast<unsigned char**>(device+0x150);
 #if defined(_M_IX86)
+    // Once the camera releases the terminal, its surviving 3D board would
+    // otherwise be transformed a second time as a flat part of Inventory.
+    if(drawing.active&&!snapshot.deviceTag&&!scopeLensPass&&gameMenuOpen&&menuLivePending&&
+       DeviceSurface::pendingBoard.load(std::memory_order_relaxed)){
+        float rows[8]{};
+        if(DeviceTrace::read(DeviceTrace::link(primitiveState,0x20),0,rows,sizeof rows)&&
+           DeviceSurface::hideOutgoing(rows,GetTickCount64())){
+            InterfaceRecorder::hiddenBoard(state[0x5ea]?0:1);
+            return;
+        }
+    }
     if(snapshot.deviceTag&&DeviceSurface::enabled&&!scopeLensPass&&snapshot.tracking.valid){
         const auto now=GetTickCount64();
         const auto page=DeviceSurface::current(snapshot.deviceTag,now);
@@ -10032,6 +10051,7 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
             if(status)status->surface|=board?DeviceStatus::Results::Board:monitor?DeviceStatus::Results::Direct:
                 kind==DeviceSurface::Kind::Monitor?DeviceStatus::Results::WrongTarget:DeviceStatus::Results::OtherMatrix;
             if(board||monitor){
+                if(board)DeviceSurface::confirmedBoard=page.tag;
                 const auto prior=uiDrawing,priorBoard=uiDeviceBoard;
                 const auto saved=uiSnapshot;
                 uiDrawing=uiDeviceBoard=board;
@@ -10384,6 +10404,7 @@ void __cdecl NoteScreen(int index,void* self) {
         }else{
             if(menuOwner&&menuOwner!=self)return;
             menuOwner=nullptr;
+            DeviceSurface::forgetBoard();
         }
         gameMenuOpen=open;
     }
@@ -11303,6 +11324,9 @@ void SetChannel(Transport::Header* header){
     if(!header){
         DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1],1);
         DeviceTrace::flush();
+#if defined(_M_IX86)
+        DeviceBoardDepth::keepRequested=false;
+#endif
         DeviceSurface::reset(false);DeviceScreen::session.reset();deviceRender={};
         DeviceStatus::follow={};menuPairAnchored=false;
         current.active=false;referenceValid=false;wheelHandsPending=false;wheelHeadPending=false;

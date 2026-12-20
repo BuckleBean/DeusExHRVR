@@ -92,6 +92,10 @@ def report(folder,pid,out=None):
             print(name,'reason',h[6],'flags/pages',h[20:22],'at',h[11],'ms, events',len(draws),
                   'lost/contended',h[14],h[19],'strips/light/skipped/status',h[15],h[26],h[16],h[17],
                   'darkened rows',sum(bool(r['darker']) for r in draws),dict(count))
+            if h[28] or h[29] or any(r['op']==53 and r['count'] for r in draws):
+                kept=[r for r in draws if r['op']==53 and r['decision']==1]
+                print('  hidden board primitives L/R',h[28:30],'depth clears converted to stencil only',
+                      len(kept),'writable views',sum(not (r['flags']&1) for r in kept))
             if out and draws:
                 with (out/(name+'.csv')).open('w',newline='') as f:
                     writer=csv.DictWriter(f,fieldnames=list(draws[0]))

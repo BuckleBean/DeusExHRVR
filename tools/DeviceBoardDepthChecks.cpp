@@ -126,8 +126,12 @@ int main(){
         {
             // Late UI has no live scene. Reconstruct depth from the snapshot
             // and the original movie W, independently of the board switch.
-            Scope active(enabled&&!late?key:Key{});
+            Scope active(enabled&&!late?key:Key{},true);
             PanelScope guard;
+            auto protect=[&](ID3D11DepthStencilView* ds,UINT flags=3,float z=1,UINT8 stencil=0){
+                return renderer.preserve(ctx.Get(),ds,flags,z,stencil);
+            };
+            assert(!protect(writable.Get()));
             mapZ=depth(board,21);
             if(late){
                 float source[16]{},flat[16]{};
@@ -150,6 +154,12 @@ int main(){
             for(int i=0;i<2;++i){
                 auto result=late?renderer.applyPanel(ctx.Get(),eye,panel):apply();
                 assert(result==(enabled?Applied:Inactive));
+                assert(protect(writable.Get())==(enabled&&!late));
+                assert(protect(ro.Get())==(enabled&&!late));
+                assert(!protect(writable.Get(),1)&&!protect(writable.Get(),2)&&
+                    !protect(writable.Get(),3,0)&&!protect(writable.Get(),3,1,1));
+                assert(!protect(view(other.Get(),eye,0).Get())&&!protect(view(z.Get(),1-eye,0).Get()));
+                {Scope nested(key);assert(!protect(writable.Get()));}
                 if(late){D3D11_VIEWPORT v{};assert(viewport(ctx.Get(),v)&&compatible(v,vp));}
                 draw(2,0,0,64,32);renderer.restore();
                 ComPtr<ID3D11DepthStencilState> after;UINT ref{},n=1;D3D11_VIEWPORT restored{};

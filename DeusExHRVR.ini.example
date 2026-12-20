@@ -228,6 +228,12 @@ DeviceSurface=1
 ; Allow hands in front of the hacking map to cover it. Requires DeviceSurface.
 ; 0 restores the original map depth behavior on the next interaction.
 DeviceBoardDepth=1
+; Keep hand depth through hacking mask changes. Requires DeviceBoardDepth.
+; 0 restores the game's full clears. Read on the next interaction.
+DeviceKeepBoardDepth=1
+; Hide the outgoing hacking board while Inventory or another tab is open.
+; 0 restores the previous handoff. Requires DeviceSurface. Read at device entry.
+DeviceHideOutgoingBoard=1
 ; Apply hand depth to matched computer and hacking overlays and notices.
 ; 0 restores the previous overlay behavior on next entry. Requires DeviceSurface.
 DevicePanelDepth=1

@@ -683,6 +683,15 @@ and frame. Set `DevicePanelDepth=0` to restore the previous overlay behavior
 at the next interaction. The main map has its own `DeviceBoardDepth` switch.
 These switches leave pointing, zoom and panel positions unchanged.
 
+**Hacking overlays and Inventory** (both settings default to 1 in `[VR]`).
+`DeviceKeepBoardDepth` keeps foreground hand depth when the hacking board
+resets its masks. It requires `DeviceBoardDepth=1` and a matching player
+depth surface for the current eye. Set to `0` to restore the original clears.
+`DeviceHideOutgoingBoard` hides the previous hacking board when the tabbed
+menu opens at device exit. It requires `DeviceSurface=1` and a live tabbed
+menu. Set to `0` to restore the previous transition. Both settings are
+read at the next device interaction and work with capture off.
+
 **Saved passwords** (`[VR] DeviceFlatCode=1`, default). The saved password
 card faces the computer monitor's plane. Set `DeviceFlatCode=0` to keep the
 game's tilt. Applies at the next interaction with DeviceSurface enabled.

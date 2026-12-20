@@ -164,14 +164,48 @@ inline std::mutex guard;
 inline Source page;
 inline Aim aim;
 inline Sample latest,driven;
-inline void reset(bool on){
+// The game can keep issuing the old board for the entire tabbed menu.
+// Carry only geometry from a verified live board, never a pointer or hit.
+struct Outgoing {
+    unsigned tag{};
+    float rows[8]{};
+    uint64_t ended{};
+    bool inMenu{};
+};
+inline Outgoing outgoing;
+inline std::atomic<unsigned> confirmedBoard{},pendingBoard{};
+inline void forgetBoard(){
     std::lock_guard lock(guard);
+    pendingBoard=0;outgoing={};
+}
+inline void reset(bool on,bool retain=false,uint64_t now=0){
+    std::lock_guard lock(guard);
+    pendingBoard=0;outgoing={};
+    const unsigned confirmed=confirmedBoard.exchange(0);
+    if(!on&&retain&&enabled&&confirmed&&confirmed==page.tag&&page.resource==9581&&
+       page.kind==Kind::Board&&page.wrapper&&recent(page.tick,now)&&
+       page.tag==DeviceScreen::session.serial.load()&&!DeviceScreen::session.live){
+        outgoing.tag=page.tag;outgoing.ended=now;
+        memcpy(outgoing.rows,page.axes,sizeof outgoing.rows);
+        pendingBoard=page.tag;
+    }
     page={};aim={};latest={};driven={};enabled=on;
+}
+inline bool hideOutgoing(const float* rows,uint64_t now){
+    if(!rows||!pendingBoard.load(std::memory_order_relaxed))return false;
+    std::lock_guard lock(guard);
+    const auto& session=DeviceScreen::session;
+    if(!outgoing.tag||enabled||session.live||session.serial.load()!=outgoing.tag||
+       !session.owners[unsigned(DeviceScreen::Page::Hacking)].load()||session.blocked()||
+       now<outgoing.ended||(!outgoing.inMenu&&now-outgoing.ended>2000)||
+       memcmp(rows,outgoing.rows,sizeof outgoing.rows))return false;
+    outgoing.inMenu=true;
+    return true;
 }
 inline void observe(const Source& s){
     std::lock_guard lock(guard);
     if(!enabled||!s.tag||s.tag!=DeviceScreen::session.pointer())return;
-    if(!same(s,page)){latest={};driven={};}
+    if(!same(s,page)){latest={};driven={};confirmedBoard=0;}
     page=s;
 }
 inline Source current(unsigned tag,uint64_t now){

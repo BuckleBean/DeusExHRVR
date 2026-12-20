@@ -5,8 +5,36 @@
 #include <chrono>
 
 using namespace InterfaceRecorder;
+static void boardExit(){
+    using namespace DeviceSurface;
+    auto& session=DeviceScreen::session;
+    session.reset();
+    int owner{};
+    session.movie(DeviceScreen::Page::Hacking,true,&owner);
+    for(bool retain:{false,true})for(bool verified:{false,true})for(bool recent:{false,true}){
+        session.begin();reset(true);
+        Source b{session.pointer(),17,9581,Kind::Board,100};
+        b.axes[3]=1;b.axes[7]=100;observe(b);
+        if(verified)confirmedBoard=b.tag;
+        session.live=false;reset(false,retain,recent?110:350);
+        auto other=b;other.axes[7]+=1;
+        assert(!hideOutgoing(other.axes,1200));
+        assert(hideOutgoing(b.axes,1200)==(retain&&verified&&recent));
+        if(retain&&verified&&recent){
+            assert(hideOutgoing(b.axes,14000));
+            session.advance();assert(!hideOutgoing(b.axes,14010));
+        }
+        forgetBoard();assert(!pendingBoard);
+    }
+    session.begin();reset(true);
+    Source b{session.pointer(),17,9581,Kind::Board,100};
+    observe(b);confirmedBoard=b.tag;session.live=false;reset(false,true,110);
+    assert(!hideOutgoing(b.axes,2111));
+    session.reset();reset(false);
+}
 int main(){
     _set_error_mode(_OUT_TO_STDERR);setvbuf(stdout,nullptr,_IONBF,0);
+    boardExit();
     Plan p;
     for(unsigned n=0;n<30;++n){
         for(unsigned t=0;t<=22000;t+=50)p.next(n*30000+t,1,16,t<3500?296:220);

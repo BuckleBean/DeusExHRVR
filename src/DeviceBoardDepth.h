@@ -3,6 +3,7 @@
 #include <wrl/client.h>
 #include <cmath>
 #include <cstdint>
+#include <atomic>
 
 // The hacking board is a late perspective draw. The player and board use
 // different depth projections even on the same depth surface. Do not touch
@@ -18,11 +19,16 @@ struct Projection {float a{},b{};};
 struct Scene {
     Key key;
     Projection player[2];
+    // One-based, valid only after a successful board depth comparison in
+    // this DrawHook scope. Never carried across a scene or eye boundary.
+    unsigned boardEye{};
+    bool keep{};
 };
+inline std::atomic<bool> keepRequested{};
 inline thread_local Scene scene{};
 struct Scope {
     Scene saved=scene;
-    explicit Scope(Key key){scene={key,{}};}
+    explicit Scope(Key key,bool keep=false){scene={key,{},0,keep};}
     ~Scope(){scene=saved;}
 };
 enum Result : unsigned {
@@ -84,9 +90,12 @@ struct Surface {
         ComPtr<ID3D11RenderTargetView> rt;
         ctx->OMGetRenderTargets(1,&rt,&ds);
         if(!ds||!rt)return false;
+        return view(ds.Get(),board?D3D11_DSV_READ_ONLY_DEPTH:0u);
+    }
+    bool view(ID3D11DepthStencilView* ds,unsigned flags){
+        if(!ds)return false;
         D3D11_DEPTH_STENCIL_VIEW_DESC d{};ds->GetDesc(&d);
-        if(d.Format!=DXGI_FORMAT_D24_UNORM_S8_UINT||
-           d.Flags!=(board?D3D11_DSV_READ_ONLY_DEPTH:0u))return false;
+        if(d.Format!=DXGI_FORMAT_D24_UNORM_S8_UINT||d.Flags!=flags)return false;
         if(d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2D){
             mip=d.Texture2D.MipSlice;slice=0;
         }else if(d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DARRAY&&d.Texture2DArray.ArraySize==1){
@@ -135,6 +144,7 @@ public:
     }
     void reset(){
         restore();
+        scene.boardEye=0;
         for(auto& s:player)s={};
         for(auto& e:cache)e={};
         next=0;
@@ -178,7 +188,23 @@ public:
         return {key,eye,Applied};
     }
     Result apply(ID3D11DeviceContext* ctx,unsigned eye,Projection board){
-        return compare(ctx,eye,scene.key,&board);
+        auto result=compare(ctx,eye,scene.key,&board);
+        if(scene.keep&&result==Applied)scene.boardEye=eye+1;
+        return result;
+    }
+    // Scaleform starts new masks with combined clears between primitives.
+    // Keep stencil resets, but don't erase the depth used to protect hands.
+    // The clear view may be different from the draw's read-only view.
+    bool preserve(ID3D11DeviceContext* ctx,ID3D11DepthStencilView* view,
+                  UINT flags,FLOAT depth,UINT8 stencil) const {
+        if(!scene.keep||!scene.boardEye||scene.boardEye>2||!scene.key.tag||!view||
+           flags!=(D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL)||depth!=1.f||stencil)return false;
+        const auto& s=player[scene.boardEye-1];
+        if(s.context!=ctx||s.key!=scene.key)return false;
+        D3D11_DEPTH_STENCIL_VIEW_DESC desc{};view->GetDesc(&desc);
+        if(desc.Flags!=0&&desc.Flags!=D3D11_DSV_READ_ONLY_DEPTH)return false;
+        Surface target{};
+        return target.view(view,desc.Flags)&&target==s.surface;
     }
     Result applyPanel(ID3D11DeviceContext* ctx,unsigned eye,const Panel& p){
         if(p.result!=Applied)return p.result;

@@ -1,6 +1,7 @@
 #pragma once
 #include "InterfaceCapture.h"
 #include "DevicePass.h"
+#include "DeviceBoardDepth.h"
 #include <atomic>
 #include <mutex>
 #include <tuple>
@@ -249,12 +250,21 @@ inline Recorder recorder;
 // ID3D11DeviceContext base methods. Install only on explicit opt-in. Do not
 // replace another hook, modify the vtable, or record any other context.
 inline std::mutex gate;
+inline void hiddenBoard(unsigned eye){
+    if(!live()||eye>1)return;
+    std::unique_lock lock(gate,std::try_to_lock);
+    if(lock&&recorder.active)++recorder.active->shot->header.word[28+eye];
+}
 inline std::atomic<unsigned> missed{};
 inline void details(Event& e,ID3D11RenderTargetView* v,const FLOAT* color){
     e.color[0]=resource(v);if(color)memcpy(e.input,color,16);
 }
 inline void details(Event& e,ID3D11DepthStencilView* v,UINT mask,FLOAT depth,UINT8 stencil){
     e.depth=resource(v);e.test=mask;e.stencil=stencil;e.input[0]=bits(depth);
+    if(v){
+        D3D11_DEPTH_STENCIL_VIEW_DESC d{};v->GetDesc(&d);
+        e.format=unsigned(d.Format)<<16;e.sub=DevicePass::slice(d);e.flags=d.Flags;
+    }
 }
 inline void details(Event& e,ID3D11Resource* dest,ID3D11Resource* src){
     e.color[0]=token(dest);e.input[0]=token(src);
@@ -275,6 +285,17 @@ inline void details(Event& e,ID3D11UnorderedAccessView* v,const void*){e.color[0
 inline void details(Event& e,UINT x,UINT y,UINT z){e.count=x;e.instances=y;e.input[0]=z;}
 inline void details(Event& e,ID3D11Buffer* v,UINT offset){e.input[0]=token(v);e.count=offset;}
 inline void details(Event& e,ID3D11CommandList* list,BOOL restore){e.input[0]=token(list);e.count=restore;}
+// The recorder and the board must share the one immediate-context clear
+// hook. Apply the live rule before any capture gate, including lock misses.
+inline UINT boardClear(Context* c,ID3D11DepthStencilView* v,UINT& mask,FLOAT depth,UINT8 stencil){
+    const UINT requested=mask;
+    const auto& scene=DeviceBoardDepth::scene;
+    if(scene.boardEye&&scene.keep&&scene.key.tag==DeviceScreen::session.pointer()&&
+       DeviceStatus::owners()==(1u<<unsigned(DeviceScreen::Page::Hacking))&&
+       DeviceBoardDepth::renderer.preserve(c,v,mask,depth,stencil))
+        mask=D3D11_CLEAR_STENCIL;
+    return requested;
+}
 template<unsigned index,class... Args> struct Tap {
     using Fn=void(STDMETHODCALLTYPE*)(Context*,Args...);
     static inline Fn next{};
@@ -303,6 +324,48 @@ template<unsigned index,class... Args> struct Tap {
         MH_RemoveHook(target);return false;
     }
 };
+// Some contexts switch clear entry points between an idle Present and
+// rendering. Each needs its own original. Never overwrite a live trampoline.
+using ClearFn=void(STDMETHODCALLTYPE*)(Context*,ID3D11DepthStencilView*,UINT,FLOAT,UINT8);
+struct ClearMethod {void* target{};ClearFn next{};};
+inline ClearMethod clearMethods[2]{};
+inline thread_local bool clearing{};
+template<unsigned slot>
+inline void STDMETHODCALLTYPE clearCall(Context* c,ID3D11DepthStencilView* v,UINT mask,FLOAT depth,UINT8 stencil){
+    auto run=[&]{clearMethods[slot].next(c,v,mask,depth,stencil);};
+    if(clearing||internal){run();return;}
+    const auto requested=boardClear(c,v,mask,depth,stencil);
+    if(watching.load(std::memory_order_acquire)==c){
+        std::unique_lock lock(gate,std::try_to_lock);
+        if(!lock||!recorder.active||watching.load()!=c)++missed;
+        else{
+            recorder.prior=0;
+            if(auto e=recorder.event(53)){
+                details(*e,v,mask,depth,stencil);
+                e->count=requested;e->decision=unsigned(requested!=mask);
+            }
+        }
+    }
+    clearing=true;run();clearing=false;
+}
+inline bool installClear(Context* c){
+    if(!c)return false;
+    static std::mutex registration;
+    std::lock_guard lock(registration);
+    auto target=(*reinterpret_cast<void***>(c))[53];
+    for(auto& method:clearMethods)if(method.target==target)return true;
+    unsigned slot=clearMethods[0].target?1:0;
+    auto& method=clearMethods[slot];
+    if(method.target||!target)return false;
+    auto status=MH_Initialize();
+    if(status!=MH_OK&&status!=MH_ERROR_ALREADY_INITIALIZED)return false;
+    auto call=slot?&clearCall<1>:&clearCall<0>;
+    if(MH_CreateHook(target,reinterpret_cast<void*>(call),
+            reinterpret_cast<void**>(&method.next))!=MH_OK)return false;
+    if(MH_EnableHook(target)!=MH_OK){MH_RemoveHook(target);return false;}
+    method.target=target;
+    return true;
+}
 inline unsigned install(Context* c){
     static unsigned result{};
     if(result)return result;
@@ -321,7 +384,7 @@ inline unsigned install(Context* c){
         Tap<50,ID3D11RenderTargetView*,const FLOAT*>::add(table),
         Tap<51,ID3D11UnorderedAccessView*,const UINT*>::add(table),
         Tap<52,ID3D11UnorderedAccessView*,const FLOAT*>::add(table),
-        Tap<53,ID3D11DepthStencilView*,UINT,FLOAT,UINT8>::add(table),
+        installClear(c),
         Tap<54,ID3D11ShaderResourceView*>::add(table),
         Tap<57,ID3D11Resource*,UINT,ID3D11Resource*,UINT,DXGI_FORMAT>::add(table),
         Tap<58,ID3D11CommandList*,BOOL>::add(table)};
