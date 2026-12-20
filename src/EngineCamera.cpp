@@ -105,6 +105,9 @@
 #include "WaterEffects.h"
 #include "PlayerPages.h"
 #include "ScopeLensDraw.h"
+#if defined(_M_IX86)
+#include "InstanceBuffer.h"
+#endif
 
 // Supported executable only. All preferred addresses are rebased for ASLR.
 // F6 toggles tracking. Camera poses are attached to the scene and then to the
@@ -7896,6 +7899,29 @@ void ApplyMenuBorder(unsigned char* state) {
     if((device?reasons==1u:MenuBorder::Eligible(hideMenuBorder,reasons)) && menuBorderMask.Apply())
         ++menuBorderDraws[state[0x5ea]?0:1];
 }
+#if defined(_M_IX86)
+void __fastcall InstanceFlushHook(void* self,void*){
+    auto state=static_cast<unsigned char*>(self);
+    DWORD frame=0,draw=0;
+    if(BufferTrace::active.load(std::memory_order_relaxed)){
+        frame=DWORD(frameId.load(std::memory_order_relaxed));
+        draw=(state[0x5ea]?1u:0u)|(drawing.active?2u:0u)|(handDrawing?4u:0u)|
+             (uiDrawing?8u:0u)|(drawing.deviceTag?16u:0u);
+    }
+    InstanceBuffer::flush(state,frame,draw);
+}
+void InstallInstanceBuffer(const wchar_t* path){
+    auto loop=reinterpret_cast<void*>(VA(0x54f850));
+    auto upload=reinterpret_cast<void*>(VA(0x530910));
+    if(!InstanceBuffer::supported(loop,upload))return;
+    InstanceBuffer::expectedVtable=VA(0xa971e4);
+    InstanceBuffer::nativeUpload=reinterpret_cast<InstanceBuffer::Upload>(upload);
+    if(MH_CreateHook(loop,reinterpret_cast<void*>(&InstanceFlushHook),
+        reinterpret_cast<void**>(&InstanceBuffer::nativeFlush))!=MH_OK)return;
+    if(MH_EnableHook(loop)!=MH_OK){MH_RemoveHook(loop);return;}
+    InstanceBuffer::start(path);
+}
+#endif
 void __fastcall RenderStateHook(void* self,void*) {
     menuBorderMask.Restore(); // also handle multiple submissions within one primitive
     lumaPasses.RestoreDrawOverrides();
@@ -8109,6 +8135,9 @@ void ApplyPlayerPages(){
     alignThirdPerson=align;
 }
 void __fastcall UpdateHook(void* self,void*) {
+#if defined(_M_IX86)
+    InstanceBuffer::reload();
+#endif
     std::optional<FrameTiming::Row> timingCamera;
     const auto timingStart=FrameTiming::mark();
     ApplyPlayerPages();
@@ -10349,6 +10378,7 @@ void Install() {
         TerminalKeyboard::Install(base,hudConfig);
         DeviceTrace::moveLogger=&DeviceLogger::move;
         DeviceTrace::restoreLogger=&DeviceLogger::restore;
+        InstallInstanceBuffer(hudConfig);
         if(DeviceTrace::enabled(hudConfig)||GetPrivateProfileIntW(L"VR",L"DeviceSurface",1,hudConfig))
             DeviceTrace::install(base);
         handHudSetting=GetPrivateProfileIntW(L"VR",L"HandHud",1,hudConfig)!=0;
