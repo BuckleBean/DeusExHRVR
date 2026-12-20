@@ -65,6 +65,9 @@ QuickSaveLog=0
 FullBodyLog=0
 ; Optional timing metadata on both sides of the VR handoff. No images or raw controller inputs.
 FrameTimingLog=0
+; Automatic game CPU, GPU and driver timing. Bounded recording, no screenshots.
+; Set to 1 for a test session. Checked every second during camera updates.
+SlowFrameLog=0
 ; Experimental first-person geometry. 0 hands only, 1 add arms, 2 add arms and body.
 ; Requires both tracked model hands. Change in View & HUD and save.
 BodyView=0

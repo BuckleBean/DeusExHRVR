@@ -3,6 +3,7 @@
 #include "BodyWristHud.h"
 #include "HandOnlyGeometry.h"
 #include "FullBodyTrace.h"
+#include "SlowFrame.h"
 #include "CameraMath.h"
 #include <atomic>
 #include <chrono>
@@ -332,7 +333,10 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
     Bytes hands;
     if(!handVertices(m,p,hands))return {};
     packed.insert(packed.end(),hands.begin(),hands.end());
-    if(!immutable(r->device.Get(),q->vertices,D3D11_BIND_VERTEX_BUFFER,packed.data(),packed.size()))return {};
+    SlowFrame::Span bufferTime(SlowFrame::BodyBuffer,input.frame);
+    const bool created=immutable(r->device.Get(),q->vertices,D3D11_BIND_VERTEX_BUFFER,packed.data(),packed.size());
+    bufferTime.end(unsigned(created),packed.size());
+    if(!created)return {};
     if(trace.active){
         const auto elapsed=(shaped-start)+(Clock::now()-packing);
         trace.value.prepareUs=std::chrono::duration<float,std::micro>(elapsed).count();

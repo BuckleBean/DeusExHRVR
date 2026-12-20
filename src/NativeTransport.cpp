@@ -3,6 +3,7 @@
 #include "PairCapture.h"
 #include "FrameCapture.h"
 #include "FrameTiming.h"
+#include "SlowFrameGpu.h"
 #include "EngineCamera.h"
 #include "GamepadBridge.h"
 #include "DisplayFollow.h"
@@ -30,7 +31,7 @@ struct Producer {
     UINT width{},height{};DXGI_FORMAT format{};uint64_t frame{},sent{},retry{};
     IDXGISwapChain* owner{};FrameCapture::Request f8;
     uint64_t rateTick{},rateFrame{},rateSent{};
-    void ClearTexture(){keyed.Reset();shared.Reset();device.Reset();context.Reset();width=height=0;}
+    void ClearTexture(){SlowFrame::gpu.reset();keyed.Reset();shared.Reset();device.Reset();context.Reset();width=height=0;}
     void Reset(){
         f8.pending=false;
         NativeCursorVisibility::Release();
@@ -85,6 +86,7 @@ struct Producer {
         // PSSetShader overrides. Producer::Init and RenderStateHook both run
         // on the render thread, so the cached pointers stay race-free.
         EngineCamera::SetShaderSwapDevice(dev);
+        SlowFrame::gpu.attach(dev,context.Get());
         return true;
     }
     bool Launch() {
@@ -110,6 +112,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     if(d.Height!=h*2||d.ArraySize!=1||d.MipLevels!=1||d.SampleDesc.Count!=1)return;
     if(p.owner&&p.owner!=chain)return;
     ++p.frame;
+    SlowFrame::OfferGuard offer(p.frame);
     std::optional<FrameTiming::Producer> timing;
     if(FrameTiming::live())timing.emplace(FrameTiming::clockTicks(),p.frame);
     bool captureKey=(GetAsyncKeyState(VK_F8)&0x8000)!=0;
@@ -126,6 +129,10 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     const bool capture=p.f8.Poll(captureKey,linked,captureTick,menuShot);
     GamepadBridge::OnPresent(capture);
     auto rendered=EngineCamera::OnPresent(p.frame,capture);
+    const auto seq=SlowFrame::sourceCamera;
+    offer.span.flags=unsigned(rendered.eyeMask)|(unsigned(rendered.mode)<<8)|(unsigned(capture)<<16);
+    SlowFrame::gpu.arrive(p.frame,offer.span.token);
+    SlowFrame::uploads.report(p.frame,offer.span.token);
     if(timing){
         timing->sequence=FrameTiming::presentCamera;timing->capture=capture;
         timing->frameSet=FrameTiming::presentStamp;
@@ -148,21 +155,31 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
         Log("Capture native frame=%llu success=%d",p.frame,int(CaptureNativePair(p.device.Get(),p.context.Get(),pair,h,p.frame)));
     }
     if(!p.Launch()){p.Reset();p.retry=GetTickCount64()+5000;return;}
+    SlowFrame::Span acquire(SlowFrame::Acquire,p.frame,seq);
     if(timing)timing->acquire=FrameTiming::clockTicks();
     HRESULT hr=p.keyed->AcquireSync(0,100);
     if(timing){timing->acquired=FrameTiming::clockTicks();timing->key=uint32_t(hr);timing->outcome=1;}
+    acquire.end(DWORD(hr));
     if(hr==WAIT_TIMEOUT)return; // Drop the WHOLE pair if companion has not consumed it.
     if(hr!=S_OK){Log("Producer keyed mutex failed=%08lx",hr);p.Reset();p.retry=GetTickCount64()+5000;return;}
+    const bool gpuCopy=offer.span.token&&SlowFrame::gpu.startCopy();
+    SlowFrame::Span copy(SlowFrame::Copy,p.frame,seq);
     p.context->CopyResource(p.shared.Get(),pair);
+    copy.end();
+    if(gpuCopy)SlowFrame::gpu.endCopy();
     EngineCamera::DrawScopeLens(p.context.Get(),p.shared.Get(),h,swap);
+    SlowFrame::Span flush(SlowFrame::Flush,p.frame,seq);
     p.context->Flush();
+    flush.end();
     p.header->frameId=p.frame;p.header->swapEyes=swap;
     p.header->rendered=rendered;
     if(p.f8.menu&&(rendered.mode!=1||rendered.eyeMask!=3||EngineCamera::CurrentScreenReasons())){
         Log("VR settings F8 cancelled on screen change");p.f8.pending=false;
     }
     p.header->captureMode=p.f8.Next(linked);
+    SlowFrame::Span release(SlowFrame::Release,p.frame,seq);
     MemoryBarrier();hr=p.keyed->ReleaseSync(1);
+    release.end(DWORD(hr));
     if(timing){timing->released=FrameTiming::clockTicks();timing->release=uint32_t(hr);timing->outcome=FAILED(hr)?2:3;}
     if(FAILED(hr)){Log("Producer ReleaseSync failed=%08lx",hr);p.Reset();return;}
     // Read the still-owned game image only after releasing the shared texture.
@@ -182,9 +199,11 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     if(timing){timing->read=!p.frameEvent?0:!read?1:!wait?2:3;timing->observed=tracking.id;}
     if(wait){
         HANDLE waits[]={p.frameEvent,p.process};
+        SlowFrame::Span eventTime(SlowFrame::Event,p.frame,seq);
         if(timing)timing->wait=FrameTiming::clockTicks();
         const DWORD result=WaitForMultipleObjects(2,waits,FALSE,100);
         if(timing){timing->done=FrameTiming::clockTicks();timing->result=result;}
+        eventTime.end(result,tracking.id,rendered.tracking.id);
     }
     auto now=GetTickCount64();
     if(!p.rateTick){p.rateTick=now;p.rateFrame=p.frame;p.rateSent=p.sent;}

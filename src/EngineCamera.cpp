@@ -101,6 +101,7 @@
 #include "HandWeaponMotionDiagnostic.h"
 #include "LogState.h"
 #include "FrameTiming.h"
+#include "SlowFrameGpu.h"
 #include "IndependentTracking.h"
 #include "SaveNotices.h"
 #include "WaterEffects.h"
@@ -1821,6 +1822,7 @@ struct Snapshot {
     float heightOffset{};
     float bodyHeightOffset{};
     uint64_t timingSequence{};
+    uint64_t slowSequence{};
     float scale=LiveWorldScale::Default;
     CameraMath::Matrix originalWorld,world,view,manager;
     CameraMath::Matrix controllerBase; // Same post-comfort-filter base used for headset and weapon targets.
@@ -6408,6 +6410,7 @@ const Snapshot& WheelViewLocked(){
     return (wheelHeadPending||menuLivePending||DeviceScreen::session.live)&&!recenterRequested&&wheelSample.camera.active?wheelSample.camera:current;
 }
 void SubmitHandActor(void* self,void* matrix,void* args,void* owner,float scale,bool wheel) {
+    SlowFrame::Span actorTime(SlowFrame::Actor,frameId.load(),0,!wheel);
     handDrawScale=scale;
     ++handDraws;handDrawing=true;wheelHandDrawing=wheel;handPrimIndex=0;
 #if defined(_M_IX86)
@@ -6418,6 +6421,8 @@ void SubmitHandActor(void* self,void* matrix,void* args,void* owner,float scale,
     handPrimPieces.store(handPrimIndex);
 }
 void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
+    const auto slowToken=SlowFrame::live();
+    const auto actorStart=slowToken?SlowFrame::now():0;
     FullBodyTrace::ActorScope traceActor;
     if(FullBodyTrace::enabled.load(std::memory_order_relaxed))FullBodyTrace::actor(frameId.load(),self);
     {
@@ -6486,6 +6491,8 @@ void __fastcall ActorDrawHook(void* self,void*,void* matrix,void* args) {
         // Suppress only the equipped weapon owner's actor mesh in tracked
         // player view. Animation, physics and other actors still run normally.
         if(pose.active && pose.owner && *reinterpret_cast<void**>(static_cast<unsigned char*>(self)+8)==pose.owner) {
+            if(slowToken)SlowFrame::record({0,SlowFrame::PlayerEntry,GetCurrentThreadId(),0,frameId.load(),
+                0,actorStart,SlowFrame::now(),0,0,0,0,0,0},slowToken);
             // THE CAMERA IS NOT AT HIS EYES (the game's own camera mode says so:
             // cover, a ladder, an animation-driven shot). Everything this feature
             // does assumes a first-person view, so it steps aside completely:
@@ -6728,13 +6735,17 @@ void LeftHandedSummary() {
         f(1,0),f(1,1),f(1,2),f(1,3),f(1,4),f(1,5),f(1,6));
 }
 bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n) {
+    SlowFrame::Span handTime(SlowFrame::Hand,frameId.load(),0,!wheelHandDrawing);
     CameraMath::Matrix target{},leftTarget{};bool leftValid=false;uint32_t gripBits{};
     const bool wheel=wheelHandDrawing;
 #if defined(_M_IX86)
     BodyView::Input body{};
 #endif
     {
+        SlowFrame::Span poseLock(SlowFrame::PoseLock,handTime.frame,0,handTime.token!=0);
         std::lock_guard lock(stateMutex);
+        poseLock.seq=handTime.seq=current.slowSequence;
+        poseLock.end();
         if(wheel&&!PausedHandsLocked())return false;
         const auto& tracking=wheel?WheelSampleLocked().grips:current.tracking;
         const auto now=GetTickCount64();
@@ -6893,6 +6904,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
 #if defined(_M_IX86)
     if(leftMoved&&body.owner&&!plan->human){
         body.gripBlend=onWeapon;
+        SlowFrame::Span bodyTime(SlowFrame::Body,frameId.load(),handTime.seq,!wheel);
         BodyView::activate(body,uintptr_t(model),*plan,uintptr_t(data),palette,
                            {BodyView::skinFrame(frame),BodyView::skinFrame(leftFrame)});
     }
@@ -6911,7 +6923,10 @@ void __cdecl SkeletonHook(void* model,void* bones,uint32_t flags,uint32_t count,
         captureScale=worldScale;handSteadyValid=false;handSteadySince=0;
         handGripHavePrev=false;handGripSamples=0;handGripWindowOpen=false;
     }
+    SlowFrame::Span skeletonTime(SlowFrame::Skeleton,0,0,handDrawing&&!wheelHandDrawing);
+    if(skeletonTime.token)skeletonTime.frame=frameId.load();
     originalSkeleton(model,bones,flags,count,state);
+    skeletonTime.end();
     FullBodyTrace::Skeleton traceSkeleton;
     if(FullBodyTrace::enabled.load(std::memory_order_relaxed)){
         uintptr_t palette{};
@@ -7932,7 +7947,12 @@ void __fastcall InstanceFlushHook(void* self,void*){
         draw=(state[0x5ea]?1u:0u)|(drawing.active?2u:0u)|(handDrawing?4u:0u)|
              (uiDrawing?8u:0u)|(drawing.deviceTag?16u:0u);
     }
-    InstanceBuffer::flush(state,frame,draw);
+    // Sample the existing seven-buffer upload path on every fourth frame.
+    if(SlowFrame::live()&&!(SlowFrame::offered&3)){
+        const auto start=SlowFrame::now();
+        InstanceBuffer::flush(state,frame,draw);
+        SlowFrame::uploads.add(SlowFrame::now()-start);
+    }else InstanceBuffer::flush(state,frame,draw);
 }
 void InstallInstanceBuffer(const wchar_t* path){
     auto loop=reinterpret_cast<void*>(VA(0x54f850));
@@ -8159,6 +8179,12 @@ void ApplyPlayerPages(){
     alignThirdPerson=align;
 }
 void __fastcall UpdateHook(void* self,void*) {
+    SlowFrame::reload();
+    SlowFrame::Span cameraTime(SlowFrame::Camera);
+    if(cameraTime.token){
+        cameraTime.frame=frameId.load();
+        cameraTime.seq=++SlowFrame::nextSequence;
+    }
 #if defined(_M_IX86)
     InstanceBuffer::reload();
 #endif
@@ -8166,7 +8192,9 @@ void __fastcall UpdateHook(void* self,void*) {
     const auto timingStart=FrameTiming::mark();
     ApplyPlayerPages();
     insideUpdate=true;
+    SlowFrame::Span originalTime(SlowFrame::Original,cameraTime.frame,cameraTime.seq);
     originalUpdate(self);
+    originalTime.end();
     insideUpdate=false;
     const auto timingOriginal=timingStart?FrameTiming::clockTicks():0;
     WaterEffects::sample();
@@ -8176,8 +8204,11 @@ void __fastcall UpdateHook(void* self,void*) {
         walkAction=find("locomotionwalk");strafeAction=find("locomotionstrafe");
     }
     {
+        SlowFrame::Span cameraLock(SlowFrame::CameraLock,cameraTime.frame,cameraTime.seq);
         std::lock_guard lock(stateMutex);
+        cameraLock.end();
         const auto timingLocked=timingStart?FrameTiming::clockTicks():0;
+        current.slowSequence=0;
         bool calibrationUpdated=false;
         if(recenterRequested || !requested || screenReasons || gameMenuOpen)calibration.Cancel();
         const bool fromPlayer=!interactionScreen && !dialogueCamera && !recenterRequested &&
@@ -9155,6 +9186,14 @@ void __fastcall UpdateHook(void* self,void*) {
             current.tracking=immersiveScopeActive?ImmersiveScope::Zoom(t,scopeMagnification.load()):t;
             current.active=true;current.managerAddress=reinterpret_cast<uintptr_t>(self);
             current.playerInstance=active==manager+0x6f0?*reinterpret_cast<void**>(active+0xaa0):nullptr;
+            if(cameraTime.token){
+                current.slowSequence=cameraTime.seq;
+                const auto mode=cameraModeIndex.load();
+                const bool play=!mode&&activeCameraIsPlayer.load()&&current.playerInstance&&
+                    !gameMenuOpen&&!wheelOpen&&!screenReasons&&!dialogue&&!DeviceScreen::session.live&&
+                    !calibrating&&!roomReset&&roomRide<=0&&!entryKind&&!holdingPlayerBase;
+                cameraTime.flags=unsigned(play)|(unsigned(immersiveScopeActive)<<1)|(unsigned(mode)<<8);
+            }
 #if defined(_M_IX86)
             // Keep the feet and torso on the camera update used for the
             // hands. Presentation may repeat its frame number or skip one.
@@ -9253,11 +9292,14 @@ void __fastcall UpdateHook(void* self,void*) {
         if(!calibrationUpdated)calibration.Cancel();
     }
     if(timingCamera)timingCamera->value[15]=FrameTiming::clockTicks();
+    SlowFrame::Span tailTime(SlowFrame::CameraTail,cameraTime.frame,cameraTime.seq);
     if(RoomscaleTrace::log.active.load())RoomscaleTrace::log.drain(GetTickCount64());
     UpdateCoverTarget();
     UpdateHandPointers();
     UpdateCeilingRoom();
     UpdateThrowMarker();
+    tailTime.end();
+    cameraTime.end(cameraTime.flags);
     if(timingCamera){
         timingCamera->value[16]=FrameTiming::clockTicks();
         timingCamera->value[17]=frameId.load();
@@ -9346,6 +9388,7 @@ void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* d
             const auto& live=WheelSampleLocked().grips;
             snapshot=WheelViewLocked();
             snapshot.timingSequence=0; // Live paused poses do not come from a gameplay camera read.
+            snapshot.slowSequence=0;
             if(device)snapshot.originalWorld=deviceRender.native;
             if(viewport&&(device||wheelHeadPending||menuLivePending)){
                 // A viewport may already hold the opening or previous
@@ -9376,7 +9419,10 @@ void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* d
             v[8]=2*std::atan(maxY);v[9]=maxX/maxY;viewport=adjusted;
         } else {trace.reason=(p[8]>0 && p[7]>1000)?2:3;snapshot.active=false;}
     }
+    SlowFrame::Span createTime(SlowFrame::SceneCreate,0,snapshot.slowSequence,snapshot.active);
+    if(createTime.token)createTime.frame=frameId.load();
     void* result=originalCreate(self,viewport,target,depth,source,sourceDepth,flags);
+    createTime.end();
     {
         std::lock_guard lock(stateMutex);
         if(snapshot.deviceTag&&snapshot.active&&result&&viewport)
@@ -9504,7 +9550,11 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     FullBodyTrace::SceneScope traceScene;
     auto previous=drawing;auto previousEyes=drawnEyes;
     {
+        SlowFrame::Span sceneLock(SlowFrame::SceneLock);
         std::lock_guard lock(stateMutex);auto scene=static_cast<unsigned char*>(self)-4;drawing=scenes.Find(scene);
+        if(sceneLock.token&&drawing.active){
+            sceneLock.frame=frameId.load()+1;sceneLock.seq=drawing.slowSequence;sceneLock.end();
+        }else sceneLock.token=0;
         // Probe mode 2: every per-eye calculation (projection, lighting, sky, HUD) reads
         // eye 0 of drawing.tracking during the extra replay; make that eye the gun's scope.
         if(scopeLensPass && scopeLensGun && drawing.scopeValid) {
@@ -9526,7 +9576,12 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     }
     drawnEyes=0;
     DeviceStatus::Scope status(drawing.active&&drawing.deviceTag&&!scopeLensPass&&DeviceStatus::live());
+    SlowFrame::Span drawTime(SlowFrame::SceneDraw,0,drawing.slowSequence,drawing.active&&!scopeLensPass);
+    if(drawTime.token)drawTime.frame=frameId.load()+1;
+    const bool gpuDraw=drawTime.token&&SlowFrame::gpu.beginDraw(drawTime.frame-1,drawTime.seq,scopeLensProbe);
     originalDraw(self,pass,other);
+    if(gpuDraw)SlowFrame::gpu.endDraw(drawnEyes);
+    drawTime.end((pass<<8)|(drawnEyes&3));
     if(DeviceStatus::drawing){
         const auto& result=status.value;
         DeviceStatus::event(DeviceStatus::Draw,unsigned(drawing.deviceFrame),drawing.deviceScene,
@@ -9541,6 +9596,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
         if(scopeLensPass){drawing=previous;drawnEyes=previousEyes;return;}
         std::lock_guard lock(stateMutex);
         if(pairInfo.mode==0){
+            SlowFrame::pairCamera=drawing.slowSequence;
             if(FrameTiming::live())FrameTiming::pairCamera=drawing.timingSequence;
             pairInfo.mode=1;pairInfo.tracking=drawing.immersiveScoped?drawing.presentationTracking:drawing.tracking;
             // GameMenuPointer::Plane uses head. OpenXR uses the two live eye poses.
@@ -9550,6 +9606,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
             pairInfo.coverState|=drawing.deviceTag;
         }
         if(pairInfo.tracking.id!=drawing.tracking.id)pairInfo.mode=2;
+        if(SlowFrame::pairCamera!=drawing.slowSequence)SlowFrame::pairCamera=0;
         if(FrameTiming::live()&&FrameTiming::pairCamera!=drawing.timingSequence)
             FrameTiming::pairCamera=0;
         pairInfo.eyeMask|=drawnEyes;
@@ -10629,6 +10686,7 @@ void Install() {
     DiagnosticOptions::runtime=GetPrivateProfileIntW(L"VR",L"RuntimeDiagnosticLog",0,config)!=0;
     static_assert(DeveloperSettings::FrameTimingLog==FrameTiming::Index);
     FrameTiming::configure(GetPrivateProfileIntW(L"VR",L"FrameTimingLog",0,config)!=0);
+    SlowFrame::init(config);
     DiagnosticOptions::liveHandConfig=GetPrivateProfileIntW(L"VR",L"HandConfigLiveReload",0,config)!=0;
     HandWeaponMotionDiagnostic::enabled=GetPrivateProfileIntW(L"VR",L"HandWeaponMotionLog",0,config)!=0;
     coverCameraFollow=false;
@@ -10991,6 +11049,8 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     if(effectsCapture){SaveEffects(frame);effectCount=0;shaderTrace.End();}effectsCapture=capture;
     if(capture)shaderTrace.Begin(frame+1);
     auto completed=pairInfo;pairInfo={};
+    if(SlowFrame::live())SlowFrame::sourceCamera=completed.mode==1&&completed.eyeMask==3?SlowFrame::pairCamera:0;
+    SlowFrame::pairCamera=0;
     if(FrameTiming::live()){
         FrameTiming::presentCamera=completed.mode==1&&completed.eyeMask==3?FrameTiming::pairCamera:0;
         FrameTiming::pairCamera=0;

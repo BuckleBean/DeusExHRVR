@@ -53,6 +53,7 @@
 // DLLs delay-loaded — see SR.hpp for the rationale and the vcxproj's
 // DelayLoadDLLs entries that pair with it.
 #include "NativeBridge.h"
+#include "SlowFrame.h"
 #include "HudIsolationCheck.h"
 #include "DisplayFollow.h"
 
@@ -710,8 +711,10 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT sync, UI
     if (!(flags & DXGI_PRESENT_TEST) && g_bStereoActive) {
         auto it = g_scShadow.find(sc);
         if (it != g_scShadow.end() && it->second.pTex && it->second.origH) {
+            SlowFrame::offered=SlowFrame::sourceCamera=0;
             if(!HudIsolationCheck::desktopMode)
                 NativeBridge::Present(sc, it->second.pTex, it->second.origH, g_bSwapEyes);
+            SlowFrame::Span mirror(SlowFrame::Mirror,SlowFrame::offered,SlowFrame::sourceCamera);
             // Flat monitor mirror: current left eye, full size; no shader state changes.
             ID3D11Texture2D* bb = nullptr;
             if (g_pfnOrigGetBuffer && SUCCEEDED(g_pfnOrigGetBuffer(sc, 0,
@@ -730,10 +733,13 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT sync, UI
                 mirrorContext->Release(); mirrorDevice->Release();
                 bb->Release();
             }
+            mirror.end(unsigned(mirrored));
         }
     }
     if(!(flags & DXGI_PRESENT_TEST) && g_bStereoActive && g_scShadow.count(sc)) {
+        SlowFrame::Span desktop(SlowFrame::Desktop,SlowFrame::offered,SlowFrame::sourceCamera);
         HRESULT hr=g_pfnOrigPresent(sc,0,flags|DXGI_PRESENT_DO_NOT_WAIT);
+        desktop.end(DWORD(hr));
         if(sc==g_followed && DisplayFollow::Log() && (++g_followedPresents==1 || g_followedPresents==120)) {
             const HWND window=g_scShadow[sc].window;
             RECT client{};GetClientRect(window,&client);
