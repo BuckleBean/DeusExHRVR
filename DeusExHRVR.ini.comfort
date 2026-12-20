@@ -26,6 +26,7 @@ HeadCenteredTurning=1
 PhysicalRotation=1
 PhysicalWalking=1
 WalkSlideCredit=1
+WalkStabilize=1
 SnapPositionFollow=1
 SnapRealign=1
 AlignThirdPerson=1

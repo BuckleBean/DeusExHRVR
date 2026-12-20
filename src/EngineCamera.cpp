@@ -10271,7 +10271,7 @@ void Install() {
     dialogueContinuity=GetPrivateProfileIntW(L"VR",L"DialogueContinuity",1,config)!=0;
     bodyDirectionArrow=GetPrivateProfileIntW(L"VR",L"BodyDirectionArrow",0,config)!=0;
     physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",1,config)!=0;
-    walkStabilize=GetPrivateProfileIntW(L"VR",L"WalkStabilize",0,config)==1;
+    walkStabilize=GetPrivateProfileIntW(L"VR",L"WalkStabilize",1,config)==1;
     walkPathFollow=GetPrivateProfileIntW(L"VR",L"WalkPathFollow",0,config)==1;
     independentTracking=GetPrivateProfileIntW(L"VR",L"IndependentTracking",0,config)==1;
     walkRecovery=GetPrivateProfileIntW(L"VR",L"WalkRecovery",1,config)!=0;

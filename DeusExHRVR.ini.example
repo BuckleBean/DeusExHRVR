@@ -31,7 +31,7 @@ WalkRecovery=1
 WalkPathFollow=0
 ; Movement > Roomscale > Stabilize walking. Account for brief continued
 ; movement after a confirmed physical step on level ground. Save and resume.
-WalkStabilize=0
+WalkStabilize=1
 ; Movement > Independent tracking. Optional early tracking during normal gameplay. Live on Save.
 IndependentTracking=0
 ; Credit actual travel when Jensen slides diagonally along an obstruction.

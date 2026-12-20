@@ -84,7 +84,7 @@ inline Values Read(const wchar_t* path){
     if(body<=2)v.flags|=body<<27;
     if(GetPrivateProfileIntW(L"VR",keys[Crouch],0,path)==1)v.flags|=bit(Crouch);
     if(GetPrivateProfileIntW(L"VR",keys[PathFollow],0,path)==1)v.flags|=bit(PathFollow);
-    if(GetPrivateProfileIntW(L"VR",keys[Stabilize],0,path)==1)v.flags|=bit(Stabilize);
+    if(GetPrivateProfileIntW(L"VR",keys[Stabilize],1,path)==1)v.flags|=bit(Stabilize);
     if(GetPrivateProfileIntW(L"VR",keys[Independent],0,path)==1)v.flags|=bit(Independent);
     return v;
 }
