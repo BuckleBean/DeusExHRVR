@@ -79,6 +79,13 @@ int wmain(int argc,wchar_t** argv) {
     };
     LiveWorldScale defaults;assert(defaults.Configured()==316&&defaults.Active()==316);
     readScale("",316);
+    assert(PlayerPages::Read(config.c_str()).on(PlayerPages::PathFollow));
+    readScale("WalkPathFollow=0",316);
+    auto pathOff=PlayerPages::Read(config.c_str());
+    assert(!pathOff.on(PlayerPages::PathFollow)&&pathOff.on(PlayerPages::Stabilize));
+    auto pathOn=pathOff;pathOn.flags|=PlayerPages::bit(PlayerPages::PathFollow);
+    assert((PlayerPages::Edit{pathOff,pathOn}.save(config.c_str()))&&PlayerPages::Read(config.c_str())==pathOn);
+    assert((PlayerPages::Edit{pathOn,pathOff}.save(config.c_str()))&&PlayerPages::Read(config.c_str())==pathOff);
     for(const char* invalid:{"", "garbage", "0", "1001", "nan", "inf"}){
         const auto entry=std::string("WorldUnitsPerMetre=")+invalid;
         readScale(entry.c_str(),316);

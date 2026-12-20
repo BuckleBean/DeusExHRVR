@@ -8,13 +8,13 @@ WaterCleanupLog=0
 QuickSaveCleanup=1
 QuickSaveLog=0
 CrashTraceLog=0
-; Experimental alternate 128-byte shader upload and independent 16 KiB rolling diagnostic.
-; Set either to 1 to enable. Changes are checked once per second while the game updates.
-InstanceBufferUpdate=0
+; Graphics crash workaround for one 128-byte shader buffer. Set to 0 for the original upload.
+; The separate diagnostic stays off. Both settings are checked once per second during play.
+InstanceBufferUpdate=1
 InstanceBufferTrace=0
 ;
 ; To change anything: edit DeusExHRVR.ini beside DXHRDC.exe and restart the
-; game. Every option the mod has, with its default, is listed in
+; game unless an option supports live changes. See additional options in
 ; DeusExHRVR.ini.example. Deleting a line here returns that option to its
 ; default.
 ;
@@ -30,6 +30,8 @@ HeadCenteredTurning=1
 PhysicalRotation=1
 PhysicalWalking=1
 WalkSlideCredit=1
+; Follow bends and longer strides during physical walking. Set to 0 for the previous behavior.
+WalkPathFollow=1
 WalkStabilize=1
 SnapPositionFollow=1
 SnapRealign=1

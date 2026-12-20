@@ -30,10 +30,14 @@ inline void reload(bool startup=false){
     if(!startup&&now-last<1000)return;
     last=now;
     WIN32_FILE_ATTRIBUTE_DATA file{};
-    if(!GetFileAttributesExW(ini,GetFileExInfoStandard,&file))return;
+    if(!GetFileAttributesExW(ini,GetFileExInfoStandard,&file)){
+        // A new profile may not exist yet. Keep a saved opt-out through a transient file swap.
+        if(startup&&GetLastError()==ERROR_FILE_NOT_FOUND)requested=true;
+        return;
+    }
     if(!startup&&!CompareFileTime(&modified,&file.ftLastWriteTime))return;
     modified=file.ftLastWriteTime;
-    requested=GetPrivateProfileIntW(L"VR",L"InstanceBufferUpdate",0,ini)==1;
+    requested=GetPrivateProfileIntW(L"VR",L"InstanceBufferUpdate",1,ini)==1;
     BufferTrace::configure(GetPrivateProfileIntW(L"VR",L"InstanceBufferTrace",0,ini)==1);
 }
 inline void start(const wchar_t* path){

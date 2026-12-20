@@ -641,7 +641,7 @@ int wmain(int argc,wchar_t** argv) {
             h.menu.requestedHudSize=0;
             assert(h.menu.renderPercent==100);
             const auto defaults=h.menu.pages;
-            assert(defaults.valid()&&defaults.flags==(PlayerPages::reading|PlayerPages::room|PlayerPages::gestures|PlayerPages::bit(PlayerPages::Stabilize))&&defaults.device==30&&defaults.news==42);
+            assert(defaults.valid()&&defaults.flags==(PlayerPages::reading|PlayerPages::room|PlayerPages::gestures|PlayerPages::bit(PlayerPages::PathFollow)|PlayerPages::bit(PlayerPages::Stabilize))&&defaults.device==30&&defaults.news==42);
             for(unsigned swap:{2u,1u}){
                 h.menu.requestedSwapSticks=swap;
                 const unsigned id=8997-swap;

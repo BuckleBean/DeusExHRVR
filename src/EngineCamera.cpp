@@ -10668,7 +10668,7 @@ void Install() {
     physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",1,config)!=0;
     standingEyeCm=PlayerPages::Read(config).eyeCm;
     walkStabilize=GetPrivateProfileIntW(L"VR",L"WalkStabilize",1,config)==1;
-    walkPathFollow=GetPrivateProfileIntW(L"VR",L"WalkPathFollow",0,config)==1;
+    walkPathFollow=PlayerPages::ReadPathFollow(config);
     independentTracking=GetPrivateProfileIntW(L"VR",L"IndependentTracking",0,config)==1;
     walkRecovery=GetPrivateProfileIntW(L"VR",L"WalkRecovery",1,config)!=0;
     walkSlideCredit=GetPrivateProfileIntW(L"VR",L"WalkSlideCredit",1,config)!=0;

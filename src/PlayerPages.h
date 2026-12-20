@@ -70,6 +70,9 @@ struct Values {
     }
 };
 static_assert(sizeof(Values)==8);
+inline bool ReadPathFollow(const wchar_t* path){
+    return GetPrivateProfileIntW(L"VR",keys[PathFollow],1,path)==1;
+}
 inline Values Read(const wchar_t* path){
     Values v{};
     for(unsigned i=0;i<Device;++i){
@@ -94,7 +97,7 @@ inline Values Read(const wchar_t* path){
     const unsigned body=GetPrivateProfileIntW(L"VR",keys[Avatar],0,path);
     if(body<=2)v.flags|=body<<27;
     if(GetPrivateProfileIntW(L"VR",keys[Crouch],0,path)==1)v.flags|=bit(Crouch);
-    if(GetPrivateProfileIntW(L"VR",keys[PathFollow],0,path)==1)v.flags|=bit(PathFollow);
+    if(ReadPathFollow(path))v.flags|=bit(PathFollow);
     if(GetPrivateProfileIntW(L"VR",keys[Stabilize],1,path)==1)v.flags|=bit(Stabilize);
     if(GetPrivateProfileIntW(L"VR",keys[Independent],0,path)==1)v.flags|=bit(Independent);
     return v;
