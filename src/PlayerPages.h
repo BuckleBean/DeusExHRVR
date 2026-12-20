@@ -34,7 +34,7 @@ inline constexpr const wchar_t* keys[]={
     L"ReaderHidesGun",L"ReaderHidesCrosshair",L"PhysicalWalking",L"PhysicalRotation",L"HeadCenteredTurning",
     L"SnapRealign",L"AlignThirdPerson",L"LeftGripLadder",L"AugGestureRight",L"AugGestureLeft",
     L"AugGestureSilent",L"AugGestureTyphoon",L"AugGestureVibration",
-    L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm",L"BodyView",L"PhysicalCrouch",L"WalkPathFollow",L"IndependentTracking",L"WalkStabilize",L"StandingEyeCm"};
+    L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm",L"BodyView",L"PhysicalCrouch",L"WalkPathFollow",L"IndependentTracking",L"WalkStabilize",L"PlayerHeightOffsetCm"};
 static_assert(sizeof(keys)/sizeof(*keys)==Count);
 struct Values {
     uint32_t flags{};
@@ -81,8 +81,15 @@ inline Values Read(const wchar_t* path){
         unsigned n=GetPrivateProfileIntW(L"VR",keys[i],fallback,path);
         return uint8_t(n>=20&&n<=150?n:fallback);
     };
-    const auto cm=GetPrivateProfileIntW(L"VR",keys[EyeHeight],0,path);
-    if(StandingEye::valid(cm))v.eyeCm=uint8_t(cm);
+    wchar_t heightText[32]{};
+    if(GetPrivateProfileStringW(L"VR",keys[EyeHeight],L"",heightText,32,path)){
+        wchar_t* end{};
+        const long cm=std::wcstol(heightText,&end,10);
+        if(end!=heightText&&!*end&&cm>=-50&&cm<=35)v.eyeCm=uint8_t(StandingEye::encode(int(cm)));
+    }else{
+        const auto old=GetPrivateProfileIntW(L"VR",L"StandingEyeCm",0,path);
+        if(StandingEye::legacy(old))v.eyeCm=uint8_t(old);
+    }
     v.device=width(Device,30);v.news=width(News,42);
     const unsigned body=GetPrivateProfileIntW(L"VR",keys[Avatar],0,path);
     if(body<=2)v.flags|=body<<27;
@@ -94,13 +101,21 @@ inline Values Read(const wchar_t* path){
 }
 struct Edit {
     Values before{},after{};
-    bool valid()const{return !after.present()||(before.valid()&&after.valid());}
+    bool valid()const{return !after.present()||(before.valid()&&after.valid()&&
+        (before.eyeCm==after.eyeCm||!StandingEye::legacy(after.eyeCm)));}
     bool save(const wchar_t* path)const{
         if(!valid())return false;
         if(!after.present())return true;
         for(unsigned i=0;i<Count;++i){
             if(before.value(i)==after.value(i))continue;
-            wchar_t text[12]{};swprintf_s(text,L"%u",after.value(i));
+            wchar_t text[12]{};
+            if(i==EyeHeight){
+                if(StandingEye::legacy(after.eyeCm))return false;
+                swprintf_s(text,L"%d",StandingEye::decode(after.eyeCm));
+                if(!WritePrivateProfileStringW(L"VR",keys[i],text,path)||Read(path).eyeCm!=after.eyeCm)return false;
+                continue;
+            }
+            swprintf_s(text,L"%u",after.value(i));
             if(!WritePrivateProfileStringW(L"VR",keys[i],text,path)||
                GetPrivateProfileIntW(L"VR",keys[i],999,path)!=after.value(i))return false;
         }

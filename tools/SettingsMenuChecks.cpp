@@ -90,6 +90,15 @@ int wmain(int argc,wchar_t** argv) {
     readScale("WorldUnitsPerMetre=275.5",275.5f);
     readScale("WorldUnitsPerMetre=10",10);
     readScale("WorldUnitsPerMetre=1000",1000);
+    readScale("StandingEyeCm=160",316);
+    {
+        const auto prior=PlayerPages::Read(config.c_str());
+        assert(prior.eyeCm==160&&StandingEye::display(prior.eyeCm,316)==-19);
+        PlayerPages::Edit edit{prior,prior};edit.after.eyeCm=0;
+        assert(edit.save(config.c_str())&&PlayerPages::Read(config.c_str()).eyeCm==0);
+        assert(GetPrivateProfileIntW(L"VR",L"StandingEyeCm",0,config.c_str())==160);
+    }
+    puts("PASS old eye height retained until edited, reset takes priority after reload");
     std::filesystem::remove(config);
     assert(WorldScaleConfig::Read(config.c_str())==316); // absent INI
     Transport::Header h{};h.magic=Transport::Magic;h.version=9;h.pid=42;
@@ -797,7 +806,7 @@ int wmain(int argc,wchar_t** argv) {
     }
     s.draftResponse=2;assert(draw.Save((out/L"menu-gentler.bmp").c_str(),s,game));s.draftResponse=0;
     s.draftDialogue=true;assert(draw.Save((out/L"menu-dialogue.bmp").c_str(),s,game));s.draftDialogue=false;
-    s.scalePage=true;assert(draw.Save((out/L"menu-world-scale.bmp").c_str(),s,game));{auto preview=s;preview.draftPages={0,30,42,160};preview.draftScale=316;
+    s.scalePage=true;assert(draw.Save((out/L"menu-world-scale.bmp").c_str(),s,game));{auto preview=s;preview.draftPages={0,30,42,10};preview.draftScale=316;
     assert(draw.Save((out/L"menu-standing-eye.bmp").c_str(),preview,game));}
     s.scalePage=false;
     s.tab=SettingsMenu::TabImage;s.imageAvailable=true;s.draftBrightness=s.originalBrightness=15;s.draftContrast=s.originalContrast=-10;s.draftHudSize=s.originalHudSize=85;

@@ -11,16 +11,16 @@
         click(ScalePlus);assert(ui.draftScale==301);
         click(ScaleMinus);assert(ui.draftScale==300&&!ui.Dirty());
         click(ScaleReset);assert(ui.draftScale==316);
-        click(EyeDown5);assert(ui.draftPages.eyeCm==174&&ui.draftScale==316);
-        click(EyeMinus);click(EyeUp5);click(EyePlus);assert(ui.draftPages.eyeCm==179);
+        click(EyeDown5);assert(ui.draftPages.eyeCm==5&&ui.draftScale==316);
+        click(EyeMinus);click(EyeUp5);click(EyePlus);assert(!ui.draftPages.eyeCm);
         click(EyeReset);assert(!ui.draftPages.eyeCm);
-        click(EyeMinus);assert(ui.draftPages.eyeCm==178);
+        click(EyeMinus);assert(ui.draftPages.eyeCm==1);
         click(ScaleMinus);assert(ui.draftScale==315);
         click(Discard);assert(ui.draftScale==300&&!ui.draftPages.eyeCm);
         ui.scalePage=true;
         ui.draftScale=10;click(ScaleMinus);assert(ui.draftScale==10);
         ui.draftScale=1000;click(ScalePlus);assert(ui.draftScale==1000);
-        click(ScaleReset);click(EyeDown5);click(Save);assert(ui.requestedScale==316&&ui.requestedPages.eyeCm==174);
+        click(ScaleReset);click(EyeDown5);click(Save);assert(ui.requestedScale==316&&ui.requestedPages.eyeCm==5);
         for(unsigned cm:{140u,160u,179u,200u})for(float scale:{300.f,316.f,320.f}){
             const float delta=StandingEye::offset(cm,scale,566.5f);
             assert(std::abs((566.5f+delta)/scale-cm*.01f)<.0001f);
@@ -28,7 +28,23 @@
             assert(StandingEye::offset(cm,scale,295+(566.5f-295))==delta);
         }
         assert(!StandingEye::offset(0,316,566.5f)&&!StandingEye::offset(160,1000,566.5f));
-        assert(StandingEye::adjust(140,316,-5)==140&&StandingEye::adjust(200,316,5)==200);
+        assert(StandingEye::display(160,316)==-19);
+        assert(StandingEye::display(StandingEye::adjust(160,316,-1),316)==-20);
+        for(float scale:{10.f,300.f,316.f,320.f,1000.f}){
+            int code=0;
+            for(int i=0;i<60;++i){
+                code=StandingEye::adjust(code,scale,-1);
+                assert(StandingEye::supported(code,scale));
+            }
+            for(int i=0;i<100;++i){
+                int offset=StandingEye::display(code,scale);
+                assert(std::abs(StandingEye::offset(code,scale,566.5f)*100.f/scale-offset)<.001f);
+                code=StandingEye::adjust(code,scale,1);
+                assert(StandingEye::supported(code,scale));
+            }
+        }
+        assert(StandingEye::adjust(StandingEye::adjust(0,316,5),316,-5)==0);
+        puts("PASS relative height returns exactly to Jensen, signed adjustments and legacy display");
         puts("PASS independent standing height, scale, manual and physical stance, reset and limits");
         printf("PASS world scale: single steps, bounds, discard, reset and save 316\n");
     }

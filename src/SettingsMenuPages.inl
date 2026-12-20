@@ -63,7 +63,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(2,L"Movement direction",L"Choose which tracked direction steers walking.",s.draftMovement!=s.originalMovement);choice(Movement,s.draftMovement==1?L"HEAD":s.draftMovement==3?L"LEFT HAND":s.draftMovement==2?L"RIGHT HAND":L"FROM CONFIG");
         row(3,L"Sprint direction",L"Choose sprint steering independently, or follow the movement setting.",s.draftSprint!=s.originalSprint);choice(Sprint,s.originalSprint?DirectionConfig::SprintLabel(s.draftSprint):L"UNAVAILABLE",s.originalSprint!=0);
         row(4,L"Walking response",L"Gentle and Gentler reduce partial-stick movement. Full deflection still reaches full output.",s.draftResponse!=s.originalResponse);choice(Response,s.draftResponse==2?L"GENTLER":s.draftResponse==1?L"GENTLE":L"NORMAL");
-        row(5,L"Scale & eye height",L"Adjust world size and standing eye height separately.",s.draftScale!=s.originalScale||s.draftPages.eyeCm!=s.originalPages.eyeCm,L"SAVE, THEN RESUME");control(WorldScale,L"ADJUST  >");
+        row(5,L"Scale & Height",L"Adjust world size and player height separately.",s.draftScale!=s.originalScale||s.draftPages.eyeCm!=s.originalPages.eyeCm,L"SAVE, THEN RESUME");control(WorldScale,L"ADJUST  >");
         row(6,L"Roomscale",L"Choose how Jensen follows physical steps, turns and ladder interactions.",s.RoomChanged());
         control(PageLink,L"CONFIGURE  >",s.draftPages.valid());
         const bool independent=s.draftPages.on(PlayerPages::Independent);

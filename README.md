@@ -200,9 +200,11 @@ The HUD uses a shared plane projected through the recorded eye poses. Alignment 
 
 Shared lighting-depth reconstruction uses the same eye frusta as world geometry. This fixes the tested hanging yellow lights; other light and shadow effects still have known stereo issues. F7 provides a live comparison while those remaining effects are investigated.
 
-In **VR Settings > Movement > Scale & eye height**, set **Standing eye height** to the distance from the floor to your eyes in centimetres (140–200). Use the 5 cm buttons for larger changes and the 1 cm buttons to fine-tune. **Save & Back** applies the setting when you resume. **Use game height** restores Jensen's original viewpoint (`StandingEyeCm=0`, default). Existing players keep their current viewpoint until they choose a height.
+In **VR Settings > Movement > Scale & Height**, adjust **Player Height** by feel. If the floor feels too far away, use minus to lower yourself. Use plus to feel taller. The buttons move you by 1 or 5 cm. **Reset to Default** returns you to Jensen's original height (0 cm). Select **Save & Back** and resume play.
 
-The adjustment moves your first-person view, hands and weapon together. The visible body adapts while the game keeps its original collision and stance rules. Physical crouching retains the adjustment. Button crouching gradually returns to the game's low viewpoint. The game uses its own height for extreme scale combinations outside 400–680 game units of eye height. The panel warns you when this applies. The floor estimate is relative to the player origin and can vary with animation and terrain.
+Your view, hands and weapon move together. The visible body adapts while the game keeps its original collision and stance rules. Physical crouching retains the adjustment. Button crouching gradually returns to the game's low viewpoint. The available range depends on world scale. The panel warns you if a change in scale puts a saved height outside that range.
+
+The setting is `PlayerHeightOffsetCm` under `[VR]`. Older `StandingEyeCm` values remain effective until you adjust or reset player height. The panel shows their nearest whole centimetre relative to Jensen.
 
 Adjust **World scale** on the same page by one unit per press. **Save & Back** applies the change when you resume play. **Discard & Back** keeps the previous setting. Saved calibration files are preserved, but apparent alignment can change with scale. **Reset 316** returns to the default, close to the game's native scale of 316.05 units per metre. Missing or invalid entries use 316. Existing valid settings, including 300, are preserved.
 

@@ -725,7 +725,7 @@ int wmain(int argc,wchar_t** argv) {
             assert(h.menu.pages==beforeTracking);
             puts("PASS walking stabilization defaults on, respects explicit off and saves independently on and off");
             assert(!h.menu.pages.eyeCm);
-            for(unsigned cm:{139u,201u,160u,0u}){
+            for(unsigned cm:{139u,201u,10u,55u,0u}){
                 const auto prior=h.menu.pages;
                 h.menu.requestedPages=prior;h.menu.requestedPages.eyeCm=uint8_t(cm);
                 const unsigned id=20100+cm;
@@ -733,6 +733,9 @@ int wmain(int argc,wchar_t** argv) {
                 if(cm==139||cm==201){assert(h.menu.result==2&&h.menu.pages==prior);continue;}
                 for(int n=0;n<200&&h.menu.saved!=id;++n){Sleep(10);GamepadBridge::MenuTick(2);}
                 assert(h.menu.saved==id&&PlayerPages::Read(path.c_str())==h.menu.requestedPages);
+                wchar_t stored[20]{};
+                GetPrivateProfileStringW(L"VR",L"PlayerHeightOffsetCm",L"missing",stored,20,path.c_str());
+                assert(std::wstring(stored)==(cm==10?L"-10":cm==55?L"5":L"0"));
                 assert(h.menu.pages.eyeCm==cm&&PlayerPages::pending.exchange({})==h.menu.pages);
                 assert(h.menu.pages.news==42&&h.menu.pages.device==32);
             }

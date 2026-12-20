@@ -30,7 +30,7 @@ void Subpage(const SettingsMenu::State& s,const Transport::MenuState& game){
         Paragraph(L"Your settings will not change.",400,545,800,65);
         control(Back,L"CANCEL");
     }else if(s.scalePage){
-        heading(L"SCALE & EYE HEIGHT",L"MOVEMENT");
+        heading(L"SCALE & HEIGHT",L"MOVEMENT");
         Fill(240,184,1120,166,RGB(25,29,22));
         Paragraph(L"WORLD SCALE",280,198,340,44,RGB(233,185,79));
         Paragraph(L"Lower values make the world look larger.",620,198,708,48);
@@ -40,22 +40,23 @@ void Subpage(const SettingsMenu::State& s,const Transport::MenuState& game){
         swprintf_s(value,L"RESET %.6g",double(LiveWorldScale::Default));
         control(ScaleReset,value,s.draftScale!=LiveWorldScale::Default);
         Fill(240,372,1120,318,RGB(25,29,22));
-        Paragraph(L"STANDING EYE HEIGHT",280,392,470,48,RGB(233,185,79));
-        Paragraph(L"Measure from the floor to your eyes.",760,392,580,54);
-        const int cm=s.draftPages.eyeCm;
+        Paragraph(L"PLAYER HEIGHT",280,392,380,48,RGB(233,185,79));
+        Paragraph(L"Adjust how tall you feel in the game.",660,392,670,54);
+        const int code=s.draftPages.eyeCm;
+        const int cm=StandingEye::display(code,s.draftScale);
         const bool available=s.draftPages.valid();
-        const int inches=int(std::round(cm/2.54));
-        if(cm)swprintf_s(value,L"%d cm   /   %d ft %d in",cm,inches/12,inches%12);
-        else swprintf_s(value,L"GAME  (~%.0f cm)",StandingEye::native*100./s.draftScale);
+        if(cm)swprintf_s(value,L"%+d cm",cm);
+        else swprintf_s(value,L"0 cm");
         Text(value,524,464,552,62,true);
-        control(EyeDown5,L"-5",available&&cm!=StandingEye::minimum);
-        control(EyeMinus,L"-1",available&&cm!=StandingEye::minimum);
-        control(EyePlus,L"+1",available&&cm!=StandingEye::maximum);
-        control(EyeUp5,L"+5",available&&cm!=StandingEye::maximum);
-        const bool unsupported=cm&&!StandingEye::supported(cm,s.draftScale);
-        Paragraph(unsupported?L"Outside the supported range at this scale. Game height will be used.":
-            L"Adjust in centimetres. Smaller values bring you closer to the floor.",282,548,1050,52);
-        control(EyeReset,L"USE GAME HEIGHT",available&&cm);
+        auto canMove=[&](int n){
+            return available&&StandingEye::display(StandingEye::adjust(code,s.draftScale,n),s.draftScale)!=cm;
+        };
+        control(EyeDown5,L"-5",canMove(-5));control(EyeMinus,L"-1",canMove(-1));
+        control(EyePlus,L"+1",canMove(1));control(EyeUp5,L"+5",canMove(5));
+        const bool unsupported=code&&!StandingEye::supported(code,s.draftScale);
+        Paragraph(unsupported?L"Saved height unavailable at this scale. Using Jensen's default.":
+            L"Floor too far away? Use minus to lower yourself. Use plus to feel taller.",282,544,1060,58);
+        control(EyeReset,L"RESET TO DEFAULT",available&&code);
         footer(L"Save and resume play to apply both settings.",L"MOVEMENT");
     }else if(s.holdPage){
         heading(L"HOLD DELAYS",L"CONTROLS / TAP AND HOLD");
