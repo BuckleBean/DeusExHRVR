@@ -797,7 +797,9 @@ int wmain(int argc,wchar_t** argv) {
     }
     s.draftResponse=2;assert(draw.Save((out/L"menu-gentler.bmp").c_str(),s,game));s.draftResponse=0;
     s.draftDialogue=true;assert(draw.Save((out/L"menu-dialogue.bmp").c_str(),s,game));s.draftDialogue=false;
-    s.scalePage=true;assert(draw.Save((out/L"menu-world-scale.bmp").c_str(),s,game));s.scalePage=false;
+    s.scalePage=true;assert(draw.Save((out/L"menu-world-scale.bmp").c_str(),s,game));{auto preview=s;preview.draftPages={0,30,42,160};preview.draftScale=316;
+    assert(draw.Save((out/L"menu-standing-eye.bmp").c_str(),preview,game));}
+    s.scalePage=false;
     s.tab=SettingsMenu::TabImage;s.imageAvailable=true;s.draftBrightness=s.originalBrightness=15;s.draftContrast=s.originalContrast=-10;s.draftHudSize=s.originalHudSize=85;
     assert(draw.Save((out/L"menu-tab-image.bmp").c_str(),s,game));
     {

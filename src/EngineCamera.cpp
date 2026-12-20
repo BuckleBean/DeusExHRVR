@@ -1555,6 +1555,7 @@ void RefreshScreenMode() {
 Transport::Pose reference{},recenterPose{};
 uint64_t referenceTick{};
 std::atomic<bool> headCenteredTurning{},physicalRotation{},physicalWalking{};
+unsigned standingEyeCm{};
 bool walkStabilize{},walkSlideCredit{},snapPositionFollow{},walkRecovery{},walkPathFollow{};
 bool independentTracking{};
 IndependentTracking::Camera independentCamera;
@@ -1813,6 +1814,7 @@ CameraMath::Matrix RenderBase(const CameraMath::Matrix& game) {
     return lockVerticalCamera?CameraMath::WithoutLookPitch(game):game;
 }
 struct Snapshot {
+    float heightOffset{};
     uint64_t timingSequence{};
     float scale=LiveWorldScale::Default;
     CameraMath::Matrix originalWorld,world,view,manager;
@@ -2468,7 +2470,7 @@ bool DirectionWorld(DirectionConfig::Source source,CameraMath::Matrix& result,Ca
     if(source==DirectionConfig::Source::Headset){result=current.world;return true;}
     auto aim=DirectionConfig::Aim(source,current.tracking);
     if(!motionControls || !aim)return false;
-    auto baseWorld=(current.nativeHeading||coverCamera.held)?current.controllerBase:RenderBase(current.originalWorld);
+    auto baseWorld=(current.nativeHeading||coverCamera.held||current.heightOffset!=0)?current.controllerBase:RenderBase(current.originalWorld);
     result=CameraMath::HeadWorld(baseWorld,reference,aim->aim,current.scale);
     return true;
 }
@@ -2478,7 +2480,7 @@ bool HandPosition(bool left,float* out) {
     const auto now=GetTickCount64();
     const auto& grip=left?current.tracking.leftGrip:current.tracking.rightGrip;
     if(!motionControls||!requested||!current.active||screenReasons||!grip.valid||now<current.tracking.tick||now-current.tracking.tick>=250)return false;
-    const auto baseWorld=(current.nativeHeading||coverCamera.held)?current.controllerBase:RenderBase(current.originalWorld);
+    const auto baseWorld=(current.nativeHeading||coverCamera.held||current.heightOffset!=0)?current.controllerBase:RenderBase(current.originalWorld);
     const auto world=CameraMath::HeadWorld(baseWorld,reference,grip.pose,current.scale);
     for(int i=0;i<3;i++){out[i]=world.m[12+i];if(!std::isfinite(out[i]))return false;}
     return true;
@@ -2937,7 +2939,7 @@ bool InteractionLine(DirectionConfig::Source source,CameraMath::Matrix& result) 
     if(left==leftHanded&&barrelLineTick&&now>=barrelLineTick&&now-barrelLineTick<100){result=barrelLine;return true;}
     const auto& grip=left?current.tracking.leftGrip:current.tracking.rightGrip;
     if(!grip.valid)return true;
-    const auto baseWorld=(current.nativeHeading||coverCamera.held)?current.controllerBase:RenderBase(current.originalWorld);
+    const auto baseWorld=(current.nativeHeading||coverCamera.held||current.heightOffset!=0)?current.controllerBase:RenderBase(current.originalWorld);
     const auto hand=CameraMath::HeadWorld(baseWorld,reference,grip.pose,current.scale);
     float origin[3],dir[3];
     if(!HandPointer::Line(hand.m,left,interactionHandTilt,origin,dir))return true;
@@ -3208,7 +3210,7 @@ bool CarriedHandTarget(uintptr_t manager,int state,uintptr_t caller,bool left,co
         std::lock_guard lock(stateMutex);
         const auto& grip=left?current.tracking.leftGrip:current.tracking.rightGrip;
         if(!grip.valid)return false;
-        const auto baseWorld=(current.nativeHeading||coverCamera.held)?current.controllerBase:RenderBase(current.originalWorld);
+        const auto baseWorld=(current.nativeHeading||coverCamera.held||current.heightOffset!=0)?current.controllerBase:RenderBase(current.originalWorld);
         const auto world=CameraMath::HeadWorld(baseWorld,reference,grip.pose,current.scale);
         for(int i=0;i<3;i++)direction[i]=world.m[i]*(left?1.f:-1.f);
         scale=current.scale;
@@ -4160,7 +4162,7 @@ void UpdateHandPush(float dt) {
         if(eligible) {
             player=current.playerInstance;scale=current.scale;tick=current.tracking.tick;bodyPushScale=scale;
             poseTime=current.tracking.displayTime?current.tracking.displayTime/1000:tick*1000;
-            const auto frame=(current.nativeHeading||coverCamera.held)?current.controllerBase:RenderBase(current.originalWorld);
+            const auto frame=(current.nativeHeading||coverCamera.held||current.heightOffset!=0)?current.controllerBase:RenderBase(current.originalWorld);
             // Camera cuts, snap turns and recentering must not become hand blows.
             float baseDelta[3]{};for(int j=0;j<3;j++)baseDelta[j]=frame.m[12+j]-oldBase.m[12+j];
             bool discontinuity=!haveBase||memcmp(&recenterPose,&oldReference,sizeof(recenterPose))!=0||
@@ -6726,6 +6728,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
                 body.motionSeconds=wheel?wheelSample.seconds:current.bodySeconds;
                 body.world.p={eye[12],eye[13],body.player.z};
                 body.height=eye[14]-body.player.z;
+                body.heightOffset=view.heightOffset;
                 body.down=-std::asin(std::clamp(eye[10],-1.f,1.f))/BodyView::rad;
                 body.tick=GetTickCount64();body.frame=frameId.load();
             }else body.owner=0;
@@ -8083,6 +8086,7 @@ void ApplyPlayerPages(){
         LadderGrip::gate.enabled.store(climb);
     }
     std::lock_guard lock(stateMutex);
+    standingEyeCm=v.eyeCm;
     if(walkStabilize!=v.on(Stabilize)||walkPathFollow!=v.on(PathFollow)||physicalWalking!=v.on(Walking)||physicalRotation!=v.on(Rotation)||
        headCenteredTurning!=v.on(Pivot)||snapRealign!=v.on(Realign)){
         followBody.pause();
@@ -8127,6 +8131,7 @@ void __fastcall UpdateHook(void* self,void*) {
             !gameMenuOpen && !wheelOpen && PausedPlayerLocked();
         current.active=false;
         current.nativeHeading=false;
+        current.heightOffset=0;
         current.leveled=false;
         current.inputIndex=~0u;
         BeginCameraPosesLocked();
@@ -8662,6 +8667,14 @@ void __fastcall UpdateHook(void* self,void*) {
                         if(normal&&!crouchCamera.height.following)
                             crouchLift=PhysicalCrouch::manualLift(drop,eye,worldScale);
                     }
+                    // Keep native stance for controls. Move the shared base once,
+                    // including during a physical squat while the game lowers.
+                    if(standingEyeCm&&guardEntity&&active==manager+0x6f0&&cameraModeIndex.load()==0&&
+                       !dialogue&&!roomEntry.sequenceUntil&&referenceValid&&t.valid){
+                        const float nativeEye=renderBase.m[14]-*reinterpret_cast<const float*>(guardEntity+0x28);
+                        const float lift=crouchEnabled&&crouchCamera.height.following?crouchLift:0.f;
+                        current.heightOffset=StandingEye::offset(standingEyeCm,worldScale,nativeEye+lift);
+                    }
                     if(!ceilingGuardOn.load()||!guardEntity){ceiling.Reset();ceilingCrouched=false;}
                     else if(coverCamera.held||dialogue||handsSuspendedByMode.load())renderBase.m[14]-=ceiling.Release(ms);
                     else if(!referenceValid||!t.valid||gameMenuOpen||wheelOpen||immersiveScopeActive)renderBase.m[14]-=ceiling.Hold(ms);
@@ -8669,12 +8682,12 @@ void __fastcall UpdateHook(void* self,void*) {
                         const float bodyZ=*reinterpret_cast<const float*>(guardEntity+0x28);
                         const bool crouched=CeilingGuard::Crouched(renderBase.m[14]-bodyZ);
                         ceilingCrouched=crouched;
-                        const float eye=CameraMath::HeadWorld(renderBase,reference,t.head,worldScale).m[14]-bodyZ+crouchLift;
+                        const float eye=CameraMath::HeadWorld(renderBase,reference,t.head,worldScale).m[14]-bodyZ+crouchLift+current.heightOffset;
                         if(!crouched)renderBase.m[14]-=ceiling.Release(ms);
                         else if(std::isfinite(eye))renderBase.m[14]-=ceiling.Update(eye,ceilingRoom.load(),ceilingMarginMetres*worldScale,.5f*worldScale+crouchLift,ms);
                         else renderBase.m[14]-=ceiling.Hold(ms);
                     }
-                    renderBase.m[14]+=crouchLift;
+                    renderBase.m[14]+=crouchLift+current.heightOffset;
                 }
                 {
                     // First-person takedown: the animation runs; the view stays at the eyes.
@@ -10353,6 +10366,7 @@ void Install() {
     dialogueContinuity=GetPrivateProfileIntW(L"VR",L"DialogueContinuity",1,config)!=0;
     bodyDirectionArrow=GetPrivateProfileIntW(L"VR",L"BodyDirectionArrow",0,config)!=0;
     physicalRotation=GetPrivateProfileIntW(L"VR",L"PhysicalRotation",1,config)!=0;
+    standingEyeCm=PlayerPages::Read(config).eyeCm;
     walkStabilize=GetPrivateProfileIntW(L"VR",L"WalkStabilize",1,config)==1;
     walkPathFollow=GetPrivateProfileIntW(L"VR",L"WalkPathFollow",0,config)==1;
     independentTracking=GetPrivateProfileIntW(L"VR",L"IndependentTracking",0,config)==1;

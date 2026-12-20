@@ -994,6 +994,17 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             }
         }
     }
+    // The upper rig, wrists and HUD follow the eyes. Keep boots planted by
+    // distributing the vertical fit through the legs and lower torso only.
+    // Use bind height so a lowered arm never gets mistaken for a leg.
+    if(in.heightOffset){
+        for(size_t k=0;k<pos.size()-m.trim.size();++k){
+            const auto& v=m.nodes[k];
+            if(v.arm||v.cap||v.rim)continue;
+            const float fit=std::clamp((v.rest.z-65.f)/350.f,0.f,1.f);
+            pos[k].z-=in.heightOffset*(1.f-fit);
+        }
+    }
     unsigned seam=unsigned(pos.size()-m.trim.size());
     for(const auto& cut:m.trim){
         pos[seam]=lerp(pos[cut.lo],pos[cut.hi],cut.t);

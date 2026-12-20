@@ -40,7 +40,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     int active=s.tab==TabRoom?TabMovement:(s.tab==TabCamera||s.tab==TabPointers||s.tab==TabReading)?TabView:(s.tab==TabGrenades||s.tab==TabGestures||s.tab==TabWheel)?TabControls:s.tab;
     for(int i=0;i<Tabs;++i){const auto r=Tab(i);Flat(r,names[i],active==i||(!s.saving&&hover(r)));if(active==i)Accent(r,names[i]);}
     const bool changedTabs[]={
-        s.draftPages.on(PlayerPages::Independent)!=s.originalPages.on(PlayerPages::Independent)||s.RoomChanged()||s.draftSnap!=s.originalSnap||s.draft!=s.original||s.draftMovement!=s.originalMovement||s.draftSprint!=s.originalSprint||s.draftResponse!=s.originalResponse||s.draftScale!=s.originalScale,
+        s.draftPages.on(PlayerPages::Independent)!=s.originalPages.on(PlayerPages::Independent)||s.RoomChanged()||s.draftSnap!=s.originalSnap||s.draft!=s.original||s.draftMovement!=s.originalMovement||s.draftSprint!=s.originalSprint||s.draftResponse!=s.originalResponse||s.draftScale!=s.originalScale||s.draftPages.eyeCm!=s.originalPages.eyeCm,
         s.WheelChanged()||s.GesturesChanged()||s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
         s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
         s.draftPages.value(PlayerPages::Avatar)!=s.originalPages.value(PlayerPages::Avatar)||
@@ -63,7 +63,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(2,L"Movement direction",L"Choose which tracked direction steers walking.",s.draftMovement!=s.originalMovement);choice(Movement,s.draftMovement==1?L"HEAD":s.draftMovement==3?L"LEFT HAND":s.draftMovement==2?L"RIGHT HAND":L"FROM CONFIG");
         row(3,L"Sprint direction",L"Choose sprint steering independently, or follow the movement setting.",s.draftSprint!=s.originalSprint);choice(Sprint,s.originalSprint?DirectionConfig::SprintLabel(s.draftSprint):L"UNAVAILABLE",s.originalSprint!=0);
         row(4,L"Walking response",L"Gentle and Gentler reduce partial-stick movement. Full deflection still reaches full output.",s.draftResponse!=s.originalResponse);choice(Response,s.draftResponse==2?L"GENTLER":s.draftResponse==1?L"GENTLE":L"NORMAL");
-        row(5,L"World scale",L"Lower values make the world appear larger. Adjust on its own page.",s.draftScale!=s.originalScale,L"SAVE, THEN RESUME");control(WorldScale,L"ADJUST  >");
+        row(5,L"Scale & eye height",L"Adjust world size and standing eye height separately.",s.draftScale!=s.originalScale||s.draftPages.eyeCm!=s.originalPages.eyeCm,L"SAVE, THEN RESUME");control(WorldScale,L"ADJUST  >");
         row(6,L"Roomscale",L"Choose how Jensen follows physical steps, turns and ladder interactions.",s.RoomChanged());
         control(PageLink,L"CONFIGURE  >",s.draftPages.valid());
         const bool independent=s.draftPages.on(PlayerPages::Independent);
@@ -154,7 +154,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             {}, // Independent tracking has its own row under Movement.
             {L"Stabilize walking",L"Reduce world sliding when the game continues a physical step. Keeps normal stick movement."},
         };
-        static_assert(sizeof(fields)/sizeof(*fields)==PlayerPages::Count);
+        static_assert(sizeof(fields)/sizeof(*fields)==PlayerPages::EyeHeight); // Eye height shares the scale panel.
         for(int i=0;i<s.HelpRows();++i){
             const unsigned k=s.PageOption(i);
             const bool enabled=s.draftPages.enabled(k);

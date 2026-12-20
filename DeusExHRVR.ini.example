@@ -93,9 +93,12 @@ MovementResponse=0
 ; Higher values = smaller apparent world, stronger close-range stereo depth.
 ; Lower values = larger apparent world, weaker close-range stereo depth.
 ; Also scales physical head/hand translation and apparent hands/weapons.
-; Default 316. Adjust by 1 in Movement > World scale. Accepted range 10-1000.
+; Default 316. Adjust by 1 in Movement > Scale & eye height. Accepted range 10-1000.
 ; VR Settings applies changes on Save & Back, then resume; no restart needed.
 WorldUnitsPerMetre=316
+; Floor to eyes while standing, 140-200 cm. 0 keeps the game's viewpoint.
+; Independent of world scale. Adjust in Movement > Scale & eye height.
+StandingEyeCm=0
 
 ; Optional: keep mouse/gamepad aiming pitch out of the VR camera.
 ; The gun still aims vertically; headset pitch and horizontal look remain free.

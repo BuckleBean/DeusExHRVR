@@ -76,6 +76,7 @@ struct Input {
             tick>=priorTick?float(tick-priorTick)*.001f:0.f;
     }
     float gripBlend{};
+    float heightOffset{}; // world units already applied to eyes and tracked hands
 };
 inline float turn(V from,V to){return std::atan2(cross(from,to).z,dot(from,to));}
 inline float angleDelta(float a){return std::atan2(std::sin(a),std::cos(a));}
@@ -299,6 +300,13 @@ inline float clearance(V a,V b,V c,V d){
 }
 inline float penalty(float x){return x>0?x*x:0.f;}
 inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
+    // Solve at native proportions. Preserve tracked wrist positions, physical
+    // head travel and floor-relative gait. Shape fits the lower mesh afterwards.
+    if(in.heightOffset){
+        if(!std::isfinite(in.heightOffset)||std::abs(in.heightOffset)>170)return false;
+        in.height-=in.heightOffset;
+        for(auto& hand:in.palms)hand.p.z-=in.heightOffset;
+    }
     if(mode<1||mode>2||!in.owner||!in.world.rigid()||!in.chest.rigid()||
        !valid(in.player)||!(in.height>165&&in.height<710)||!std::isfinite(in.down))return false;
     for(auto& m:in.palms)if(!m.rigid())return false;
@@ -727,6 +735,7 @@ inline bool solve(const V* bind,Input in,Gait& gait,unsigned mode,Pose& out){
         V n=unit(lerp({-.56f*sign,1,.15f},a.shoulder-a.wrist,ramp((d-4)/31)));
         a.normal=unit(n-unit(u1)*(dot(n,unit(u1))*.91f*(1-ramp((d-4)/31))));
     }
+    out.world.p.z+=in.heightOffset;
     return true;
 }
 }

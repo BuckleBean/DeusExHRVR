@@ -85,7 +85,9 @@ inline void MoveFire(ButtonBindings::Layout& b,bool leftHanded){
 // Next grenade aim: transport values (Source + 1) 3 right, 4 left, 2 head, 1 game.
 inline constexpr uint32_t NextThrowAim(uint32_t v){return v==3?4:v==4?2:v==2?1:3;}
 inline constexpr Rect ResetBindings{1040,110,320,45};
-inline constexpr Rect ScaleMinus{440,330,100,70},ScalePlus{1060,330,100,70},ScaleReset{565,470,470,60};
+inline constexpr Rect ScaleMinus{430,260,100,62},ScalePlus{1070,260,100,62},ScaleReset{1178,260,180,62};
+inline constexpr Rect EyeMinus{424,464,92,62},EyePlus{1084,464,92,62},EyeReset{620,605,360,56};
+inline constexpr Rect EyeDown5{282,464,122,62},EyeUp5{1196,464,122,62};
 inline constexpr Rect PageUp{1320,220,60,60},PageDown{1320,620,60,60};
 inline constexpr Rect Confirm=ListSave,Cancel=ListBack;
 inline constexpr int Rows=8,Actions=18;
@@ -231,8 +233,8 @@ struct State {
                 draftPages.assign(option,PlayerPages::Action((unsigned(current)+step)%5));
             }else if(option<PlayerPages::Device||option==PlayerPages::Crouch||option==PlayerPages::PathFollow||option==PlayerPages::Stabilize)draftPages.flags^=PlayerPages::bit(option);
             else if(MainMinus(i).Has(x,y)||MainPlus(i).Has(x,y)){
-                auto& cm=option==PlayerPages::Device?draftPages.device:draftPages.news;
-                cm=uint8_t(std::clamp(int(cm)+(MainPlus(i).Has(x,y)?1:-1),20,150));
+                const auto cm=uint8_t(std::clamp(int(draftPages.value(option))+(MainPlus(i).Has(x,y)?1:-1),20,150));
+                if(option==PlayerPages::Device)draftPages.device=cm;else draftPages.news=cm;
             }
             return;
         }
@@ -450,6 +452,11 @@ struct State {
                 if(Back.Has(x,y))scalePage=false;
                 else if(Save.Has(x,y)&&Dirty())Submit();
                 else if(Discard.Has(x,y)){if(committed){open=false;armed=false;}else ResetDraft();}
+                else if(draftPages.valid()&&EyeReset.Has(x,y))draftPages.eyeCm=0;
+                else if(draftPages.valid()&&(EyeMinus.Has(x,y)||EyePlus.Has(x,y)||EyeDown5.Has(x,y)||EyeUp5.Has(x,y))){
+                    int step=EyeDown5.Has(x,y)?-5:EyeUp5.Has(x,y)?5:EyeMinus.Has(x,y)?-1:1;
+                    draftPages.eyeCm=uint8_t(StandingEye::adjust(draftPages.eyeCm,draftScale,step));
+                }
                 else if(ScaleReset.Has(x,y))draftScale=LiveWorldScale::Default;
                 else if(ScaleMinus.Has(x,y))draftScale=std::clamp(draftScale-1.f,10.f,1000.f);
                 else if(ScalePlus.Has(x,y))draftScale=std::clamp(draftScale+1.f,10.f,1000.f);

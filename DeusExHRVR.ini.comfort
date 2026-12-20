@@ -135,8 +135,11 @@ WeaponCalibration=0
 ; World scale
 ; ---------------------------------------------------------------------------
 ; Higher values make the world look smaller and increase close-range depth.
-; Default 316. Adjust by 1 in Movement > World scale. Accepted range 10-1000.
+; Default 316. Adjust by 1 in Movement > Scale & eye height. Accepted range 10-1000.
 WorldUnitsPerMetre=316
+; Floor to eyes while standing, 140-200 cm. 0 keeps the game's viewpoint.
+; Independent of world scale. Adjust in Movement > Scale & eye height.
+StandingEyeCm=0
 
 
 ; ---------------------------------------------------------------------------

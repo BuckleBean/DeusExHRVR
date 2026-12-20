@@ -3,13 +3,14 @@
 #include <atomic>
 #include <cstdint>
 #include <cwchar>
+#include "StandingEye.h"
 
 // Keep existing page and gesture indices when adding new switches.
 // Widths distinguish a real all-off selection from an absent request.
 namespace PlayerPages {
 enum Option : unsigned { InHand, Secretary, Loot, Gold, HideGun, HideCrosshair,
     Walking, Rotation, Pivot, Realign, ThirdPerson, Ladder,
-    AugRight, AugLeft, AugSilent, AugTyphoon, AugVibration, Device, News, Avatar, Crouch, PathFollow, Independent, Stabilize, Count };
+    AugRight, AugLeft, AugSilent, AugTyphoon, AugVibration, Device, News, Avatar, Crouch, PathFollow, Independent, Stabilize, EyeHeight, Count };
 // Widths use separate storage. Bit 18 is available for walk stabilization.
 // Bits 19..28 encode gesture assignments and the body selection.
 constexpr unsigned bit(unsigned i){return 1u<<(i==Crouch?29:i==PathFollow?30:i==Independent?31:i==Stabilize?18:i);}
@@ -33,19 +34,19 @@ inline constexpr const wchar_t* keys[]={
     L"ReaderHidesGun",L"ReaderHidesCrosshair",L"PhysicalWalking",L"PhysicalRotation",L"HeadCenteredTurning",
     L"SnapRealign",L"AlignThirdPerson",L"LeftGripLadder",L"AugGestureRight",L"AugGestureLeft",
     L"AugGestureSilent",L"AugGestureTyphoon",L"AugGestureVibration",
-    L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm",L"BodyView",L"PhysicalCrouch",L"WalkPathFollow",L"IndependentTracking",L"WalkStabilize"};
+    L"ReaderDeviceWidthCm",L"ReaderNewsWidthCm",L"BodyView",L"PhysicalCrouch",L"WalkPathFollow",L"IndependentTracking",L"WalkStabilize",L"StandingEyeCm"};
 static_assert(sizeof(keys)/sizeof(*keys)==Count);
 struct Values {
     uint32_t flags{};
-    uint16_t device{},news{};
+    uint16_t device{};uint8_t news{},eyeCm{};
     bool operator==(const Values&)const=default;
     bool on(unsigned i)const{return (flags&bit(i))!=0;}
-    bool present()const{return flags||device||news;}
+    bool present()const{return flags||device||news||eyeCm;}
     bool valid()const{
         if(flags&~((bit(Device)-1)|assignments|avatarMask|bit(Crouch)|bit(PathFollow)|bit(Independent)|bit(Stabilize)) || (flags&avatarMask)==avatarMask)return false;
         for(unsigned i=AugRight;i<AugVibration;++i)
             if(!on(i)&&(flags&(3u<<shift(i))))return false;
-        return device>=20&&device<=150&&news>=20&&news<=150;
+        return StandingEye::valid(eyeCm)&&device>=20&&device<=150&&news>=20&&news<=150;
     }
     void assign(unsigned i,Action action){
         if(!location(i)||action>Action::Typhoon)return;
@@ -53,6 +54,7 @@ struct Values {
         if(action!=Action::Off)flags|=bit(i)|(((unsigned(action)-1)^(i-AugRight))<<shift(i));
     }
     unsigned value(unsigned i)const{
+        if(i==EyeHeight)return eyeCm;
         if(i==Avatar)return (flags&avatarMask)>>27;
         // INI 0 and 1 retain their original meaning. Explicit actions use 2..5.
         if(location(i)&&on(i))return (flags&(3u<<shift(i)))?1+unsigned(assigned(flags,i)):1;
@@ -79,6 +81,8 @@ inline Values Read(const wchar_t* path){
         unsigned n=GetPrivateProfileIntW(L"VR",keys[i],fallback,path);
         return uint8_t(n>=20&&n<=150?n:fallback);
     };
+    const auto cm=GetPrivateProfileIntW(L"VR",keys[EyeHeight],0,path);
+    if(StandingEye::valid(cm))v.eyeCm=uint8_t(cm);
     v.device=width(Device,30);v.news=width(News,42);
     const unsigned body=GetPrivateProfileIntW(L"VR",keys[Avatar],0,path);
     if(body<=2)v.flags|=body<<27;
