@@ -184,6 +184,19 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
         Log("Capture native frame=%llu success=%d",p.frame,int(CaptureNativePair(p.device.Get(),p.context.Get(),pair,h,p.frame)));
     }
     if(!p.Launch()){p.Reset();p.retry=GetTickCount64()+5000;return;}
+    uint32_t titleOffer=0;
+    if(rendered.coverState&Transport::TitleScreen){
+        static ULONGLONG nextRead{};
+        static bool logTitle{};
+        const auto tick=GetTickCount64();
+        if(tick>=nextRead){
+            wchar_t ini[MAX_PATH]{};
+            const auto n=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,ini,nullptr);
+            logTitle=n&&n<MAX_PATH&&GetPrivateProfileIntW(L"VR",L"ApartmentTimingLog",0,ini)!=0;
+            nextRead=tick+500;
+        }
+        if(logTitle)titleOffer=uint32_t(FrameTiming::clockTicks());
+    }
     SlowFrame::Span acquire(SlowFrame::Acquire,p.frame,seq);
     if(timing)timing->acquire=FrameTiming::clockTicks();
     HRESULT hr=p.keyed->AcquireSync(0,100);
@@ -203,6 +216,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     p.header->frameId=p.frame;p.header->swapEyes=swap;
     p.header->interfaceTicket=interfaceTicket;
     p.header->rendered=rendered;
+    p.header->titleOffer=titleOffer;
     if(p.f8.menu&&(rendered.mode!=1||rendered.eyeMask!=3||EngineCamera::CurrentScreenReasons())){
         Log("VR settings F8 cancelled on screen change");p.f8.pending=false;
     }

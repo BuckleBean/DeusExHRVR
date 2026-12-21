@@ -1,5 +1,6 @@
 #pragma once
 #include "ApartmentQuality.h"
+#include "ApartmentTiming.h"
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 #include <future>
@@ -184,8 +185,9 @@ struct Room {
         return light;
     }
     const XrCompositionLayerBaseHeader* draw(ID3D11DeviceContext* ctx,XrSpace space,
-                                              const Transport::Tracking& t,Logger log){
+                                              const Transport::Tracking& t,Logger log,ApartmentTiming::Recorder* timer=nullptr){
         if(!active||!t.valid)return nullptr;
+        const auto roomStart=timer?ApartmentTiming::now():0;
         // Only fade if a live menu actually had to be presented by itself.
         if(!renderer||!chain){waiting=true;return nullptr;}
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};uint32_t index{};
@@ -197,18 +199,23 @@ struct Room {
         if(index>=images.size()||!images[index].texture){
             xrReleaseSwapchainImage(chain,&ri);fallback(log,"missing image");return nullptr;
         }
+        auto* sample=timer&&renderer->enhanced?timer->sample:nullptr;
+        if(timer)timer->row->roomWait=ApartmentTiming::us(roomStart,ApartmentTiming::now());
+        if(sample)sample->mark(ctx,2);
         const float light=renderer->enhanced?brightness(t.displayTime):1.f;
         for(UINT i=0;i<2;++i){
             const auto& eye=t.eyes[i];
             auto view=camera(tv,eye);
             if(renderer->enhanced)renderer->enhanced->draw(ctx,view,images[index].texture,i,light,cullReflections,
-                graphics.rays==ApartmentSettings::raysOn,dim);
+                graphics.rays==ApartmentSettings::raysOn,dim,sample?sample->t[3+2*i].Get():nullptr);
             else renderer->original->draw(ctx,view,images[index].texture,i);
+            if(sample)sample->mark(ctx,4+2*i);
             auto& v=views[i];v={XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
             std::memcpy(&v.pose,&eye.pose,sizeof(v.pose));v.fov={eye.left,eye.right,eye.up,eye.down};
             v.subImage.swapchain=chain;v.subImage.imageArrayIndex=i;
             v.subImage.imageRect={{0,0},{int32_t(renderer->w()),int32_t(renderer->h())}};
         }
+        if(sample)sample->valid=true;
         ctx->Flush();
         if(XR_FAILED(xrReleaseSwapchainImage(chain,&ri))){fallback(log,"room release");return nullptr;}
         layer={XR_TYPE_COMPOSITION_LAYER_PROJECTION};layer.space=space;layer.viewCount=2;layer.views=views;

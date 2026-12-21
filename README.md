@@ -238,6 +238,11 @@ In **VR Settings → Image**, use **Apartment resolution** and **Apartment MSAA*
 - `MainMenuApartmentOptimize=1` (default) skips hidden surfaces during shading, reuses vertices, checks nearby lights and skips empty sections of the window beams. Reflections still update separately for each eye. Set it to `0` under `[VR]` to reload the previous enhanced renderer at the same resolution, MSAA and lighting settings. The title checks this setting twice a second.
 - The renderer skips reflections when the floor, windows or coffee table are outside an eye’s view. Set `MainMenuApartmentCullReflections=0` under `[VR]` to draw all three for both eyes on every frame.
 
+Two optional settings under `[VR]` apply at the title within half a second.
+
+- `MenuShortcutCache=1` reuses the last image of the idle VR Settings button on the title screen. Pointing at it or opening Settings resumes drawing. The cursor, TV and tracking stay live. Set `0` to draw the shortcut every frame.
+- `ApartmentTimingLog=0` keeps apartment timing off by default. Set `1` to compare initial and returning title visits in `DeusExHRVR-apartment-*.csv` in the game folder. Records coarse viewing direction relative to the TV, movement, game frame timing, runtime waits, settings redraws and delayed GPU measurements for the TV, room and reflections. No screenshots, raw positions or controller inputs. Use `python tools/ApartmentReport.py <file>` on a completed recording. Add `--seconds` for startup and per-second detail. Long gaps mean over 1.5 times the requested frame interval between submissions. The headset can display frames at a different rate. GPU times can overlap CPU work. Reflections are included in room time. Set `0` after testing.
+
 The 64-bit companion reads the scenery from the installed Director’s Cut archives in the background. The menu works while the room loads. Lighting is reconstructed, and the room is static. No save or gameplay session is needed. If the scenery or an extra stereo layer is unavailable, the regular menu remains usable.
 
 `LevelScreen=1` under `[VR]` (default) places the regular virtual screen used by Pause, videos and other flat screens upright, 2 m straight ahead at head height, keeping only the heading of the head pose when it is placed. Set it to `0` to place it tilted with the head. The apartment stays upright.

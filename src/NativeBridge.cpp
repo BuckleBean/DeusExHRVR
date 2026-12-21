@@ -119,6 +119,8 @@ struct Bridge {
     std::vector<XrSwapchainImageD3D11KHR> images;
     XrPosef anchor{{0,0,0,1},{0,0,-2}};
     Apartment::Room apartment;
+    ApartmentTiming::Recorder titleTiming;
+    bool idleShortcut{};
     Transport::Pose screenPose()const{
         if(apartment.active)return apartment.tv;
         Transport::Pose p{};
@@ -436,8 +438,7 @@ struct Bridge {
             Transport::UnlockMenu(trackingChannel);
         }
     }
-    bool DrawMenu() {
-        if(!menuUI.visible||!menuReady||(!anchorValid&&!apartment.active))return false;
+    bool UploadMenu() {
         auto fail=[&]{
             menuReady=false;menuFailed=true;menuUI.visible=false;
             Log("Settings menu rendering failed; disabled until XR session restart");
@@ -458,8 +459,25 @@ struct Bridge {
             for(size_t i=0;i<menuPixels.size();++i)menuPixels[i]=(src[i]&0xff00ff00u)|((src[i]&0xffu)<<16)|((src[i]>>16)&0xffu);
             pixels=menuPixels.data();
         }
-        context->UpdateSubresource(menuImages[index].texture,0,nullptr,pixels,SettingsMenu::Width*4,0);context->Flush();
+        auto* sample=titleTiming.sample;
+        if(sample)sample->mark(context.Get(),7);
+        context->UpdateSubresource(menuImages[index].texture,0,nullptr,pixels,SettingsMenu::Width*4,0);
+        if(sample){sample->mark(context.Get(),8);sample->uploaded=true;}
+        context->Flush();
         if(XR_FAILED(xrReleaseSwapchainImage(menuChain,&ri)))return fail();
+        return true;
+    }
+    bool DrawMenu() {
+        if(!menuUI.visible||!menuReady||(!anchorValid&&!apartment.active)){idleShortcut=false;return false;}
+        // Only the untouched title shortcut is invariant. OpenXR submits the last
+        // released image again. Input, the two game images and pose still update.
+        const bool idle=titleTiming.cache&&Apartment::title(renderInfo)&&menuUI.shortcutAvailable&&
+            !menuUI.open&&!(menuUI.pointer&&SettingsMenu::Entry.Has(menuUI.x,menuUI.y));
+        const bool reuse=idle&&idleShortcut&&menuLayer.subImage.swapchain==menuChain;
+        idleShortcut=false;
+        if(!reuse&&!UploadMenu())return false;
+        idleShortcut=idle;
+        if(titleTiming.row)titleTiming.row->reused=reuse;
         menuLayer={XR_TYPE_COMPOSITION_LAYER_QUAD};menuLayer.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         menuLayer.space=space;menuLayer.eyeVisibility=XR_EYE_VISIBILITY_BOTH;menuLayer.size=screenSize();
         {const auto lifted=SettingsMenu::PanelPose(screenPose());
@@ -519,6 +537,7 @@ struct Bridge {
     }
     void Reset() {
         overlap.reset(); // Finish any XR work before destroying spaces or changing sessions.
+        titleTiming.reset();idleShortcut=false;
         apartment.reset();
         wheelFrames.Finish(ReportWheelFrames);
         history.Reset();historyArmed=false;f10Down=false;
@@ -770,6 +789,8 @@ struct Bridge {
             Log("History save: frames=%u success=%d folder=%s",history.Count(),int(history.Save(context.Get(),folder)),folder);
         }
         if(!running){Sleep(10);return;}
+        auto* titleRow=titleTiming.begin(Apartment::title(renderInfo),device.Get(),context.Get(),
+            trackingChannel?trackingChannel->pid:0u,lastFreshSource,fresh,Log);
         std::optional<FrameTiming::Submission> timing;
         if(FrameTiming::live())timing.emplace(FrameTiming::clockTicks(),lastFreshSource,fresh,renderInfo,
             trackingChannel?trackingChannel->pid:0u);
@@ -782,6 +803,12 @@ struct Bridge {
             timing->earlyWait=prior.start;timing->earlyPublication=prior.published;
         }
         if(!Good(waitResult,"xrWaitFrame")) {failed=true; return;}
+        const auto waited=titleRow?ApartmentTiming::now():0;
+        if(titleRow){
+            titleRow->waitXR=ApartmentTiming::us(titleRow->stamp,waited);
+            titleRow->should=fs.shouldRender!=0;titleRow->focused=state==XR_SESSION_STATE_FOCUSED;
+            titleRow->period=unsigned(fs.predictedDisplayPeriod/1000);
+        }
         if(trace)Log("XR startup: after xrWaitFrame shouldRender=%u",fs.shouldRender);
         if(fs.predictedDisplayPeriod!=lastPeriod) {
             lastPeriod=fs.predictedDisplayPeriod;
@@ -826,6 +853,18 @@ struct Bridge {
         MenuInput(tracking);
         if(menuUI.recenterPulse&&apartment.active&&tracking.valid)apartment.tv=Apartment::place(tracking.head);
         if(menuUI.recenterPulse){recenter=true;Log("Menu recenter countdown completed");}
+        if(titleRow){
+            titleRow->panel=menuUI.open?3:(!menuUI.visible||!menuUI.shortcutAvailable)?0:
+                menuUI.pointer&&SettingsMenu::Entry.Has(menuUI.x,menuUI.y)?2:1;
+            titleRow->options=unsigned(apartment.optimize)|(unsigned(apartment.dim)<<1)|
+                (unsigned(apartment.graphics.rays==ApartmentSettings::raysOn)<<2)|
+                (unsigned(apartment.cullReflections)<<3)|(unsigned(titleTiming.cache)<<4);
+            if(apartment.active&&tracking.valid){
+                auto inverse=apartment.tv.orientation;inverse.y=-inverse.y;
+                const auto f=SettingsMenu::Rotate(inverse,SettingsMenu::Rotate(tracking.head.orientation,{0,0,-1}));
+                titleTiming.direction(f.x,-f.z);
+            }else titleTiming.direction(0,0);
+        }
         tracking.reserved=(crosshairReady?1u:0u)|Transport::PackGrips(controller.raw.leftGrip,controller.raw.rightGrip);
         constexpr auto headTracked=XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
         if((head.locationFlags&headTracked)==headTracked)tracking.reserved|=Transport::HeadTracked;
@@ -851,6 +890,7 @@ struct Bridge {
             if(timing)timing->signalBegin=FrameTiming::clockTicks();
             const BOOL signaled=SetEvent(frameReadyEvent);
             if(timing&&signaled)timing->signal=FrameTiming::clockTicks();
+            if(titleRow&&signaled)titleRow->signal=ApartmentTiming::now();
         }
         XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
         if(!Good(xrBeginFrame(session,&bi),"xrBeginFrame")){failed=true;return;}
@@ -864,6 +904,8 @@ struct Bridge {
         XrCompositionLayerProjectionView projectionViews[2]{{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         XrCompositionLayerQuad compassPanel{XR_TYPE_COMPOSITION_LAYER_QUAD};
         const XrCompositionLayerBaseHeader* layers[7]{}; uint32_t layerCount=0;
+        const auto nativeStart=titleRow?ApartmentTiming::now():0;
+        if(titleRow)titleRow->setup=ApartmentTiming::us(waited,nativeStart);
         if(fs.shouldRender && EnsureSwapchain(d,h)) {
             uint32_t index=0; XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
             if(Good(xrAcquireSwapchainImage(swapchain,&ai,&index),"xrAcquireSwapchainImage")) {
@@ -872,6 +914,11 @@ struct Bridge {
                 if(wait==XR_SUCCESS && index<images.size()) {
                     // The two GPU copies read one native texture at ONE Present boundary.
                     // They target the same acquired image and are released together.
+                    if(titleRow){
+                        titleRow->nativeWait=ApartmentTiming::us(nativeStart,ApartmentTiming::now());
+                        if(apartment.active&&tracking.valid&&apartment.renderer&&apartment.renderer->enhanced)
+                            titleTiming.startGPU(context.Get());
+                    }
                     const auto image=ImageNow();
                     // First-person takedowns: the game asks for a brief fade.
                     const float visibility=1.f-float(renderInfo.markerReserved&255u)/255.f;
@@ -883,6 +930,7 @@ struct Bridge {
                         D3D11_BOX box{0,srcEye*h,0,d.Width,(srcEye+1)*h,1};
                         context->CopySubresourceRegion(images[index].texture,eye,0,0,0,pair,0,&box);
                     }
+                    if(titleTiming.sample)titleTiming.sample->mark(context.Get(),1);
                     if(shot){
                         shotFlags=unsigned(adjusted)|(unsigned(imagePass.Failed())<<1)|(unsigned(visibility<1.f)<<2);
                         sampled=interfaceStereo.record(*shot,device.Get(),context.Get(),images[index].texture);
@@ -1016,8 +1064,16 @@ struct Bridge {
                             }
                         }
                         if(!tracked && renderInfo.mode==0 && apartment.active){
-                            if(auto background=apartment.draw(context.Get(),space,tracking,Log))
+                            const auto roomStart=titleRow?ApartmentTiming::now():0;
+                            if(titleRow)titleRow->nativeCPU=ApartmentTiming::us(nativeStart,roomStart);
+                            if(auto background=apartment.draw(context.Get(),space,tracking,Log,titleRow?&titleTiming:nullptr)){
                                 layers[layerCount++]=background;
+                                if(titleRow){
+                                    titleRow->room=1;titleRow->width=apartment.renderer->w();titleRow->height=apartment.renderer->h();
+                                    titleRow->samples=apartment.renderer->enhanced?apartment.renderer->enhanced->sampleCount:1;
+                                }
+                            }
+                            if(titleRow)titleRow->roomCPU=ApartmentTiming::us(roomStart,ApartmentTiming::now());
                         }
                         if(!tracked && renderInfo.mode==0 && (anchorValid||apartment.active))for(UINT eye=0;eye<2;eye++) {
                             auto& q=quads[eye]; q.space=space;
@@ -1034,11 +1090,19 @@ struct Bridge {
                 } else {Good(wait,"xrWaitSwapchainImage"); failed=true;}
             } else failed=true;
         }
+        const auto uiStart=titleRow?ApartmentTiming::now():0;
         if(fs.shouldRender&&layerCount&&DrawMenu())layers[layerCount++]=reinterpret_cast<XrCompositionLayerBaseHeader*>(&menuLayer);
+        else idleShortcut=false;
+        if(titleRow){
+            titleRow->uiCPU=ApartmentTiming::us(uiStart,ApartmentTiming::now());
+            titleTiming.endGPU(context.Get());
+        }
         XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO}; ei.displayTime=fs.predictedDisplayTime;
         ei.environmentBlendMode=XR_ENVIRONMENT_BLEND_MODE_OPAQUE; ei.layerCount=layerCount; ei.layers=layers;
         if(timing){timing->layers=layerCount;timing->endStart=FrameTiming::clockTicks();}
+        const auto submitStart=titleRow?ApartmentTiming::now():0;
         const XrResult endResult=xrEndFrame(session,&ei);
+        if(titleRow)titleTiming.finish(submitStart,ApartmentTiming::now(),layerCount,XR_SUCCEEDED(endResult));
         if(shot){
             unsigned mask=0;
             for(unsigned i=0;i<layerCount;++i){

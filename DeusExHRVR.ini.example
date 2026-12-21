@@ -658,6 +658,11 @@ LevelMenu=1
 ; Main menu only. Draw Jensen's apartment from installed game files, with
 ; the live menu on the TV seven feet away. 0 restores the regular screen.
 MainMenuApartment=1
+; Reuse the title's idle VR Settings button. 0 redraws it every frame.
+MenuShortcutCache=1
+; Optional title-only CPU and GPU timing, including returns from gameplay.
+; Writes DeusExHRVR-apartment-*.csv. No images. Both switches apply live.
+ApartmentTimingLog=0
 ; Preload the room with shadows and reflections. 0 uses the original
 ; 1440 x 1440 room. The following options apply only to the enhanced room.
 MainMenuApartmentQuality=1

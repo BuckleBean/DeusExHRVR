@@ -1,6 +1,7 @@
 #include "NativeBridge.h"
 #include "SharedPair.h"
 #include "FrameTiming.h"
+#include "ApartmentTiming.h"
 #include <wrl/client.h>
 #include <cstdio>
 #include <cstdlib>
@@ -56,7 +57,10 @@ int wmain(int argc,wchar_t** argv) {
         }
         if(!keyed){Sleep(2);continue;}
         const auto timingStart=FrameTiming::mark();
+        auto& title=ApartmentTiming::input;
+        if(title.watch)title.start=FrameTiming::clockTicks();
         HRESULT hr=keyed->AcquireSync(1,10);
+        if(title.watch)title.acquired=FrameTiming::clockTicks();
         if(timingStart){
             FrameTiming::hostAcquire=timingStart;
             FrameTiming::hostAcquired=FrameTiming::clockTicks();
@@ -71,6 +75,7 @@ int wmain(int argc,wchar_t** argv) {
         if(header->generation!=generation){keyed->ReleaseSync(0);continue;}
         uint64_t frame=header->frameId;bool swap=header->swapEyes!=0;
         auto rendered=header->rendered;
+        if(title.watch)title.offer=header->titleOffer;
         const auto captureMode=header->captureMode;
         const auto interfaceTicket=header->interfaceTicket;
         ctx->CopyResource(pair.Get(),shared.Get());ctx->Flush();

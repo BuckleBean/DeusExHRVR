@@ -170,7 +170,9 @@ struct alignas(8) Header {
     Tracking tracking;
     RenderInfo rendered;
     volatile LONG menuLock;
-    uint32_t menuPadding;
+    // Former padding, protected by the pair's existing keyed mutex. Title-only
+    // low QPC word immediately before producer acquire, zero if timing is off.
+    uint32_t titleOffer;
     MenuState menu;
     Preview preview;
 };
