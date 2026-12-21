@@ -18,7 +18,7 @@ NAMES = ("_ Camera Original CameraLock Actor Skeleton PoseLock Hand Body SceneCr
          "GpuCopy GpuMissing Trigger Seal Begin Stop CameraTail SceneLock GpuReady BodyBuffer PlayerEntry "
          "DrawWork DrawTime BufferWork BufferGroup DrawSummary GpuEye DrawPaths "
          "PrepCounts PrepModel PrepUpload PrepSummary ScenePhase SceneGap "
-         "LoopPhase LoopGap ResourceCost ResourceEye ResourceBuild").split()
+         "LoopPhase LoopGap ResourceCost ResourceEye ResourceBuild EyeStage EyeBatch EyeSummary").split()
 MISSING = "_ unsupported pending disjoint invalid overflow noScene scopeProbe wrongThread".split()
 
 
@@ -474,7 +474,7 @@ def describe(name, rows, hz):
     if trigger:
         spike = trigger.flags & 256
         onset = trigger.start-(trigger.a//24 if spike else trigger.a)
-        label = "single camera interval" if spike else "qualifying mean"
+        label = "main eye draw" if trigger.flags & 512 else "single camera interval" if spike else "qualifying mean"
         print(f"  Trigger at frame {trigger.frame}, {label} {trigger.a*1000/(hz*24):.2f} ms")
         earlier = [r for r in rows if onset-2*hz <= r.start < onset and r.serial < trigger.serial]
         if earlier:
@@ -540,12 +540,15 @@ def main():
     p.add_argument("--prep-csv", type=Path, help="new file of matched first-view RenderPrepLog samples")
     p.add_argument("--scene-csv", type=Path, help="camera-to-scene breakdown from RenderPrepLog=2")
     p.add_argument("--loop-csv", type=Path, help="game loop and per-eye resources from RenderPrepLog=3")
+    p.add_argument("--eye-csv", type=Path, help="paired main draws and grouped rendering from RenderPrepLog=4")
     args = p.parse_args()
     meta, banks = read(args.file)
     print(meta)
     print("Banks can overlap. The rolling bank may include earlier retained rows.")
     from LoopTimingReport import loop_report
     loop_report(banks, meta["hz"], args.loop_csv)
+    from EyeStageReport import eye_report
+    eye_report(banks, meta["hz"], args.eye_csv)
     for name, rows in banks.items():
         describe(name, rows, meta["hz"])
         describe_detail(rows, meta["hz"])

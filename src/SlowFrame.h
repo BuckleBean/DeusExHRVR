@@ -15,7 +15,8 @@ enum Kind : DWORD { Camera=1,Original,CameraLock,Actor,Skeleton,PoseLock,Hand,Bo
     Uploads,GpuScene,GpuCopy,GpuMissing,Trigger,Seal,Begin,Stop,CameraTail,SceneLock,
     GpuReady,BodyBuffer,PlayerEntry,DrawWork,DrawTime,BufferWork,BufferGroup,DrawSummary,GpuEye,DrawPaths,
     PrepCounts,PrepModel,PrepUpload,PrepSummary,ScenePhase,SceneGap,
-    LoopPhase,LoopGap,ResourceCost,ResourceEye,ResourceBuild };
+    LoopPhase,LoopGap,ResourceCost,ResourceEye,ResourceBuild,
+    EyeStage,EyeBatch,EyeSummary };
 struct Row {
     LONG serial;
     DWORD kind,thread,flags;
@@ -41,19 +42,9 @@ struct Detector {
     U previous{},sum{},until{},peak{},savedPeak[3]{};
     unsigned n{},slow{},fast{},bank{},saved{},cool{};
     bool steady{},single{};
-    void reset(){previous=sum=n=slow=fast=0;steady=false;}
-    bool sample(U tick,U hz,bool play,bool targeted=false,bool hitches=false){
-        if(!play||tick<=previous||!previous||tick-previous>hz/10){
-            reset();if(play)previous=tick;return false;
-        }
-        const U dt=tick-previous;previous=tick;
-        sum+=dt;slow+=dt*1000>=(targeted?11:13)*hz;fast+=dt*1000<=11*hz;
-        const bool spike=hitches&&dt*1000>=20*hz;
-        if(++n<24&&!spike)return false;
-        const bool bad=spike||(slow>=18&&sum*1000>=24*(targeted?12:14)*hz);
-        steady=!spike&&fast>=20&&sum*1000<=24*10*hz;
-        const U value=spike?dt*24:sum;
-        n=slow=fast=0;sum=0;
+    unsigned warm{};
+    void reset(){previous=sum=n=slow=fast=warm=0;steady=false;}
+    bool select(U tick,U hz,bool spike,bool bad,U value){
         if(until){if(bad&&value>peak){peak=value;single=spike;}return false;}
         if(steady)cool=0;
         // Keep the two worst episodes. Allow a distinctly worse escalation
@@ -62,6 +53,23 @@ struct Detector {
         if(saved==2&&value<=savedPeak[(bank+1)%3]&&value<=savedPeak[(bank+2)%3])return false;
         single=spike;peak=value;until=tick+2*hz;cool=1;
         return true;
+    }
+    bool sample(U tick,U hz,bool play,bool targeted=false,bool hitches=false,bool eyes=false){
+        if(!play||tick<=previous||!previous||tick-previous>hz/10){
+            reset();if(eyes)cool=0;if(play)previous=tick;return false;
+        }
+        const U dt=tick-previous;previous=tick;
+        // Keep transitions in the rolling buffer. Give both saved windows
+        // to ordinary play even if the first shader requests are expensive.
+        if(eyes&&warm<8){++warm;return false;}
+        sum+=dt;slow+=dt*1000>=(targeted?11:13)*hz;fast+=dt*1000<=11*hz;
+        const bool spike=hitches&&dt*1000>=20*hz;
+        if(++n<24&&!spike)return false;
+        const bool bad=spike||(slow>=18&&sum*1000>=24*(targeted?12:14)*hz);
+        steady=!spike&&fast>=20&&sum*1000<=24*10*hz;
+        const U value=spike?dt*24:sum;
+        n=slow=fast=0;sum=0;
+        return select(tick,hz,spike,bad,value);
     }
     void rotate(){
         savedPeak[bank]=peak;
@@ -78,6 +86,8 @@ inline std::atomic<unsigned> generation{},drops{},nextSequence{};
 inline std::atomic<unsigned> prepEpoch{};
 inline std::atomic<unsigned> sceneEpoch{};
 inline std::atomic<unsigned> loopEpoch{};
+inline std::atomic<unsigned> eyeEpoch{};
+inline bool eyeMode(unsigned token){return token&&token==eyeEpoch.load(std::memory_order_relaxed);}
 inline bool loopMode(unsigned token){return token&&token==loopEpoch.load(std::memory_order_relaxed);}
 inline bool sceneMode(unsigned token){return token&&token==sceneEpoch.load(std::memory_order_relaxed);}
 inline bool targeted(unsigned token){return token&&token==prepEpoch.load(std::memory_order_relaxed);}
@@ -112,15 +122,20 @@ inline void record(Row row,unsigned token){
                         0,0,0,0,detector.peak,U(full)});
                 detector.rotate();h.bank=detector.bank;h.saved=detector.saved;
             }
-            if(row.kind==Camera&&detector.sample(row.start,h.frequency,
-                (sceneMode(token)||loopMode(token))?row.flags==1:(row.flags&1)!=0,targeted(token),loopMode(token))){
+            const bool eyes=eyeMode(token);
+            const bool hitch=eyes&&row.kind==EyeSummary&&detector.warm==8&&row.end>=detector.previous&&
+                row.end-detector.previous<h.frequency/10&&(row.end-row.start)*1000>=12*h.frequency;
+            if((hitch&&detector.select(row.end,h.frequency,true,true,(row.end-row.start)*24))||
+               (row.kind==Camera&&detector.sample(row.start,h.frequency,
+                (sceneMode(token)||loopMode(token))?row.flags==1:(row.flags&1)!=0,targeted(token),loopMode(token),eyes))){
                 triggerCursor=cursor[detector.bank];
-                append({0,Trigger,row.thread,detector.bank|(detector.single?256u:0u),row.frame,row.sequence,row.end,row.end,
+                append({0,Trigger,row.thread,detector.bank|(detector.single?256u:0u)|(hitch?512u:0u),row.frame,row.sequence,row.end,row.end,
                         0,0,0,0,detector.peak,0});
             }
             append(row);
-            if(detector.steady&&!detector.until&&row.end>=detector.previous&&
-               row.end-detector.previous<h.frequency/10)
+            if(detector.steady&&!detector.until&&
+               (row.end>=detector.previous?row.end-detector.previous<h.frequency/10:
+                eyes&&detector.previous-row.end<h.frequency/10))
                 store(file->normal[goodCursor++%Good],row);
         } __except(GetExceptionCode()==EXCEPTION_IN_PAGE_ERROR?EXCEPTION_EXECUTE_HANDLER:EXCEPTION_CONTINUE_SEARCH){
             generation=0;
@@ -195,29 +210,32 @@ inline bool create(){
 }
 // Only the camera thread changes the switch after startup. The mapping remains
 // valid for in-flight events until process exit. No loader-lock teardown.
-inline void configure(bool on,bool prep=false,bool scene=false,bool loop=false){
-    if(on==bool(live())&&targeted(live())==prep&&sceneMode(live())==scene&&loopMode(live())==loop)return;
+inline void configure(bool on,bool prep=false,bool scene=false,bool loop=false,bool eyes=false){
+    if(on==bool(live())&&targeted(live())==prep&&sceneMode(live())==scene&&loopMode(live())==loop&&eyeMode(live())==eyes)return;
     if(!on){mark(Stop,live());generation.store(0);return;}
     if(!file&&!create())return;
     if(gate.test_and_set(std::memory_order_acquire))return;
     detector.reset();detector.cool=0;
     ++epoch;
+    eyeEpoch.store(eyes?epoch:0,std::memory_order_relaxed);
     sceneEpoch.store(scene?epoch:0,std::memory_order_relaxed);
     loopEpoch.store(loop?epoch:0,std::memory_order_relaxed);
     prepEpoch.store(prep?epoch:0,std::memory_order_relaxed);
     generation.store(epoch,std::memory_order_release);
     gate.clear(std::memory_order_release);
-    mark(Begin,epoch,0,0,loop?3u:scene?2u:unsigned(prep));
+    mark(Begin,epoch,0,0,eyes?4u:loop?3u:scene?2u:unsigned(prep));
 }
 inline wchar_t path[MAX_PATH]{};
 inline std::atomic<bool> ready{};
 inline bool settings(){
     ModelFilter::enabled=GetPrivateProfileIntW(L"VR",L"EarlyModelFilter",1,path)!=0;
     const auto mode=GetPrivateProfileIntW(L"VR",L"RenderPrepLog",0,path);
-    const bool prep=mode>=1&&mode<=3;
+    const bool prep=mode>=1&&mode<=4;
     const bool on=prep||GetPrivateProfileIntW(L"VR",L"SlowFrameLog",0,path)==1;
-    configure(on,prep,mode==2,mode==3);
-    return on==bool(live())&&targeted(live())==prep&&sceneMode(live())==(mode==2)&&loopMode(live())==(mode==3);
+    const bool loop=mode==3||mode==4;
+    configure(on,prep,mode==2,loop,mode==4);
+    return on==bool(live())&&targeted(live())==prep&&sceneMode(live())==(mode==2)&&
+        loopMode(live())==loop&&eyeMode(live())==(mode==4);
 }
 inline void init(const wchar_t* ini){
     wcscpy_s(path,ini);

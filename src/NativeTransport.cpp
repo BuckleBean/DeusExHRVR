@@ -168,7 +168,11 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
             (reasons&1)?DeviceStatus::owners():0,rendered.eyeMask|(rendered.mode<<8),unsigned(rendered.tracking.id),
             DeviceScreen::tag(rendered.coverState));
     }
-    if(offer.span.token&&!(p.frame&3)){
+    if(SlowFrame::eyeMode(offer.span.token)){
+        auto c=p.context.Get();
+        SlowFrame::Eyes::observe(offer.span.token,InterfaceRecorder::observeIndexed(c)?c:nullptr,
+            InterfaceRecorder::recorder.active!=nullptr);
+    }else if(offer.span.token&&!(p.frame&3)){
         auto c=p.context.Get();
         if(SlowFrame::targeted(offer.span.token))
             SlowFrame::Prep::begin(p.frame+1,offer.span.token,InterfaceRecorder::recorder.active!=nullptr);

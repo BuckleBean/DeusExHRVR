@@ -1,6 +1,7 @@
 #pragma once
 #include "InterfaceCapture.h"
 #include "SlowFrameDetail.h"
+#include "EyeStages.h"
 #include "DevicePass.h"
 #include "DeviceBoardDepth.h"
 #include "ReaderSession.h"
@@ -310,9 +311,13 @@ template<unsigned index,class... Args> struct Tap {
         uintptr_t caller=0;
         if constexpr(index==12)caller=uintptr_t(_ReturnAddress());
         auto run=[&]{
-            if constexpr(index==12)
+            if constexpr(index==12){
+                if(SlowFrame::Eyes::active&&ctx==SlowFrame::Eyes::context){
+                    SlowFrame::Eyes::Scope timing(SlowFrame::Eyes::Indexed,nullptr,std::get<0>(std::tie(args...)));
+                    next(ctx,args...);return;
+                }
                 SlowFrame::Detail::indexed(ctx,std::get<0>(std::tie(args...)),[&]{next(ctx,args...);},caller);
-            else next(ctx,args...);
+            }else next(ctx,args...);
         };
         if(internal||watching.load(std::memory_order_acquire)!=ctx){run();return;}
         std::unique_lock lock(gate,std::try_to_lock);

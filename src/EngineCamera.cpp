@@ -109,6 +109,7 @@
 #include "SlowFrameGpu.h"
 #include "ScenePrepHooks.h"
 #include "LoopTimingHooks.h"
+#include "EyeStageHooks.h"
 #include "SlowFrameDetail.h"
 #include "RenderPrep.h"
 #include "IndependentTracking.h"
@@ -8047,7 +8048,10 @@ void __fastcall InstanceFlushHook(void* self,void*){
     }
     // Sample the existing seven-buffer upload path on every fourth frame.
     const auto token=SlowFrame::live();
-    if(SlowFrame::Prep::active){
+    if(SlowFrame::Eyes::active){
+        SlowFrame::Eyes::Scope timing(SlowFrame::Eyes::Upload);
+        InstanceBuffer::flush(state,frame,draw);
+    }else if(SlowFrame::Prep::active){
         SlowFrame::Prep::flush(state,[&]{InstanceBuffer::flush(state,frame,draw);});
     }else if(token&&!(SlowFrame::offered&3)&&!SlowFrame::targeted(token)){
         const unsigned before=SlowFrame::Detail::active?SlowFrame::Detail::dirty(state):0;
@@ -8067,6 +8071,7 @@ void InstallInstanceBuffer(const wchar_t* path){
     if(MH_CreateHook(loop,reinterpret_cast<void*>(&InstanceFlushHook),
         reinterpret_cast<void**>(&InstanceBuffer::nativeFlush))!=MH_OK)return;
     if(MH_EnableHook(loop)!=MH_OK){MH_RemoveHook(loop);return;}
+    SlowFrame::Eyes::coverage.fetch_or(SlowFrame::Eyes::Flush);
     InstanceBuffer::start(path);
 }
 #endif
@@ -8081,6 +8086,7 @@ DeviceBoardDepth::Key ReaderDepthKey(const Snapshot& s){
 }
 #endif
 void __fastcall RenderStateHook(void* self,void*) {
+    SlowFrame::Eyes::Scope eyeState(SlowFrame::Eyes::StateHook);
     if(SlowFrame::Prep::active)SlowFrame::Prep::stateBegin(uintptr_t(_ReturnAddress())-base+0x400000);
     SlowFrame::Detail::State cost(static_cast<unsigned char*>(self));
 #if defined(_M_IX86)
@@ -8155,7 +8161,10 @@ void __fastcall RenderStateHook(void* self,void*) {
             }
         }
     }
-    cost.apply([&]{originalRenderState(self);});
+    if(SlowFrame::Eyes::active){
+        SlowFrame::Eyes::Scope nativeState(SlowFrame::Eyes::NativeState);
+        originalRenderState(self);
+    }else cost.apply([&]{originalRenderState(self);});
 #if defined(_M_IX86)
     if(DeviceTrace::currentProbe)DeviceTrace::currentProbe->bound(state,menuBorderMask.TraceContext());
 #endif
@@ -8345,6 +8354,7 @@ void __fastcall UpdateHook(void* self,void*) {
 #if defined(_M_IX86)
     SlowFrame::Scene::Native::ensure(base);
     SlowFrame::Loop::Native::ensure(base);
+    SlowFrame::Eyes::Native::ensure(base);
 #endif
     SlowFrame::Span cameraTime(SlowFrame::Camera);
     if(cameraTime.token){
@@ -9621,6 +9631,7 @@ void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* d
 using ModelDraw=void(__thiscall*)(void*,void*,void*,void*,bool);
 ModelDraw originalModelDraw{};
 void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* stream,bool twice) {
+    SlowFrame::Eyes::Scope eyeSubmit(SlowFrame::Eyes::ModelSubmit,self,unsigned(uintptr_t(_ReturnAddress())-base+0x400000));
     SlowFrame::Detail::Model cost(twice);
     auto frame=frameId.load();
 #if defined(_M_IX86)
@@ -9683,6 +9694,7 @@ void InstallHandDrawDiagnostic() {
         MH_RemoveHook(reinterpret_cast<void*>(address));HandDrawDiagnostic::hookStatus=-3;return;
     }
     HandDrawDiagnostic::hookStatus=1;
+    SlowFrame::Eyes::coverage.fetch_or(SlowFrame::Eyes::Model);
 }
 // Hand the landing point to the companion with this frame, in the OpenXR
 // space of the frame's own tracking (see ThrowAim::WorldToTracking). Not in
@@ -9793,14 +9805,19 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     SlowFrame::Prep::startScene(drawing.active,scopeLensPass);
 #if defined(_M_IX86)
     SlowFrame::Loop::Eye resources(drawTime);
+    SlowFrame::Eyes::Eye stages(drawTime);
 #endif
     originalDraw(self,pass,other);
+#if defined(_M_IX86)
+    stages.stop();
+#endif
     SlowFrame::Prep::endScene(drawing.active?drawnEyes&3:0);
     costScene.end(drawing.active?drawnEyes&3:0);
     if(gpuDraw)SlowFrame::gpu.endDraw(drawnEyes);
     drawTime.end((pass<<8)|(drawnEyes&3));
 #if defined(_M_IX86)
     resources.finish(drawnEyes&3);
+    stages.finish(drawnEyes&3);
 #endif
     if(DeviceStatus::drawing){
         const auto& result=status.value;
@@ -11199,9 +11216,11 @@ void Install() {
             SlowFrame::Scene::available(SlowFrame::Scene::Assembly);
             SlowFrame::Loop::available(SlowFrame::Loop::Submit);
         }
+        SlowFrame::Eyes::image=base;
         SlowFrame::Scene::Native::initialized=true;
         SlowFrame::Scene::Native::ensure(base);
         SlowFrame::Loop::Native::ensure(base);
+        SlowFrame::Eyes::Native::ensure(base);
     }
     if(!secretaryFunctions.pickups)PlayerPages::cold.fetch_or(PlayerPages::bit(PlayerPages::Secretary));
     else if(!SecretaryExperiment::PickupRuntime::lootEnabledAtStartup)PlayerPages::cold.fetch_or(PlayerPages::bit(PlayerPages::Loot));
