@@ -659,6 +659,9 @@ MainMenuApartment=1
 ; Preload the room with shadows and reflections. 0 uses the original
 ; 1440 x 1440 room. The following options apply only to the enhanced room.
 MainMenuApartmentQuality=1
+; Reuse geometry and skip hidden surfaces, distant lights and empty beam intervals.
+; 0 reloads the previous enhanced renderer with the same visual settings.
+MainMenuApartmentOptimize=1
 ; VR Settings > Image. Percent of recommended eye dimensions, 50-100 by 5.
 ; Save to apply at the title. TV text and gameplay resolution stay unchanged.
 MainMenuApartmentResolution=100

@@ -1,11 +1,46 @@
 // Standalone checks. Compile as x86 for the supported in-process menu stack.
 #include "ApartmentView.h"
+#include "ApartmentVisibility.h"
 #include "ScreenMode.h"
 #include <cassert>
 #include <cstdio>
 using namespace Apartment;
 using namespace Transport;
+void checkVisibility(){
+    Vertex a{{4100,5100,4800},{0,0,1},0,0},b=a,c=a;
+    b.p.x+=200;c.p.y+=200;
+    auto seam=a,flipped=b;
+    seam.u=1;flipped.n.z=-1;
+    std::vector<Vertex> triangles{a,b,c,c,a,b,seam,flipped,c};
+    auto compact=triangles;
+    auto indices=Visibility::indexMesh(compact);
+    assert(indices.size()==triangles.size()&&compact.size()==5);
+    for(size_t i=0;i<indices.size();++i)
+        assert(!std::memcmp(&compact.at(indices[i]),&triangles[i],sizeof(Vertex)));
+    std::vector<Vertex> depth;
+    for(unsigned id:{9087,9433,9680})Visibility::collect(depth,id,triangles);
+    assert(depth.empty());
+    Visibility::collect(depth,9411,triangles);
+    assert(depth.size()==triangles.size());
+    b.p.x=a.p.x+10;
+    assert(!Visibility::occluder(a.p,b.p,c.p));
+    assert(!Visibility::occluder({6600,5000,4800},{6600,5500,4800},{6600,5000,5200}));
+    std::array<Light,12> lamps{};
+    lamps[0]={{0,160,1960},20,{1,1,1},1};
+    lamps[1]={{0,160,1960},20,{1,1,1},0};
+    lamps[11]={{800,600,2100},180,{1,1,1},1};
+    Visibility::LampGrid grid;
+    grid.build(lamps);
+    unsigned visited=0;
+    for(unsigned z=0;z<2;z++)for(unsigned y=0;y<2;y++)for(unsigned x=9;x<=10;x++){
+        assert(grid.masks[(z*64+y)*64+x]==1);
+        ++visited;
+    }
+    assert(visited==8&&grid.masks[0]==0&&grid.masks[(1*64+3)*64+15]==(1u<<11));
+    puts("PASS apartment depth exclusions, indexed seams and lamp grid boundaries");
+}
 int main(){
+    checkVisibility();
     constexpr uint64_t first=781234567890123ull;
     assert(arrival(first,first-1)==0.f&&arrival(first,first)==0.f);
     assert(arrival(first,first+200000000)==.5f);

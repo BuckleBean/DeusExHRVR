@@ -1,26 +1,39 @@
 #pragma once
 #include "ApartmentRenderer.h"
 #include "ApartmentLighting.h"
+#include "ApartmentVisibility.h"
 #include <cfloat>
 
 namespace Apartment {
 // Session cache contains only the data needed to rebuild the room. No
 // graphics resources, archive handles or pointers into the original Scene.
 struct RoomData {
-    struct Mesh {unsigned id;Material material;std::vector<Vertex> vertices;};
+    struct Mesh {
+        unsigned id;
+        Material material;
+        std::vector<Vertex> vertices;
+        std::vector<uint32_t> indices;
+        UINT count()const{return UINT(indices.empty()?vertices.size():indices.size());}
+        const Vertex& at(size_t i)const{return vertices[indices.empty()?i:indices[i]];}
+    };
+    const bool optimized;
+    std::vector<Vertex> occluders;
+    Visibility::LampGrid grid;
     std::vector<Mesh> meshes;
     std::map<unsigned,Bytes> textures;
     std::array<Light,12> lights{};
     ComPtr<ID3DBlob> vertex,pixel,sun,up,screen,floor;
-    static ComPtr<ID3DBlob> shader(const char* entry,const char* profile){
+    static ComPtr<ID3DBlob> shader(const char* entry,const char* profile,bool optimize=false){
+        const D3D_SHADER_MACRO defines[]={{"ROOM_OPTIMIZE","1"},{nullptr,nullptr}};
         ComPtr<ID3DBlob> result,errors;
-        check(D3DCompile(roomLighting,sizeof(roomLighting)-1,nullptr,nullptr,nullptr,entry,profile,
+        check(D3DCompile(roomLighting,sizeof(roomLighting)-1,nullptr,optimize?defines:nullptr,nullptr,entry,profile,
             D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&result,&errors),entry);
         return result;
     }
-    explicit RoomData(const std::wstring& folder){
+    explicit RoomData(const std::wstring& folder,bool optimize=true):optimized(optimize){
         Scene scene(folder);
         std::copy_n(scene.lights.begin(),std::min(lights.size(),scene.lights.size()),lights.begin());
+        if(optimized)grid.build(lights);
         for(auto& [id,v]:scene.geometry){
             if(v.empty())continue;
             auto m=scene.surface(id);
@@ -28,11 +41,16 @@ struct RoomData {
                 auto span=scene.textures.at(key);
                 textures[key].assign(span.data,span.data+span.size);
             }
+            std::vector<uint32_t> indices;
+            if(optimized){
+                Visibility::collect(occluders,id,v);
+                indices=Visibility::indexMesh(v);
+            }
             v.shrink_to_fit();
-            meshes.push_back({id,m,std::move(v)});
+            meshes.push_back({id,m,std::move(v),std::move(indices)});
         }
         vertex=shader("geometry","vs_5_0");
-        pixel=shader("surface","ps_5_0");
+        pixel=shader("surface","ps_5_0",optimized);
         sun=shader("shadowVS","vs_5_0");
         up=shader("upwardVS","vs_5_0");
         screen=compile("full","vs_5_0");
@@ -70,7 +88,7 @@ struct QualityRenderer {
     };
     struct Group {
         unsigned id,count;
-        ComPtr<ID3D11Buffer> vertices,material;
+        ComPtr<ID3D11Buffer> vertices,material,indices;
         ID3D11ShaderResourceView* maps[2];
     };
     ComPtr<ID3D11Buffer> view;
@@ -130,6 +148,17 @@ struct QualityRenderer {
         if(sampleCount==1)resolved=color.resource;
         else check(device->CreateTexture2D(&desc,nullptr,&resolved),"room resolve target");
 
+        ComPtr<ID3D11ShaderResourceView> lampGrid;
+        if(data.optimized){
+            using Grid=Visibility::LampGrid;
+            D3D11_TEXTURE3D_DESC d{};
+            d.Width=Grid::width;d.Height=Grid::height;d.Depth=Grid::depth;d.MipLevels=1;
+            d.Format=DXGI_FORMAT_R32_UINT;d.Usage=D3D11_USAGE_IMMUTABLE;d.BindFlags=D3D11_BIND_SHADER_RESOURCE;
+            D3D11_SUBRESOURCE_DATA init{data.grid.masks.data(),Grid::width*4,Grid::width*Grid::height*4};
+            ComPtr<ID3D11Texture3D> tex;
+            check(device->CreateTexture3D(&d,&init,&tex),"room lamp grid");
+            check(device->CreateShaderResourceView(tex.Get(),nullptr,&lampGrid),"lamp grid view");
+        }
         auto lights=buffer(device,data.lights.data(),sizeof(data.lights),D3D11_BIND_CONSTANT_BUFFER);
         view=buffer(device,nullptr,sizeof(Camera),D3D11_BIND_CONSTANT_BUFFER);
         std::map<unsigned,ComPtr<ID3D11ShaderResourceView>> images;
@@ -137,9 +166,9 @@ struct QualityRenderer {
         std::vector<Group> groups;
         for(const auto& g:data.meshes){
             if(g.id==9409||g.id==9433||g.id==9087){
-                for(size_t k=0;k+2<g.vertices.size();k+=3){
+                for(size_t k=0;k+2<g.count();k+=3){
                     Bounds triangle;
-                    for(size_t i=k;i<k+3;++i)triangle.include(g.vertices[i].p);
+                    for(size_t i=k;i<k+3;++i)triangle.include(g.at(i).p);
                     // See ApartmentLighting.h surface(). Keep a margin at each cut.
                     if((g.id==9409&&triangle.low.z>4442)||
                        (g.id==9433&&triangle.high.x<6598)||
@@ -150,9 +179,11 @@ struct QualityRenderer {
             }
             auto m=g.material;
             struct {V3 tint;unsigned id,color,normal,padding[2];} p{m.tint,g.id,m.color,m.bump,{}};
-            groups.push_back({g.id,UINT(g.vertices.size()),
+            ComPtr<ID3D11Buffer> indices;
+            if(!g.indices.empty())indices=buffer(device,g.indices.data(),g.indices.size()*sizeof(uint32_t),D3D11_BIND_INDEX_BUFFER);
+            groups.push_back({g.id,g.count(),
                 buffer(device,g.vertices.data(),g.vertices.size()*sizeof(Vertex),D3D11_BIND_VERTEX_BUFFER),
-                buffer(device,&p,sizeof(p),D3D11_BIND_CONSTANT_BUFFER),
+                buffer(device,&p,sizeof(p),D3D11_BIND_CONSTANT_BUFFER),indices,
                 {images[m.color].Get(),images[m.bump].Get()}});
         }
         auto vertex=[&](ID3DBlob* b){
@@ -205,7 +236,7 @@ struct QualityRenderer {
             for(int pass=0;pass<(shadowOnly?1:2);++pass){
                 if(!shadowOnly)dc->OMSetBlendState(pass?glass.Get():nullptr,nullptr,~0u);
                 for(const auto& g:groups){
-                    if(bool(pass)!=(g.id==9087||g.id==9433))continue;
+                    if(bool(pass)!=Visibility::glass(g.id))continue;
                     if(shadowOnly&&g.id==9680)continue; // sky
                     UINT stride=sizeof(Vertex),offset=0;
                     dc->IASetVertexBuffers(0,1,g.vertices.GetAddressOf(),&stride,&offset);
@@ -214,7 +245,10 @@ struct QualityRenderer {
                         dc->VSSetConstantBuffers(2,1,g.material.GetAddressOf());
                         dc->PSSetShaderResources(0,2,g.maps);
                     }
-                    dc->Draw(g.count,0);
+                    if(g.indices){
+                        dc->IASetIndexBuffer(g.indices.Get(),DXGI_FORMAT_R32_UINT,0);
+                        dc->DrawIndexed(g.count,0,0);
+                    }else dc->Draw(g.count,0);
                 }
             }
         };
@@ -244,8 +278,19 @@ struct QualityRenderer {
             dc->PSSetConstantBuffers(1,1,lights.GetAddressOf());
             dc->OMSetDepthStencilState(ds.Get(),0);
             dc->PSSetShaderResources(2,1,shadow.read.GetAddressOf());
+            if(lampGrid)dc->PSSetShaderResources(6,1,lampGrid.GetAddressOf());
             dc->PSSetShaderResources(9,1,contact.read.GetAddressOf());
         };
+        ComPtr<ID3D11Buffer> occluders;
+        ComPtr<ID3D11RasterizerState> bias;
+        if(!data.occluders.empty()){
+            occluders=buffer(device,data.occluders.data(),data.occluders.size()*sizeof(Vertex),D3D11_BIND_VERTEX_BUFFER);
+            // Leave a conservative gap behind the surface in floating-point
+            // reverse-Z. A bias of just a few ULPs left black pixels on WARP
+            // when depth-only and shaded draws rounded differently.
+            raster.DepthBias=-32768;
+            check(device->CreateRasterizerState(&raster,&bias),"room depth bias");
+        }
         auto paint=[&](unsigned stage,Target& rgb,Target& z){
             setup(rgb);
             struct {unsigned stage;float x,y;unsigned pad;} p{stage,1.f/rgb.w,1.f/rgb.h,0};
@@ -254,6 +299,19 @@ struct QualityRenderer {
             float clear[4]={0,0,0,1};
             dc->ClearRenderTargetView(rgb.color.Get(),clear);
             dc->ClearDepthStencilView(z.depth.Get(),D3D11_CLEAR_DEPTH,0,0);
+            if(!stage&&occluders){
+                // Same eye, projection, triangle positions and MSAA coverage as
+                // the main draw. Material only affects UVs in this vertex shader.
+                const UINT stride=sizeof(Vertex),offset=0;
+                dc->OMSetRenderTargets(0,nullptr,z.depth.Get());
+                dc->RSSetState(bias.Get());
+                dc->PSSetShader(nullptr,nullptr,0);
+                dc->VSSetConstantBuffers(2,1,groups.front().material.GetAddressOf());
+                dc->IASetVertexBuffers(0,1,occluders.GetAddressOf(),&stride,&offset);
+                dc->Draw(UINT(data.occluders.size()),0);
+                dc->RSSetState(rs.Get());
+                dc->PSSetShader(shader.Get(),nullptr,0);
+            }
             dc->OMSetRenderTargets(1,rgb.color.GetAddressOf(),z.depth.Get());
             meshes(false);
         };

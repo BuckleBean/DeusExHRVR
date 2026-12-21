@@ -17,6 +17,9 @@ Texture2D<float> sun:register(t2);
 Texture2D wood:register(t3);
 Texture2D windowImage:register(t4);
 Texture2D table:register(t5);
+#ifdef ROOM_OPTIMIZE
+Texture3D<uint> localLights:register(t6);
+#endif
 Texture2D<float> under:register(t8);
 Texture2D contact:register(t9);
 SamplerState wrapSampler:register(s0);
@@ -132,7 +135,16 @@ float4 lighting(Pixel p){
     n=unit(n+.81*(grad.x*unit(a*y.y-b*x.y)+grad.y*unit(b*x.x-a*y.x)));
  }
  float3 intensity=(dim?float3(.032,.029,.024):float3(.122,.113,.104))*(1+.31*n.z);
+#ifdef ROOM_OPTIMIZE
+ // LampGrid uses 160-unit cells. Outside the grid keep every lamp.
+ int3 cell=(int3)floor((P-float3(-1600,0,1800))/160);
+ uint pending=all(cell>=0)&&all(cell<int3(64,64,32))?localLights.Load(int4(cell,0)):0xfff;
+ [loop]while(pending){
+    uint i=firstbitlow(pending);
+    pending&=pending-1;
+#else
  [unroll]for(int i=0;i<12;i++){
+#endif
     Lamp l=lamps[i];
     float3 d=l.p-P;
     float cut=saturate(1-length(d)/max(l.radius,1));
@@ -202,14 +214,24 @@ float3 windowRays(float3 c,float3 pos){
  // Three window openings at x=6670.88. Approximate the arches with
  // diagonal cuts and subtract the horizontal, vertical and slanted bars.
  float2 slab=clipRay(float2(first,through),o.y-5451,inv.y,760);
+#ifdef ROOM_OPTIMIZE
+ // Empty intervals integrate to zero, including their bars and arch cuts.
+ [branch] if(slab.y<=slab.x)return c;
+#endif
  float2 horizontal=clipRay(slab,o.y-5810,inv.y,23);
  float toward=saturate(dot(ray,normalize(float3(1,-.37,.425))));
  float amount=0;
  [unroll]for(int w=0;w<3;w++){
   float dy=o.x-(w==0?4548.73:w==1?5897.58:7264.65);
   float2 b=clipRay(slab,dy,inv.x,413);
+#ifdef ROOM_OPTIMIZE
+  [branch] if(b.y<=b.x)continue;
+#endif
   b=clipRay(b,o.y+dy-5080,slants.x,1315);
   b=clipRay(b,o.y-dy-5080,slants.y,1315);
+#ifdef ROOM_OPTIMIZE
+  [branch] if(b.y<=b.x)continue;
+#endif
   float2 below=clipRay(b,o.y-5240,inv.y,570);
   float2 above=clipRay(b,o.y-6010,inv.y,200);
   float2 vertical=clipRay(below,dy,inv.x,18);

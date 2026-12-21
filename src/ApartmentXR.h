@@ -27,7 +27,7 @@ struct Room {
     bool active{},enabled{},failed{},placed{},quality{true},basic{},discard{},warming{},waiting{};
     uint32_t eyeW{},eyeH{};
     ApartmentSettings::Values graphics{};
-    bool cullReflections{true},dim{true};
+    bool cullReflections{true},dim{true},optimize{true};
     uint64_t lastTitle{},nextRead{},warmUntil{},fadeStart{};
     XrTime resetAt{};
     using Logger=void(*)(const char*,...);
@@ -41,7 +41,7 @@ struct Room {
         if(pending.valid())pending.wait();
         pending={};release();cache.reset();
         active=enabled=failed=placed=basic=discard=warming=waiting=false;
-        quality=true;lastTitle=nextRead=warmUntil=fadeStart=0;resetAt=0;eyeW=eyeH=0;graphics={};cullReflections=dim=true;
+        quality=true;lastTitle=nextRead=warmUntil=fadeStart=0;resetAt=0;eyeW=eyeH=0;graphics={};cullReflections=dim=optimize=true;
     }
     void fallback(Logger log,const char* why){
         active=placed=warming=false;failed=true;
@@ -53,14 +53,16 @@ struct Room {
         bool on=n&&n<MAX_PATH&&GetPrivateProfileIntW(L"VR",L"MainMenuApartment",1,ini)!=0;
         const auto next=on?ApartmentSettings::Read(ini):ApartmentSettings::Values{};
         const bool high=next.available();
+        const bool fast=high&&GetPrivateProfileIntW(L"VR",L"MainMenuApartmentOptimize",1,ini)!=0;
         cullReflections=!high||GetPrivateProfileIntW(L"VR",L"MainMenuApartmentCullReflections",1,ini)!=0;
         dim=high&&GetPrivateProfileIntW(L"VR",L"MainMenuApartmentDim",1,ini)!=0;
         // Lighting is updated with each eye's camera. Keep the room, its
         // pending preload, and the TV pose intact on a lighting-only change.
-        if(on!=enabled||high!=quality||next.percent!=graphics.percent||next.samples!=graphics.samples){
+        if(on!=enabled||high!=quality||fast!=optimize||next.percent!=graphics.percent||next.samples!=graphics.samples){
             // Never wait on, or publish, an obsolete job after a live change.
             discard=pending.valid();release();
-            if(!high)cache.reset();
+            if(!high||fast!=optimize)cache.reset();
+            optimize=fast;
             enabled=on;quality=high;basic=failed=waiting=false;fadeStart=0;
             if(!high)warming=false;
         }
@@ -86,10 +88,10 @@ struct Room {
         auto target=format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB?DXGI_FORMAT_R8G8B8A8_UNORM:DXGI_FORMAT_B8G8R8A8_UNORM;
         require(device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_0&&
                 !(device->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED),"graphics device");
-        pending=std::async(std::launch::async,[dev=ComPtr<ID3D11Device>(device),target,game,high,w,h,samples=graphics.samples,data=cache](){
+        pending=std::async(std::launch::async,[dev=ComPtr<ID3D11Device>(device),target,game,high,w,h,samples=graphics.samples,data=cache,fast=optimize](){
             auto job=std::make_unique<Prepared>();
             if(high){
-                job->data=data?data:std::make_shared<RoomData>(game);
+                job->data=data?data:std::make_shared<RoomData>(game,fast);
                 job->enhanced=std::make_unique<QualityRenderer>(dev.Get(),*job->data,target,w,h,samples);
             }else job->original=std::make_unique<Renderer>(dev.Get(),game,target);
             return job;
