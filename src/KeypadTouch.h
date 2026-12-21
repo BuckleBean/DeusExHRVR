@@ -21,6 +21,11 @@ struct Tip {
     bool keys()const{
         return hit.valid()&&hit.x>=.16f&&hit.x<=.84f&&hit.y>=.33f&&hit.y<=.975f;
     }
+    // Reserve the whole keypad while crossing the gaps between buttons.
+    // A larger exit distance lets the user lift for another tap.
+    bool close(bool retained)const{
+        return hit.valid()&&depth<=(retained?.105f:.070f)&&hit.x>=.06f&&hit.x<=.94f&&hit.y>=.20f;
+    }
 };
 struct Frame {Source source{};uint64_t tick{};Tip tips[2]{};};
 inline Frame latest; // guarded with DeviceSurface::guard
@@ -52,8 +57,10 @@ inline Tip point(const Source& s,Matrix* palette,unsigned count,const Interactio
     auto pointing=grip;
     for(int i=9;i<=11;i++)pointing.target[i]={0,0,0,1};
     const float amount=std::min(1.f,(.12f-rest.depth)/.04f);
-    if(!InteractionCurl::Apply(palette,count,pointing,amount)||amount<1.f)return {};
-    auto tip=project(s,palette[grip.palm+12],vertex,scale);
+    if(!InteractionCurl::Apply(palette,count,pointing,amount))return {};
+    // During the blend (8-12 cm) the extended tip is only a proximity
+    // estimate. Never use a partially extended finger to issue a click.
+    auto tip=amount<1.f?rest:project(s,palette[grip.palm+12],vertex,scale);
     tip.hit.distance=distance;
     return tip;
 }
@@ -79,7 +86,8 @@ struct State {
     int owner{-1};
     enum Phase {Hover,Waiting,Release} phase{};
     Sample pinned{};
-    uint64_t tick{};
+    uint64_t tick{},nearTick{};
+    bool reserved()const{return nearTick!=0;}
     Action step(const Frame& f,uint64_t now,bool delivered,bool allow=true){
         if(!keypad(f.source)||!DeviceSurface::recent(f.tick,now)){*this={};return {};}
         if(!DeviceSurface::same(source,f.source)||!DeviceSurface::recent(tick,now)){
@@ -87,12 +95,17 @@ struct State {
         }
         tick=f.tick;
         int first=-1,nearest=-1;
-        constexpr float press=.002f,rearm=.016f,hover=.035f;
+        constexpr float press=.002f,rearm=.016f,hover=.055f;
+        // Separate pointer ownership from contact. Keep the ray out through
+        // a lift, edge crossing or brief loss, without inventing a fingertip.
+        if(f.tips[0].close(reserved())||f.tips[1].close(reserved())){
+            if(allow||reserved())nearTick=tick;
+        }else if(tick-nearTick>=90||f.tips[0].depth>.105f||f.tips[1].depth>.105f)nearTick=0;
         for(int i=0;i<2;i++){
             const auto& t=f.tips[i];
             if(!t.keys()||t.depth>hover)yielded[i]=false;
             else if(!allow)yielded[i]=true;
-            if(!allow||!t.keys()||yielded[i]){armed[i]=false;last[i]={};continue;}
+            if(!allow||!reserved()||!t.keys()||t.depth>.08f||yielded[i]){armed[i]=false;last[i]={};continue;}
             if(t.depth>=rearm)armed[i]=true;
             if(t.depth<=press){
                 if(armed[i]&&last[i].depth>press&&last[i].depth-t.depth<.065f&&
@@ -104,12 +117,12 @@ struct State {
             if(t.depth<=hover&&(armed[i]||i==owner)&&
                (nearest<0||t.depth-(i==owner?.006f:0.f)<f.tips[nearest].depth-(nearest==owner?.006f:0.f)))nearest=i;
         }
-        if(!allow){phase=Hover;owner=-1;return {};}
+        if(!allow||!reserved()){phase=Hover;owner=-1;return {};}
         if(phase!=Hover){
             // Hold the crossing position through button-up. A click can only
             // follow an actual native query at these exact coordinates.
             if(!DeviceSurface::recent(pinned.tick,now)||!f.tips[owner].hit.valid()){
-                *this={};return {};
+                phase=Hover;owner=-1;return {};
             }
             if(phase==Release){phase=Hover;return {pinned,owner,false};}
             if(delivered)phase=Release;

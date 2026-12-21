@@ -77,9 +77,11 @@ inline std::atomic<uint64_t> padInputTick{}; // last controller navigation (Game
 inline uint64_t padSeen{};
 // For MenuFacingLog: mouse moves this pointer has sent, and their path in 1/100 of the screen width.
 inline std::atomic<uint32_t> sentMoves{},sentPath{};inline LONG pathX{-1},pathY{-1};
-inline void Update(const Transport::MenuState& m,bool eligible,uint64_t now,bool holdAB=false,bool finger=false) {
+inline void Update(const Transport::MenuState& m,bool eligible,uint64_t now,bool holdAB=false,bool finger=false,unsigned touchTag=0) {
     HWND window=GetForegroundWindow();DWORD pid{};GetWindowThreadProcessId(window,&pid);
-    bool active=eligible&&Transport::Fresh(m.hostTick,now)&&m.pointerActive&&pid==GetCurrentProcessId();
+    const bool foreground=eligible&&Transport::Fresh(m.hostTick,now)&&pid==GetCurrentProcessId();
+    TerminalKeyboard::cursorLease.touch(foreground&&cursorMode?touchTag:0u,now);
+    bool active=foreground&&m.pointerActive;
     RECT client{};POINT origin{};LONG x{},y{};
     if(cursorMode) {
         // SetCursorPos and the game share this thread's DPI view: logical client pixels.
@@ -94,7 +96,7 @@ inline void Update(const Transport::MenuState& m,bool eligible,uint64_t now,bool
             INPUT input{};input.type=INPUT_MOUSE;input.mi.dx=dx;input.mi.dy=dy;input.mi.dwFlags=flags;
             return SendInput(1,&input,sizeof(input))==1;
         };
-        TerminalKeyboard::cursorLease.ray=active?now:0;
+        TerminalKeyboard::cursorLease.ray=active&&!touchTag?now:0;
         cursorState.Update(active,m.pointerDown!=0,m.pointerX,m.pointerY,px,py,padInput,deadZone,
             [](LONG cx,LONG cy){return SetCursorPos(cx,cy)!=0;},
             [&]{const bool ok=send(6,0,MOUSEEVENTF_MOVE)&&send(-6,0,MOUSEEVENTF_MOVE);if(ok)sentMoves+=2;return ok;},

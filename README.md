@@ -714,9 +714,11 @@ pointer on the next visit. Requires DeviceSurface and DeviceLiveView.
 **Keypad touch prototype** (`[VR] DeviceKeypadTouch=1`, default). Open a wall
 keypad as usual. Bring either controller close, point Jensen's index finger
 at a key to highlight it and tap the glass. Pull back about 2 cm between
-taps, including repeated digits. No grip or trigger press is needed. Aim
-and RT still work, as do the usual controller controls. Move your hand
-away from the keys to return to pointing. The game handles the code,
+taps, including repeated digits. No grip or trigger press is needed. The
+pointer hides when a fingertip comes within about 7 cm of the keys. While
+touching, the trigger cannot click a different key. The usual controller
+buttons and stick still work. Once both hands are about 11 cm clear, the
+pointer returns. Press RT again to click. The game handles the code,
 Backspace and Close. Terminals, alarms and hacking are unchanged.
 
 Set `DeviceKeypadTouch=0` to turn touch off or `DeviceKeypadHaptics=0` to

@@ -10,6 +10,11 @@ static void CheckKeypadTouch(){
         assert(touchPermission(flags,512|Surface,true,0)==0);
         assert(touchPermission(flags|Board,routeA,true,0)==0);
         assert(route(flags|TouchReady)==routeA);
+        const auto reserved=reserveTouch(flags);
+        assert(touching(reserved)&&!contact(reserved)&&!(reserved&Miss)&&route(reserved)==routeA);
+        assert(touchPermission(reserved,routeA,true,1)==TouchReady);
+        assert(!touchPermission(reserved,routeA,false,1)&&!touchPermission(reserved,512|Surface,true,1));
+        assert(!touching(reserved|Board));
     }
     auto matrix=CameraMath::Rotation({0,0,0,1});
     Source s{256,1,9622,DeviceSurface::Kind::Monitor,1000};
@@ -38,7 +43,7 @@ static void CheckKeypadTouch(){
         for(int i=0;i<30;++i)assert(!move(i%2?.01f:0,true,i%2?.7f:.3f).down);
         assert(!move(.019f).down&&!move(.001f).down&&move(.001f).down&&!move(0).down);
         assert(move(.02f,true,.5f,false).hand<0&&move(.02f).hand<0&&move(0).hand<0);
-        assert(move(.05f).hand<0&&move(.022f).hand==hand);
+        assert(move(.06f).hand<0&&move(.022f).hand==hand);
         assert(!move(0).down);
         frame.source.tag+=256;
         assert(move(0).hand<0); // new visit cannot inherit a pending click
@@ -48,6 +53,14 @@ static void CheckKeypadTouch(){
         assert(move(.022f).hand==hand);
         frame.tick+=130;assert(move(0).hand<0);
         assert(move(.02f,true,.05f).hand<0&&move(0).hand<0);
+        assert(move(.108f).hand<0&&!state.reserved());
+        assert(move(.08f).hand<0&&!state.reserved());
+        assert(move(.065f).hand<0&&state.reserved());
+        assert(move(.045f).hand==hand&&state.reserved());
+        assert(move(.095f).hand<0&&state.reserved());
+        frame.tips[hand]={};frame.tick+=40;
+        assert(state.step(frame,frame.tick,true).hand<0&&state.reserved());
+        frame.tick+=60;assert(state.step(frame,frame.tick,true).hand<0&&!state.reserved());
     }
     State state;
     Frame frame{s,2000};
@@ -58,5 +71,13 @@ static void CheckKeypadTouch(){
         if(state.step(frame,frame.tick,true).down)++clicks;
     }
     assert(clicks==1);
+    GameMenuPointer::State trigger;
+    trigger.Update(true,true,0,true,false);
+    trigger.Update(true,false,.85f,false,false); // pulled in touch range
+    trigger.Update(true,true,.85f,true,false);
+    assert(!trigger.down&&!trigger.nativeTrigger);
+    trigger.Update(true,true,0,true,false);
+    trigger.Update(true,true,.85f,true,false);assert(trigger.down);
+    printf("PASS %zu-bit keypad priority: approach and withdrawal, dropout, reserved RT, fresh pull, focus and page handoff\n",sizeof(void*)*8);
     printf("PASS %zu-bit keypad touch: both hands, rollover before click, pinned release, repeat, slide, overlap, controls, stale pose, page and tracking loss\n",sizeof(void*)*8);
 }

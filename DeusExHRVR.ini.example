@@ -243,6 +243,11 @@ DeviceSurface=1
 ; Place keypad and dedicated terminal artwork and pointing on the physical device.
 ; 0 restores their floating panel on the next visit. Requires DeviceSurface.
 DeviceKeypadSurface=1
+; Either controller hand can tap a wall keypad. 0 keeps pointing and buttons only.
+; Both options apply the next time you open a device.
+DeviceKeypadTouch=1
+; Set to 0 to disable controller vibration on keypad taps.
+DeviceKeypadHaptics=1
 ; Keep alarm controls on the wall and hand input to the board during hacking.
 ; 0 restores the previous alarm view on the next visit. Requires DeviceSurface.
 DeviceAlarmSurface=1

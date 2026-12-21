@@ -371,7 +371,7 @@ struct Bridge {
             gameRay=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,hud,gx,gy);
         }
         const auto flags=menuGame.pointerEligible;
-        const bool trackedSurface=devicePicture&&(route&DeviceScreen::Surface)&&
+        const bool trackedSurface=devicePicture&&(route&DeviceScreen::Surface)&&!DeviceScreen::touching(flags)&&
             t.rightController.valid&&controller.rightGripTracked;
         // On the board also catch a left-stick move sampled with the trigger,
         // before the game can return the cursor's navigation decision.

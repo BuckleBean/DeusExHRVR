@@ -47,6 +47,8 @@ static bool __fastcall FakeSet(void* movie,void*,const char* path,const Value* v
 static unsigned __fastcall FakeEvent(void*,void*,const void*){++events;return 0x1234abcd;}
 static float __fastcall FakeAdvance(void*,void*,float dt,unsigned flags){Check(dt==.125f&&flags==17,"advance ABI preserves arguments");return .75f;}
 static bool TestForeground(){return true;}
+static bool TestBackground(){return false;}
+static unsigned initialVisibility{};
 static unsigned regA{},regB{},regC{},regD{},regS{},regI{},flagsAfter{};
 __declspec(naked) void VisibilityEnd(){
     __asm mov regA,eax
@@ -65,7 +67,8 @@ __declspec(naked) unsigned RunVisibility(){
     __asm push esi
     __asm push edi
     __asm sub esp,16
-    __asm mov dword ptr [esp+4],0
+    __asm mov eax,initialVisibility
+    __asm mov dword ptr [esp+4],eax
     __asm mov eax,11
     __asm mov ebx,22
     __asm mov ecx,33
@@ -88,6 +91,20 @@ static void NativeChecks(){
         Check(RunVisibility()==unsigned(enabled),"visibility hook selects native or visible continuation with correct stack offset");
         Check(regA==11&&regB==22&&regC==33&&regD==44&&regS==55&&regI==66&&(flagsAfter&1),"visibility hook preserves registers and incoming carry flag");
     }
+    // Initialize the game's local visibility byte to one. A native fallback
+    // would leave it visible, so this exercises the actual hide branch.
+    initialVisibility=1u<<16;
+    DeviceScreen::session.begin();
+    cursorLease.touch(DeviceScreen::session.pointer(),GetTickCount64());
+    Check(CursorDecision()==2&&RunVisibility()==0,"touch hides the cursor even if the game had it visible");
+    Check(regA==11&&regB==22&&regC==33&&regD==44&&regS==55&&regI==66&&(flagsAfter&1),"hide branch preserves registers and carry");
+    cursorForeground=&TestBackground;
+    Check(CursorDecision()==0&&RunVisibility()==1,"other windows retain native visibility");
+    cursorForeground=&TestForeground;
+    DeviceScreen::session.advance();
+    Check(!cursorLease.hidden(GetTickCount64())&&RunVisibility()==1,"page change releases fingertip cursor suppression");
+    cursorLease.touch(0,0);DeviceScreen::session.reset();
+    initialVisibility=0;
     cursorLease.enabled=false;cursorForeground=&Foreground;
 
     image=0x400000;getValue=reinterpret_cast<GetFn>(FakeGet);invokeValue=reinterpret_cast<InvokeFn>(FakeInvoke);dropValue=reinterpret_cast<DropFn>(FakeDrop);

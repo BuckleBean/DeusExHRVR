@@ -174,27 +174,40 @@ inline float __fastcall AdvanceHook(void* movie,void*,float delta,unsigned flags
 // still checks cursor resources and handles software/hardware visibility itself.
 inline void* originalVisibility{};inline void* visibleContinuation{};
 inline bool (*cursorForeground)()=&Foreground;
-inline bool __cdecl WantCursor(){return cursorLease.visible(GetTickCount64())&&cursorForeground();}
+// Native decision, force visible for pointing, or hide only the cursor
+// during keypad touch. Native hit testing and button rollover keep running.
+inline unsigned __cdecl CursorDecision(){
+    const auto now=GetTickCount64();
+    const auto mode=cursorLease.hidden(now)?2u:cursorLease.visible(now)?1u:0u;
+    return mode&&cursorForeground()?mode:0u;
+}
 __declspec(naked) inline void VisibilityHook(){
     __asm pushfd
     __asm pushad
-    __asm call WantCursor
+    __asm call CursorDecision
     __asm test al,al
     __asm jz native
+    __asm cmp al,2
+    __asm je hidden
     __asm popad
     __asm popfd
     __asm mov byte ptr [esp+0ah],1
+    __asm jmp dword ptr [visibleContinuation]
+    __asm hidden:
+    __asm popad
+    __asm popfd
+    __asm mov byte ptr [esp+0ah],0
     __asm jmp dword ptr [visibleContinuation]
     __asm native:
     __asm popad
     __asm popfd
     __asm jmp dword ptr [originalVisibility]
 }
-inline bool lastVisible{};
+inline unsigned lastDecision{};
 inline void TickCursor(){
     if(!cursorLease.enabled.load())return;
-    const bool visible=WantCursor();
-    if(visible!=lastVisible){lastVisible=visible;At<void(__cdecl*)()>(0x81a130)();}
+    const auto decision=CursorDecision();
+    if(decision!=lastDecision){lastDecision=decision;At<void(__cdecl*)()>(0x81a130)();}
 }
 inline bool Install(uintptr_t base,const wchar_t* config){
     keyboardEnabled=GetPrivateProfileIntW(L"VR",L"TerminalKeyboardPointer",1,config)!=0;

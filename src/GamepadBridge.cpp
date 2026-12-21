@@ -1153,15 +1153,22 @@ void MenuTick(unsigned screenReasons) {
             }
         }
     }
-    auto pointer=m;
-    Transport::UnlockMenu(channel);
     const bool holdAB=MenuABHeld(now);
     const bool releasing=KeypadTouch::gesture.phase==KeypadTouch::State::Release;
     const auto& cursor=NativeMenuPointer::cursorState;
-    const auto touch=KeypadTouch::read(device,now,(pointer.pointerEligible&DeviceScreen::TouchReady)&&
-        !pointer.blocked&&!pointer.pointerDown&&DeviceSurface::recent(pointer.hostTick,now)&&
-        NativeMenuPointer::cursorMode&&(!cursor.down||releasing)&&!holdAB&&
+    const bool touchReady=(m.pointerEligible&DeviceScreen::TouchReady)&&!m.blocked&&
+        !m.pointerDown&&DeviceSurface::recent(m.hostTick,now)&&NativeMenuPointer::cursorMode;
+    const auto touch=KeypadTouch::read(touchReady?device:0,now,(!cursor.down||releasing)&&!holdAB&&
         NativeMenuPointer::padInputTick.load()==NativeMenuPointer::padSeen);
+    const auto touchTag=KeypadTouch::gesture.reserved()?device:0u;
+    if(touchTag){
+        // Tell the companion before unlocking. Keep sampling the right aim
+        // privately, but never let it steer or click between fingertip taps.
+        m.pointerEligible=DeviceScreen::reserveTouch(m.pointerEligible);
+        m.pointerActive=m.pointerDown=0;
+    }
+    auto pointer=m;
+    Transport::UnlockMenu(channel);
     const bool finger=touch.hand>=0;
     if(finger){
         sample=touch.sample;
@@ -1176,7 +1183,7 @@ void MenuTick(unsigned screenReasons) {
         if(device!=DeviceScreen::session.pointer())pointer.pointerActive=pointer.pointerDown=0;
     }
     if(!pointer.pointerEligible)menuABTick=0;
-    NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now,holdAB,finger);
+    NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now,holdAB,finger,touchTag);
     if(finger&&!cursor.engaged)KeypadTouch::gesture={};
     if(finger&&touch.down&&cursor.down&&KeypadTouch::haptics)
         KeypadTouch::pulses.fetch_or(1u<<touch.hand,std::memory_order_relaxed);
