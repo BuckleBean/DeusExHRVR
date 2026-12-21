@@ -77,6 +77,7 @@ struct Mesh {
     Cuff cuff[2];
     Section section[2][6]{};
     bool human{};
+    unsigned handStride()const{return human?48:52;}
     unsigned hands()const{return human?14:count==223?21:7;}
     bool hand(unsigned id)const{return human?id==14:id>=hands()&&id<hands()+(count==223?2:3);}
 };
@@ -108,7 +109,10 @@ inline void prepareCuffs(Mesh& m){
         std::map<std::pair<unsigned,unsigned>,unsigned> opposite;
         for(auto [a,b,c]:faces){
             V A=m.nodes[a].rest,B=m.nodes[b].rest,C=m.nodes[c].rest;
-            if(len(A-wrist)+len(B-wrist)+len(C-wrist)>=108)continue;
+            // Include the human transition behind the cuff in both the
+            // panel constraints and the measured crease/area statistics.
+            const float distance=m.human?58.f:36.f;
+            if(len(A-wrist)+len(B-wrist)+len(C-wrist)>=3*distance)continue;
             V center=(A+B+C)*(1.f/3),d=center-wrist;
             V radial=unit(d-axis*dot(d,axis)),normal=cross(B-A,C-A);
             float area=len(normal);
@@ -423,12 +427,14 @@ template<class Read> bool prepareHands(Mesh& m,const uint32_t g[][16],const uint
     const unsigned batch=coat?7:1,first=m.hands();
     const auto data=b[batch];
     const unsigned vertices=data[20],n=data[13]&65535;
-    if(vertices!=(coat?9158u:9359u)||!n||n>m.count||!data[14]||!data[15]||!data[19])return false;
+    const unsigned stride=m.handStride();
+    if(vertices!=(m.human?5720u:coat?9158u:9359u)||!n||n>m.count||(m.human&&n!=42)||
+       !data[14]||!data[15]||!data[19])return false;
     uint32_t fmt[4]{},attrs[32]{};
-    if(!read(data[19],fmt,sizeof fmt)||(fmt[2]&65535)>16||((fmt[2]>>16)&255)!=52||
-       !read(data[19]+16,attrs,(fmt[2]&65535)*8)||!format(attrs,fmt[2]&65535,52))return false;
+    if(!read(data[19],fmt,sizeof fmt)||(fmt[2]&65535)>16||((fmt[2]>>16)&255)!=stride||
+       !read(data[19]+16,attrs,(fmt[2]&65535)*8)||!format(attrs,fmt[2]&65535,stride))return false;
     std::vector<unsigned> bones(n);
-    m.handSource.resize(vertices*52);
+    m.handSource.resize(vertices*stride);
     if(!read(data[14],bones.data(),n*4)||!read(data[15],m.handSource.data(),m.handSource.size()))return false;
     unsigned palm[2]{};
     for(unsigned j=0;j<2;j++){
@@ -437,6 +443,29 @@ template<class Read> bool prepareHands(Mesh& m,const uint32_t g[][16],const uint
         palm[j]=unsigned(it-bones.begin());
     }
     std::vector<int> region(vertices,-1);
+    if(m.human){
+        // Keep the existing weights. Give the curved skin behind the palm
+        // a single coordinate frame by redirecting wrist indices only.
+        for(unsigned k=0;k<3*g[first][5];++k){
+            const unsigned idx=indices[g[first][4]+k];
+            if(idx>=vertices)return false;
+            if(region[idx]>=0)continue;
+            region[idx]=0;
+            auto v=m.handSource.data()+stride*idx;
+            V pos;std::memcpy(&pos,v,12);
+            const int j=pos.x>0,h=j?101:130;
+            const V delta=pos-m.bind[h];
+            if(!(len(delta)<120))return false;
+            if(dot(delta,m.bind[h]-m.bind[h-2])>=0)continue;
+            for(int r=0;r<4;++r)if(v[28+r]){
+                const unsigned id=v[32+r];
+                if(id>=n||(bones[id]!=unsigned(h-1)&&bones[id]!=unsigned(h)))return false;
+                v[32+r]=uint8_t(palm[j]);
+            }
+            m.ridges[j].push_back(idx);
+        }
+        return m.ridges[0].size()==87&&m.ridges[1].size()==87;
+    }
     unsigned changed=0;
     for(unsigned group=first;group<first+2;group++){
         const auto t=g[group];
@@ -516,11 +545,11 @@ template<class Read> bool prepare(Mesh& out,Read read){
     }
     if(gi!=out.ng)return false;
     if(out.human){
-        // Native sleeve and hand share batch 7. Keep both out of the
-        // private buffer and verify the hand used for pass admission.
+        // Native sleeve and hand share batch 7. Only group 14 is drawn.
         if(out.batchOf[13]!=7||out.batchOf[14]!=7||g[13][4]!=42327||g[13][5]!=2462||
            g[14][4]!=49713||g[14][5]!=6748||fingerprint(index.data()+49713,6748*3)!=0xa2401f49u)return false;
-    }else if(!prepareHands(out,g,b,index,read))return false;
+    }
+    if(!prepareHands(out,g,b,index,read))return false;
     const std::span<const Group> groups=out.human?std::span<const Group>(groupsHuman):
         coat?std::span<const Group>(groupsCoat):std::span<const Group>(groupsShirt);
     const std::span<const Run> runs=out.human?std::span<const Run>(runsHuman):
@@ -650,8 +679,18 @@ template<class Read> bool prepare(Mesh& out,Read read){
                 v.rest=v.rest-radial*(.46f*tuck)-along*(10.f*tuck);
             }
         }
-        for(auto& edge:out.edges)edge.length=len(out.nodes[edge.a].rest-out.nodes[edge.b].rest);
+    }else if(out.human){
+        // Tailor the straight sleeve before measuring its panel lengths.
+        // Otherwise relaxation tries to put the excess cloth back into
+        // a shorter space, producing a sharp fold behind the cuff.
+        for(auto& v:out.nodes)if(v.arm){
+            const int h=v.rest.x>0?101:130;
+            const V axis=unit(out.bind[h]-out.bind[h-2]),delta=v.rest-out.bind[h];
+            if(len(delta)<80)
+                v.rest=v.rest-axis*(25.5f*std::clamp((68.f+dot(delta,axis))/76.5f,0.f,1.f));
+        }
     }
+    if(coat)for(auto& e:out.edges)e.length=len(out.nodes[e.a].rest-out.nodes[e.b].rest);
     const unsigned total=out.human?7223:coat?7507:11247;
     sections(out);
     prepareCuffs(out);
@@ -666,7 +705,7 @@ template<class Read> bool prepare(Mesh& out,Read read){
         const V v=node.rest;
         if(node.arm){
             const float distance=len(v-out.bind[v.x>0?101:130]);
-            out.mobility[k]=ramp((distance-35)/20);
+            out.mobility[k]=out.human?ramp((distance-56)/16):ramp((distance-35)/20);
         }else if(v.z>400)out.mobility[k]=.35f*ramp((std::abs(v.x)-35)/20);
     }
     for(const auto& edge:out.edges)
@@ -696,24 +735,56 @@ inline void packDirection(unsigned char* d,V n){
     d[0]=byte(n.x);d[1]=byte(n.y);d[2]=byte(n.z);
 }
 inline V unpack(const unsigned char* d){return {d[0]/127.5f-1,d[1]/127.5f-1,d[2]/127.5f-1};}
-// Transform only the rigid band into palm space. The game's normal hand
-// draw supplies the final palm and finger motion. No shared palette writes.
+// Human skin extends about 17 units behind the palm. Bend that part along
+// a circular arc, keeping its cross sections round. The cloth meets the
+// wrist at the far end of the same arc. Coordinates here are palm-local.
+struct HumanWrist {
+    static constexpr float depth=17.f;
+    V axis,hinge;
+    float angle;
+    HumanWrist(V palm,V forearm):axis(palm),hinge(unit(cross(palm,forearm),basis(palm,{0,0,1}).z)){
+        angle=std::min(76*rad,.65f*std::acos(std::clamp(dot(palm,forearm),-1.f,1.f)));
+    }
+    // Seat the unconnected end just under the lining, including the
+    // shallower points on its uneven edge. Leave exposed skin unchanged.
+    V inset(V v)const{
+        const float z=-dot(v,axis),w=ramp((z-11)/4);
+        return v-(axis*.9f+(v+axis*z)*.06f)*w;
+    }
+    Frame section(float z)const{
+        const float arc=std::clamp(z,0.f,depth),half=.5f*angle*arc/depth;
+        // Chord of the arc. Allow some length on the outside of a bend,
+        // so the skin on the inside still has room to turn.
+        const float chord=arc*(1+.2f*angle)*(half>.0001f?std::sin(half)/half:1.f);
+        const V center=roll(axis,hinge,half)*(-chord);
+        return rotateAbout(Frame{},hinge,2*half).at(axis*(-arc),center);
+    }
+};
+// Transform only the wrist into palm space. The game's normal hand draw
+// supplies the final palm and finger motion. No shared palette writes.
 inline bool handVertices(const Mesh& m,const Pose& p,Bytes& bytes){
     bytes=m.handSource;
     for(int j=0;j<2;j++){
         const int h=j?101:130;
-        const Frame f=p.bone[h].relative(p.bone[h-1]);
+        Frame f=p.bone[h].relative(p.bone[h-1]);
         if(!f.rigid())return false;
+        const auto stride=m.handStride();
+        const V axis=unit(m.bind[h]-m.bind[h-2]);
+        const HumanWrist wrist(axis,f.rotate(axis));
         for(unsigned i:m.ridges[j]){
-            auto v=bytes.data()+52*i;
+            auto v=bytes.data()+stride*i;
             V pos,n;
             std::memcpy(&pos,v,12);std::memcpy(&n,v+16,12);
-            pos=f.apply(pos);n=f.rotate(n);
+            if(m.human){
+                const V delta=wrist.inset(pos-m.bind[h]);
+                f=wrist.section(-dot(delta,axis));
+                pos=m.bind[h]+f.apply(delta);
+            }else pos=f.apply(pos);
+            n=f.rotate(n);
             if(!valid(pos)||!valid(n))return false;
             std::memcpy(v,&pos,12);std::memcpy(v+16,&n,12);
             packDirection(v+12,n);
-            packDirection(v+44,f.rotate(unpack(v+44)));
-            packDirection(v+48,f.rotate(unpack(v+48)));
+            for(unsigned off=stride-8;off<stride;off+=4)packDirection(v+off,f.rotate(unpack(v+off)));
         }
     }
     return true;
@@ -726,7 +797,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
     // Let the wrist turn and the forearm roll around its own long axis.
     Frame band[2][33];
     V restAxis[2],shaft[2],palmAxis[2];float retract[2],extension[2];
-    V bendAxis[2];float fabricBend[2]{};
+    V bendAxis[2],opening[2],tangent[2];float fabricBend[2]{};
 
     for(int j=0;j<2;j++){
         const auto& arm=p.arm[j];
@@ -740,10 +811,13 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
         const float bend=std::acos(std::clamp(dot(shaft[j],palmAxis[j]),-1.f,1.f))/rad;
         retract[j]=std::clamp((bend-35.f)*.16f,0.f,14.f);
         if(m.human){
-            // The open end of the human hand follows the palm. Let the
-            // cuff follow the bend as a unit, leaving roll on the sleeve.
+            const HumanWrist wrist(palmAxis[j],shaft[j]);
+            const auto rim=wrist.section(wrist.depth);
+            opening[j]=rim.apply(palmAxis[j]*(-wrist.depth));
             bendAxis[j]=unit(cross(shaft[j],palmAxis[j]),p.bone[h-1].z);
-            fabricBend[j]=std::min(.90f*bend,100.f)*rad;
+            // Give the thumb web extra room at a deep bend.
+            fabricBend[j]=bend*rad-.92f*wrist.angle;
+            tangent[j]=roll(shaft[j],bendAxis[j],fabricBend[j]);
         }
 
         for(int k=0;k<=32;k++)band[j][k]=rotateAbout(p.bone[h-2],shaft[j],
@@ -773,20 +847,22 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 const auto& lo=band[side][k];const auto& hi=band[side][k+1];
                 V a=unit(lerp(lo.x,hi.x,t-k)),b=lerp(lo.y,hi.y,t-k);
                 rot=basis(a,cross(a,b));
-                // Distribute extension from the joint toward the elbow.
-                // The fabric extends beyond the wrist and needs room to
-                // retract. Its exposed hem follows the shaft as one piece.
-                const float t0=std::clamp((z-wristDepth)/(73-wristDepth),0.f,1.f);
-                const float along=node.sleeve?ramp(t0):t0*(1+.28f*(1-t0));
                 if(m.human){
-                    const float follow=1-ramp((dist-30)/43);
-                    // Keep the fabric behind the thumb and over the open wrist.
-                    // At rest the hem moves 20 units toward the elbow. Split
-                    // the setback between the turning cloth and the palm.
-                    rot=rotateAbout(rot,bendAxis[side],fabricBend[side]*follow);
-                    q=arm.wrist+rot.rotate(delta-restAxis[side]*(3.f*follow))
-                        -palmAxis[side]*(17.f*follow)-shaft[side]*(extension[side]*along);
+                    // Keep each ring round. Follow the lining at the opening
+                    // and ease the centerline and tilt back to the forearm.
+                    constexpr float span=68-HumanWrist::depth;
+                    const float distance=z-HumanWrist::depth;
+                    const float u=std::clamp(distance/span,0.f,1.f);
+                    const V start=opening[side],end=shaft[side]*(-68.f-extension[side]);
+                    const V dir=tangent[side];
+                    const V center=distance<=0?start-dir*distance:
+                        lerp(start,end,u)+(start-end-dir*span)*(.6f*u*(1-u)*(1-u));
+                    rot=rotateAbout(rot,bendAxis[side],fabricBend[side]*(1-u)*(1-.4f*u));
+                    q=arm.wrist+center+rot.rotate(delta+restAxis[side]*z);
                 }else{
+                    // Distribute extension from the joint toward the elbow.
+                    const float t0=std::clamp((z-wristDepth)/(73-wristDepth),0.f,1.f);
+                    const float along=node.sleeve?ramp(t0):t0*(1+.28f*(1-t0));
                     q=arm.joint+rot.rotate(delta+restAxis[side]*wristDepth);
                     q=q-shaft[side]*(extension[side]*along);
                     // The exposed shaft has an uneven edge. Tuck it just inside
@@ -806,7 +882,10 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 const float d=dot(q-arm.wrist,arm.normal);
                 const float sideOfBend=x<143?1.f:-1.f;
                 float delta=sideOfBend*std::max(0.f,4-sideOfBend*(d-16));
-                q=q+arm.normal*(delta*arm.fold*ramp((dist-35)/18)*ramp(std::abs(x-143)/8));
+                // Keep elbow clearance local to the elbow. The hand end
+                // of the fitted human sleeve needs a round cross section.
+                const float give=m.human?ramp((dist-53)/18):ramp((dist-35)/18);
+                q=q+arm.normal*(delta*arm.fold*give*ramp(std::abs(x-143)/8));
             }
         }else{
             // Blend coat panels into the crouching pelvis, preserving the waist.
@@ -1125,6 +1204,12 @@ inline ArmProfile profile(const Mesh& m,const Shape& s,const Arm& a,int side){
         for(int k=0;k<16;k++)if(ring.diameter[k]>0){
             V u=ring.point[k].sample(s.position),v=ring.point[k+16].sample(s.position);
             sum+=len(u-v)/ring.diameter[k];center=center+u+v;count++;
+            // A tilted or folded sleeve can still have long edges. For the
+            // human coat report the narrowest span across the forearm.
+            if(m.human){
+                const float w=len(cross(u-v,unit(a.joint-a.elbow)))/ring.diameter[k];
+                if(out.narrowest<0||w<out.narrowest)out.narrowest=w;
+            }
         }
         if(count<12)continue;
         const float width=sum/count;

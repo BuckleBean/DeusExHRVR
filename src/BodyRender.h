@@ -230,12 +230,15 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
         return FullBodyTrace::EdgeStats{r.count,r.shortened,r.lengthened,r.low,r.high,r.rms()};
     };
     b.elbow=copy(stats.elbow);b.wristBand=copy(stats.wrist);b.other=copy(stats.other);
-    // Human sleeves have no metal shaft, collar or wrist ridges.
-    for(int j=0;!m.human&&j<2;j++){
+    for(int j=0;j<2;j++){
         const auto arm=profile(m,s,p.arm[j],j);
         b.middle[j]=copy(stats.middle[j]);b.offset[j]=arm.offset;
         b.width[j]=arm.width;b.narrowest[j]=arm.narrowest;
         b.tipOffset[j]=arm.tipOffset;b.tipSlide[j]=arm.tipSlide;
+        auto cuff=measureCuff(m.cuff[j],s.position);
+        b.cuff[j]={cuff.panels,cuff.pairs,cuff.underHalf,cuff.over60,
+                   cuff.minimum,cuff.maximum,cuff.crease};
+        if(m.human)continue; // No metal shaft, collar or wrist ridges.
         const int h=j?101:130;
         V along=unit(p.arm[j].wrist-p.arm[j].elbow);
         const V fore=m.bind[h]-m.bind[h-2];
@@ -272,9 +275,6 @@ inline void observeShape(BodyObservation& trace,const Input& in,const Pose& p,co
             }
             b.cuffSetback[j]=setback;
         }
-        auto cuff=measureCuff(m.cuff[j],s.position);
-        b.cuff[j]={cuff.panels,cuff.pairs,cuff.underHalf,cuff.over60,
-                   cuff.minimum,cuff.maximum,cuff.crease};
     }
     if(m.mode==1){
         const V gaze=p.world.local(in.world.y*(-std::cos(in.down*rad))+V{0,0,-std::sin(in.down*rad)});
@@ -330,13 +330,12 @@ inline std::shared_ptr<Packet> makePacket(Input input,uintptr_t model,const Plan
         packed.resize(q->base[b]*stride);
         auto& v=result.vertices[b];packed.insert(packed.end(),v.begin(),v.end());
     }
-    if(!m.human){
-        q->handBase=unsigned((packed.size()+51)/52);
-        packed.resize(q->handBase*52);
-        Bytes hands;
-        if(!handVertices(m,p,hands))return {};
-        packed.insert(packed.end(),hands.begin(),hands.end());
-    }
+    const auto stride=m.handStride();
+    q->handBase=unsigned((packed.size()+stride-1)/stride);
+    packed.resize(q->handBase*stride);
+    Bytes hands;
+    if(!handVertices(m,p,hands))return {};
+    packed.insert(packed.end(),hands.begin(),hands.end());
     SlowFrame::Span bufferTime(SlowFrame::BodyBuffer,input.frame);
     const bool created=immutable(r->device.Get(),q->vertices,D3D11_BIND_VERTEX_BUFFER,packed.data(),packed.size());
     bufferTime.end(unsigned(created),packed.size());
@@ -517,8 +516,6 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
     if(!plan||cmd[3]!=plan->render||cmd[6]<plan->groups||(cmd[6]-plan->groups)%64)return false;
     unsigned id=(cmd[6]-plan->groups)/64;
     if(id>=25||id==plan->hiddenGroups[0]||id==plan->hiddenGroups[1])return false;
-    // The human hand uses its native 48-byte stream and normal hand selector.
-    if(plan->human&&id==plan->groupIds[0])return false;
     const bool hand=id==plan->groupIds[0]||(plan->partCount>1&&id==plan->groupIds[1]);
     if(!hand&&plan->partCount==3&&id==plan->groupIds[2])return false;
     std::shared_ptr<Packet> q;
@@ -538,7 +535,7 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
         if(!device||!state||frame<q->frame||frame-q->frame>1||
            HandOnlyGeometry::Match(cmd[8],frame,&both,&ride)!=plan||!both||ride||
            cmd[5]!=m.batches+96*m.batchOf[id]||(cmd[13]>>8)!=m.original[id])return false;
-        Binding vb;vb.base=q->handBase;vb.bytes=52;vb.buffer=q->vertices.Get();
+        Binding vb;vb.base=q->handBase;vb.bytes=m.handStride();vb.buffer=q->vertices.Get();
         alignas(16) uint32_t batch[24];
         std::memcpy(batch,reinterpret_cast<void*>(cmd[5]),sizeof batch);
         batch[16]=uintptr_t(&vb);
@@ -546,7 +543,7 @@ template<class Draw> bool draw(void* drawable,void* device,void* state,void* str
             alignas(16) uint32_t copy[14];
             std::memcpy(copy,item,sizeof copy);copy[5]=uintptr_t(batch);
             original(copy,dev,st,data,two);
-            BandHud::draws.record(q->cuffs,frame,tracking);
+            if(!m.human)BandHud::draws.record(q->cuffs,frame,tracking);
         };
         return FullBodyTrace::select(drawable,device,state,stream,twice,frame,emit,true);
     }

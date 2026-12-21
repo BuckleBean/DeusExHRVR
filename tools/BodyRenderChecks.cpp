@@ -83,6 +83,33 @@ struct Fixture {
         data.m[101].m[12]=-48;data.m[130].m[12]=48;
     }
 };
+static void checkSleeveBends(const Mesh& m,Input in){
+    // Recreate palms turning out and up as in the two-eye prologue capture.
+    // The open wrist can remain covered even as the whole sleeve folds flat.
+    for(int j=0;j<2;j++)in.palms[j]=Frame{};
+    Gait gait{};Pose p{};
+    assert(solve(m.bind.data(),in,gait,m.mode,p));
+    for(int direction=0;direction<8;direction++){
+        for(int j=0;j<2;j++){
+            int h=j?101:130;
+            auto& arm=p.arm[j];
+            auto shaft=unit(arm.wrist-arm.elbow);
+            auto axis=roll(basis(shaft,{0,0,1}).z,shaft,direction*45*rad);
+            p.bone[h]=rotateAbout(p.bone[h-1],axis,60*rad).at(m.bind[h],arm.wrist);
+        }
+        Shape s{};assert(shape(m,in,p,s));
+        for(int j=0;j<2;j++){
+            auto shaft=unit(p.arm[j].wrist-p.arm[j].elbow);
+            for(const auto& ring:m.section[j])for(int k=0;k<16;k++){
+                const V d=ring.point[k].sample(s.position)-ring.point[k+16].sample(s.position);
+                assert(ring.diameter[k]>0);
+                assert(len(cross(d,shaft))>.72f*ring.diameter[k]);
+            }
+            auto cloth=measureCuff(m.cuff[j],s.position);
+            assert(!cloth.over60&&!cloth.underHalf);
+        }
+    }
+}
 static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context,bool human=false){
     Fixture f(shirt,human);
     assert(f.plan->human==human);
@@ -155,10 +182,16 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context,bool
     assert(observation.elbow.count&&observation.wristBand.count);
     assert(observation.elbow.count+observation.wristBand.count+observation.other.count==observation.tested);
     assert(observation.elbow.rms>0&&observation.wristBand.rms>0);
-    for(int j=0;!human&&j<2;j++){
+    for(int j=0;j<2;j++){
         assert(observation.middle[j].count&&observation.middle[j].rms>0);
         assert(observation.offset[j]>=0&&observation.width[j]>.5f&&observation.width[j]<1.5f);
         assert(observation.narrowest[j]>.5f&&observation.narrowest[j]<=observation.width[j]);
+        if(human){
+            const auto& cuff=observation.cuff[j];
+            assert(cuff.panels>30&&cuff.pairs>20&&cuff.minimum>0&&cuff.crease>=0);
+            assert(observation.narrowest[j]>.8f);
+            continue;
+        }
         assert(observation.tipOffset[j]>=0&&observation.tipOffset[j]<4);
         assert(std::abs(observation.tipSlide[j])<(shirt?2.f:17.f));
         assert(observation.jointSpan[j]<.01f);
@@ -199,12 +232,13 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context,bool
     assert(!BandHud::draws.seenPose); // admitted but no hand draw yet
     assert(m.human==human);
     if(human){
-        assert(!packet.cuffs.mode&&m.handSource.empty()&&m.hands()==14&&m.ng==15);
+        assert(!packet.cuffs.mode&&m.handSource.size()==5720*48&&m.hands()==14&&m.ng==15);
         assert(!m.part[12].count&&!m.part[13].count&&!m.part[14].count);
         assert(m.part[4].count&&m.part[11].count);
         assert(m.indices.size()==3*(style==2?7223u:2600u));
         for(auto index:m.batch[m.part[11].batch].nodes)assert(std::abs(m.nodes[index].rest.x)<190);
         assert(m.part[9].count==(style==2?2265u:0u));
+        checkSleeveBends(m,in);
         f.live[13][2]=0;
         assert(!masksFor(packet,ptr(f.instance))&&!packet.instance);
         assert(sample.humanCount==4&&std::string(sample.humanEvents[3].status)=="activeMask");
@@ -221,6 +255,37 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context,bool
     D3D11_MAPPED_SUBRESOURCE map{};
     assert(SUCCEEDED(context->Map(copy.Get(),0,D3D11_MAP_READ,0,&map)));
     if(human){
+        // The original batch also contains native sleeves. Only the skin
+        // behind the palm may change. Compare all other bytes with the mesh.
+        assert(readDesc.ByteWidth==packet.handBase*48+m.handSource.size());
+        const auto data=static_cast<const uint8_t*>(map.pData)+48*packet.handBase;
+        const auto batch7=reinterpret_cast<const unsigned*>(m.batches+7*96);
+        const auto source=reinterpret_cast<const uint8_t*>(batch7[15]);
+        const auto bones=reinterpret_cast<const unsigned*>(batch7[14]);
+        std::vector<bool> moved(5720);
+        for(int j=0;j<2;j++){
+            const int h=j?101:130;
+            assert(m.ridges[j].size()==87);
+            const V axis=unit(m.bind[h]-m.bind[h-2]);
+            const auto palm=skinFrame(f.data.m[h]);
+            const auto e=observation.joint[j][1];
+            const V line=palm.local(unit(palm.apply(m.bind[h])-V{e.x,e.y,e.z}));
+            const HumanWrist arc(axis,line);
+            for(unsigned i:m.ridges[j]){
+                assert(i<5720&&!moved[i]);moved[i]=true;
+                const auto v=data+i*48;auto orig=source+i*48;
+                V pos,actual,n;
+                std::memcpy(&pos,orig,12);std::memcpy(&actual,v,12);std::memcpy(&n,v+16,12);
+                const V delta=pos-m.bind[h];
+                const float z=-dot(delta,axis);
+                assert(z>0&&z<20&&std::abs(len(n)-1)<.002f);
+                const V fitted=arc.inset(delta);
+                assert(len(actual-m.bind[h]-arc.section(-dot(fitted,axis)).apply(fitted))<.01f);
+                assert(!std::memcmp(orig+28,v+28,4)&&!std::memcmp(orig+36,v+36,4));
+                for(unsigned k=0;k<4;k++)if(v[28+k])assert(bones[v[32+k]]==unsigned(h));
+            }
+        }
+        for(unsigned i=0;i<5720;i++)if(!moved[i])assert(!std::memcmp(source+i*48,data+i*48,48));
         // Test the final uploaded sleeve, including cloth relaxation. Its
         // leading edge should sit between the hand opening and palm pivot.
         const unsigned ba=m.part[4].batch;
@@ -344,21 +409,16 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context,bool
             auto handDraw=[&](void* item,void*,void*,void*,bool two){
                 const auto words=static_cast<unsigned*>(item);
                 assert(two&&words[3]==m.render&&words[8]==palette);
-                if(human){
-                    assert(words[5]==m.batches+7*96);
-                    count+=words[13]>>8;
-                    return;
-                }
                 const auto vb=reinterpret_cast<Binding*>(reinterpret_cast<unsigned*>(words[5])[16]);
-                assert(vb->handle()==packet.vertices.Get()&&vb->baseVertex()==packet.handBase&&vb->stride()==52);
+                assert(vb->handle()==packet.vertices.Get()&&vb->baseVertex()==packet.handBase&&vb->stride()==(human?48:52));
                 const auto group=reinterpret_cast<unsigned*>(words[6]);
                 assert(group[5]==words[13]>>8);
                 count+=group[5];
             };
             if(human){
-                assert(!draw(cmd,context,context,context,true,frame,handDraw,200));
-                assert(Trace::select(cmd,context,context,context,true,frame,handDraw));
+                assert(draw(cmd,context,context,context,true,frame,handDraw,200));
                 assert(count==6748&&!BandHud::draws.current(frame,200,style));
+                handMask|=1u<<j;
                 continue;
             }
             assert(draw(cmd,context,context,context,true,frame,handDraw,200));
