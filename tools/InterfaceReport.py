@@ -20,6 +20,7 @@ OPS=dict(zip([12,13,20,21,38,39,40,41,42,46,47,48,50,51,52,53,54,57,58],
              'indexed draw indexedInstanced instanced auto indexedIndirect indirect dispatch dispatchIndirect '
              'region copy update clearColor clearUint clearFloat clearDepth mips resolve commandList'.split()))
 KINDS='other scene hand body board monitor panel notice light shadow finish'.split()
+DEPTH='overlay applied noPlayer wrongProjection nativeState noColor wrongSurface wrongViewport unavailable noPlane'.split()
 
 def image(path,w,h,rgba,linear=False):
     if len(rgba)!=w*h*4:raise ValueError('Invalid image size')
@@ -57,6 +58,8 @@ def events(h,raw):
         row['effect']=f"{row['high']:08x}{row['shader']:08x}"
         row['operation']=OPS.get(row['op'],'unknown')
         row['category']=KINDS[row['kind']] if row['kind']<len(KINDS) else 'unknown'
+        if row['op']<=40 and row['flags']&4:
+            row['category']='newspaper' if h[7]&512 else 'reader'
         row['change']=row['darker']=''
         a,b=row['before'],row['after']
         if h[17]==1 and a and b:
@@ -92,6 +95,13 @@ def report(folder,pid,out=None):
             print(name,'reason',h[6],'flags/pages',h[20:22],'at',h[11],'ms, events',len(draws),
                   'lost/contended',h[14],h[19],'strips/light/skipped/status',h[15],h[26],h[16],h[17],
                   'darkened rows',sum(bool(r['darker']) for r in draws),dict(count))
+            if h[6] in (50,51):
+                for eye in (1,2):
+                    pages=[r for r in draws if r['category']=='newspaper' and r['eye']==eye]
+                    outcome=Counter(DEPTH[r['decision']] if r['decision']<len(DEPTH) else 'unknown'
+                                    for r in pages if r['blend']&7)
+                    print('  newspaper eye',eye,'color depth',dict(outcome),
+                          'non-color',sum(not (r['blend']&7) for r in pages))
             if h[28] or h[29] or any(r['op']==53 and r['count'] for r in draws):
                 kept=[r for r in draws if r['op']==53 and r['decision']==1]
                 print('  hidden board primitives L/R',h[28:30],'depth clears converted to stencil only',
@@ -111,7 +121,7 @@ def report(folder,pid,out=None):
                 if out:image(out/(name+'-eyes.png'),1024,512,raw[128:],h[11] in (29,91))
     for key in sorted((set(planned)|seen)-received):print('Missing image for frame/ticket',key)
     for key in sorted(set(planned)-seen):
-        if key[1]<=24:print('Missing draw file for frame/ticket',key)
+        if key[1] not in (25,26):print('Missing draw file for frame/ticket',key)
     if not planned and not seen and not received:print('No matching samples')
     return planned,seen,received
 

@@ -44,6 +44,16 @@ int main(){
         p.next(n*30000+28000,64,0,0);p.next(n*30000+29000,64,0,0);
     }
     assert(p.used==limit&&p.hacks==10&&p.menus==4&&p.devices==5&&p.other==5);
+    const unsigned paper=64|newspaper;
+    assert(!p.next(910000,64,0,0)&&!p.next(911000,64,0,0)&&!p.news);
+    assert(!p.next(912000,paper,0,0)&&!p.next(912649,paper,0,0));
+    assert(p.next(912650,paper,0,0)==50&&!p.next(914049,paper,0,0));
+    assert(p.next(914050,paper,0,0)==51&&!p.next(916100,paper,0,0));
+    assert(p.news==2&&p.used==limit&&p.other==5);
+    Plan early;
+    assert(!early.next(0,paper,0,0)&&early.next(670,paper,0,0)==50);
+    assert(!early.next(700,0,0,0)&&!early.next(800,paper,0,0));
+    assert(early.next(1450,paper,0,0)==51&&!early.used&&!early.other);
     ComPtr<ID3D11Device> dev;ComPtr<Context> c;
     assert(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
         D3D11_SDK_VERSION,&dev,nullptr,&c)));
@@ -128,5 +138,17 @@ int main(){
     assert(frame(302,450,32,true)==armed+2&&!live());
     assert(frame(303,800,32,true)==armed&&live());
     assert(frame(304,850,32,false)==0&&!live()&&!recorder.slots[0].staging);
-    printf("PASS 19 methods, 340 events, 2 eyes, unlabelled, copies, late indexed draw, 24 shot limit, overflow, off. WARP CPU %.3f -> %.3f ms\n",baseline,elapsed);
+    assert(frame(305,900,paper,true)==armed&&!live());
+    for(unsigned i=0;i<2;++i){
+        auto at=1550+1400*i;
+        assert(frame(306+i*2,at,paper,true)==armed&&live());
+        auto header=recorder.active->shot->header.word;
+        assert(header[3]==firstNews+i&&header[6]==50+i);
+        label(i,0,5,DeviceBoardDepth::Applied);
+        c->Draw(3,0);
+        assert(recorder.active->shot->events[0].decision==DeviceBoardDepth::Applied);
+        assert(frame(307+i*2,at+10,paper,true)==armed+firstNews+i&&!live());
+    }
+    assert(!frame(310,3100,paper,false)&&!live());
+    printf("PASS 19 methods, 340 events, 2 eyes, unlabelled, copies, late indexed draw, 24 ordinary and 2 newspaper shots, overflow, off. WARP CPU %.3f -> %.3f ms\n",baseline,elapsed);
 }

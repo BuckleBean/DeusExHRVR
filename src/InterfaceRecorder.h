@@ -423,7 +423,8 @@ inline unsigned present(Context* c,unsigned frame,unsigned flags,unsigned pages,
     const auto reason=r.plan.next(now,flags,pages,boards);
     if(reason){
         for(auto& a:r.slots)if(!a.shot){
-            auto h=a.file.open(L"draw",GetCurrentProcessId(),frame+1,r.plan.used,sizeof(Shot));
+            const unsigned id=reason>=50?firstNews+reason-50:r.plan.used;
+            auto h=a.file.open(L"draw",GetCurrentProcessId(),frame+1,id,sizeof(Shot));
             if(!h)break;
             a.shot=reinterpret_cast<Shot*>(h);a.owner=c;
             h->word[6]=reason;h->word[7]=flags;h->word[8]=pages;h->word[9]=r.hooks;

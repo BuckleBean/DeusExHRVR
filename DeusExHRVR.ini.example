@@ -253,7 +253,8 @@ DeviceFlatCode=1
 ; No text, images, poses or input. Read at each live device entry.
 DeviceStatusLog=0
 ; Automatic local stereo interface pictures and draw history. May include
-; visible passwords and game text. Under 135 MiB per run. Polled each second.
+; visible passwords and game text. Includes two dedicated newspaper samples.
+; Under 145 MiB per run. Polled each second.
 InterfaceCapture=0
 ; Temporary numeric device placement and input trace. Read at each live device entry.
 DeviceTrace=0
@@ -766,7 +767,9 @@ ReaderFist=1
 ; With ReaderFist=1, that hand pinches the page's corner between thumb (in front) and index finger
 ; (behind), the other fingers closed. 0 = the closed fist, the corner at the thumb's tip.
 ReaderPinch=1
-; Slide the pinched page this many mm toward the hand so its corner covers the thumb tip (0-60).
+; Check hand depth on the held newspaper. 0 restores the overlay on the next opening.
+ReaderNewsDepth=1
+; Slide the pinched page this many mm toward the hand (0-60).
 ; 0 = off: the corner stops at the thumb.
 ReaderPinchOverlapMm=10
 ; The reader's button prompts sit just below the page, on the side away from the hand holding it, and

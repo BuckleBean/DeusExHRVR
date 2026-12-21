@@ -76,7 +76,7 @@ struct Stereo {
         if((stamp&0xffff0000u)!=armed)return nullptr;
         if(!attempted){attempted=true;initError=init(dev);}
         const auto id=stamp&65535u;
-        if(!id||id>limit+2)return nullptr;
+        if(!id||id>lastTicket)return nullptr;
         for(auto& q:queue)if(!q.header){
             q.header=q.file.open(L"eyes",game,frame,id,sizeof(Pair));
             return q.header?&q:nullptr;

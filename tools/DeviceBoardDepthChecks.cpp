@@ -1,5 +1,6 @@
 // Standalone D3D11 WARP checks. No hooks, game or headset.
 #include "../src/DeviceBoardDepth.h"
+#include "../src/CameraMath.h"
 #include <d3dcompiler.h>
 #include <cstdio>
 #include <cstdlib>
@@ -24,6 +25,33 @@ static void math(){
     assert(comparisons==1640&&!align(hand,hand,mapped)&&!align(board,board,mapped));
     assert(!align(hand,{1,NAN},mapped)&&!align({.1f,0},board,mapped)&&!align(hand,{1,-1},mapped));
     printf("PASS %u distances, board depth %.8f to %.8f\n",comparisons,mapped.MinDepth,mapped.MaxDepth);
+}
+// The newspaper uses a tilted grip and the movie may have a non-unit W.
+// The same plane must win the comparison on both sides of the pinch.
+static void newspaper(unsigned eye){
+    Transport::Tracking t{};t.head.orientation.w=1;
+    auto& e=t.eyes[eye];e.pose.orientation.w=1;e.pose.position.x=eye?.032f:-.032f;
+    e.left=e.down=-.72f;e.right=e.up=.75f;
+    for(bool left:{false,true}){
+        Transport::Pose grip{};grip.position={left?-.28f:.28f,-.25f,-.54f};
+        grip.orientation={std::sin(.64f),0,0,std::cos(.64f)};
+        CameraMath::Matrix page;
+        assert(CameraMath::HandPageClipTransform(t,eye,grip,left,-.8f,-2.3f,.8f,.9f,.42f,
+            {-.0841f,-.049f,-.0279f},.015f,page));
+        auto movie=CameraMath::Rotation({0,0,0,1});
+        movie.m[11]=-1;movie.m[15]=10635;
+        auto projected=CameraMath::Multiply(movie,page);
+        auto before=projected;
+        assert(renderer.prepare(key,eye,316,movie.m,projected.m).result==Applied);
+        for(int i=0;i<16;i++)if(i%4!=2)assert(before.m[i]==projected.m[i]);
+        for(float y:{-2.3f,.9f})for(float z:{0.f,160.f}){
+            const auto m=projected.m;
+            float w=10635-z,distance=y*page.m[7]+page.m[15];
+            float depthZ=(y*w*m[6]+z*m[10]+m[14])/(y*w*m[7]+z*m[11]+m[15]);
+            assert(depth(hand,(distance-.002f)/.0254f)<depthZ);
+            assert(depth(hand,(distance+.002f)/.0254f)>depthZ);
+        }
+    }
 }
 int main(){
     _set_error_mode(_OUT_TO_STDERR);
@@ -102,6 +130,7 @@ int main(){
             renderer.observe(ctx.Get(),eye);draw(0,0,0,32,32);draw(1,32,0,64,32);
         }
         assert(!scene.key.tag);
+        newspaper(eye);
         Scope boardScope(key);
         auto apply=[&](){return renderer.apply(ctx.Get(),eye,board);};
         ctx->OMSetDepthStencilState(native.Get(),1);
@@ -182,5 +211,6 @@ int main(){
         renderer.reset();assert(renderer.apply(ctx.Get(),1-eye,board)==NoPlayer);
     }
     renderer.reset();
+    puts("PASS tilted newspaper, both grips and eyes, perspective movie, 2 mm nearer and farther");
     puts("PASS WARP 32768 pixels, board and late panels, both eyes, front/behind, stencil, on/off, state restoration and rejection cases");
 }

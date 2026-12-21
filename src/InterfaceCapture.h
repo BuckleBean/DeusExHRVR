@@ -7,6 +7,9 @@
 // Use a new file for each shot so the 32-bit game never maps a whole session.
 namespace InterfaceCapture {
 constexpr unsigned magic=0x31434649, armed=0x49430000, limit=24;
+// Tickets 25 and 26 remain Inventory previews. Newspaper draws and their
+// matching previews use 27 and 28 even after every other budget is spent.
+constexpr unsigned newspaper=512u, firstNews=limit+3, lastTicket=firstNews+1;
 constexpr unsigned rows=12288, lines=768, points=320, side=512;
 struct Header { unsigned word[32]; };
 struct Mapping {
@@ -37,18 +40,27 @@ struct Mapping {
 // changes in primitive count are triggers, never assertions about a window.
 struct Plan {
     unsigned previous=~0u,used{},hacks{},menus{},devices{},other{},stage{},baseline{};
+    unsigned news{};
     ULONGLONG start{},last{},lastHack{};
     bool departed{},changed{};
     unsigned next(ULONGLONG now,unsigned flags,unsigned pages,unsigned boards){
-        if(used>=limit)return 0;
+        if(used>=limit&&news>=2)return 0;
         // Ignore overlapping device movies as long as hacking stays open.
-        const unsigned key=(flags&32)?32u:(flags&511)|(((pages&16)?16u:pages)<<10);
+        const unsigned key=(flags&32)?32u:(flags&1023)|(((pages&16)?16u:pages)<<10);
         const bool edge=key!=previous;
         if(edge){
             departed=previous!=~0u&&(previous&1);
             start=now;stage=baseline=0;changed=false;previous=key;
         }
         const auto age=now-start;
+        if(flags==(64u|newspaper)){
+            if(news<2&&age>=(stage?2050u:650u)){
+                ++stage;
+                return 50+news++;
+            }
+            return 0;
+        }
+        if(used>=limit)return 0;
         unsigned reason=0;
         if(flags&32){
             // First complete frame, settled panel, then stable content.

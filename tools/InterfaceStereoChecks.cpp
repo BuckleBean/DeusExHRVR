@@ -11,7 +11,7 @@ int main(){
     Stereo s;
     auto next=[&](unsigned t){return s.begin(dev.Get(),c.Get(),t,112,200);};
     assert(!next(0)&&!s.attempted&&!next(armed)&&s.attempted&&SUCCEEDED(s.initError));
-    assert(!next(armed|27));
+    assert(!next(armed|(lastTicket+1)));
     for(unsigned i=0;i<4;++i){
         D3D11_TEXTURE2D_DESC d{};
         d.Width=256;d.Height=128;d.MipLevels=d.SampleDesc.Count=1;d.ArraySize=2;
@@ -22,7 +22,8 @@ int main(){
         D3D11_SUBRESOURCE_DATA data[2]={{a.data(),4*d.Width,0},{b.data(),4*d.Width,0}};
         ComPtr<ID3D11Texture2D> tex;
         assert(SUCCEEDED(dev->CreateTexture2D(&d,data,&tex)));
-        auto q=next(armed+i+1);assert(q);
+        const auto ticket=i<2?i+1:firstNews+i-2;
+        auto q=next(armed|ticket);assert(q&&q->header->word[3]==ticket);
         assert(SUCCEEDED(s.record(*q,dev.Get(),c.Get(),tex.Get())));
         Stereo::finish(q,S_OK,2,17,0,1,3,887,false,0);
         ComPtr<ID3D11ComputeShader> old;c->CSGetShader(&old,nullptr,nullptr);
