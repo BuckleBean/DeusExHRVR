@@ -108,6 +108,7 @@
 #include "FrameTiming.h"
 #include "SlowFrameGpu.h"
 #include "SlowFrameDetail.h"
+#include "RenderPrep.h"
 #include "IndependentTracking.h"
 #include "SaveNotices.h"
 #include "WaterEffects.h"
@@ -8037,7 +8038,10 @@ void __fastcall InstanceFlushHook(void* self,void*){
              (uiDrawing?8u:0u)|(drawing.deviceTag?16u:0u);
     }
     // Sample the existing seven-buffer upload path on every fourth frame.
-    if(SlowFrame::live()&&!(SlowFrame::offered&3)){
+    const auto token=SlowFrame::live();
+    if(SlowFrame::Prep::active){
+        SlowFrame::Prep::flush(state,[&]{InstanceBuffer::flush(state,frame,draw);});
+    }else if(token&&!(SlowFrame::offered&3)&&!SlowFrame::targeted(token)){
         const unsigned before=SlowFrame::Detail::active?SlowFrame::Detail::dirty(state):0;
         const auto start=SlowFrame::now();
         InstanceBuffer::flush(state,frame,draw);
@@ -8069,6 +8073,7 @@ DeviceBoardDepth::Key ReaderDepthKey(const Snapshot& s){
 }
 #endif
 void __fastcall RenderStateHook(void* self,void*) {
+    if(SlowFrame::Prep::active)SlowFrame::Prep::stateBegin(uintptr_t(_ReturnAddress())-base+0x400000);
     SlowFrame::Detail::State cost(static_cast<unsigned char*>(self));
 #if defined(_M_IX86)
     if(DeviceBoardDepth::pendingReaderMask.key.tag)DeviceBoardDepth::pendingReaderMask={};
@@ -8209,6 +8214,7 @@ void __fastcall RenderStateHook(void* self,void*) {
     // copy so subsequent draws/eyes cannot accumulate the eye transform.
     if(instance){memcpy(instance,saved.m,64);state[0x5c8]=1;state[0x1c]=1;}
     if(skyConstants){memcpy(skyConstants,savedSky.m,64);state[0x5c4]=1;state[0x1c]=1;}
+    if(SlowFrame::Prep::active)SlowFrame::Prep::stateEnd();
 }
 void __fastcall UniformsHook(void* self,void*) {
     originalUniforms(self);
@@ -9596,6 +9602,14 @@ void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* st
     SlowFrame::Detail::Model cost(twice);
     auto frame=frameId.load();
 #if defined(_M_IX86)
+    if(SlowFrame::Prep::active)
+        SlowFrame::Prep::model(uintptr_t(_ReturnAddress())-base+0x400000,stream&&!twice);
+    if(ModelFilter::unrelated(self,DiagnosticOptions::hands||FullBodyTrace::sampling(frame))){
+        if(cost.bucket&&stream)++cost.bucket->n[SlowFrame::Detail::Misses];
+        cost.emit(0,[&]{originalModelDraw(self,device,state,stream,twice);});
+        if(SlowFrame::Prep::active)SlowFrame::Prep::forwarded(true);
+        return;
+    }
     // Count only selected draws actually forwarded. Extra body geometry
     // has a private render descriptor, hand runs retain the original.
     const auto emit=[&](void* item,void* dev,void* st,void* data,bool both){
@@ -9627,6 +9641,7 @@ void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* st
     if(!FullBodyTrace::select(self,device,state,stream,twice,frame,emit,false,cost.bucket?&missed:nullptr)) {
         if(missed)++cost.bucket->n[SlowFrame::Detail::Misses];
         cost.emit(0,[&]{originalModelDraw(self,device,state,stream,twice);});
+        if(SlowFrame::Prep::active)SlowFrame::Prep::forwarded(false);
         if(DiagnosticOptions::hands)HandDrawDiagnostic::Observe(self,stream,twice,frame);
     }
 }
@@ -9752,7 +9767,9 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     if(drawTime.token)drawTime.frame=frameId.load()+1;
     const bool gpuDraw=drawTime.token&&SlowFrame::gpu.beginDraw(drawTime.frame-1,drawTime.seq,scopeLensProbe);
     SlowFrame::Detail::Scene costScene(scopeLensPass);
+    SlowFrame::Prep::startScene(drawing.active,scopeLensPass);
     originalDraw(self,pass,other);
+    SlowFrame::Prep::endScene(drawing.active?drawnEyes&3:0);
     costScene.end(drawing.active?drawnEyes&3:0);
     if(gpuDraw)SlowFrame::gpu.endDraw(drawnEyes);
     drawTime.end((pass<<8)|(drawnEyes&3));
@@ -9789,7 +9806,15 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     drawing=previous;drawnEyes=previousEyes;
 }
 void __fastcall MatricesHook(void* self,void*) {
-    if(!uiDrawing){originalMatrices(self);return;}
+    if(!uiDrawing){
+        if(SlowFrame::Prep::active&&SlowFrame::Prep::chain.last){
+            SlowFrame::Prep::matrixBegin(uintptr_t(_ReturnAddress())-base+0x400000);
+            originalMatrices(self);
+            SlowFrame::Prep::matrixEnd();
+        }else originalMatrices(self);
+        return;
+    }
+    if(SlowFrame::Prep::active)SlowFrame::Prep::chain={};
     auto state=static_cast<unsigned char*>(self);
     auto& overrideMatrix=*reinterpret_cast<float**>(state+0x540);
     auto saved=overrideMatrix;

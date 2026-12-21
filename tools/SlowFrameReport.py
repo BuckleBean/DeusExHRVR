@@ -16,7 +16,8 @@ Record = namedtuple("Record", "serial kind thread flags frame sequence start end
 NAMES = ("_ Camera Original CameraLock Actor Skeleton PoseLock Hand Body SceneCreate "
          "SceneDraw Offer Acquire Copy Flush Release Event Mirror Desktop Uploads GpuScene "
          "GpuCopy GpuMissing Trigger Seal Begin Stop CameraTail SceneLock GpuReady BodyBuffer PlayerEntry "
-         "DrawWork DrawTime BufferWork BufferGroup DrawSummary GpuEye DrawPaths").split()
+         "DrawWork DrawTime BufferWork BufferGroup DrawSummary GpuEye DrawPaths "
+         "PrepCounts PrepModel PrepUpload PrepSummary").split()
 MISSING = "_ unsupported pending disjoint invalid overflow noScene scopeProbe wrongThread".split()
 
 
@@ -79,6 +80,105 @@ GROUPS = ("other", "eye1", "eye2", "scope")
 
 def unpack_pair(value):
     return value & 0xffffffff, value >> 32
+
+
+PREP = ("PrepCounts", "PrepModel", "PrepUpload", "PrepSummary")
+UPLOADS = ("first256", "later", "mixed", "other")
+BUCKETS = ("under300ns", "300to600ns", "600to1000ns", "1to2us", "2to5us", "over5us")
+
+
+def prep_frames(rows):
+    """Emit only complete matched first-view pairs. All times are raw sampled ticks."""
+    pending = defaultdict(list)
+    for r in rows:
+        if r.kind in PREP:
+            pending[r.thread, r.frame, r.sequence, r.start].append(r)
+    for (thread, frame, seq, _), items in pending.items():
+        index = {(r.kind, r.flags): r for r in items}
+        summaries = [r for r in items if r.kind == "PrepSummary"]
+        if not seq or len(summaries) != 1 or len(index) != len(items) or frame % 4 != 1:
+            continue
+        h = summaries[0]
+        buffers = bool(h.flags & 1)
+        if h.flags & ~15 or buffers != bool(frame & 4) or h.cycles0 != frame//8 % (17 if buffers else 31):
+            continue
+        if len(items) != (11 if buffers else 7):
+            continue
+        pair = []
+        try:
+            for eye in (1, 2):
+                c = index["PrepCounts", eye]
+                out = dict(thread=thread, frame=frame, sequence=seq, eye=eye, buffers=int(buffers),
+                           filter=int(bool(h.flags & 2)), scope=int(bool(h.flags & 4)),
+                           capture=int(bool(h.flags & 8)), phase=h.cycles0, models=c.cycles0,
+                           early=c.cycles1, fallback=c.cpu0, states=c.cpu1, calls=c.a, eligible=c.b)
+                if out["early"]+out["fallback"] > out["models"] or c.b > c.cycles0:
+                    break
+                if buffers:
+                    count = 0
+                    for j, key in enumerate(UPLOADS):
+                        row = index["PrepUpload", eye | (j << 2)]
+                        n, samples = unpack_pair(row.cycles0)
+                        bins = unpack_pair(row.cpu1)+unpack_pair(row.a)+unpack_pair(row.b)
+                        if (samples != sum(bins) or samples != (n+16-(-h.cycles0 % 17))//17
+                                or row.cpu0 > row.cycles1 or not samples and row.cycles1):
+                            raise ValueError
+                        count += n
+                        out.update({key+"_"+k: v for k, v in zip(
+                            ("count", "samples", "ticks", "peak")+BUCKETS,
+                            (n, samples, row.cycles1, row.cpu0)+bins)})
+                    if count != c.a or out["first256_count"] != min(256, count-out["mixed_count"]-out["other_count"]):
+                        break
+                else:
+                    v, m = index["PrepModel", eye], index["PrepModel", eye | 4]
+                    if (v.cycles0 > min(c.b, out["early"]+out["fallback"]) or
+                            v.a+m.cycles0 > v.cycles0 or m.a or m.b):
+                        break
+                    out.update(timed=v.cycles0, before_state=v.cycles1, state=v.cpu0, after_state=v.cpu1,
+                               direct_gaps=v.a, direct_ticks=v.b, matrix_gaps=m.cycles0,
+                               before_matrix=m.cycles1, matrix=m.cpu0, after_matrix=m.cpu1)
+                pair.append(out)
+        except (KeyError, ValueError):
+            continue
+        if len(pair) == 2:
+            yield from pair
+
+
+def describe_prep(rows, hz):
+    pairs = list(prep_frames(rows))
+    if not pairs:
+        return
+    print("  First scene per eye. Raw sampled means in ns, no extrapolation or timer subtraction.")
+    for enabled in sorted({v["filter"] for v in pairs}):
+        for eye in (1, 2):
+            a = [v for v in pairs if v["eye"] == eye and v["filter"] == enabled
+                 and not v["scope"] and not v["capture"]]
+            if not a:
+                continue
+            def total(key):
+                return sum(x.get(key, 0) for x in a)
+            print(f"  Eye {eye}, filter {enabled}, {len(a)} frames, {total('models')} models,"
+                  f" {total('early')} early, {total('fallback')} full-check forwards")
+            for key, stages in (("timed", ("before_state", "state", "after_state")),
+                                ("matrix_gaps", ("before_matrix", "matrix", "after_matrix")),
+                                ("direct_gaps", ("direct_ticks",))):
+                n = total(key)
+                if n:
+                    print(f"    {n} {key}", *(f"{k}={1e9*total(k)/hz/n:.1f}" for k in stages))
+            for key in UPLOADS:
+                n = total(key+"_samples")
+                if n:
+                    print(f"    {key} {n}/{total(key+'_count')},"
+                          f" mean {1e9*total(key+'_ticks')/hz/n:.1f} ns,"
+                          f" >=2 us {total(key+'_2to5us')+total(key+'_over5us')}")
+
+
+def export_prep(path, banks, hz):
+    data = [dict(bank=name, qpc_hz=hz, **v) for name, rows in banks.items() for v in prep_frames(rows)]
+    with path.open("x", newline="") as f:
+        writer = csv.DictWriter(f, list(dict.fromkeys(k for v in data for k in v)))
+        writer.writeheader()
+        writer.writerows(data)
 
 
 def detail_frames(rows, hz):
@@ -276,7 +376,7 @@ def describe(name, rows, hz):
             ready[r.flags] += 1
         elif r.kind == "GpuMissing":
             missing[MISSING[r.flags] if r.flags < len(MISSING) else "unknown"] += 1
-        elif r.kind in DETAIL:
+        elif r.kind in DETAIL or r.kind in PREP:
             continue
         elif r.kind == "GpuEye":
             if r.b and r.sequence and r.flags in (1, 2):
@@ -304,6 +404,7 @@ def main():
     p.add_argument("file", type=Path)
     p.add_argument("--csv", type=Path)
     p.add_argument("--draw-csv", type=Path, help="new decoded per-eye detail file")
+    p.add_argument("--prep-csv", type=Path, help="new file of matched first-view RenderPrepLog samples")
     args = p.parse_args()
     meta, banks = read(args.file)
     print(meta)
@@ -311,6 +412,9 @@ def main():
     for name, rows in banks.items():
         describe(name, rows, meta["hz"])
         describe_detail(rows, meta["hz"])
+        describe_prep(rows, meta["hz"])
+    if args.prep_csv:
+        export_prep(args.prep_csv, banks, meta["hz"])
     if args.draw_csv:
         export_detail(args.draw_csv, banks, meta["hz"])
     if args.csv:

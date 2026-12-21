@@ -69,3 +69,37 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
     with f.open(newline='') as fp: old,_,new,_ = csv.DictReader(fp)
     assert old["model_depth_write_small"]=="" and new["unpaired_large"]=="2"
 print("PASS path totals, unavailable origins, corrupt rows and mixed-generation CSV")
+
+for buffers in (False,True):
+    rows=[]
+    for eye in (1,2):
+        add("PrepCounts",eye,80,67,10,92,290,0 if buffers else 80)
+        if buffers:
+            for j,n in enumerate((256,14,10,10)):
+                samples=(n+16)//17
+                add("PrepUpload",eye|(j<<2),pair(n,samples),samples*3,3,pair(0,samples),0,0)
+        else:
+            add("PrepModel",eye,2,5,10,20,1,3)
+            add("PrepModel",eye|4,1,2,3,5,0,0)
+    add("PrepSummary",2+int(buffers),0,0,0,0,0,0)
+    if not buffers:
+        rows=[r._replace(frame=1) for r in rows]
+    def prep(items):return list(report.prep_frames(items))
+    first,second=prep(rows)
+    assert first["early"]==67 and second["filter"]==1
+    if buffers:
+        assert second["first256_samples"]==16 and second["later_300to600ns"]==1
+    else:
+        assert first["matrix_gaps"]==1 and second["after_state"]==20
+    for i,row in enumerate(rows):
+        assert not prep(rows[:i]+rows[i+1:])
+        assert not prep(rows+[row])
+        for field in ("thread","frame","sequence","start"):
+            assert not prep(rows[:i]+[row._replace(**{field:800})]+rows[i+1:])
+    assert not prep([rows[0]._replace(cycles1=1000)]+rows[1:])
+    assert not prep(rows[:-1]+[rows[-1]._replace(cycles0=9)])
+    assert not prep([rows[0],rows[1]._replace(cpu1=0) if buffers else rows[1]._replace(cycles0=0)]+rows[2:])
+    with contextlib.redirect_stdout(io.StringIO()) as output:
+        report.describe_prep(rows[:-1]+[rows[-1]._replace(flags=rows[-1].flags|4)],10000000)
+    assert "Eye 1" not in output.getvalue()
+print("PASS paired prep rows, missing, duplicate, stale, wrong phase, invalid counts, scope exclusion")

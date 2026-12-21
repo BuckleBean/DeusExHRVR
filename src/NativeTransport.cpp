@@ -5,6 +5,7 @@
 #include "FrameTiming.h"
 #include "SlowFrameGpu.h"
 #include "SlowFrameDetail.h"
+#include "RenderPrep.h"
 #if defined(_M_IX86)
 #include "InterfaceRecorder.h"
 #endif
@@ -138,6 +139,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     SlowFrame::gpu.arrive(p.frame,offer.span.token);
     SlowFrame::uploads.report(p.frame,offer.span.token);
     SlowFrame::Detail::finish(p.frame,offer.span.token,seq);
+    SlowFrame::Prep::finish(p.frame,offer.span.token,seq);
     if(timing){
         timing->sequence=FrameTiming::presentCamera;timing->capture=capture;
         timing->frameSet=FrameTiming::presentStamp;
@@ -168,7 +170,9 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     }
     if(offer.span.token&&!(p.frame&3)){
         auto c=p.context.Get();
-        SlowFrame::Detail::begin(p.frame+1,offer.span.token,
+        if(SlowFrame::targeted(offer.span.token))
+            SlowFrame::Prep::begin(p.frame+1,offer.span.token,InterfaceRecorder::recorder.active!=nullptr);
+        else SlowFrame::Detail::begin(p.frame+1,offer.span.token,
             InterfaceRecorder::observeIndexed(c)?c:nullptr,InterfaceRecorder::recorder.active!=nullptr);
     }
 #endif

@@ -1,5 +1,6 @@
 #pragma once
 #include "LogState.h"
+#include "ModelFilter.h"
 #include "HandMeshDiagnostic.h"
 #include <vector>
 #include <memory>
@@ -25,6 +26,10 @@ struct Plan {
     std::array<bool,223> bones{};
 };
 inline std::atomic<std::shared_ptr<const Plan>> cached;
+inline void Publish(std::shared_ptr<const Plan> plan){
+    ModelFilter::history.remember(plan->render);
+    cached.store(std::move(plan));
+}
 inline std::atomic<unsigned> builds{},rejected{},posesMoved{},filtered{},sleevesSkipped{},bypassed{};
 inline std::atomic<unsigned> leftPoses{},leftDraws{};
 inline std::mutex prepareMutex;
@@ -208,7 +213,7 @@ inline std::shared_ptr<const Plan> Prepare(void* model) {
     if(h[26]==162) {
         auto result=Prepare162(render,mesh,h,stage);
         if(!result)return fail();
-        cached.store(result);retryAfter=0;rejectionStage=0;return result;
+        Publish(result);retryAfter=0;rejectionStage=0;return result;
     }
     // Pre-surgery Jensen (render 33105) shares the wrist and finger rig,
     // but the hands are a single group with a different vertex layout.
@@ -264,7 +269,7 @@ inline std::shared_ptr<const Plan> Prepare(void* model) {
         if(total!=expected)return fail();
     }
     if(!human)PrepareRideArms(*p,h);
-    std::shared_ptr<const Plan> result=p;cached.store(result);retryAfter=0;rejectionStage=0;return result;
+    std::shared_ptr<const Plan> result=p;Publish(result);retryAfter=0;rejectionStage=0;return result;
 }
 struct Tag {bool left{},hidden{},arms{};uintptr_t render{};unsigned witnessBone=130;uintptr_t pose{};uint64_t frame{};std::shared_ptr<const Plan> plan;std::array<unsigned char,64> wrist{};};
 inline std::mutex tagMutex;
@@ -276,6 +281,7 @@ inline void Invalidate(uintptr_t pose) {
 }
 inline void Activate(uintptr_t pose,uint64_t frame,std::shared_ptr<const Plan> plan,const void* wrist,bool left=false,bool arms=false) {
     std::lock_guard lock(tagMutex);
+    ModelFilter::history.remember(plan->render);
     for(auto& old:tags)if(old.pose==pose){old.pose=0;old.plan.reset();}
     auto& t=tags[cursor++%tags.size()];
     t.arms=arms;t.hidden=false;t.witnessBone=130;t.render=plan->render;t.left=left;t.pose=pose;t.frame=frame;t.plan=std::move(plan);std::memcpy(t.wrist.data(),wrist,64);if(DiagnosticOptions::hands)++posesMoved;
@@ -285,6 +291,7 @@ inline void Activate(uintptr_t pose,uint64_t frame,std::shared_ptr<const Plan> p
 // invalidate it through SkeletonHook. Keep the original palette untouched.
 inline void Hide(uintptr_t pose,uint64_t frame,uintptr_t render,const void* firstBone) {
     std::lock_guard lock(tagMutex);
+    ModelFilter::history.remember(render);
     for(auto& old:tags)if(old.pose==pose){old.pose=0;old.plan.reset();}
     auto& t=tags[cursor++%tags.size()];t={};
     t.pose=pose;t.frame=frame;t.render=render;t.hidden=true;t.witnessBone=0;

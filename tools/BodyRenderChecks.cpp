@@ -80,6 +80,7 @@ struct Fixture {
         }
         player[0x228/4]=2;
         plan=HandOnlyGeometry::Prepare(model);assert(plan);
+        assert(ModelFilter::history.possible(plan->render));
         data.m[101].m[12]=-48;data.m[130].m[12]=48;
     }
 };
@@ -387,7 +388,10 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context,bool
         for(unsigned j=g[4];j<g[4]+3*g[5];j++)assert((vb->baseVertex()+m.indices[j]+1)*size<=desc.ByteWidth);
         triangles+=g[5];++draws;
     };
-    auto drawFrame=[&](unsigned frame){return draw(cmd,context,context,context,true,frame,emit);};
+    auto drawFrame=[&](uint64_t frame){
+        assert(!ModelFilter::unrelated(cmd,false));
+        return draw(cmd,context,context,context,true,frame,emit);
+    };
     Trace::SceneScope scope;
     unsigned char device[0x154]{},state[0x5eb]{};
     unsigned dev=ptr(device),st=ptr(state);
