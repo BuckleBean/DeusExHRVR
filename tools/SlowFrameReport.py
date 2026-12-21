@@ -1,5 +1,5 @@
 """Read a completed SlowFrameLog recording. Python 3.10+, standard library.
-python -B SlowFrameReport.py FILE.bin [--csv NEW.csv]
+python -B SlowFrameReport.py FILE.bin [--csv NEW.csv] [--draw-csv NEW-DRAWS.csv]
 Times are elapsed ms unless noted. Nested stages must not be added.
 """
 import argparse
@@ -15,7 +15,8 @@ ROW = struct.Struct("<4I10Q")
 Record = namedtuple("Record", "serial kind thread flags frame sequence start end cycles0 cycles1 cpu0 cpu1 a b")
 NAMES = ("_ Camera Original CameraLock Actor Skeleton PoseLock Hand Body SceneCreate "
          "SceneDraw Offer Acquire Copy Flush Release Event Mirror Desktop Uploads GpuScene "
-         "GpuCopy GpuMissing Trigger Seal Begin Stop CameraTail SceneLock GpuReady BodyBuffer PlayerEntry").split()
+         "GpuCopy GpuMissing Trigger Seal Begin Stop CameraTail SceneLock GpuReady BodyBuffer PlayerEntry "
+         "DrawWork DrawTime BufferWork BufferGroup DrawSummary GpuEye").split()
 MISSING = "_ unsupported pending disjoint invalid overflow noScene scopeProbe wrongThread".split()
 
 
@@ -65,6 +66,141 @@ def intervals(rows, stage, hz):
         prev = r
 
 
+DETAIL = ("DrawWork", "DrawTime", "BufferWork", "BufferGroup", "DrawSummary")
+SLOTS = ("world", "scene", "drawable", "skin", "instance", "extra", "tessellation")
+WIDTHS = (192, 912, 64, 2688, 128, 112, 16)
+GROUPS = ("other", "eye1", "eye2", "scope")
+
+
+def unpack_pair(value):
+    return value & 0xffffffff, value >> 32
+
+
+def detail_frames(rows, hz):
+    """Only join complete same-offer rows. Mixed calls remain an independent group."""
+    pending = defaultdict(list)
+    for r in rows:
+        if r.kind in DETAIL:
+            pending[r.thread, r.frame, r.sequence, r.start].append(r)
+    for (thread, frame, seq, _), items in pending.items():
+        index = {(r.kind, r.flags): r for r in items}
+        summaries = [r for r in items if r.kind == "DrawSummary"]
+        if len(summaries) != 1 or len(items) != len(index):
+            continue
+        header = summaries[0]
+        if header.flags & ~5 or not 0 < header.a < 16 or header.b >= 512:
+            continue
+        buckets = [i for i in range(4) if header.a & (1 << i)]
+        singles = [i for i in range(9) if header.b & (1 << i)]
+        expected = {(kind, i) for i in buckets for kind in DETAIL[:3]}
+        expected.update(("BufferGroup", i) for i in singles)
+        expected.add(("DrawSummary", header.flags))
+        if set(index) != expected:
+            continue
+        groups, costs = {}, {}
+        for i in buckets:
+            w, t, b = (index[kind, i] for kind in DETAIL[:3])
+            models, two = unpack_pair(w.cycles0)
+            states, sent = unpack_pair(w.cycles1)
+            draws, small = unpack_pair(w.cpu0)
+            resources, samplers = unpack_pair(w.cpu1)
+            hands, bodies = unpack_pair(w.a)
+            nmodels, nstates = unpack_pair(t.a)
+            mixed, pending_slots = unpack_pair(b.a)
+            slots = [n for packed in (b.cycles0, b.cycles1, b.cpu0, b.cpu1) for n in unpack_pair(packed)]
+            calls = slots.pop()
+            if (t.cpu0 > t.cycles1 or nstates > states or nmodels > models or t.b > draws
+                    or small > draws or two > models or mixed > calls or hands+bodies > sent):
+                break
+            g = dict(models=models, two_sided=two, forwarded=sent, hands=hands, bodies=bodies,
+                     states=states, resources=resources, samplers=samplers, indexed=draws,
+                     small=small, indices=w.b, calls=calls, mixed=mixed, pending=pending_slots,
+                     flush_ticks=b.b, select_ticks=t.cycles0, state_ticks=t.cycles1, native_ticks=t.cpu0,
+                     indexed_ticks=t.cpu1, select_samples=nmodels, state_samples=nstates, indexed_samples=t.b)
+            for name, width, count in zip(SLOTS, WIDTHS, slots):
+                g[name] = count
+                g[name+"_bytes"] = count*width
+            groups[GROUPS[i]] = g
+        if len(groups) != len(buckets):
+            continue
+        for i in singles:
+            r = index["BufferGroup", i]
+            costs[i] = (r.a, r.b)
+        if (sum(g["calls"] for g in groups.values()) != sum(n for n, _ in costs.values())
+                or sum(g["flush_ticks"] for g in groups.values()) != sum(t for _, t in costs.values())):
+            continue
+        yield dict(thread=thread, frame=frame, sequence=seq, observer=bool(header.flags & 1),
+                   capture=bool(header.flags & 4), groups=groups, costs=costs, hz=hz)
+
+
+def describe_detail(rows, hz):
+    if not any(r.kind in DETAIL for r in rows):
+        return
+    frames = list(detail_frames(rows, hz))
+    print(f"  Complete detailed frames {len(frames)} of {sum(r.kind=='DrawSummary' for r in rows)} summaries")
+    offers = Counter((r.thread, r.frame, r.sequence) for r in rows
+                     if r.kind == "Offer" and r.flags == 259 and r.sequence)
+    valid = [f for f in frames if not f["capture"] and
+             offers[f["thread"], f["frame"], f["sequence"]] == 1 and
+             "eye1" in f["groups"] and "eye2" in f["groups"]]
+    trigger = next((r for r in reversed(rows) if r.kind == "Trigger"), None)
+    windows = [("stereo", valid)]
+    if trigger:
+        windows.append(("first 72 from onset", [f for f in valid if trigger.sequence-24 <= f["sequence"] < trigger.sequence+48]))
+    for label, window in windows:
+        if not window:
+            continue
+        observed = sum(f["observer"] for f in window)
+        print(f"  {label} excluding interface shots, {len(window)} samples, DrawIndexed available {observed}")
+        for group in GROUPS:
+            work = [f["groups"][group] for f in window if group in f["groups"]]
+            if not work:
+                continue
+            total = sum((Counter(g) for g in work), Counter())
+            print(f"    {group} ({len(work)} active) mean per active sample " +
+                  " ".join(f"{k}={total[k]/len(work):.1f}" for k in
+                  ("models", "two_sided", "forwarded", "hands", "bodies", "states", "resources", "samplers", "calls", "mixed", "pending")))
+            print("      completed slots (mean writes / bytes) " +
+                  " ".join(f"{k}={total[k]/len(work):.1f}/{total[k+'_bytes']/len(work):.0f}" for k in SLOTS))
+            active_draws = [f["groups"][group] for f in window if f["observer"] and group in f["groups"]]
+            if active_draws:
+                print("      observed indexed " + " ".join(f"{k}={mean(g[k] for g in active_draws):.1f}" for k in ("indexed","small","indices")))
+            stages = (("selection","select","select"),("native state excl. buffers","native","state"),
+                      ("remaining state hook","extra","state"),("DrawIndexed","indexed","indexed"))
+            for name, ticks, sample in stages:
+                n = total[sample+"_samples"]
+                if not n:
+                    continue
+                duration = total["state_ticks"]-total["native_ticks"] if ticks == "extra" else total[ticks+"_ticks"]
+                print(f"      {name} {duration*1e9/(n*hz):.0f} ns/call over {n} timed samples")
+        for i, name in enumerate(SLOTS+("mixed","empty")):
+            count = sum(f["costs"].get(i,(0,0))[0] for f in window)
+            ticks = sum(f["costs"].get(i,(0,0))[1] for f in window)
+            if count:
+                print(f"    Buffer loop {name} only {ticks*1000/(hz*len(window)):.4f} ms/frame over {count} calls")
+
+
+def export_detail(path, banks, hz):
+    with path.open("x", newline="") as stream:
+        writer = None
+        for bank, rows in banks.items():
+            for f in detail_frames(rows, hz):
+                for group, g in f["groups"].items():
+                    row = dict(bank=bank, qpc_hz=hz, thread=f["thread"], frame=f["frame"],
+                               sequence=f["sequence"], indexed_available=f["observer"],
+                               interface_shot=f["capture"], group=group, **g)
+                    # Frame totals appear only once, alongside the first group.
+                    first = group == next(iter(f["groups"]))
+                    for i, name in enumerate(SLOTS+("mixed", "empty")):
+                        n, ticks = f["costs"].get(i, (0,0))
+                        row["frame_"+name+"_calls"] = n if first else ""
+                        row["frame_"+name+"_ticks"] = ticks if first else ""
+                    if writer is None:
+                        writer = csv.DictWriter(stream, fieldnames=list(row))
+                        writer.writeheader()
+                    writer.writerow(row)
+
+
 def describe(name, rows, hz):
     print(f"\n{name}, {len(rows)} records")
     # Spans before the trigger provide the local comparison. Split at the
@@ -98,11 +234,17 @@ def describe(name, rows, hz):
     ready, missing, results = Counter(), Counter(), Counter()
     for r in rows:
         if r.kind in ("Trigger", "Seal"):
-            print(f"  {r.kind} near frame {r.frame}, 24-interval mean {r.a*1000/(hz*24):.2f} ms")
+            suffix = " (early seal to preserve onset)" if r.kind == "Seal" and r.b else ""
+            print(f"  {r.kind} near frame {r.frame}, 24-interval mean {r.a*1000/(hz*24):.2f} ms{suffix}")
         elif r.kind == "GpuReady":
             ready[r.flags] += 1
         elif r.kind == "GpuMissing":
             missing[MISSING[r.flags] if r.flags < len(MISSING) else "unknown"] += 1
+        elif r.kind in DETAIL:
+            continue
+        elif r.kind == "GpuEye":
+            if r.b and r.sequence and r.flags in (1, 2):
+                spans[f"GpuFirstEye{r.flags}"].append(r.a*1000/r.b)
         elif r.kind in ("GpuScene", "GpuCopy"):
             if r.b and r.sequence and (r.kind == "GpuCopy" or r.flags & 3 == 3):
                 spans[r.kind].append(r.a*1000/r.b)
@@ -125,12 +267,16 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("file", type=Path)
     p.add_argument("--csv", type=Path)
+    p.add_argument("--draw-csv", type=Path, help="new decoded per-eye detail file")
     args = p.parse_args()
     meta, banks = read(args.file)
     print(meta)
     print("Banks can overlap. The rolling bank may include earlier retained rows.")
     for name, rows in banks.items():
         describe(name, rows, meta["hz"])
+        describe_detail(rows, meta["hz"])
+    if args.draw_csv:
+        export_detail(args.draw_csv, banks, meta["hz"])
     if args.csv:
         with args.csv.open("x", newline="") as f:
             writer = csv.writer(f)

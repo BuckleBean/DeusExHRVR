@@ -6,13 +6,16 @@ namespace SlowFrame {
 // Only the existing render thread can submit queries. Borrow the producer's
 // immediate context until ClearTexture. Never flush or wait for a result.
 struct Gpu {
-    static constexpr unsigned Slots=8, Draws=4;
+    // Ordinary stereo has eight scene draws per eye. Leave headroom for
+    // extra tracked passes and retain an explicit incomplete marker.
+    static constexpr unsigned Slots=8, Draws=24;
     enum Missing : DWORD { Unsupported=1, Busy, Disjoint, Invalid, Overflow, NoScene, Probe, WrongThread };
     struct Slot {
         ID3D11Query* disjoint{};
         ID3D11Query* stamps[2*Draws+2]{};
         U frame{},seq{},start{},end{};
         unsigned token{},count{},eyes{};
+        unsigned masks[Draws]{};
         bool copy{},pending{},overflow{};
         void clear(){
             if(disjoint)disjoint->Release();
@@ -48,7 +51,17 @@ struct Gpu {
             }
             U ticks=0;
             for(unsigned i=0;i<count;++i)ticks+=values[i*2+1]-values[i*2];
-            if(count&&!overflow)result(GpuScene,(count<<8)|eyes,ticks,d.Frequency);
+            if(count&&!overflow){
+                result(GpuScene,(count<<8)|eyes,ticks,d.Frequency);
+                unsigned seen=0;
+                for(unsigned i=0;i<count;++i){
+                    const auto eye=masks[i];
+                    if((eye==1||eye==2)&&!(seen&eye)){
+                        result(GpuEye,eye,values[i*2+1]-values[i*2],d.Frequency);
+                        seen|=eye;
+                    }
+                }
+            }
             if(copy)result(GpuCopy,0,values[count*2+1]-values[count*2],d.Frequency);
         }
     } slots[Slots];
@@ -106,6 +119,7 @@ struct Gpu {
     void endDraw(unsigned mask){
         if(!open||!inside)return;
         ctx->End(open->stamps[open->count*2+1]);
+        open->masks[open->count]=mask&3;
         ++open->count;open->eyes|=mask&3;inside=false;
     }
     void arrive(U frame,unsigned token){

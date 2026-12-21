@@ -32,7 +32,7 @@ static void boardExit(){
     assert(!hideOutgoing(b.axes,2111));
     session.reset();reset(false);
 }
-int main(){
+int main(int argc,char**){
     _set_error_mode(_OUT_TO_STDERR);setvbuf(stdout,nullptr,_IONBF,0);
     boardExit();
     Plan p;
@@ -92,8 +92,16 @@ int main(){
         return present(c.Get(),id,flags,flags==1?16:0,259,887,0,now,on);
     };
     assert(!frame(1,1,1,false)&&!recorder.log);
+    namespace Detail=SlowFrame::Detail;
+    if(argc>1){
+        assert(observeIndexed(c.Get()));
+        Detail::begin(5,1,c.Get(),false);
+        c->DrawIndexed(3,0,0);
+        assert(Detail::active->n[Detail::Indexed]==1&&!recorder.log&&!recorder.active);
+        Detail::finish(5,0,0);
+    }
     assert(frame(198,100,1,true)==armed);
-    assert(recorder.hooks==0x7ffff);
+    assert(recorder.hooks==0x7ffff&&observeIndexed(c.Get()));
     const float red[]={1,0,0,1};
     auto loop=[&]{
         auto start=std::chrono::steady_clock::now();
@@ -125,7 +133,11 @@ int main(){
     };
     loop();const auto baseline=loop();
     assert(frame(199,210,1,true)==armed&&live());
+    Detail::begin(9,1,c.Get(),true);
     auto elapsed=loop();
+    assert(Detail::active->n[Detail::Indexed]==2&&Detail::active->n[Detail::Indices]==6);
+    Detail::finish(9,0,0);
+    assert(!Detail::active);
     auto h=recorder.active->shot->header.word;
     assert(h[13]==340&&!h[14]&&h[15]>=326&&!h[16]&&h[26]==4);
     assert(frame(200,260,1,true)==armed+1&&!live());

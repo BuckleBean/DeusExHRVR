@@ -107,6 +107,7 @@
 #include "LogState.h"
 #include "FrameTiming.h"
 #include "SlowFrameGpu.h"
+#include "SlowFrameDetail.h"
 #include "IndependentTracking.h"
 #include "SaveNotices.h"
 #include "WaterEffects.h"
@@ -8023,9 +8024,12 @@ void __fastcall InstanceFlushHook(void* self,void*){
     }
     // Sample the existing seven-buffer upload path on every fourth frame.
     if(SlowFrame::live()&&!(SlowFrame::offered&3)){
+        const unsigned before=SlowFrame::Detail::active?SlowFrame::Detail::dirty(state):0;
         const auto start=SlowFrame::now();
         InstanceBuffer::flush(state,frame,draw);
-        SlowFrame::uploads.add(SlowFrame::now()-start);
+        const auto elapsed=SlowFrame::now()-start;
+        SlowFrame::uploads.add(elapsed);
+        if(SlowFrame::Detail::active)SlowFrame::Detail::flushed(before,SlowFrame::Detail::dirty(state),elapsed);
     }else InstanceBuffer::flush(state,frame,draw);
 }
 void InstallInstanceBuffer(const wchar_t* path){
@@ -8051,6 +8055,7 @@ DeviceBoardDepth::Key NewsDepthKey(const Snapshot& s){
 }
 #endif
 void __fastcall RenderStateHook(void* self,void*) {
+    SlowFrame::Detail::State cost(static_cast<unsigned char*>(self));
 #if defined(_M_IX86)
     if(DevicePass::category!=DevicePass::Board)DeviceBoardDepth::scene.boardEye=0;
     DeviceBoardDepth::renderer.restore();
@@ -8122,7 +8127,7 @@ void __fastcall RenderStateHook(void* self,void*) {
             }
         }
     }
-    originalRenderState(self);
+    cost.apply([&]{originalRenderState(self);});
 #if defined(_M_IX86)
     if(DeviceTrace::currentProbe)DeviceTrace::currentProbe->bound(state,menuBorderMask.TraceContext());
 #endif
@@ -9567,19 +9572,23 @@ void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* d
 using ModelDraw=void(__thiscall*)(void*,void*,void*,void*,bool);
 ModelDraw originalModelDraw{};
 void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* stream,bool twice) {
+    SlowFrame::Detail::Model cost(twice);
     auto frame=frameId.load();
 #if defined(_M_IX86)
     // Count only selected draws actually forwarded. Extra body geometry
     // has a private render descriptor, hand runs retain the original.
     const auto emit=[&](void* item,void* dev,void* st,void* data,bool both){
         if(!DevicePass::current&&!DeviceStatus::drawing&&!DeviceBoardDepth::scene.key.tag&&!InterfaceRecorder::live()){
-            originalModelDraw(item,dev,st,data,both);return;
+            unsigned kind=0;
+            if(cost.bucket&&data&&item!=self)
+                kind=static_cast<unsigned*>(item)[3]==static_cast<unsigned*>(self)[3]?1u:2u;
+            cost.emit(kind,[&]{originalModelDraw(item,dev,st,data,both);});return;
         }
         const bool selected=data&&item!=self;
         const bool hand=selected&&static_cast<unsigned*>(item)[3]==static_cast<unsigned*>(self)[3];
         DevicePass::Mark mark(selected?(hand?DevicePass::Hand:DevicePass::Body):DevicePass::Kind{},
             selected&&DevicePass::current?static_cast<void**>(self)[6]:nullptr);
-        originalModelDraw(item,dev,st,data,both);
+        cost.emit(selected?(hand?1u:2u):0u,[&]{originalModelDraw(item,dev,st,data,both);});
         auto result=DeviceStatus::drawing;
         if(!result||!selected)return;
         const auto graphics=DeviceTrace::link(reinterpret_cast<void*>(VA(0x12ab940)),0);
@@ -9594,7 +9603,7 @@ void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* st
     const auto emit=originalModelDraw;
 #endif
     if(!FullBodyTrace::select(self,device,state,stream,twice,frame,emit)) {
-        originalModelDraw(self,device,state,stream,twice);
+        cost.emit(0,[&]{originalModelDraw(self,device,state,stream,twice);});
         if(DiagnosticOptions::hands)HandDrawDiagnostic::Observe(self,stream,twice,frame);
     }
 }
@@ -9718,7 +9727,9 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     SlowFrame::Span drawTime(SlowFrame::SceneDraw,0,drawing.slowSequence,drawing.active&&!scopeLensPass);
     if(drawTime.token)drawTime.frame=frameId.load()+1;
     const bool gpuDraw=drawTime.token&&SlowFrame::gpu.beginDraw(drawTime.frame-1,drawTime.seq,scopeLensProbe);
+    SlowFrame::Detail::Scene costScene(scopeLensPass);
     originalDraw(self,pass,other);
+    costScene.end(drawing.active?drawnEyes&3:0);
     if(gpuDraw)SlowFrame::gpu.endDraw(drawnEyes);
     drawTime.end((pass<<8)|(drawnEyes&3));
     if(DeviceStatus::drawing){

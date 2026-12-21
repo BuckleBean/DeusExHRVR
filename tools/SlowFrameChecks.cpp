@@ -1,6 +1,7 @@
 // Offline only. Run in a scratch folder. The two optional inputs are archived
 // game FrameTimingLog v1 CSVs for sessions 25024 and 5316, respectively.
 #include "SlowFrameGpu.h"
+#include "SlowFrameDetail.h"
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -68,10 +69,66 @@ static void thresholds(){
     check(feed(220,26000)==1&&d.saved==2&&d.savedPeak[(d.bank+1)%3]>=504000&&
           d.savedPeak[(d.bank+2)%3]>=504000,"replace only the milder episode");
 }
-static void graphics(){
+static void detailChecks(){
+    namespace D=SlowFrame::Detail;
+    const unsigned gen=live();
+    const U first=cursor[0];
+    unsigned char state[0x600]{};
+    int ctx{},foreign{};
+    D::begin(4,gen,&ctx,false);check(!D::active,"only one in four frames");
+    D::begin(5,gen,&ctx,true);
+    unsigned submitted=0;
+    state[0xce]=1;state[0xcf]=1;
+    for(unsigned eye:{1u,2u}){
+        D::Scene scene(false);
+        for(int i=0;i<34;++i){
+            D::Model model(i%2==0);
+            model.emit(eye,[&]{
+                {
+                    D::State applied(state);
+                    applied.apply([&]{
+                        const U start=now();
+                        state[0x5c4]=1;state[0x5c7]=i%2==0;
+                        const auto mask=D::dirty(state);
+                        state[0x5c4]=state[0x5c7]=0;
+                        D::flushed(mask,D::dirty(state),now()-start);
+                    });
+                }
+                D::indexed(&ctx,(i%2==0)?300:301,[&]{++submitted;});
+                D::indexed(&foreign,8,[&]{++submitted;});
+            });
+        }
+        scene.end(eye);
+    }
+    {D::Scene scene(true);D::flushed(127,16,9);scene.end(3);}
+    D::flushed(0,0,3);
+    D::finish(5,gen,100);
+    check(!D::active&&submitted==136,"all indexed calls forwarded once, context filter");
+    unsigned work=0,times=0,buffers=0,summary=0,groups=0;
+    for(U j=first;j<cursor[0];++j){
+        auto& r=file->bank[0][j];
+        if(r.frame!=5||r.sequence!=100)exit(11);
+        if(r.kind==DrawSummary&&r.flags==5&&r.a==15&&r.b==385)++summary;
+        if(r.kind==BufferGroup&&((r.flags==0&&r.a==34)||(r.flags==7&&r.a==35)||(r.flags==8&&r.a==1)))++groups;
+        if(r.kind==BufferWork&&r.flags==3&&r.a==D::pair(1,1)&&r.cpu0==D::pair(0,1))++buffers;
+        if(r.flags!=1&&r.flags!=2)continue;
+        if(r.kind==DrawWork&&r.cycles0==D::pair(34,17)&&r.cycles1==D::pair(34,34)&&
+           r.cpu0==D::pair(34,17)&&r.cpu1==D::pair(34,34)&&r.b==10217&&
+           r.a==(r.flags==1?D::pair(34,0):D::pair(0,34)))++work;
+        if(r.kind==DrawTime&&r.a==D::pair(2,2)&&r.b==2&&r.cycles1>=r.cpu0)++times;
+        if(r.kind==BufferWork&&r.cycles0==34&&r.cycles1==D::pair(0,17)&&r.a==17&&r.cpu1==D::pair(0,34))++buffers;
+    }
+    check(work==2&&times==2&&buffers==3&&summary==1&&groups==3,"eye, scope, retry, mixed and exclusive sampling");
+    const auto before=serial;
+    D::begin(9,gen,nullptr,false);D::flushed(1,0,1);D::finish(10,gen,101);
+    D::begin(13,gen,nullptr,false);D::flushed(1,0,1);D::finish(13,gen+1,101);
+    check(!D::active&&serial==before,"discard mismatched frame and generation");
+}
+static void graphics(bool hardware){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;
-    check(SUCCEEDED(D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,0,nullptr,0,
-          D3D11_SDK_VERSION,&d,nullptr,&c)),"standalone WARP device");
+    check(SUCCEEDED(D3D11CreateDevice(nullptr,hardware?D3D_DRIVER_TYPE_HARDWARE:D3D_DRIVER_TYPE_WARP,
+          nullptr,hardware?8u:0u,nullptr,0,D3D11_SDK_VERSION,&d,nullptr,&c)),
+          hardware?"standalone hardware device":"standalone WARP device");
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width=512;desc.Height=512;desc.ArraySize=desc.MipLevels=desc.SampleDesc.Count=1;
     desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM;desc.BindFlags=D3D11_BIND_RENDER_TARGET;
@@ -87,7 +144,8 @@ static void graphics(){
     unsigned issued=0;
     for(unsigned n=1;n<=80;++n){
         sourceCamera=900+n;
-        for(unsigned eye=0;eye<2;++eye){
+        for(unsigned scene=0;scene<16;++scene){
+            const unsigned eye=scene/8;
             if(!gpu.beginDraw(n-1,sourceCamera,false))continue;
             if(gpu.beginDraw(n-1,sourceCamera,false))exit(3);
             c->CopyResource(b.Get(),a.Get());gpu.endDraw(1u<<eye);
@@ -97,20 +155,22 @@ static void graphics(){
         // Test harness supplies the flush already performed by the game.
         c->Flush();Sleep(2);
     }
-    unsigned scene=0,copy=0,missing=0,probed=0;
+    unsigned scene=0,copy=0,missing=0,probed=0,first[2]{};
     for(auto& r:file->bank[detector.bank]){
         if(r.kind==GpuReady&&r.flags<=1&&r.a<=r.start&&r.sequence==900+r.frame)++probed;
         if(r.kind==GpuMissing)++missing;
+        if(r.kind==GpuEye&&r.b&&r.sequence==900+r.frame&&(r.flags==1||r.flags==2))++first[r.flags-1];
         if(r.kind!=GpuScene&&r.kind!=GpuCopy)continue;
         if(!r.b||r.sequence!=900+r.frame||r.frame>72||r.end<r.start)exit(4);
-        if(r.kind==GpuScene&&r.flags==515)++scene;
+        if(r.kind==GpuScene&&r.flags==((16u<<8)|3u))++scene;
         if(r.kind==GpuCopy)++copy;
     }
     printf("  GPU issued %u scenes %u copies %u missing %u\n",issued,scene,copy,missing);
     check(scene>0&&scene==copy&&issued>=scene+8,"delayed two-eye GPU results and source IDs");
     check(probed>0,"GPU completion tested without a forced flush");
+    check(first[0]==scene&&first[1]==scene,"all 16 draws and first draw of both eyes");
     const auto before=serial;
-    for(unsigned j=0;j<5;++j)if(gpu.beginDraw(80,981,false))gpu.endDraw(3);
+    for(unsigned j=0;j<=Gpu::Draws;++j)if(gpu.beginDraw(80,981,false))gpu.endDraw(3);
     check(gpu.open&&gpu.open->overflow&&serial>before,"excess scenes marked incomplete");
     gpu.close();gpu.arrive(81,live());
     gpu.beginDraw(80,981,false);
@@ -120,6 +180,22 @@ static void graphics(){
 }
 int main(int argc,char** argv){
     thresholds();
+    {
+        static File pressure{};
+        pressure.header.frequency=1000000;
+        generation=1;file=&pressure;
+        for(unsigned i=1;i<=25;++i){
+            const U tick=1000000+i*18000;
+            record({0,Camera,1,1,i,i,tick,tick,0,0,0,0,0,0},1);
+            for(unsigned j=0;j<75;++j)record({0,SceneDraw,2,1,i,i,tick,tick,0,0,0,0,0,0},1);
+        }
+        for(unsigned j=0;j<Capacity;++j)record({0,Actor,1,0,25,25,1500000,1500000,0,0,0,0,0,0},1);
+        check(pressure.header.saved==1&&pressure.bank[0][0].kind==Camera&&
+              pressure.bank[0][cursor[0]-1].kind==Seal&&pressure.bank[0][cursor[0]-1].b==1,
+              "rapid recovery retains the trigger onset before overwrite");
+        generation=0;file=nullptr;detector={};serial=triggerCursor=0;
+        for(auto& position:cursor)position=0;
+    }
     if(argc==3){replay(argv[1],68,80);replay(argv[2],80,86);}
     {Span disabled(Camera);check(!disabled.token&&!file,"disabled default");}
     wchar_t scratch[MAX_PATH]{};
@@ -148,7 +224,8 @@ int main(int argc,char** argv){
     check(busy.end>busy.start&&idle.end>idle.start&&busy.cpu1>busy.cpu0&&
           busy.cycles1-busy.cycles0>idle.cycles1-idle.cycles0,
           "same-thread CPU activity differs during sleep and busy work");
-    graphics();
+    detailChecks();
+    graphics(argc==2&&std::string(argv[1])=="--hardware");
     U start=now();
     for(unsigned i=0;i<5000;++i){Span x(Actor,i);}
     printf("  %0.3f us per CPU span in scratch test\n",double(now()-start)*1e6/(double(frequency())*5000));

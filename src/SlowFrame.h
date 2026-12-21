@@ -12,7 +12,7 @@ using U=uint64_t;
 enum Kind : DWORD { Camera=1,Original,CameraLock,Actor,Skeleton,PoseLock,Hand,Body,
     SceneCreate,SceneDraw,Offer,Acquire,Copy,Flush,Release,Event,Mirror,Desktop,
     Uploads,GpuScene,GpuCopy,GpuMissing,Trigger,Seal,Begin,Stop,CameraTail,SceneLock,
-    GpuReady,BodyBuffer,PlayerEntry };
+    GpuReady,BodyBuffer,PlayerEntry,DrawWork,DrawTime,BufferWork,BufferGroup,DrawSummary,GpuEye };
 struct Row {
     LONG serial;
     DWORD kind,thread,flags;
@@ -74,7 +74,7 @@ inline std::atomic<unsigned> generation{},drops{},nextSequence{};
 inline unsigned live(){return generation.load(std::memory_order_relaxed);}
 inline File* file{};
 inline Detector detector{};
-inline unsigned cursor[3]{},goodCursor{},serial{},epoch{};
+inline unsigned cursor[3]{},goodCursor{},serial{},epoch{},triggerCursor{};
 inline std::atomic_flag gate=ATOMIC_FLAG_INIT;
 inline void store(Row& slot,Row row){
     InterlockedExchange(&slot.serial,0);
@@ -94,14 +94,19 @@ inline void record(Row row,unsigned token){
         __try {
             auto& h=file->header;
             h.drops=drops.load();if(row.end>h.latest)h.latest=row.end;
-            if(detector.until&&row.end>=detector.until){
+            // A fast recovery can fill the bank before two seconds elapse.
+            // Keep a quarter for the 24-interval onset and the comparison lead-in.
+            const bool full=cursor[detector.bank]-triggerCursor>=Capacity*3/4-1;
+            if(detector.until&&(row.end>=detector.until||full)){
                 append({0,Seal,row.thread,detector.bank,row.frame,row.sequence,row.end,row.end,
-                        0,0,0,0,detector.peak,0});
+                        0,0,0,0,detector.peak,U(full)});
                 detector.rotate();h.bank=detector.bank;h.saved=detector.saved;
             }
-            if(row.kind==Camera&&detector.sample(row.start,h.frequency,(row.flags&1)!=0))
+            if(row.kind==Camera&&detector.sample(row.start,h.frequency,(row.flags&1)!=0)){
+                triggerCursor=cursor[detector.bank];
                 append({0,Trigger,row.thread,detector.bank,row.frame,row.sequence,row.end,row.end,
                         0,0,0,0,detector.peak,0});
+            }
             append(row);
             if(detector.steady&&!detector.until&&row.end>=detector.previous&&
                row.end-detector.previous<h.frequency/10)

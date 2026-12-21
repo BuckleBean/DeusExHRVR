@@ -1,5 +1,6 @@
 #pragma once
 #include "InterfaceCapture.h"
+#include "SlowFrameDetail.h"
 #include "DevicePass.h"
 #include "DeviceBoardDepth.h"
 #include <atomic>
@@ -299,8 +300,13 @@ inline UINT boardClear(Context* c,ID3D11DepthStencilView* v,UINT& mask,FLOAT dep
 template<unsigned index,class... Args> struct Tap {
     using Fn=void(STDMETHODCALLTYPE*)(Context*,Args...);
     static inline Fn next{};
+    static inline void* indexedTarget{};
     static void STDMETHODCALLTYPE call(Context* ctx,Args... args){
-        auto run=[&]{next(ctx,args...);};
+        auto run=[&]{
+            if constexpr(index==12)
+                SlowFrame::Detail::indexed(ctx,std::get<0>(std::tie(args...)),[&]{next(ctx,args...);});
+            else next(ctx,args...);
+        };
         if(internal||watching.load(std::memory_order_acquire)!=ctx){run();return;}
         std::unique_lock lock(gate,std::try_to_lock);
         if(!lock||!recorder.active||watching.load()!=ctx){++missed;run();return;}
@@ -317,13 +323,33 @@ template<unsigned index,class... Args> struct Tap {
             run();
         }
     }
-    static bool add(void** table){
+    static bool add(void** table,bool immediate=false){
         auto target=table[index];
+        // Reuse the same DrawIndexed trampoline whichever log is armed first.
+        // A different runtime entry point must not overwrite a live original.
+        if constexpr(index==12)if(indexedTarget)return indexedTarget==target;
         if(MH_CreateHook(target,reinterpret_cast<void*>(&call),reinterpret_cast<void**>(&next))!=MH_OK)return false;
-        if(MH_QueueEnableHook(target)==MH_OK)return true;
+        const auto status=immediate?MH_EnableHook(target):MH_QueueEnableHook(target);
+        if(status==MH_OK){
+            if constexpr(index==12)indexedTarget=target;
+            return true;
+        }
         MH_RemoveHook(target);return false;
     }
 };
+// Only the existing immediate-context DrawIndexed observer. Arming slowdown
+// timing alone never starts interface capture or initializes its image resources.
+inline bool observeIndexed(Context* c){
+    if(!c)return false;
+    using Hook=Tap<12,UINT,UINT,INT>;
+    auto table=*reinterpret_cast<void***>(c);
+    static void* attempted{};
+    if(Hook::indexedTarget)return Hook::indexedTarget==table[12];
+    if(attempted==table[12])return false;
+    attempted=table[12];
+    const auto status=MH_Initialize();
+    return (status==MH_OK||status==MH_ERROR_ALREADY_INITIALIZED)&&Hook::add(table,true);
+}
 // Some contexts switch clear entry points between an idle Present and
 // rendering. Each needs its own original. Never overwrite a live trampoline.
 using ClearFn=void(STDMETHODCALLTYPE*)(Context*,ID3D11DepthStencilView*,UINT,FLOAT,UINT8);
