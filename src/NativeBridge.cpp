@@ -122,7 +122,7 @@ struct Bridge {
     ApartmentTiming::Recorder titleTiming;
     bool idleShortcut{};
     Transport::Pose screenPose()const{
-        if(apartment.active)return apartment.tv;
+        if(apartment.active)return apartment.visit.tv;
         Transport::Pose p{};
         memcpy(&p,&anchor,sizeof(p));return p;
     }
@@ -329,11 +329,15 @@ struct Bridge {
         if(!menuUI.devRequest)menuUI.devRequest=menuGame.devAcknowledged;
         if(!menuRecenterRequest)menuRecenterRequest=menuGame.recenterAck;
         const auto screen=screenPose();const auto size=screenSize();
-        float x{},y{};const auto panel=SettingsMenu::PanelPose(screen);
+        // Game Over owns the whole TV, even if the menu mailbox still reports
+        // a shortcut. Intersect its actual surface, including the top right.
+        const bool death=Apartment::gameOver(renderInfo);
+        float x{},y{};const auto panel=death?screen:SettingsMenu::PanelPose(screen);
         bool ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,panel,x,y,size.width,size.height);
-        if(apartment.active&&!menuUI.open&&!(ray&&SettingsMenu::Entry.Has(x,y)))
+        if(apartment.active&&!death&&!menuUI.open&&!(ray&&SettingsMenu::Entry.Has(x,y)))
             ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,screen,x,y,size.width,size.height);
-        menuUI.Update(eligible&&EnsureMenu(),state==XR_SESSION_STATE_FOCUSED,ray,x,y,controller.raw,menuGame,GetTickCount64(),!menuGame.eligible);
+        menuUI.Update(eligible&&(death||EnsureMenu()),state==XR_SESSION_STATE_FOCUSED,ray,x,y,
+            controller.raw,menuGame,GetTickCount64(),death||!menuGame.eligible);
         if(menuUI.captureF8.Poll(t.tick,trackingChannel&&state==XR_SESSION_STATE_FOCUSED&&
             !menuUI.visible&&!menuUI.blocked&&Transport::Fresh(menuGame.gameTick,GetTickCount64())&&
             !menuGame.eligible&&!menuGame.pointerEligible&&renderInfo.mode==1&&renderInfo.eyeMask==3&&
@@ -468,7 +472,7 @@ struct Bridge {
         return true;
     }
     bool DrawMenu() {
-        if(!menuUI.visible||!menuReady||(!anchorValid&&!apartment.active)){idleShortcut=false;return false;}
+        if(!menuUI.visible||!menuReady||Apartment::gameOver(renderInfo)||(!anchorValid&&!apartment.active)){idleShortcut=false;return false;}
         // Only the untouched title shortcut is invariant. OpenXR submits the last
         // released image again. Input, the two game images and pose still update.
         const bool idle=titleTiming.cache&&Apartment::title(renderInfo)&&menuUI.shortcutAvailable&&
@@ -851,7 +855,7 @@ struct Bridge {
         if(timing)timing->menuStart=FrameTiming::clockTicks();
         apartment.prepare(renderInfo,tracking,recenter,instance,system,session,device.Get(),Log);
         MenuInput(tracking);
-        if(menuUI.recenterPulse&&apartment.active&&tracking.valid)apartment.tv=Apartment::place(tracking.head);
+        if(menuUI.recenterPulse&&apartment.active&&tracking.valid)apartment.visit.enter(false,tracking,true);
         if(menuUI.recenterPulse){recenter=true;Log("Menu recenter countdown completed");}
         if(titleRow){
             titleRow->panel=menuUI.open?3:(!menuUI.visible||!menuUI.shortcutAvailable)?0:
@@ -860,7 +864,7 @@ struct Bridge {
                 (unsigned(apartment.graphics.rays==ApartmentSettings::raysOn)<<2)|
                 (unsigned(apartment.cullReflections)<<3)|(unsigned(titleTiming.cache)<<4);
             if(apartment.active&&tracking.valid){
-                auto inverse=apartment.tv.orientation;inverse.y=-inverse.y;
+                auto inverse=apartment.visit.tv.orientation;inverse.y=-inverse.y;
                 const auto f=SettingsMenu::Rotate(inverse,SettingsMenu::Rotate(tracking.head.orientation,{0,0,-1}));
                 titleTiming.direction(f.x,-f.z);
             }else titleTiming.direction(0,0);

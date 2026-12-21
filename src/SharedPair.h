@@ -134,11 +134,16 @@ struct alignas(8) Tracking {
 // coverState bit 0 shows the crosshair. Two previously unused bits tag
 // the actual submitted pair for optional wheel counts. Layout unchanged.
 inline constexpr uint32_t WheelFrameLog=1u<<1, WheelFrameOpen=1u<<2;
-// Flat pairs only. A title tag travels with the exact picture, never with
-// the independent menu/input mailbox. Device IDs start at bit 8.
-inline constexpr uint32_t TitleScreen=1u<<3;
-inline constexpr bool TitlePicture(bool liveTitle,unsigned reasons,unsigned mode,unsigned mask){
-    return liveTitle && reasons==2 && mode==0 && mask==0;
+// Tag the completed picture independently of the input mailbox. An unrelated
+// menu interrupts a quick return to title, even if it lasts only one frame.
+// Previously unused bits, unchanged layout. Device IDs start at bit 8.
+inline constexpr uint32_t TitleScreen=1u<<3, GameOverScreen=1u<<4, OtherScreen=1u<<5;
+inline constexpr uint32_t ApartmentPicture(bool liveTitle,unsigned reasons,unsigned mode,unsigned mask,bool overlay){
+    if(!overlay&&!mode&&!mask){
+        if(liveTitle&&reasons==2)return TitleScreen;
+        if(!liveTitle&&reasons==8)return GameOverScreen;
+    }
+    return reasons||overlay||liveTitle?OtherScreen:0u;
 }
 struct RenderInfo {Tracking tracking;uint32_t mode,eyeMask;float markerPosition[3];uint32_t markerState;float markerNormal[3];uint32_t markerReserved/*fade darkness, 0 none to 255 black*/;float coverPosition[3];uint32_t coverState;
     // Transport 29: where each hand's interaction line lands, [0] right, [1] left, in tracking space. State bit 0 right, bit 1 left.

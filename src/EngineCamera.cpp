@@ -11370,9 +11370,8 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     if(effectsCapture){SaveEffects(frame);effectCount=0;shaderTrace.End();}effectsCapture=capture;
     if(capture)shaderTrace.Begin(frame+1);
     auto completed=pairInfo;pairInfo={};
-    if(Transport::TitlePicture(titleMenuActive,screenReasons,completed.mode,completed.eyeMask) &&
-       !gameMenuOpen && !wheelOpen && !readerOpen)
-        completed.coverState|=Transport::TitleScreen;
+    completed.coverState|=Transport::ApartmentPicture(titleMenuActive,screenReasons,completed.mode,
+        completed.eyeMask,gameMenuOpen||wheelOpen||readerOpen);
     if(SlowFrame::live())SlowFrame::sourceCamera=completed.mode==1&&completed.eyeMask==3?SlowFrame::pairCamera:0;
     SlowFrame::pairCamera=0;
     if(FrameTiming::live()){

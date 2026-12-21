@@ -39,8 +39,62 @@ void checkVisibility(){
     assert(visited==8&&grid.masks[0]==0&&grid.masks[(1*64+3)*64+15]==(1u<<11));
     puts("PASS apartment depth exclusions, indexed seams and lamp grid boundaries");
 }
+void checkVisits(){
+    Visit v;
+    Tracking t{};t.valid=1;t.head.orientation.w=1;
+    constexpr uint64_t start=2000000000ull;
+    RenderInfo gap{},pause{};
+    pause.coverState=ApartmentPicture(false,2,0,0,false);
+    for(unsigned hz:{45,60,72,80,90,120,144}){
+        const auto period=1000000000ull/hz;
+        v.clear();t.displayTime=start;t.head.position.x=0;
+        assert(v.enter(true,t,false)&&v.night==1);
+        v.waiting=true;t.head.position.x=.5f;
+        for(unsigned i=0;i<hz;i++){
+            t.displayTime+=period;
+            assert(v.enter(true,t,false)&&v.night==1&&v.tv.position.x==0);
+            if(v.brightness(t.displayTime)>0)v.nightVisible=true;
+        }
+        assert(v.nightVisible&&!v.waiting);
+        for(unsigned i=0;i<5;i++){
+            t.displayTime+=period;
+            v.leave(gap,t,false);
+        }
+        float last=1;
+        for(unsigned i=0;i<=hz;i++){
+            t.displayTime+=period;
+            assert(v.enter(false,t,false)&&v.tv.position.x==0&&v.night<=last);
+            if(!i)assert(v.night==1);
+            last=v.night;
+        }
+        assert(last==0);
+        assert(v.enter(true,t,false)&&v.tv.position.x==.5f);
+    }
+    for(int i=0;i<7;i++){
+        v.clear();t.displayTime=start;t.head.position.x=0;
+        assert(v.enter(true,t,false));
+        v.nightVisible=true;t.head.position.x=1;
+        if(i==0)v.leave(pause,t,false);
+        if(i==1)t.displayTime+=250000001;
+        if(i==2)v.leave(gap,t,true);
+        if(i==3){t.valid=0;v.leave(gap,t,false);t.valid=1;}
+        if(i==4)--t.displayTime;
+        if(i==5){t.valid=0;assert(!v.enter(true,t,false));t.valid=1;}
+        assert(v.enter(false,t,i==6)&&v.night==0&&v.tv.position.x==1);
+    }
+    v.clear();assert(v.enter(true,t,false));
+    assert(v.enter(false,t,false)&&v.night==0); // never drew the room
+    assert(v.enter(true,t,false));v.nightVisible=true;
+    assert(v.enter(false,t,false)&&v.night==1);
+    t.displayTime+=400000000;
+    assert(v.enter(false,t,false)&&v.night==.5f);
+    t.displayTime+=400000000;
+    assert(v.enter(false,t,false)&&v.night==0);
+    puts("PASS Game Over, five-frame gap at seven rates, 800 ms dawn, late room, interruption and recenter");
+}
 int main(){
     checkVisibility();
+    checkVisits();
     constexpr uint64_t first=781234567890123ull;
     assert(arrival(first,first-1)==0.f&&arrival(first,first)==0.f);
     assert(arrival(first,first+200000000)==.5f);
@@ -80,12 +134,16 @@ int main(){
 #endif
     unsigned cases=0;
     for(unsigned reason=0;reason<256;++reason)for(unsigned mode=0;mode<3;++mode)
-    for(unsigned mask=0;mask<4;++mask)for(int liveTitle:{0,1}){
+    for(unsigned mask=0;mask<4;++mask)for(unsigned flags=0;flags<16;++flags){
         RenderInfo pair{};pair.mode=mode;pair.eyeMask=mask;
-        pair.coverState=WheelFrameLog|WheelFrameOpen;
-        if(TitlePicture(liveTitle!=0,reason,mode,mask))pair.coverState|=TitleScreen;
-        assert(title(pair)==(reason==2&&mode==0&&mask==0&&liveTitle));++cases;
+        pair.coverState=WheelFrameLog|ApartmentPicture(flags&1,reason,mode,mask,flags&14);
+        assert(title(pair)==(reason==2&&mode==0&&mask==0&&flags==1));
+        assert(gameOver(pair)==(reason==8&&mode==0&&mask==0&&flags==0));
+        assert((screen(pair)==0)==(!reason&&!flags));
+        ++cases;
     }
+    RenderInfo conflict{};conflict.coverState=TitleScreen|GameOverScreen;
+    assert(!title(conflict)&&!gameOver(conflict));
     printf("PASS %u picture combinations\n",cases);
     unsigned hits=0,projections=0;
     for(int degrees=-180;degrees<=180;degrees+=15)for(float tilt:{-.77f,0.f,.53f}){

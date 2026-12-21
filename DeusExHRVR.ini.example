@@ -657,9 +657,12 @@ LevelRecenter=1
 ; Level the tabbed menu at its opening heading and level frozen loading screens.
 ; 0 keeps the opening head tilt. Live head movement is independent of this setting.
 LevelMenu=1
-; Main menu only. Draw Jensen's apartment from installed game files, with
-; the live menu on the TV seven feet away. 0 restores the regular screen.
+; Draw Jensen's apartment from installed game files, with the live menu
+; on the TV seven feet away. 0 restores regular screens for both menus.
 MainMenuApartment=1
+; Game Over at night requires the enhanced apartment. Set 0 to keep only
+; the daytime title. Applies live. Pause and loading stay unchanged.
+GameOverApartment=1
 ; Reuse the title's idle VR Settings button. 0 redraws it every frame.
 MenuShortcutCache=1
 ; Optional title-only CPU and GPU timing, including returns from gameplay.

@@ -24,12 +24,13 @@ struct Room {
     XrCompositionLayerProjection layer{};
     XrCompositionLayerProjectionView views[2]{};
     DXGI_FORMAT format{};
-    Transport::Pose tv{};
-    bool active{},enabled{},failed{},placed{},quality{true},basic{},discard{},warming{},waiting{};
+    Visit visit;
+    bool active{},enabled{},failed{},quality{true},basic{},discard{},warming{};
+    bool gameOverEnabled{},nightFailed{};
     uint32_t eyeW{},eyeH{};
     ApartmentSettings::Values graphics{};
     bool cullReflections{true},dim{true},optimize{true};
-    uint64_t lastTitle{},nextRead{},warmUntil{},fadeStart{};
+    uint64_t lastVisit{},nextRead{},warmUntil{};
     XrTime resetAt{};
     using Logger=void(*)(const char*,...);
 
@@ -41,12 +42,21 @@ struct Room {
     void reset(){
         if(pending.valid())pending.wait();
         pending={};release();cache.reset();
-        active=enabled=failed=placed=basic=discard=warming=waiting=false;
-        quality=true;lastTitle=nextRead=warmUntil=fadeStart=0;resetAt=0;eyeW=eyeH=0;graphics={};cullReflections=dim=optimize=true;
+        active=enabled=failed=basic=discard=warming=gameOverEnabled=nightFailed=false;
+        visit.clear();
+        quality=true;lastVisit=nextRead=warmUntil=0;resetAt=0;eyeW=eyeH=0;graphics={};cullReflections=dim=optimize=true;
     }
-    void fallback(Logger log,const char* why){
-        active=placed=warming=false;failed=true;
-        log("Main menu apartment unavailable (%s), using regular screen",why);
+    void fallback(Logger log,const char* why,bool death=false){
+        active=warming=false;
+        if(death||visit.night>0){
+            nightFailed=true;
+            release();
+            log("Game Over apartment unavailable (%s), using regular screen",why);
+        }else{
+            failed=true;
+            log("Main menu apartment unavailable (%s), using regular screen",why);
+        }
+        visit.clear();
     }
     void settings(){
         wchar_t ini[MAX_PATH]{};
@@ -54,6 +64,11 @@ struct Room {
         bool on=n&&n<MAX_PATH&&GetPrivateProfileIntW(L"VR",L"MainMenuApartment",1,ini)!=0;
         const auto next=on?ApartmentSettings::Read(ini):ApartmentSettings::Values{};
         const bool high=next.available();
+        const bool atNight=high&&GetPrivateProfileIntW(L"VR",L"GameOverApartment",1,ini)!=0;
+        if(gameOverEnabled!=atNight){
+            if(visit.night>0)visit.clear();
+            gameOverEnabled=atNight;nightFailed=false;
+        }
         const bool fast=high&&GetPrivateProfileIntW(L"VR",L"MainMenuApartmentOptimize",1,ini)!=0;
         cullReflections=!high||GetPrivateProfileIntW(L"VR",L"MainMenuApartmentCullReflections",1,ini)!=0;
         dim=high&&GetPrivateProfileIntW(L"VR",L"MainMenuApartmentDim",1,ini)!=0;
@@ -64,7 +79,9 @@ struct Room {
             discard=pending.valid();release();
             if(!high||fast!=optimize)cache.reset();
             optimize=fast;
-            enabled=on;quality=high;basic=failed=waiting=false;fadeStart=0;
+            enabled=on;quality=high;basic=failed=nightFailed=false;
+            if(visit.night>0)visit.clear();
+            visit.waiting=false;visit.fadeStart=0;
             if(!high)warming=false;
         }
         graphics=next;
@@ -133,27 +150,30 @@ struct Room {
     void prepare(const Transport::RenderInfo& pair,const Transport::Tracking& t,bool recenter,
                  XrInstance instance,XrSystemId system,XrSession session,ID3D11Device* device,Logger log){
         active=false;
-        const bool requested=title(pair);
-        if((requested||warming)&&t.tick>=nextRead){
+        const bool main=title(pair),death=gameOver(pair);
+        if((main||death||warming)&&t.tick>=nextRead){
             settings();nextRead=t.tick+500;
         }
+        const bool requested=main||(death&&gameOverEnabled&&!nightFailed&&!basic&&eyeW&&eyeH);
+        const bool reset=recenter||(resetAt&&XrTime(t.displayTime)>=resetAt);
+        if(reset)resetAt=0;
         bool ready=pending.valid()&&pending.wait_for(std::chrono::seconds(0))==std::future_status::ready;
         if(discard&&ready){pending={};discard=ready=false;}
         if(requested)warming=false;
         else{
-            placed=waiting=false;fadeStart=0;resetAt=0;
+            visit.leave(pair,t,reset||resetAt!=0);
             if(warming&&(pair.mode==1||pair.eyeMask||t.tick>=warmUntil))warming=false;
-            if(!warming)nextRead=0;
+            if(!warming&&!death)nextRead=0;
         }
         if((!requested&&!warming)||!enabled||failed){
-            if(!enabled||failed){placed=waiting=false;fadeStart=0;resetAt=0;cache.reset();}
+            if(!enabled||failed){visit.clear();resetAt=0;cache.reset();}
             if(ready)pending={};
-            if((renderer||chain)&&(!enabled||failed||t.tick-lastTitle>1000))release();
+            if((renderer||chain)&&(!enabled||failed||t.tick-lastVisit>1000))release();
             return;
         }
         try{
             if(requested){
-                lastTitle=t.tick;
+                lastVisit=t.tick;
                 if(!renderer&&!pending.valid())start(instance,system,session,device);
             }
             if(ready&&pending.valid()){
@@ -161,35 +181,33 @@ struct Room {
                     finish(session,device);
                     log("Main menu apartment ready, stereo %ux%u, %ux MSAA, TV 7 ft (%s)",
                         renderer->w(),renderer->h(),renderer->enhanced?renderer->enhanced->sampleCount:1u,
-                        warming?"preloaded":waiting?"late":"at title");
+                        warming?"preloaded":visit.waiting?"late":death?"at Game Over":"at title");
+                    if(renderer->enhanced&&!renderer->enhanced->night.commands){
+                        nightFailed=true;
+                        log("Game Over lighting unavailable, using regular screen");
+                    }
                 }catch(...){
                     release();cache.reset();
-                    if(!quality||basic||!eyeW||!eyeH)throw;
+                    if(death||!quality||basic||!eyeW||!eyeH)throw;
                     basic=true;warming=false;
                     log("Main menu apartment high quality unavailable, retrying original room");
                 }
             }
             if(!requested)return;
+            if(death&&renderer&&(!renderer->enhanced||!renderer->enhanced->night.commands)){
+                visit.clear();return;
+            }
             // Keep TV placement and input independent of scenery readiness.
-            if(recenter||(resetAt&&XrTime(t.displayTime)>=resetAt)){placed=false;resetAt=0;}
-            if(!placed&&t.valid){tv=place(t.head);placed=true;}
-            active=placed;
-        }catch(const char* why){fallback(log,why);}
-        catch(...){fallback(log,"scene load");}
-    }
-    float brightness(uint64_t displayTime){
-        if(!waiting)return 1.f;
-        if(!fadeStart)fadeStart=displayTime;
-        const float light=arrival(fadeStart,displayTime);
-        if(light==1.f){waiting=false;fadeStart=0;}
-        return light;
+            active=visit.enter(death,t,reset);
+        }catch(const char* why){fallback(log,why,death);}
+        catch(...){fallback(log,"scene load",death);}
     }
     const XrCompositionLayerBaseHeader* draw(ID3D11DeviceContext* ctx,XrSpace space,
                                               const Transport::Tracking& t,Logger log,ApartmentTiming::Recorder* timer=nullptr){
         if(!active||!t.valid)return nullptr;
         const auto roomStart=timer?ApartmentTiming::now():0;
         // Only fade if a live menu actually had to be presented by itself.
-        if(!renderer||!chain){waiting=true;return nullptr;}
+        if(!renderer||!chain){visit.waiting=true;return nullptr;}
         XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};uint32_t index{};
         XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};wait.timeout=XR_INFINITE_DURATION;
         XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
@@ -202,10 +220,11 @@ struct Room {
         auto* sample=timer&&renderer->enhanced?timer->sample:nullptr;
         if(timer)timer->row->roomWait=ApartmentTiming::us(roomStart,ApartmentTiming::now());
         if(sample)sample->mark(ctx,2);
-        const float light=renderer->enhanced?brightness(t.displayTime):1.f;
+        const float light=renderer->enhanced?visit.brightness(t.displayTime):1.f;
         for(UINT i=0;i<2;++i){
             const auto& eye=t.eyes[i];
-            auto view=camera(tv,eye);
+            auto view=camera(visit.tv,eye);
+            view.night=visit.night;
             if(renderer->enhanced)renderer->enhanced->draw(ctx,view,images[index].texture,i,light,cullReflections,
                 graphics.rays==ApartmentSettings::raysOn,dim,sample?sample->t[3+2*i].Get():nullptr);
             else renderer->original->draw(ctx,view,images[index].texture,i);
@@ -218,6 +237,7 @@ struct Room {
         if(sample)sample->valid=true;
         ctx->Flush();
         if(XR_FAILED(xrReleaseSwapchainImage(chain,&ri))){fallback(log,"room release");return nullptr;}
+        if(visit.lastDeath&&light>0)visit.nightVisible=true;
         layer={XR_TYPE_COMPOSITION_LAYER_PROJECTION};layer.space=space;layer.viewCount=2;layer.views=views;
         return reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
     }

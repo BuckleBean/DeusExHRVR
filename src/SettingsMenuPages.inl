@@ -199,10 +199,10 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             swprintf_s(value,L"%u%%",unsigned(s.draftImage.scale));number(RenderMinus,RenderPlus,scale?value:L"INI ONLY",scale);
             const auto room=s.draftImage.apartment;
             if(s.originalImage.apartment.available()){
-                row(4,L"Apartment resolution",L"Main menu scenery only. 100% uses the headset recommendation. Lower values keep the TV text sharp and reduce GPU work.",
+                row(4,L"Apartment resolution",L"Main menu and Game Over scenery. 100% uses the headset recommendation. Lower values reduce GPU work and keep TV text sharp.",
                     room.percent!=s.originalImage.apartment.percent);
                 swprintf_s(value,L"%u%%",unsigned(room.percent));number(MainMinus(4),MainPlus(4),value,true);
-                row(5,L"Apartment MSAA",L"Smooths edges in the main menu apartment. Try 2x for a lighter GPU load or Off for maximum performance.",
+                row(5,L"Apartment MSAA",L"Smooths edges in the apartment by day and night. Try 2x for a lighter GPU load or Off for maximum performance.",
                     room.samples!=s.originalImage.apartment.samples);
                 choice(MainRow(5),room.samples==4?L"4x":room.samples==2?L"2x":L"OFF");
                 if(s.originalImage.apartment.hasRaysControl()){

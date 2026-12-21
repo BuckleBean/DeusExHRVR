@@ -22,7 +22,7 @@ struct RoomData {
     std::vector<Mesh> meshes;
     std::map<unsigned,Bytes> textures;
     std::array<Light,12> lights{};
-    ComPtr<ID3DBlob> vertex,pixel,sun,up,screen,floor;
+    ComPtr<ID3DBlob> vertex,pixel,sun,up,screen,floor,nightPixel;
     static ComPtr<ID3DBlob> shader(const char* entry,const char* profile,bool optimize=false){
         const D3D_SHADER_MACRO defines[]={{"ROOM_OPTIMIZE","1"},{nullptr,nullptr}};
         ComPtr<ID3DBlob> result,errors;
@@ -55,6 +55,9 @@ struct RoomData {
         up=shader("upwardVS","vs_5_0");
         screen=compile("full","vs_5_0");
         floor=shader("occlude","ps_5_0");
+        // A missing optional shader must not disable the daytime title.
+        try{nightPixel=shader("dusk","ps_5_0",optimized);}
+        catch(const char*){}
     }
 };
 
@@ -117,7 +120,11 @@ struct QualityRenderer {
         }
     };
     Bounds receivers[3];
-    ComPtr<ID3D11CommandList> bake,commands,reflections[3];
+    struct Passes {
+        ComPtr<ID3D11CommandList> commands,reflections[3];
+    };
+    ComPtr<ID3D11CommandList> bake;
+    Passes day,night;
     ComPtr<ID3D11Texture2D> resolved;
     const UINT w,h,sampleCount;
     QualityRenderer(ID3D11Device* device,const RoomData& data,DXGI_FORMAT output,UINT x,UINT y,UINT samples=4)
@@ -315,17 +322,28 @@ struct QualityRenderer {
             dc->OMSetRenderTargets(1,rgb.color.GetAddressOf(),z.depth.Get());
             meshes(false);
         };
-        for(unsigned i=0;i<3;++i){
-            bind();paint(i+1,mirror[i],mirrorDepth);
-            check(dc->FinishCommandList(FALSE,&reflections[i]),"room reflection commands");
+        // Share geometry, maps and render targets. Record both pixel shaders on
+        // the worker so switching at either end of dawn costs no frame-thread setup.
+        auto record=[&](Passes& passes){
+            for(unsigned i=0;i<3;++i){
+                bind();paint(i+1,mirror[i],mirrorDepth);
+                check(dc->FinishCommandList(FALSE,&passes.reflections[i]),"room reflection commands");
+            }
+            bind();
+            ID3D11ShaderResourceView* ref[]={mirror[0].read.Get(),mirror[1].read.Get(),mirror[2].read.Get()};
+            dc->PSSetShaderResources(3,3,ref);
+            paint(0,color,depth);
+            dc->OMSetRenderTargets(0,nullptr,nullptr);
+            if(sampleCount>1)dc->ResolveSubresource(resolved.Get(),0,color.resource.Get(),0,output);
+            check(dc->FinishCommandList(FALSE,&passes.commands),"room commands");
+        };
+        record(day);
+        if(data.nightPixel){
+            try{
+                shader=pixel(data.nightPixel.Get());
+                record(night);
+            }catch(const char*){night={};}
         }
-        bind();
-        ID3D11ShaderResourceView* ref[]={mirror[0].read.Get(),mirror[1].read.Get(),mirror[2].read.Get()};
-        dc->PSSetShaderResources(3,3,ref);
-        paint(0,color,depth);
-        dc->OMSetRenderTargets(0,nullptr,nullptr);
-        if(sampleCount>1)dc->ResolveSubresource(resolved.Get(),0,color.resource.Get(),0,output);
-        check(dc->FinishCommandList(FALSE,&commands),"room commands");
     }
     void prepare(ID3D11DeviceContext* ctx){
         if(bake){ctx->ExecuteCommandList(bake.Get(),TRUE);bake.Reset();}
@@ -334,10 +352,11 @@ struct QualityRenderer {
               bool cullReflections=true,bool rays=true,bool dim=true,ID3D11Query* reflectionDone=nullptr)const{
         eye.lighting={brightness,rays?1.f:0.f,dim?1.f:0.f};
         ctx->UpdateSubresource(view.Get(),0,nullptr,&eye,0,0);
+        const auto& passes=eye.night>0?night:day;
         for(unsigned i=0;i<3;++i)if(!cullReflections||receivers[i].visible(eye))
-            ctx->ExecuteCommandList(reflections[i].Get(),TRUE);
+            ctx->ExecuteCommandList(passes.reflections[i].Get(),TRUE);
         if(reflectionDone)ctx->End(reflectionDone);
-        ctx->ExecuteCommandList(commands.Get(),TRUE);
+        ctx->ExecuteCommandList(passes.commands.Get(),TRUE);
         ctx->CopySubresourceRegion(destination,slice,0,0,0,resolved.Get(),0,nullptr);
     }
 };

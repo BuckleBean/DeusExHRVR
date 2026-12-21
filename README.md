@@ -225,7 +225,9 @@ The game's stereo separation/convergence sliders do not calibrate tracked VR: th
 
 `LevelMenu=1` under `[VR]` (default) levels the in-game menu (map, objectives, inventory) and loading screens. The tabbed menu opens level at your current heading. With `GameMenuLiveView=1` you can still turn and lean. Frozen loading screens level after 10 frames to avoid reacting to a brief stall. Set `LevelMenu=0` to keep the original tilt.
 
-`MainMenuApartment=1` under `[VR]` (default) puts the main menu on Jensen’s TV seven feet away. Turn or lean to look around the apartment. Recenter to face the TV again. The usual pointer, controller and VR Settings work on the screen. Pause keeps its regular presentation. Set `MainMenuApartment=0` for the regular title screen. The companion checks this setting while the title is showing.
+`MainMenuApartment=1` under `[VR]` (default) puts the main menu on Jensen’s TV seven feet away. Turn or lean to look around the apartment. Recenter to face the TV again. The usual pointer, controller and VR Settings work on the screen. Set `MainMenuApartment=0` to use regular screens for both the title and Game Over.
+
+`GameOverApartment=1` (default) puts the live Game Over menu on the same TV at night. Use the pointer or controller as usual, even while the room fades in. Returning directly to the main menu brings daylight back over 0.8 seconds. Pause and loading stay unchanged. Set `GameOverApartment=0` under `[VR]` to keep the daytime title and use the regular Game Over screen. The companion checks both switches twice a second while either menu is showing. Game Over uses the regular screen if the enhanced apartment or its night lighting is unavailable.
 
 `MainMenuApartmentQuality=1` (default) adds sunlight, shadows and stereo reflections. The room preloads during startup. If you reach the menu first, the room fades in around the live TV. The companion keeps the scenery in system memory for return trips and releases its graphics resources after you leave. Set `MainMenuApartmentQuality=0` for the original 1440 × 1440 room with lower graphics memory use.
 
