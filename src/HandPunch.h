@@ -157,6 +157,20 @@ constexpr uint32_t EventDamage=0x4c,EventSize=0x70;
 constexpr int TypeKnockout=0x12,TypeLethal=0xc,CausePhysical=4,Severity=2;
 constexpr float Amount=100000.f;       // empties any pool the game lets it reach
 constexpr int TagCivilian=2,TagEnemy=3;
+// Object definition IDs in pc-w/objectlist.txt. Never match the shared mesh,
+// scene membership or a transient instance address. Both opening Megans use 938.
+inline constexpr bool StoryProtected(unsigned objectId,bool enabled) {
+    if(!enabled)return false;
+    switch(objectId) {
+    case 938: case 1006: case 2865: case 4050: // Megan Reed
+    case 787: case 810: case 848: case 1412: case 2093: case 2600: // David Sarif
+    case 946: case 2500: case 2541: case 2601: case 2612: // Frank Pritchard
+    case 947: case 1001: case 2483: case 2542: case 2603: case 2665: // Athene Margoulis
+    case 948: case 1005: // Lyle Rogers
+        return true;
+    default:return false;
+    }
+}
 // Never punched: 4, 5 and 0xB are the game's own knockout exclusions; 0xD is grouped with
 // them by its takedown check.
 constexpr int ExcludedTags[]{4,5,0xb,0xd};

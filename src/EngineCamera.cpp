@@ -2592,6 +2592,7 @@ ObjectHitSound::Recent objectHapticRecent;
 // See HandPunch.h and HandPunchRuntime.inl.
 std::atomic<bool> handPunch{},handPunchReady{};std::atomic<bool> handPunchLog{}; // HandPunch: a fast empty hand knocks out
 bool handPunchCivilians{}; // HandPunchCivilians: not only enemies
+std::atomic<bool> protectStoryCharacters{true};
 bool handPunchBody{};      // HandPunchBody: measure to the body, not only where they stand
 std::atomic<bool> handNpcBump{};std::atomic<bool> handTakedownLog{}; // Optional native contact experiment and reward diagnostics.
 bool handKnockdown{},handKnockdownReady{}; // [VR] HandKnockdown (default 1): experimental recoverable shoves; launch setting.
@@ -3435,6 +3436,7 @@ void InstallInteractionProbes(){
     }
     handPunch=GetPrivateProfileIntW(L"VR",L"HandPunch",0,diagConfig)!=0;
     handPunchCivilians=GetPrivateProfileIntW(L"VR",L"HandPunchCivilians",1,diagConfig)!=0;
+    RefreshStoryProtection(diagConfig);
     handPunchBody=GetPrivateProfileIntW(L"VR",L"HandPunchBody",1,diagConfig)!=0;
     weaponHit=GetPrivateProfileIntW(L"VR",L"WeaponHit",0,diagConfig)!=0;
     weaponHitLethal=GetPrivateProfileIntW(L"VR",L"WeaponHitLethal",1,diagConfig)!=0;
@@ -11428,6 +11430,9 @@ unsigned HudSize(){return hudSizePercent.load();}
 unsigned SprintMode(){return sprintDirectionReady?sprintMode.load():0;}
 void SetSprintMode(unsigned mode){if(sprintDirectionReady&&mode>=1&&mode<=DirectionConfig::SprintWalking)sprintMode=mode;}
 unsigned HandHitSetting(){return handPunchReady?handPunch?2u:1u:0u;}
+void RefreshStoryProtection(const wchar_t* path) {
+    protectStoryCharacters=GetPrivateProfileIntW(L"VR",L"ProtectStoryCharacters",1,path)!=0;
+}
 void SetHandHit(unsigned value){if(handPunchReady&&(value==1||value==2))handPunch=value==2;}
 unsigned WeaponHitSetting(){return handPunchReady?weaponHit?weaponHitLethal?3u:2u:1u:0u;}
 void SetWeaponHit(unsigned value) {

@@ -536,6 +536,9 @@ WeaponHit=0
 WeaponHitLethal=1
 ; 0 limits hits to enemies.
 HandPunchCivilians=1
+; Protect Megan, Sarif, Pritchard, Athene and Lyle from mod-added hits,
+; shoves and bumps. 0 restores the previous rules. Independent of civilian hits.
+ProtectStoryCharacters=1
 ; Measure to the body as well as to where the person stands, for seated people.
 HandPunchBody=1
 ; A held weapon pushes boxes, barrels and other loose objects, as an empty hand does.

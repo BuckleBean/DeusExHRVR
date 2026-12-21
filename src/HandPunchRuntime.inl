@@ -4,7 +4,7 @@
 // is updating, and no character pointer is kept to be used later. A hit sends the game's
 // own damage message, so its resistances, knockout, credit and statistics apply.
 // [VR] HandPunchLog=1 writes DeusExHRVR-hand-punch.log, replaced each launch, at most
-// 3000 lines. HandPunchLog=0 (the default) turns it off.
+// 8000 lines. HandPunchLog=0 (the default) turns it off.
 void HandPunchLine(const char* format,...) {
     if(!handPunchLog||handPunchLines>=8000)return;
     FILE* f{};
@@ -27,9 +27,17 @@ std::mutex punchMutex;
 PunchSample punchSample; // newest hands, written by the interaction update
 void PunchPublish(const PunchSample& s){std::lock_guard lock(punchMutex);punchSample=s;}
 void PunchClear(){std::lock_guard lock(punchMutex);punchSample={};}
-enum PunchWhy:int{PunchOk=0,PunchNotNpc,PunchDown,PunchExcluded,PunchNotEnemy,PunchProtected,PunchWall,PunchFault,PunchNoEnergy,PunchPending,PunchParityUnavailable,PunchTemporary,PunchRecoveryUnavailable};
-const char* const punchWhyName[]={"sent","notNpc","alreadyDown","excludedKind","notEnemy","protected","wallBetween","fault","noEnergy","pending","takedownUnavailable","temporaryKnockdown","recoveryUnavailable"};
-struct PunchTarget{unsigned tags{};uint8_t invulnerable{},immortal{};float pool{},health{};int type{};};
+enum PunchWhy:int{PunchOk=0,PunchNotNpc,PunchDown,PunchExcluded,PunchNotEnemy,PunchProtected,PunchWall,PunchFault,PunchNoEnergy,PunchPending,PunchParityUnavailable,PunchTemporary,PunchRecoveryUnavailable,PunchStory};
+const char* const punchWhyName[]={"sent","notNpc","alreadyDown","excludedKind","notEnemy","protected","wallBetween","fault","noEnergy","pending","takedownUnavailable","temporaryKnockdown","recoveryUnavailable","storyProtected"};
+struct PunchTarget{unsigned tags{},objectId{},placement{};uint8_t invulnerable{},immortal{};float pool{},health{};int type{};};
+// Same object descriptor as QuickOwnerTrace. No retained game pointers.
+unsigned PunchObjectId(uintptr_t instance) {
+    uintptr_t object{};
+    unsigned id{};
+    if(!ReadSprintMemory(instance+8,&object,sizeof(object))||object<0x10000||object>UINTPTR_MAX-0x14||
+       !ReadSprintMemory(object+0x14,&id,sizeof(id)))return 0;
+    return id;
+}
 bool PunchTag(void* actor,int tag){return reinterpret_cast<bool(__thiscall*)(void*,int)>(VA(0x77fa20))(actor,tag);}
 // The character's actor if it is an NPC with this health object, else null.
 unsigned char* PunchActor(unsigned char* health,unsigned char* instance) {
@@ -79,6 +87,14 @@ int PunchRaw(unsigned char* health,const PunchSample& s,const float* contact,boo
         if(!instance||instance==s.player)return PunchNotNpc;
         auto* actor=PunchActor(health,instance);
         if(!actor)return PunchNotNpc;
+        // This also gates the bump dry run, before native AI events, energy
+        // reservations, routine pauses, knockout messages or damage.
+        const bool protect=protectStoryCharacters.load();
+        if(protect||handPunchLog) {
+            out.objectId=PunchObjectId(reinterpret_cast<uintptr_t>(instance));
+            out.placement=*reinterpret_cast<uint32_t*>(instance+0xc);
+            if(HandPunch::StoryProtected(out.objectId,protect))return PunchStory;
+        }
         for(int t=0;t<16;t++)if(PunchTag(actor,t))out.tags|=1u<<t;
         out.invulnerable=health[0x88];out.immortal=health[0x89];
         out.pool=*reinterpret_cast<float*>(health+0x58);out.health=*reinterpret_cast<float*>(health+0x5c);
@@ -126,7 +142,17 @@ NpcBumpRecent npcBumpRecent[32]{};
 int SendNpcBump(unsigned char* health,const PunchSample& s,const float* contact) {
     PunchTarget target;
     const int why=PunchRaw(health,s,contact,false,false,target);
-    if(why!=PunchOk)return why;
+    if(why!=PunchOk){
+        if(handPunchLog&&why==PunchStory){
+            static uint64_t next{};
+            const auto now=GetTickCount64();
+            if(now>=next){
+                next=now+500;
+                HandPunchLine("native-bump result=storyProtected object=%u placement=%u",target.objectId,target.placement);
+            }
+        }
+        return why;
+    }
     __try {
         auto* instance=*reinterpret_cast<void**>(health+8);
         auto* playerActor=reinterpret_cast<void*(__cdecl*)(void*)>(VA(0x77f9c0))(s.player);
@@ -209,9 +235,9 @@ void PunchCharacter(uintptr_t health,float dt) {
         const auto m=punchMiss;punchMiss={};
         PunchTarget t;
         const int why=handPunchLog?PunchRaw(raw,s,s.head,false,false,t):0;
-        HandPunchLine("miss with=%s reason=%s fastestHandMS=%.2f neededMS=%.2f closestCm=%.0f to=%s heightCm=%.0f person=%08X would=%s kindBits=%04X",
+        HandPunchLine("miss with=%s reason=%s fastestHandMS=%.2f neededMS=%.2f closestCm=%.0f to=%s heightCm=%.0f person=%08X would=%s kindBits=%04X object=%u placement=%u",
             punchStrikerName[m.striker],m.why==HandPunch::Hit?"tooSlow":HandPunch::HitName(m.why),m.speed,handPunchSpeed.load(),m.distance*100,
-            m.body?"body":"position",m.height*100,unsigned(instance),punchWhyName[why],t.tags);
+            m.body?"body":"position",m.height*100,unsigned(instance),punchWhyName[why],t.tags,t.objectId,t.placement);
     }
     if(!s.tick||now<s.tick||now-s.tick>HandPunch::SampleAgeMs||!s.player||s.scale<=0)return;
     // Is any striker near enough for the bones to matter?
@@ -221,6 +247,28 @@ void PunchCharacter(uintptr_t health,float dt) {
         if(x*x+y*y<r*r)close=true;
     }
     if(!close)return;
+    // Confirm the live identity even if the player never swings. Log proximity
+    // separately from an actual refused contact. Store only numeric IDs.
+    if(handPunchLog){
+        const auto id=PunchObjectId(instance);
+        if(HandPunch::StoryProtected(id,true)){
+            unsigned placement{};
+            if(ReadSprintMemory(instance+0xc,&placement,sizeof(placement))){
+                struct Seen{unsigned id{},placement{};uint64_t next{};};
+                static Seen seen[16]{};
+                auto* slot=&seen[0];
+                for(auto& candidate:seen){
+                    if(candidate.id==id&&candidate.placement==placement){slot=&candidate;break;}
+                    if(candidate.next<slot->next)slot=&candidate;
+                }
+                auto& entry=*slot;
+                if(now>=entry.next||entry.id!=id||entry.placement!=placement){
+                    entry={id,placement,now+30000};
+                    HandPunchLine("story nearby object=%u placement=%u protection=%d",id,placement,int(protectStoryCharacters.load()));
+                }
+            }
+        }
+    }
     static float bones[HandPunch::MaxBones*3];
     float highest{};
     const int count=handPunchBody?PunchBones(instance,foot,s.scale,bones,highest):0;
@@ -298,9 +346,9 @@ void PunchCharacter(uintptr_t health,float dt) {
             const auto& g=s.hand[2+k];float c[3]{},d{},e{};bool b{};
             touched[k]=!g.valid?'x':touch(g,c,d,e,b)==HandPunch::Hit?"GLHM"[k]:'-';
         }
-        HandPunchLine("hit with=%s touched=%s result=%s type=%s handMS=%.2f pointMS=%.2f neededMS=%.2f distanceCm=%.0f to=%s heightCm=%.0f person=%08X kindBits=%04X invulnerable=%d immortal=%d pool=%.1f health=%.1f topBoneCm=%.0f",
+        HandPunchLine("hit with=%s touched=%s result=%s type=%s handMS=%.2f pointMS=%.2f neededMS=%.2f distanceCm=%.0f to=%s heightCm=%.0f person=%08X kindBits=%04X invulnerable=%d immortal=%d pool=%.1f health=%.1f topBoneCm=%.0f object=%u placement=%u",
             punchStrikerName[i],touched[0]?touched:"-",punchWhyName[why],t.type==HandPunch::TypeLethal?"lethal":"knockout",h.speed,h.pointSpeed,handPunchSpeed.load(),distance*100,body?"body":"position",
-            height*100,unsigned(instance),t.tags,int(t.invulnerable),int(t.immortal),t.pool,t.health,highest*100);
+            height*100,unsigned(instance),t.tags,int(t.invulnerable),int(t.immortal),t.pool,t.health,highest*100,t.objectId,t.placement);
         if(why==PunchFault){
             handPunchReady=false;PunchClear();
             HandPunchLine("fault: touching people turned off for this launch");

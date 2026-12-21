@@ -12,6 +12,8 @@ UINT WINAPI TestSendInput(UINT count,LPINPUT,int){return count;}
 #include <limits>
 #include <utility>
 namespace EngineCamera {
+unsigned storyRefreshes{};
+void RefreshStoryProtection(const wchar_t*){++storyRefreshes;}
 bool IndependentPageCalibrationBusy(){return false;}
 const char* AugGestureBlock(uint64_t){return "camera";}
 bool nativeCover{};bool NativeCoverControls(){return nativeCover;}
@@ -838,7 +840,9 @@ int wmain(int argc,wchar_t** argv) {
             auto ini=[&](const wchar_t* key){wchar_t v[32]{};GetPrivateProfileStringW(L"VR",key,L"none",v,32,path.c_str());return std::wstring(v);};
             auto saved=[&](unsigned n){for(int i=0;i<200&&h.menu.saved!=n;++i){Sleep(10);GamepadBridge::MenuTick(2);}return h.menu.saved==n;};
             assert(h.menu.handHit==1&&h.menu.weaponHit==1&&h.menu.hitSpeed==50&&ini(L"HandPunch")==L"none"&&ini(L"WeaponHit")==L"none"&&ini(L"WeaponHitLethal")==L"none"&&ini(L"HandPunchSpeed")==L"none");
+            const auto refreshes=EngineCamera::storyRefreshes;
             h.menu.requestedHandHit=2;request(148,30);assert(EngineCamera::handHit==2&&EngineCamera::weaponHit==1&&EngineCamera::hitSpeed==50);
+            assert(EngineCamera::storyRefreshes==refreshes+1);
             assert(saved(148)&&ini(L"HandPunch")==L"1"&&ini(L"WeaponHit")==L"none"&&ini(L"HandPunchSpeed")==L"none");
             h.menu.requestedHandHit=0;h.menu.requestedWeaponHit=3;request(149,30);assert(saved(149)&&EngineCamera::weaponHit==3&&ini(L"WeaponHit")==L"1"&&ini(L"WeaponHitLethal")==L"1");
             h.menu.requestedWeaponHit=2;request(150,30);assert(saved(150)&&EngineCamera::weaponHit==2&&ini(L"WeaponHit")==L"1"&&ini(L"WeaponHitLethal")==L"0");

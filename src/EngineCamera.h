@@ -94,6 +94,7 @@ void SetSprintMode(unsigned mode);
 // Hits as sent to the menu (transport 33); 0 = unavailable. They apply at once.
 unsigned HandHitSetting();
 void SetHandHit(unsigned value);
+void RefreshStoryProtection(const wchar_t* path);
 unsigned WeaponHitSetting();
 void SetWeaponHit(unsigned value);
 unsigned HitSpeed();

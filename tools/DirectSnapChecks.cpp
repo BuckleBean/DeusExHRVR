@@ -18,6 +18,7 @@ UINT WINAPI TestSendInput(UINT count,LPINPUT,int){return count;}
 #undef GetForegroundWindow
 #undef GetWindowThreadProcessId
 namespace EngineCamera {
+void RefreshStoryProtection(const wchar_t*){}
 bool IndependentPageCalibrationBusy(){return false;}
 const char* AugGestureBlock(uint64_t){return "camera";}
 bool nativeCover{};bool NativeCoverControls(){return nativeCover;}

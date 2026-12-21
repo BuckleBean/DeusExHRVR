@@ -16,6 +16,23 @@ int main(){
     HitHapticsChecks(check);
     ControllerNamesChecks(check);
     {
+        constexpr unsigned protectedIds[]{787,810,848,938,946,947,948,1001,1005,1006,1412,
+            2093,2483,2500,2541,2542,2600,2601,2603,2612,2665,2865,4050};
+        bool exact=true,off=true;
+        for(unsigned id=0;id<=65535;++id){
+            bool listed=false;
+            for(unsigned target:protectedIds)if(target==id)listed=true;
+            if(StoryProtected(id,true)!=listed)exact=false;
+            if(StoryProtected(id,false))off=false;
+        }
+        check(exact&&!StoryProtected(0x10000u+938,true),"story filter matches only verified full object IDs");
+        check(off,"story protection off restores all original target rules");
+        check(StoryProtected(938,true)&&!StoryProtected(20448,true)&&!StoryProtected(22489,true),
+              "both opening Megan placements share one definition, not their individual instance IDs");
+        check(!StoryProtected(877,true)&&!StoryProtected(954,true)&&!StoryProtected(858,true)&&
+              !StoryProtected(866,true)&&!StoryProtected(4049,true),"staff, scripted soldiers and boss retain normal rules");
+    }
+    {
         using HandKnockdown::Recovery;using HandKnockdown::Step;
         check(HandKnockdown::LightShove(true,false,2.5f,4.f)&&
               !HandKnockdown::LightShove(true,false,4.f,4.f),"shove/takedown boundary has no overlap");

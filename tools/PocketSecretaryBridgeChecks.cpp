@@ -78,6 +78,7 @@ unsigned int SprintMode(void){return {};}
 void SetSprintMode(unsigned int){}
 unsigned int HandHitSetting(void){return {};}
 void SetHandHit(unsigned int){}
+void RefreshStoryProtection(const wchar_t*){}
 unsigned int WeaponHitSetting(void){return {};}
 void SetWeaponHit(unsigned int){}
 unsigned int HitSpeed(void){return {};}
