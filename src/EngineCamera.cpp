@@ -1562,8 +1562,9 @@ bool skyFix=true,f11Down{},f12Down{};
 uint64_t skyCorrections{};
 ScreenMode screenMode;
 unsigned screenReasons{};
+bool titleMenuActive{};
 void RefreshScreenMode() {
-    unsigned reasons=(interactionScreen?1u:0u)|(ScreenMode::Menu(base)?2u:0u)|(screenMode.Video()?4u:0u)|
+    unsigned reasons=(interactionScreen?1u:0u)|(ScreenMode::Menu(base,titleMenuActive)?2u:0u)|(screenMode.Video()?4u:0u)|
         (ScreenMode::GameOver(base)?8u:0u)|(scopeScreen?16u:0u);
     if(reasons!=screenReasons) {
         screenReasons=reasons;
@@ -11281,6 +11282,9 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     if(effectsCapture){SaveEffects(frame);effectCount=0;shaderTrace.End();}effectsCapture=capture;
     if(capture)shaderTrace.Begin(frame+1);
     auto completed=pairInfo;pairInfo={};
+    if(Transport::TitlePicture(titleMenuActive,screenReasons,completed.mode,completed.eyeMask) &&
+       !gameMenuOpen && !wheelOpen && !readerOpen)
+        completed.coverState|=Transport::TitleScreen;
     if(SlowFrame::live())SlowFrame::sourceCamera=completed.mode==1&&completed.eyeMask==3?SlowFrame::pairCamera:0;
     SlowFrame::pairCamera=0;
     if(FrameTiming::live()){

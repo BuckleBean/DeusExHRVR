@@ -1,0 +1,78 @@
+// Standalone checks. Compile as x86 for the supported in-process menu stack.
+#include "ApartmentView.h"
+#include "ScreenMode.h"
+#include <cassert>
+#include <cstdio>
+using namespace Apartment;
+using namespace Transport;
+int main(){
+#ifdef _M_IX86
+    // Synthetic manager matching the checked 32-bit executable layout.
+    unsigned int mgr[7]{},a[2]{},b[2]{};
+    uintptr_t base=uintptr_t(mgr)-(0xe126e4-0x400000);
+    mgr[0]=base+0xabfcb0-0x400000;
+    a[0]=base+0xabfeac-0x400000;b[0]=base+0xabfe14-0x400000;
+    a[1]=b[1]=1;
+    bool live=true;
+    assert(!ScreenMode::Menu(base,live)&&!live);
+    mgr[6]=uintptr_t(a);
+    assert(ScreenMode::Menu(base,live)&&!live);
+    mgr[6]=0;mgr[5]=1;mgr[1]=uintptr_t(a);
+    assert(ScreenMode::Menu(base,live)&&live);
+    a[1]=0;assert(ScreenMode::Menu(base,live)&&!live);
+    a[1]=1;mgr[2]=uintptr_t(b);mgr[5]=2;assert(ScreenMode::Menu(base,live)&&!live);
+    mgr[1]=uintptr_t(b);mgr[2]=uintptr_t(a);assert(ScreenMode::Menu(base,live)&&!live);
+    mgr[5]=1;assert(ScreenMode::Menu(base,live)&&!live);
+    mgr[5]=0;mgr[6]=uintptr_t(b);assert(ScreenMode::Menu(base,live)&&!live);
+    mgr[5]=5;assert(!ScreenMode::Menu(base,live)&&!live);
+    mgr[5]=1;mgr[0]=0;assert(!ScreenMode::Menu(base,live)&&!live);
+    puts("PASS title, missing movie, retained title, Pause, nested stacks and invalid manager");
+#endif
+    unsigned cases=0;
+    for(unsigned reason=0;reason<256;++reason)for(unsigned mode=0;mode<3;++mode)
+    for(unsigned mask=0;mask<4;++mask)for(int liveTitle:{0,1}){
+        RenderInfo pair{};pair.mode=mode;pair.eyeMask=mask;
+        pair.coverState=WheelFrameLog|WheelFrameOpen;
+        if(TitlePicture(liveTitle!=0,reason,mode,mask))pair.coverState|=TitleScreen;
+        assert(title(pair)==(reason==2&&mode==0&&mask==0&&liveTitle));++cases;
+    }
+    printf("PASS %u picture combinations\n",cases);
+    unsigned hits=0,projections=0;
+    for(int degrees=-180;degrees<=180;degrees+=15)for(float tilt:{-.77f,0.f,.53f}){
+        float a=degrees*.00872664626f;
+        const float c=std::cos(a),s=std::sin(a),cp=std::cos(tilt/2),sp=std::sin(tilt/2);
+        Pose head{{c*sp,s*cp,-s*sp,c*cp},{1.5f,.75f,-2.5f}};
+        auto tv=place(head);
+        assert(tv.orientation.x==0&&tv.orientation.z==0);
+        assert(std::abs(std::hypot(tv.position.x-1.5f,tv.position.z+2.5f)-2.1336f)<.00001f);
+        assert(std::abs(tv.position.y-.75f-rise)<.00001f);
+        for(auto screen:{tv,SettingsMenu::PanelPose(tv)}){
+            for(float u:{-.04f,.005f,.16f,.50f,.83f,.997f,1.04f})
+            for(float v:{-.01f,.01f,.5f,.96f,1.01f}){
+                auto p=SettingsMenu::Rotate(tv.orientation,{(u-.5f)*width,(.5f-v)*height,.8f});
+                Pose aim{tv.orientation,{screen.position.x+p.x,screen.position.y+p.y,screen.position.z+p.z}};
+                float x,y;bool ok=SettingsMenu::Hit(aim,screen,x,y,width,height);
+                assert(ok==(u>=0&&u<1&&v>=0&&v<1));
+                if(ok)assert(std::abs(x-u*1600)<.005f&&std::abs(y-v*900)<.005f);
+                ++hits;
+            }
+        }
+        for(float lean:{-.30f,0.f,.30f})for(float ipd:{-.032f,.032f}){
+            Eye eye{head,-.82f,.94f,.80f,-.93f};
+            auto delta=SettingsMenu::Rotate(tv.orientation,{lean+ipd,lean,lean/2});
+            eye.pose.position={head.position.x+delta.x,head.position.y+delta.y,head.position.z+delta.z};
+            auto frame=camera(tv,eye);
+            for(float u:{-.5f,0.f,.5f})for(float v:{-.5f,0.f,.5f}){
+                V3 vec=Scene::center+V3{u*scale*width,0,v*scale*height}-frame.eye;
+                // Independent physical screen projection with a pitched viewer.
+                float x=width*u-lean-ipd,y=rise+height*v-lean,z=distance+lean/2;
+                float depth=z*std::cos(tilt)+y*std::sin(tilt);
+                assert(std::abs(dot(vec,frame.forward)/scale-depth)<.00001f);
+                assert(std::abs(dot(vec,frame.right)/scale-x)<.00001f);
+                assert(std::abs(dot(vec,frame.up)/scale-(y*std::cos(tilt)-z*std::sin(tilt)))<.00001f);
+                ++projections;
+            }
+        }
+    }
+    printf("PASS %u game/settings pointer rays and %u projected TV points\n",hits,projections);
+}

@@ -128,6 +128,12 @@ struct alignas(8) Tracking {
 // coverState bit 0 shows the crosshair. Two previously unused bits tag
 // the actual submitted pair for optional wheel counts. Layout unchanged.
 inline constexpr uint32_t WheelFrameLog=1u<<1, WheelFrameOpen=1u<<2;
+// Flat pairs only. A title tag travels with the exact picture, never with
+// the independent menu/input mailbox. Device IDs start at bit 8.
+inline constexpr uint32_t TitleScreen=1u<<3;
+inline constexpr bool TitlePicture(bool liveTitle,unsigned reasons,unsigned mode,unsigned mask){
+    return liveTitle && reasons==2 && mode==0 && mask==0;
+}
 struct RenderInfo {Tracking tracking;uint32_t mode,eyeMask;float markerPosition[3];uint32_t markerState;float markerNormal[3];uint32_t markerReserved/*fade darkness, 0 none to 255 black*/;float coverPosition[3];uint32_t coverState;
     // Transport 29: where each hand's interaction line lands, [0] right, [1] left, in tracking space. State bit 0 right, bit 1 left.
     // hitHaptics: controller pulses from hits (HitHaptics.h); was an unused reserved word, so layout and Version are unchanged.

@@ -132,15 +132,16 @@ inline Transport::Pose PanelPose(Transport::Pose screen) {
     const auto n=Rotate(screen.orientation,{0,0,PanelLift});
     screen.position.x+=n.x;screen.position.y+=n.y;screen.position.z+=n.z;return screen;
 }
-// Aim and panel are in the same LOCAL space; panel is 3.2 x 1.8 metres.
-inline bool Hit(const Transport::Pose& aim,const Transport::Pose& panel,float& x,float& y) {
+// Aim, panel and its physical dimensions are in the same LOCAL space.
+inline bool Hit(const Transport::Pose& aim,const Transport::Pose& panel,float& x,float& y,
+                float widthMetres=3.2f,float heightMetres=1.8f) {
     auto q=panel.orientation;q.x=-q.x;q.y=-q.y;q.z=-q.z;
     auto origin=Rotate(q,{aim.position.x-panel.position.x,aim.position.y-panel.position.y,aim.position.z-panel.position.z});
     auto direction=Rotate(q,Rotate(aim.orientation,{0,0,-1}));
     if(!std::isfinite(direction.z)||direction.z>=-0.0001f || origin.z<=0)return false;
     float t=-origin.z/direction.z;
-    x=(origin.x+t*direction.x)/3.2f*Width+Width*.5f;
-    y=Height*.5f-(origin.y+t*direction.y)/1.8f*Height;
+    x=(origin.x+t*direction.x)/widthMetres*Width+Width*.5f;
+    y=Height*.5f-(origin.y+t*direction.y)/heightMetres*Height;
     return std::isfinite(x)&&std::isfinite(y)&&x>=0&&x<Width&&y>=0&&y<Height;
 }
 inline bool Neutral(const GamepadMapping::Input& i) {

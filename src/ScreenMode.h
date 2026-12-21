@@ -41,7 +41,10 @@ public:
         }
         return false;
     }
-    static bool Menu(uintptr_t base) {
+    // The outgoing menu at +18 still counts as a flat screen for input, but
+    // cannot own the apartment. Only the active title with its live movie can.
+    static bool Menu(uintptr_t base,bool& title) {
+        title=false;
         auto manager=reinterpret_cast<const unsigned char*>(base+0xe126e4-0x400000);
         if(*reinterpret_cast<const uintptr_t*>(manager)!=base+0xabfcb0-0x400000)return false;
         auto isScreenMenu=[base](uintptr_t p){
@@ -51,7 +54,13 @@ public:
         };
         auto count=*reinterpret_cast<const int*>(manager+0x14);
         if(count<0 || count>4)return false;
-        for(int i=0;i<count;i++)if(isScreenMenu(*reinterpret_cast<const uintptr_t*>(manager+4+i*4)))return true;
+        for(int i=0;i<count;i++){
+            auto p=*reinterpret_cast<const uintptr_t*>(manager+4+i*4);
+            if(!isScreenMenu(p))continue;
+            title=i==count-1 && *reinterpret_cast<const uintptr_t*>(p)==base+0xabfeac-0x400000 &&
+                  *reinterpret_cast<const uint32_t*>(p+4)!=0;
+            return true;
+        }
         return isScreenMenu(*reinterpret_cast<const uintptr_t*>(manager+0x18));
     }
 };

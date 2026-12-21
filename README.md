@@ -225,7 +225,11 @@ The game's stereo separation/convergence sliders do not calibrate tracked VR: th
 
 `LevelMenu=1` under `[VR]` (default) levels the in-game menu (map, objectives, inventory) and loading screens. The tabbed menu opens level at your current heading. With `GameMenuLiveView=1` you can still turn and lean. Frozen loading screens level after 10 frames to avoid reacting to a brief stall. Set `LevelMenu=0` to keep the original tilt.
 
-`LevelScreen=1` under `[VR]` (default) places the virtual screen used by the title and pause menus, terminals and videos upright, 2 m straight ahead at head height, keeping only the heading of the head pose when it is placed. Set it to `0` to place it tilted with the head, as before.
+`MainMenuApartment=1` under `[VR]` (default) puts the main menu on Jensen’s TV seven feet away. Turn or lean to look around the apartment. Recenter to face the TV again. The usual pointer, controller and VR Settings work on the screen. Pause keeps its regular presentation. Set `MainMenuApartment=0` for the regular title screen. The companion checks this setting while the title is showing.
+
+The 64-bit companion reads the scenery from the installed Director’s Cut archives in the background. The menu works while the room loads. Lighting is reconstructed, and the room is static. No save or gameplay session is needed. If the scenery or an extra stereo layer is unavailable, the regular menu remains usable.
+
+`LevelScreen=1` under `[VR]` (default) places the regular virtual screen used by Pause, videos and other flat screens upright, 2 m straight ahead at head height, keeping only the heading of the head pose when it is placed. Set it to `0` to place it tilted with the head. The apartment stays upright.
 
 `YawOnlyCamera=1` under `[VR]` takes the VR rendering base from the game camera's heading and position only, so the headset supplies all pitch and roll. It goes further than `LockVerticalCamera`, which removes look pitch but keeps the camera's own pitch and roll, including the walk animation's tilt. Aiming, the gun and virtual-screen modes are unaffected. Defaults to `0`; restart after changing it.
 

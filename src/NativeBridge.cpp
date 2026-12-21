@@ -20,6 +20,7 @@
 #include "ImagePass.h"
 #include "InterfaceStereo.h"
 #include "RenderScale.h"
+#include "ApartmentXR.h"
 #include <windows.h>
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
@@ -117,6 +118,15 @@ struct Bridge {
     ComPtr<ID3D11Device> device; ComPtr<ID3D11DeviceContext> context;
     std::vector<XrSwapchainImageD3D11KHR> images;
     XrPosef anchor{{0,0,0,1},{0,0,-2}};
+    Apartment::Room apartment;
+    Transport::Pose screenPose()const{
+        if(apartment.active)return apartment.tv;
+        Transport::Pose p{};
+        memcpy(&p,&anchor,sizeof(p));return p;
+    }
+    XrExtent2Df screenSize()const{
+        return apartment.active?XrExtent2Df{Apartment::width,Apartment::height}:XrExtent2Df{3.2f,1.8f};
+    }
     uint64_t pairs=0, sourceFrame=0, nextRetry=0;
     uint64_t lastFreshSource{}; // sourceFrame is synthetic during an XR-only repeat.
     WheelFrameStats wheelFrames;
@@ -312,12 +322,15 @@ struct Bridge {
     void MenuInput(Transport::Tracking& t) {
         Transport::ReadMenu(trackingChannel,menuGame);
         ObserveStall(menuGame,t.tick,sourceFrame);
-        bool eligible=Transport::Fresh(menuGame.gameTick,t.tick)&&(menuGame.pointerEligible&GameMenuPointer::FlatScreen)&&renderInfo.mode==0&&anchorValid;
+        bool eligible=Transport::Fresh(menuGame.gameTick,t.tick)&&(menuGame.pointerEligible&GameMenuPointer::FlatScreen)&&renderInfo.mode==0&&(anchorValid||apartment.active);
         if(!menuUI.request)menuUI.request=menuGame.acknowledged;
         if(!menuUI.devRequest)menuUI.devRequest=menuGame.devAcknowledged;
         if(!menuRecenterRequest)menuRecenterRequest=menuGame.recenterAck;
-        float x{},y{};Transport::Pose panel{};memcpy(&panel,&anchor,sizeof(panel));panel=SettingsMenu::PanelPose(panel);
-        bool ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,panel,x,y);
+        const auto screen=screenPose();const auto size=screenSize();
+        float x{},y{};const auto panel=SettingsMenu::PanelPose(screen);
+        bool ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,panel,x,y,size.width,size.height);
+        if(apartment.active&&!menuUI.open&&!(ray&&SettingsMenu::Entry.Has(x,y)))
+            ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,screen,x,y,size.width,size.height);
         menuUI.Update(eligible&&EnsureMenu(),state==XR_SESSION_STATE_FOCUSED,ray,x,y,controller.raw,menuGame,GetTickCount64(),!menuGame.eligible);
         if(menuUI.captureF8.Poll(t.tick,trackingChannel&&state==XR_SESSION_STATE_FOCUSED&&
             !menuUI.visible&&!menuUI.blocked&&Transport::Fresh(menuGame.gameTick,GetTickCount64())&&
@@ -423,7 +436,7 @@ struct Bridge {
         }
     }
     bool DrawMenu() {
-        if(!menuUI.visible||!menuReady||!anchorValid)return false;
+        if(!menuUI.visible||!menuReady||(!anchorValid&&!apartment.active))return false;
         auto fail=[&]{
             menuReady=false;menuFailed=true;menuUI.visible=false;
             Log("Settings menu rendering failed; disabled until XR session restart");
@@ -447,8 +460,8 @@ struct Bridge {
         context->UpdateSubresource(menuImages[index].texture,0,nullptr,pixels,SettingsMenu::Width*4,0);context->Flush();
         if(XR_FAILED(xrReleaseSwapchainImage(menuChain,&ri)))return fail();
         menuLayer={XR_TYPE_COMPOSITION_LAYER_QUAD};menuLayer.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-        menuLayer.space=space;menuLayer.eyeVisibility=XR_EYE_VISIBILITY_BOTH;menuLayer.size={3.2f,1.8f};
-        {Transport::Pose screen{};memcpy(&screen,&anchor,sizeof(screen));const auto lifted=SettingsMenu::PanelPose(screen);
+        menuLayer.space=space;menuLayer.eyeVisibility=XR_EYE_VISIBILITY_BOTH;menuLayer.size=screenSize();
+        {const auto lifted=SettingsMenu::PanelPose(screenPose());
          static_assert(sizeof(lifted)==sizeof(menuLayer.pose));memcpy(&menuLayer.pose,&lifted,sizeof(lifted));}
         menuLayer.subImage.swapchain=menuChain;menuLayer.subImage.imageRect={{0,0},{SettingsMenu::Width,SettingsMenu::Height}};
         return true;
@@ -505,6 +518,7 @@ struct Bridge {
     }
     void Reset() {
         overlap.reset(); // Finish any XR work before destroying spaces or changing sessions.
+        apartment.reset();
         wheelFrames.Finish(ReportWheelFrames);
         history.Reset();historyArmed=false;f10Down=false;
         interfaceStereo.reset();interfaceTicket=0;
@@ -681,6 +695,7 @@ struct Bridge {
             else if(e.type==XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
                 anchorValid=false;
                 resetPending=true;resetTime=reinterpret_cast<XrEventDataReferenceSpaceChangePending*>(&e)->changeTime;
+                apartment.resetAt=resetTime;
             }
             e={XR_TYPE_EVENT_DATA_BUFFER};
         }
@@ -801,7 +816,9 @@ struct Bridge {
         }
         const auto previousAug=menuGame.augFeedback;
         if(timing)timing->menuStart=FrameTiming::clockTicks();
+        apartment.prepare(renderInfo,tracking,recenter,instance,system,session,device.Get(),Log);
         MenuInput(tracking);
+        if(menuUI.recenterPulse&&apartment.active&&tracking.valid)apartment.tv=Apartment::place(tracking.head);
         if(menuUI.recenterPulse){recenter=true;Log("Menu recenter countdown completed");}
         tracking.reserved=(crosshairReady?1u:0u)|Transport::PackGrips(controller.raw.leftGrip,controller.raw.rightGrip);
         constexpr auto headTracked=XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
@@ -992,14 +1009,19 @@ struct Bridge {
                                 anchorValid=true;
                             }
                         }
-                        if(!tracked && renderInfo.mode==0 && anchorValid)for(UINT eye=0;eye<2;eye++) {
+                        if(!tracked && renderInfo.mode==0 && apartment.active){
+                            if(auto background=apartment.draw(context.Get(),space,tracking,Log))
+                                layers[layerCount++]=background;
+                        }
+                        if(!tracked && renderInfo.mode==0 && (anchorValid||apartment.active))for(UINT eye=0;eye<2;eye++) {
                             auto& q=quads[eye]; q.space=space;
                             q.eyeVisibility=eye?XR_EYE_VISIBILITY_RIGHT:XR_EYE_VISIBILITY_LEFT;
                             q.subImage.swapchain=swapchain; q.subImage.imageArrayIndex=eye;
                             q.subImage.imageRect={{0,0},{int32_t(d.Width),int32_t(h)}};
                             // The native screen camera retains its 16:9 logical
                             // aspect even when rendering to tall headset textures.
-                            q.pose=anchor; q.size={3.2f,1.8f};
+                            const auto screen=screenPose();
+                            memcpy(&q.pose,&screen,sizeof(q.pose));q.size=screenSize();
                             layers[layerCount++]=reinterpret_cast<XrCompositionLayerBaseHeader*>(&q);
                         }
                     } else failed=true;
@@ -1015,7 +1037,7 @@ struct Bridge {
             unsigned mask=0;
             for(unsigned i=0;i<layerCount;++i){
                 const void* layer=layers[i];
-                mask|=layer==&projection?1u:layer==&quads[0]?2u:layer==&quads[1]?4u:
+                mask|=(layer==&projection||layer==&apartment.layer)?1u:layer==&quads[0]?2u:layer==&quads[1]?4u:
                     layer==&crosshairLayer?8u:layer==&pointerLayers[0]?16u:layer==&pointerLayers[1]?32u:
                     layer==&markerLayer?64u:layer==&compassPanel?128u:layer==&menuLayer?256u:512u;
             }
@@ -1040,6 +1062,10 @@ struct Bridge {
                 if(!rateTick){rateTick=now;ratePairs=pairs;}
                 else if(capture && now>rateTick){Log("Measured submission rate=%.2f pairs/s eye=%ux%u displayRefresh=%.3f Hz",1000.*double(pairs-ratePairs)/double(now-rateTick),width,height,display.refreshHz);rateTick=now;ratePairs=pairs;}
             }
+        } else if(layerCount && layers[0]==reinterpret_cast<const XrCompositionLayerBaseHeader*>(&apartment.layer) &&
+                  (endResult==XR_ERROR_LAYER_LIMIT_EXCEEDED||endResult==XR_ERROR_LAYER_INVALID||
+                   endResult==XR_ERROR_SWAPCHAIN_RECT_INVALID)){
+            apartment.fallback(Log,"runtime rejected the room layer");
         } else failed=true;
         if(historyArmed && !history.Record(device.Get(),context.Get(),pair,{sourceFrame,GetTickCount64(),uint64_t(fs.predictedDisplayTime),layerCount,uint32_t(fs.shouldRender),uint32_t(swap),renderInfo})) {
             Log("Rolling history initialization/copy failed; recording disabled");historyArmed=false;history.Reset();
