@@ -227,7 +227,13 @@ The game's stereo separation/convergence sliders do not calibrate tracked VR: th
 
 `MainMenuApartment=1` under `[VR]` (default) puts the main menu on Jensen’s TV seven feet away. Turn or lean to look around the apartment. Recenter to face the TV again. The usual pointer, controller and VR Settings work on the screen. Pause keeps its regular presentation. Set `MainMenuApartment=0` for the regular title screen. The companion checks this setting while the title is showing.
 
-`MainMenuApartmentQuality=1` (default) uses the headset’s recommended eye resolution, 4× MSAA, sunlight, shadows and stereo reflections. The room loads during startup. If you reach the menu first, you can use it immediately while the room fades in. The companion keeps the scenery in system memory for return trips and releases the room’s graphics resources after you leave. Set `MainMenuApartmentQuality=0` for the original 1440 × 1440 room with lower graphics memory use. Both settings apply at the title without restarting.
+`MainMenuApartmentQuality=1` (default) adds sunlight, shadows and stereo reflections. The room preloads during startup. If you reach the menu first, the room fades in around the live TV. The companion keeps the scenery in system memory for return trips and releases its graphics resources after you leave. Set `MainMenuApartmentQuality=0` for the original 1440 × 1440 room with lower graphics memory use.
+
+In **VR Settings → Image**, use **Apartment resolution** and **Apartment MSAA** to tune the enhanced room. Choose **Save & Back** to apply them at the main menu. The scenery can briefly fade back in. The TV text, pointer, Pause and gameplay keep their own resolution.
+
+- `MainMenuApartmentResolution=100` sets each eye to the headset’s recommended dimensions, within runtime limits. Choose 50–100% in steps of 5.
+- `MainMenuApartmentMSAA=4` smooths edges. Choose 2× to reduce GPU work or Off (`0`) for a single sample.
+- The renderer skips reflections when the floor, windows or coffee table are outside an eye’s view. Set `MainMenuApartmentCullReflections=0` under `[VR]` to draw all three for both eyes on every frame.
 
 The 64-bit companion reads the scenery from the installed Director’s Cut archives in the background. The menu works while the room loads. Lighting is reconstructed, and the room is static. No save or gameplay session is needed. If the scenery or an extra stereo layer is unavailable, the regular menu remains usable.
 

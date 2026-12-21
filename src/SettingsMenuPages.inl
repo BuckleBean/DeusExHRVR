@@ -45,7 +45,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
         s.draftPages.value(PlayerPages::Avatar)!=s.originalPages.value(PlayerPages::Avatar)||
         s.WristChanged()||s.ReadingChanged()||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
-        s.draftImage.scale!=s.originalImage.scale||s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
+        s.ImageChanged()||s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
     };
     for(int i=0;i<Tabs;++i)if(changedTabs[i]){auto r=Tab(i);Fill(r.x+r.w-9,r.y+5,5,5,active==i?RGB(20,24,16):RGB(233,185,79));}
     auto row=[&](int i,const wchar_t* label,const wchar_t* detail,bool changed=false,const wchar_t* when=L"APPLIES AFTER SAVE"){
@@ -197,6 +197,15 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
             const bool scale=s.originalImage.scale&&s.originalImage.scale!=ImagePresets::Custom;
             row(3,L"Render resolution",L"Experimental. 100% uses the headset recommendation. Higher values may cause stutter or crashes.",s.draftImage.scale!=s.originalImage.scale,L"RESTART GAME");
             swprintf_s(value,L"%u%%",unsigned(s.draftImage.scale));number(RenderMinus,RenderPlus,scale?value:L"INI ONLY",scale);
+            const auto room=s.draftImage.apartment;
+            if(s.originalImage.apartment.available()){
+                row(4,L"Apartment resolution",L"Main menu scenery only. 100% uses the headset recommendation. Lower values keep the TV text sharp and reduce GPU work.",
+                    room.percent!=s.originalImage.apartment.percent);
+                swprintf_s(value,L"%u%%",unsigned(room.percent));number(MainMinus(4),MainPlus(4),value,true);
+                row(5,L"Apartment MSAA",L"Smooths edges in the main menu apartment. Try 2x for a lighter GPU load or Off for maximum performance.",
+                    room.samples!=s.originalImage.apartment.samples);
+                choice(MainRow(5),room.samples==4?L"4x":room.samples==2?L"2x":L"OFF");
+            }
         }
     }
     Fill(1080,216,300,480,RGB(25,29,22));Paragraph(heading,1100,236,260,85,RGB(233,185,79));Paragraph(help,1100,330,260,275);Paragraph(timing,1100,625,260,65,RGB(233,185,79));

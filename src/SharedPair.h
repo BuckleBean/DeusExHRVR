@@ -6,6 +6,7 @@
 #include "ButtonBindings.h"
 #include "PlayerPages.h"
 #include "WheelSettings.h"
+#include "ApartmentSettings.h"
 namespace Transport {
 inline constexpr uint32_t Magic=0x52485844, Version=53;
 // Same monotonic clock in the game and companion. Only accepted gestures publish a pulse.
@@ -71,6 +72,8 @@ struct alignas(8) MenuState {
     uint32_t devMask,devValues,devHitSound,devObjectSound;
     // Cursor override epoch and a game frame confirmed without the native cursor.
     uint32_t cursorRequest,cursorAck;
+    // Former padding before cursorFrame. Zero means unavailable / keep.
+    ApartmentSettings::Values apartment,requestedApartment;
     uint64_t cursorFrame;
     uint32_t pointerEligible; // Transport 39: native pointing also works on GameOver.
     // Transport 40, in former tail padding (size unchanged): lens steadying strength as
@@ -92,6 +95,7 @@ struct alignas(8) MenuState {
     WheelSettings::Values wheel,requestedWheel;
     AugFeedback augFeedback;
 };
+static_assert(offsetof(MenuState,apartment)==572 && offsetof(MenuState,requestedApartment)==574 && offsetof(MenuState,cursorFrame)==576);
 static_assert(offsetof(MenuState,wristLayout)==598 && offsetof(MenuState,requestedWristLayout)==599);
 static_assert(offsetof(MenuState,wheel)==644 && offsetof(MenuState,requestedWheel)==646);
 static_assert(sizeof(MenuState)==664 && offsetof(MenuState,augFeedback)==648 && offsetof(MenuState,pages)==624 && offsetof(MenuState,renderPercent)==596 && offsetof(MenuState,scopeStyle)==518 && offsetof(MenuState,scopeSteady)==588 && offsetof(MenuState,handHit)==508 && offsetof(MenuState,hitSound)==514 && offsetof(MenuState,objectSound)==516 && offsetof(MenuState,throwAim)==388 && offsetof(MenuState,leftHanded)==452 && offsetof(MenuState,hudSize)==504 && offsetof(MenuState,sprint)==506);

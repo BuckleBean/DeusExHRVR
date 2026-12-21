@@ -322,6 +322,27 @@ int wmain(int argc,wchar_t** argv) {
         assert(!ui.requestedImage.scale&&!ui.requestedPages.present()&&live.wheel.inches==18);
         puts("PASS weapon wheel navigation, disabled sizing, limits, discard and size-only save");
     }
+    {
+        using namespace SettingsMenu;
+        State ui;Transport::MenuState live{};GamepadMapping::Input input{};input.active=true;
+        live.renderPercent=ImagePresets::Custom;live.apartment={100,4};
+        live.degrees=30;live.worldScale=live.activeWorldScale=300;
+        auto pressImage=[&](Rect r){
+            input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,live);
+            input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,live);
+        };
+        pressImage(Entry);pressImage(Tab(TabImage));assert(ui.HelpRows()==6&&!ui.Dirty());
+        pressImage(RenderPlus);pressImage(MainPlus(4));assert(!ui.Dirty());
+        for(int i=0;i<12;++i)pressImage(MainMinus(4));
+        assert(ui.draftImage.apartment.percent==50&&ui.Changes()==1&&ui.ImageChanged());
+        pressImage(MainPlus(5));assert(ui.draftImage.apartment.samples==1&&ui.Changes()==2);
+        pressImage(Discard);assert(!ui.Dirty()&&ui.draftImage.apartment==live.apartment);
+        pressImage(MainMinus(5));pressImage(ImageReset);
+        assert(ui.draftImage.apartment.samples==2&&ui.draftImage.scale==ImagePresets::Custom);
+        pressImage(Save);assert(ui.saving&&ui.requestedImage.apartment.samples==2);
+        assert(!ui.requestedImage.apartment.percent&&!ui.requestedImage.scale&&live.apartment.samples==4);
+        puts("PASS apartment controls, custom game resolution, limits, discard and MSAA-only save");
+    }
     auto click=[&](float px,float py){in.rightTrigger=0;update(px,py);in.rightTrigger=.8f;update(px,py);};
     {
         auto before=s;const auto oldInput=in;
@@ -944,6 +965,8 @@ int wmain(int argc,wchar_t** argv) {
         assert(draw.Save((out/L"menu-aug-gestures.bmp").c_str(),preview,live));
         preview.tab=SettingsMenu::TabImage;preview.helpRow=3;
         assert(draw.Save((out/L"menu-resolution.bmp").c_str(),preview,live));
+        live.apartment={100,2};preview.LoadTabDrafts(live);preview.helpRow=5;
+        assert(draw.Save((out/L"menu-apartment.bmp").c_str(),preview,live));
     }
     s.tab=SettingsMenu::TabView;s.captureF8.Toggle(123);
     assert(draw.Save((out/L"menu-f8.bmp").c_str(),s,game));s.captureF8={};

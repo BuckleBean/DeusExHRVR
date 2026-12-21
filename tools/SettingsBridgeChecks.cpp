@@ -100,6 +100,8 @@ int wmain(int argc,wchar_t** argv) {
     {std::ofstream f(path);f<<"[VR]\nSnapTurn=1\nSnapTurnDegrees=30\nSnapTurnMouseCounts=300\n[Buttons]\nLeftX=Start\n";}
     Transport::Header h{};h.menu.requestedWorldScale=300;GamepadBridge::SetChannel(&h);
     wcscpy_s(GamepadBridge::configPath,path.c_str());GamepadBridge::LoadSnap();
+    // SetChannel ran before the fixture replaced the process INI path.
+    GamepadBridge::imageNext.apartment=ApartmentSettings::Read(path.c_str());
     GamepadBridge::originalGet=RealGet;
     GamepadBridge::MenuTick(8);assert(!h.menu.eligible&&h.menu.pointerEligible);
     GamepadBridge::MenuTick(8|4);assert(!h.menu.eligible&&!h.menu.pointerEligible);
@@ -778,6 +780,24 @@ int wmain(int argc,wchar_t** argv) {
                 }
                 h.menu.requestedWristLayout=0;
                 puts("PASS wrist layout save and reload, legacy override and invalid request");
+                const auto scaleBefore=h.menu.renderPercent;
+                assert(h.menu.apartment.percent==100&&h.menu.apartment.samples==4);
+                h.menu.requestedApartment={52,2};request(19090,30);assert(h.menu.result==2);
+                h.menu.requestedApartment={100,3};request(19091,30);assert(h.menu.result==2);
+                auto saveRoom=[&](unsigned id,ApartmentSettings::Values edit,ApartmentSettings::Values expected){
+                    h.menu.requestedApartment=edit;request(id,30);
+                    for(int n=0;n<200&&h.menu.saved!=id;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+                    assert(h.menu.saved==id&&h.menu.apartment==expected&&ApartmentSettings::Read(path.c_str())==expected);
+                    assert(h.menu.renderPercent==scaleBefore&&h.menu.pages==originalPages);
+                };
+                saveRoom(19092,{0,2},{100,2});
+                assert(GetPrivateProfileIntW(L"VR",ApartmentSettings::resolutionKey,999,path.c_str())==999);
+                saveRoom(19093,{85,0},{85,2});
+                saveRoom(19094,{50,1},{50,1});
+                assert(GetPrivateProfileIntW(L"VR",ApartmentSettings::msaaKey,999,path.c_str())==0);
+                saveRoom(19095,{100,4},{100,4});
+                h.menu.requestedApartment={};
+                puts("PASS apartment settings validated, saved independently and reloaded without changing game scale");
                 auto saveWheel=[&](unsigned id,WheelSettings::Values edit){
                     h.menu.requestedWheel=edit;request(id,30);
                     for(int n=0;n<200&&h.menu.saved!=id;++n){Sleep(10);GamepadBridge::MenuTick(2);}

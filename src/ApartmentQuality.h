@@ -1,6 +1,7 @@
 #pragma once
 #include "ApartmentRenderer.h"
 #include "ApartmentLighting.h"
+#include <cfloat>
 
 namespace Apartment {
 // Session cache contains only the data needed to rebuild the room. No
@@ -73,21 +74,47 @@ struct QualityRenderer {
         ID3D11ShaderResourceView* maps[2];
     };
     ComPtr<ID3D11Buffer> view;
-    ComPtr<ID3D11CommandList> bake,commands;
+    // Only the floor, windows and coffee table sample reflections. Bound
+    // entire receiver triangles, including any that straddle a shader cut.
+    struct Bounds {
+        V3 low{FLT_MAX,FLT_MAX,FLT_MAX},high{-FLT_MAX,-FLT_MAX,-FLT_MAX};
+        void include(V3 p){
+            low={std::min(low.x,p.x),std::min(low.y,p.y),std::min(low.z,p.z)};
+            high={std::max(high.x,p.x),std::max(high.y,p.y),std::max(high.z,p.z)};
+        }
+        bool visible(const Camera& c)const{
+            if(low.x>high.x)return true;
+            // Match geometry() including asymmetric FOV. Reject only if
+            // every corner lies outside the same plane, with a safety margin.
+            unsigned outside=31;
+            for(float x:{low.x,high.x})for(float y:{low.y,high.y})for(float z:{low.z,high.z}){
+                const V3 d=V3{x,y,z}-c.eye;
+                const float depth=dot(d,c.forward);
+                const float u=dot(d,c.right)*c.sx+c.ox*depth,v=dot(d,c.up)*c.sy+c.oy*depth;
+                const float edge=depth+2.f;
+                outside&=(depth<6.f?1u:0u)|(u>edge?2u:0u)|(u<-edge?4u:0u)|(v>edge?8u:0u)|(v<-edge?16u:0u);
+                if(!outside)return true;
+            }
+            return false;
+        }
+    };
+    Bounds receivers[3];
+    ComPtr<ID3D11CommandList> bake,commands,reflections[3];
     ComPtr<ID3D11Texture2D> resolved;
-    const UINT w,h;
-    static constexpr UINT sampleCount=4;
-    QualityRenderer(ID3D11Device* device,const RoomData& data,DXGI_FORMAT output,UINT x,UINT y):w(x),h(y){
+    const UINT w,h,sampleCount;
+    QualityRenderer(ID3D11Device* device,const RoomData& data,DXGI_FORMAT output,UINT x,UINT y,UINT samples=4)
+        :w(x),h(y),sampleCount(samples){
+        require(ApartmentSettings::validSamples(samples),"room sample count");
         static_assert(sizeof(Camera)==80&&sizeof(Vertex)==32&&sizeof(Light)==32);
         for(auto format:{output,DXGI_FORMAT_D32_FLOAT}){
             UINT levels{};
             check(device->CheckMultisampleQualityLevels(format,sampleCount,&levels),"MSAA");
-            require(levels!=0,"4x MSAA unsupported");
+            require(levels!=0,"room MSAA unsupported");
         }
         UINT support{};
         check(device->CheckFormatSupport(output,&support),"output support");
-        require((support&D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE)!=0,"room resolve");
-        // Reuse one multisampled color/depth pair for both eyes. XR images
+        require(sampleCount==1||(support&D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE)!=0,"room resolve");
+        // Reuse one color/depth pair for both eyes. XR images
         // stay single-sampled and sRGB. Resolve into a matching UNORM
         // temporary to keep the already tone-mapped output byte-for-byte.
         Target color,depth,shadow,under,contact,mirror[3],mirrorDepth;
@@ -100,7 +127,8 @@ struct QualityRenderer {
         mirrorDepth.create(device,736,736,true);
         D3D11_TEXTURE2D_DESC desc{};color.resource->GetDesc(&desc);
         desc.SampleDesc.Count=1;
-        check(device->CreateTexture2D(&desc,nullptr,&resolved),"room resolve target");
+        if(sampleCount==1)resolved=color.resource;
+        else check(device->CreateTexture2D(&desc,nullptr,&resolved),"room resolve target");
 
         auto lights=buffer(device,data.lights.data(),sizeof(data.lights),D3D11_BIND_CONSTANT_BUFFER);
         view=buffer(device,nullptr,sizeof(Camera),D3D11_BIND_CONSTANT_BUFFER);
@@ -108,6 +136,18 @@ struct QualityRenderer {
         for(auto& [id,bytes]:data.textures)images[id]=texture(device,{bytes.data(),bytes.size()});
         std::vector<Group> groups;
         for(const auto& g:data.meshes){
+            if(g.id==9409||g.id==9433||g.id==9087){
+                for(size_t k=0;k+2<g.vertices.size();k+=3){
+                    Bounds triangle;
+                    for(size_t i=k;i<k+3;++i)triangle.include(g.vertices[i].p);
+                    // See ApartmentLighting.h surface(). Keep a margin at each cut.
+                    if((g.id==9409&&triangle.low.z>4442)||
+                       (g.id==9433&&triangle.high.x<6598)||
+                       (g.id==9087&&(triangle.low.z>4533||triangle.high.z<4518||triangle.high.x<4398)))continue;
+                    auto& b=receivers[g.id==9409?0:g.id==9433?1:2];
+                    b.include(triangle.low);b.include(triangle.high);
+                }
+            }
             auto m=g.material;
             struct {V3 tint;unsigned id,color,normal,padding[2];} p{m.tint,g.id,m.color,m.bump,{}};
             groups.push_back({g.id,UINT(g.vertices.size()),
@@ -195,15 +235,17 @@ struct QualityRenderer {
         dc->IASetInputLayout(nullptr);dc->Draw(3,0);
         check(dc->FinishCommandList(FALSE,&bake),"shadow list");
 
-        dc->VSSetShader(mesh.Get(),nullptr,0);dc->PSSetShader(shader.Get(),nullptr,0);
-        ID3D11SamplerState* ss[]={sampler.Get(),comparison.Get(),linear.Get()};
-        dc->PSSetSamplers(0,3,ss);
-        dc->VSSetConstantBuffers(0,1,view.GetAddressOf());
-        dc->PSSetConstantBuffers(0,1,view.GetAddressOf());
-        dc->PSSetConstantBuffers(1,1,lights.GetAddressOf());
-        dc->OMSetDepthStencilState(ds.Get(),0);
-        dc->PSSetShaderResources(2,1,shadow.read.GetAddressOf());
-        dc->PSSetShaderResources(9,1,contact.read.GetAddressOf());
+        auto bind=[&](){
+            dc->VSSetShader(mesh.Get(),nullptr,0);dc->PSSetShader(shader.Get(),nullptr,0);
+            ID3D11SamplerState* ss[]={sampler.Get(),comparison.Get(),linear.Get()};
+            dc->PSSetSamplers(0,3,ss);
+            dc->VSSetConstantBuffers(0,1,view.GetAddressOf());
+            dc->PSSetConstantBuffers(0,1,view.GetAddressOf());
+            dc->PSSetConstantBuffers(1,1,lights.GetAddressOf());
+            dc->OMSetDepthStencilState(ds.Get(),0);
+            dc->PSSetShaderResources(2,1,shadow.read.GetAddressOf());
+            dc->PSSetShaderResources(9,1,contact.read.GetAddressOf());
+        };
         auto paint=[&](unsigned stage,Target& rgb,Target& z){
             setup(rgb);
             struct {unsigned stage;float x,y;unsigned pad;} p{stage,1.f/rgb.w,1.f/rgb.h,0};
@@ -215,21 +257,26 @@ struct QualityRenderer {
             dc->OMSetRenderTargets(1,rgb.color.GetAddressOf(),z.depth.Get());
             meshes(false);
         };
-        for(unsigned i=0;i<3;++i)paint(i+1,mirror[i],mirrorDepth);
-        dc->OMSetRenderTargets(0,nullptr,nullptr);
+        for(unsigned i=0;i<3;++i){
+            bind();paint(i+1,mirror[i],mirrorDepth);
+            check(dc->FinishCommandList(FALSE,&reflections[i]),"room reflection commands");
+        }
+        bind();
         ID3D11ShaderResourceView* ref[]={mirror[0].read.Get(),mirror[1].read.Get(),mirror[2].read.Get()};
         dc->PSSetShaderResources(3,3,ref);
         paint(0,color,depth);
         dc->OMSetRenderTargets(0,nullptr,nullptr);
-        dc->ResolveSubresource(resolved.Get(),0,color.resource.Get(),0,output);
+        if(sampleCount>1)dc->ResolveSubresource(resolved.Get(),0,color.resource.Get(),0,output);
         check(dc->FinishCommandList(FALSE,&commands),"room commands");
     }
     void prepare(ID3D11DeviceContext* ctx){
         if(bake){ctx->ExecuteCommandList(bake.Get(),TRUE);bake.Reset();}
     }
-    void draw(ID3D11DeviceContext* ctx,Camera eye,ID3D11Texture2D* destination,UINT slice,float brightness)const{
+    void draw(ID3D11DeviceContext* ctx,Camera eye,ID3D11Texture2D* destination,UINT slice,float brightness,bool cullReflections=true)const{
         eye.unused[0]=brightness;
         ctx->UpdateSubresource(view.Get(),0,nullptr,&eye,0,0);
+        for(unsigned i=0;i<3;++i)if(!cullReflections||receivers[i].visible(eye))
+            ctx->ExecuteCommandList(reflections[i].Get(),TRUE);
         ctx->ExecuteCommandList(commands.Get(),TRUE);
         ctx->CopySubresourceRegion(destination,slice,0,0,0,resolved.Get(),0,nullptr);
     }

@@ -970,6 +970,7 @@ void MenuTick(unsigned screenReasons) {
     m.throwAim=EngineCamera::ThrowAimSetting();m.throwMarker=EngineCamera::ThrowMarkerSetting();
     m.renderPercent=imageNext.scale;
     m.wheel=imageNext.wheel;
+    m.apartment=imageNext.apartment;
     m.wristLayout=imageNext.wrist=WristSettings::current.load();
     m.pages=playerPages;m.pageCold=PlayerPages::cold.load();
     m.augFeedback=augDelivery.feedback;
@@ -1024,7 +1025,7 @@ void MenuTick(unsigned screenReasons) {
     if(m.request!=m.acknowledged && Transport::Fresh(m.hostTick,now)) {
         m.acknowledged=m.request;
         bool holdsValid=!(m.holdMask>>8);for(size_t i=0;i<8;++i)if((m.holdMask&(1u<<i))&&m.requestedHoldMs[i]>5000)holdsValid=false;
-        const ImagePresets::Options imageChanges{m.requestedRenderPercent,{playerPages,m.requestedPages},m.requestedWheel,m.requestedWristLayout};
+        const ImagePresets::Options imageChanges{m.requestedRenderPercent,{playerPages,m.requestedPages},m.requestedWheel,m.requestedWristLayout,m.requestedApartment};
         if(imageNext.Allows(imageChanges)&&m.eligible&&m.blocked&&!devWriter.Busy()&&holdsValid&&(!m.requestedObjectSound||(m.objectSound&&ObjectHitSound::ValidWire(m.requestedObjectSound)))&&(!m.requestedHitSound||(m.hitSound&&HandHitSound::ValidWire(m.requestedHitSound)))&&m.requestedHandHit<=2&&(!m.requestedHandHit||m.handHit)&&m.requestedWeaponHit<=3&&(!m.requestedWeaponHit||m.weaponHit)&&(!m.requestedHitSpeed||(m.hitSpeed&&m.requestedHitSpeed>=10&&m.requestedHitSpeed<=140))&&m.requestedSprint<=DirectionConfig::SprintWalking&&(!m.requestedSprint||m.sprint)&&(m.requestedHudSize==0||(m.requestedHudSize>=50&&m.requestedHudSize<=100))&&m.requestedLeftHanded<=2&&m.requestedSwapSticks<=2&&ImageAdjust::ValidWire(m.requestedBrightness)&&ImageAdjust::ValidWire(m.requestedContrast)&&m.requestedQuickBar<=2&&(!m.requestedQuickBar||m.quickBar)&&m.requestedCrosshair<=4&&m.requestedHandPointers<=4&&(!m.requestedHandPointers||m.handPointers)&&(m.requestedScopeZoom==0||(std::isfinite(m.requestedScopeZoom)&&m.requestedScopeZoom>=1&&m.requestedScopeZoom<=12))&&m.requestedDialogue<=1&&(!m.requestedDialogue||m.dialogueAvailable)&&m.requestedHandHud<=2&&m.requestedThrowAim<=4&&(!m.requestedThrowAim||m.throwAim)&&m.requestedMenuPointer<=2&&m.requestedMenuScroll<=2&&m.requestedThrowMarker<=2&&(!m.requestedThrowMarker||m.throwMarker)&&m.requestedCoverFollow<=2&&(!m.requestedCoverFollow||m.coverFollow)&&m.requestedImmersiveScope<=2&&(!m.requestedImmersiveScope||m.immersiveScope)&&m.requestedScopeStyle<=2&&(!m.requestedScopeStyle||m.scopeStyle)&&m.requestedScopeSteady<=81&&(!m.requestedScopeSteady||m.scopeSteady)&&m.requestedScopeShadow<=101&&(!m.requestedScopeShadow||m.scopeShadow)&&std::isfinite(m.requestedWorldScale)&&m.requestedWorldScale>=10&&m.requestedWorldScale<=1000&&m.resetBindings<=1&&DirectionConfig::Interaction::Allowed(m.interaction,m.requestedInteraction)&&m.requestedResponse<=2&&m.requestedSnap<=1&&m.requestedMovement<=3&&(m.requestedMovement!=0||m.movement==0)&&ButtonBindings::Valid(m.requestedBindings,m.bindingMask)&&SettingsMenu::ApplyAngle(m.requestedDegrees,snapDegrees,snapCounts)) {
             snapArmed=false;EngineCamera::CancelDirectSnap();
             EngineCamera::RefreshStoryProtection(configPath);
@@ -1106,6 +1107,8 @@ void MenuTick(unsigned screenReasons) {
             m.saved=m.acknowledged;m.result=0;
             if(imageSequence==m.saved) {
                 if(imagePending.scale)m.renderPercent=imageNext.scale=imagePending.scale;
+                imageNext.apartment.apply(imagePending.apartment);
+                m.apartment=imageNext.apartment;
                 imageNext.wheel.apply(imagePending.wheel);
                 m.wheel=imageNext.wheel;
                 if(imagePending.wrist){

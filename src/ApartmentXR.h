@@ -26,6 +26,8 @@ struct Room {
     Transport::Pose tv{};
     bool active{},enabled{},failed{},placed{},quality{true},basic{},discard{},warming{},waiting{};
     uint32_t eyeW{},eyeH{};
+    ApartmentSettings::Values graphics{};
+    bool cullReflections{true};
     uint64_t lastTitle{},nextRead{},warmUntil{},fadeStart{};
     XrTime resetAt{};
     using Logger=void(*)(const char*,...);
@@ -39,7 +41,7 @@ struct Room {
         if(pending.valid())pending.wait();
         pending={};release();cache.reset();
         active=enabled=failed=placed=basic=discard=warming=waiting=false;
-        quality=true;lastTitle=nextRead=warmUntil=fadeStart=0;resetAt=0;eyeW=eyeH=0;
+        quality=true;lastTitle=nextRead=warmUntil=fadeStart=0;resetAt=0;eyeW=eyeH=0;graphics={};cullReflections=true;
     }
     void fallback(Logger log,const char* why){
         active=placed=warming=false;failed=true;
@@ -49,10 +51,13 @@ struct Room {
         wchar_t ini[MAX_PATH]{};
         DWORD n=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,ini,nullptr);
         bool on=n&&n<MAX_PATH&&GetPrivateProfileIntW(L"VR",L"MainMenuApartment",1,ini)!=0;
-        bool high=on&&GetPrivateProfileIntW(L"VR",L"MainMenuApartmentQuality",1,ini)!=0;
-        if(on!=enabled||high!=quality){
+        const auto next=on?ApartmentSettings::Read(ini):ApartmentSettings::Values{};
+        const bool high=next.available();
+        cullReflections=!high||GetPrivateProfileIntW(L"VR",L"MainMenuApartmentCullReflections",1,ini)!=0;
+        if(on!=enabled||high!=quality||next!=graphics){
             // Never wait on, or publish, an obsolete job after a live change.
-            discard=pending.valid();release();cache.reset();
+            discard=pending.valid();release();graphics=next;
+            if(!high)cache.reset();
             enabled=on;quality=high;basic=failed=waiting=false;fadeStart=0;
             if(!high)warming=false;
         }
@@ -62,8 +67,8 @@ struct Room {
         XrSystemProperties props{XR_TYPE_SYSTEM_PROPERTIES};
         require(XR_SUCCEEDED(xrGetSystemProperties(instance,system,&props))&&
                 props.graphicsProperties.maxLayerCount>=4,"layer limit");
-        auto w=std::min(eyeW,props.graphicsProperties.maxSwapchainImageWidth);
-        auto h=std::min(eyeH,props.graphicsProperties.maxSwapchainImageHeight);
+        auto w=std::min(graphics.dimension(eyeW),props.graphicsProperties.maxSwapchainImageWidth);
+        auto h=std::min(graphics.dimension(eyeH),props.graphicsProperties.maxSwapchainImageHeight);
         bool high=quality&&!basic&&w&&h;
         require(high||(props.graphicsProperties.maxSwapchainImageWidth>=Renderer::resolution&&
                 props.graphicsProperties.maxSwapchainImageHeight>=Renderer::resolution),"room size");
@@ -77,11 +82,11 @@ struct Room {
         auto target=format==DXGI_FORMAT_R8G8B8A8_UNORM_SRGB?DXGI_FORMAT_R8G8B8A8_UNORM:DXGI_FORMAT_B8G8R8A8_UNORM;
         require(device->GetFeatureLevel()>=D3D_FEATURE_LEVEL_11_0&&
                 !(device->GetCreationFlags()&D3D11_CREATE_DEVICE_SINGLETHREADED),"graphics device");
-        pending=std::async(std::launch::async,[dev=ComPtr<ID3D11Device>(device),target,game,high,w,h,data=cache](){
+        pending=std::async(std::launch::async,[dev=ComPtr<ID3D11Device>(device),target,game,high,w,h,samples=graphics.samples,data=cache](){
             auto job=std::make_unique<Prepared>();
             if(high){
                 job->data=data?data:std::make_shared<RoomData>(game);
-                job->enhanced=std::make_unique<QualityRenderer>(dev.Get(),*job->data,target,w,h);
+                job->enhanced=std::make_unique<QualityRenderer>(dev.Get(),*job->data,target,w,h,samples);
             }else job->original=std::make_unique<Renderer>(dev.Get(),game,target);
             return job;
         });
@@ -148,7 +153,7 @@ struct Room {
                 try{
                     finish(session,device);
                     log("Main menu apartment ready, stereo %ux%u, %ux MSAA, TV 7 ft (%s)",
-                        renderer->w(),renderer->h(),renderer->enhanced?4u:1u,
+                        renderer->w(),renderer->h(),renderer->enhanced?renderer->enhanced->sampleCount:1u,
                         warming?"preloaded":waiting?"late":"at title");
                 }catch(...){
                     release();cache.reset();
@@ -190,7 +195,7 @@ struct Room {
         for(UINT i=0;i<2;++i){
             const auto& eye=t.eyes[i];
             auto view=camera(tv,eye);
-            if(renderer->enhanced)renderer->enhanced->draw(ctx,view,images[index].texture,i,light);
+            if(renderer->enhanced)renderer->enhanced->draw(ctx,view,images[index].texture,i,light,cullReflections);
             else renderer->original->draw(ctx,view,images[index].texture,i);
             auto& v=views[i];v={XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
             std::memcpy(&v.pose,&eye.pose,sizeof(v.pose));v.fov={eye.left,eye.right,eye.up,eye.down};
