@@ -1,4 +1,5 @@
 #include "GamepadBridge.h"
+#include "SearchMenuInput.h"
 #include "HandWheel.h"
 #include "AugGestures.h"
 #include "AugView.h"
@@ -231,9 +232,9 @@ bool menuWaitForRelease=true;
 // source waits for release, so another button can act on the very next poll.
 struct MenuHandoff {
     uint32_t previousSources{},skip{},back{};
-    bool interaction{},dialogue{};
+    bool interaction{},dialogue{},search{};
     int scroll{};
-    void buttons(XINPUT_GAMEPAD& pad,unsigned reasons,bool gameplay){
+    void buttons(XINPUT_GAMEPAD& pad,unsigned reasons,bool gameplay,bool searching){
         constexpr unsigned accept=XINPUT_GAMEPAD_A|XINPUT_GAMEPAD_X;
         uint32_t down=pad.wButtons,selectSources=0,backSources=0;
         auto source=[&](uint32_t bit,uint32_t target){
@@ -249,6 +250,8 @@ struct MenuHandoff {
         const bool talking=inDialogue.load();
         if(entering&&!interaction&&(dialogue||talking))
             skip=previousSources&selectSources;
+        // Do not carry an opener into Take All or Back into a gameplay action.
+        if(search!=searching){skip|=previousSources;search=searching;}
         skip&=down;
         back&=down;
         if(!gameplay&&(SettingsMenu::PointerEligible(reasons)||GameMenuPointer::Eligible(reasons)))
@@ -356,7 +359,7 @@ void ApplyScreenButtons(XINPUT_GAMEPAD& pad) {
     Emit(pad,screenLeftTrigger,in.bLeftTrigger>127,in.bLeftTrigger);
     Emit(pad,screenRightTrigger,in.bRightTrigger>127,in.bRightTrigger);
 }
-void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr) {
+void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr,bool searching=SearchMenu::session.active()) {
     // Gameplay (and scoped aiming) use [Buttons]; everything else uses
     // [ScreenButtons]: menus (including the in-game menu), the e-reader and news
     // reader, terminals, hacking, videos, game over, and any state not recognized
@@ -371,7 +374,8 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr) {
     // used along with the weapon.
     float gameplayYaw=0;
     unsigned allReasons=EngineCamera::CurrentScreenReasons();
-    bool gameplay=(EngineCamera::SnapTurnView(gameplayYaw) && !(allReasons&64)) || (allReasons&128)!=0;
+    // Search is drawn over the world without changing the camera's screen flags.
+    bool gameplay=!searching&&((EngineCamera::SnapTurnView(gameplayYaw) && !(allReasons&64)) || (allReasons&128)!=0);
     unsigned reasons=gameplay?0:allReasons;
     if(SessionTrace::quick){
         static bool held[buttonCount]{};
@@ -388,10 +392,10 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr) {
         }
     }
     if(menuWaitForRelease){
-        handoff.buttons(pad,allReasons,gameplay);
+        handoff.buttons(pad,allReasons,gameplay,searching);
         handoff.stick(pad,gameplay);
     }else handoff={};
-    if(trace){trace->wheel=(allReasons&128)!=0;trace->screen=!gameplay&&reasons!=16;}
+    if(trace){trace->wheel=(allReasons&128)!=0;trace->screen=!gameplay&&(searching||reasons!=16);}
     // ReaderCloseWaitsForRelease: note the buttons held while a reader is open; in gameplay each stays
     // ignored until released.
     for(size_t i=0;i<buttonCount;i++) {
@@ -402,7 +406,7 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr) {
             else heldFromReader[i]=false;
         }
     }
-    if(!gameplay && reasons!=16) {
+    if(!gameplay && (searching||reasons!=16)) {
         for(size_t i=0;i<buttonCount;i++){buttonWasDown[i]=false;buttonTapUntil[i]=0;}ResetThrowHold();
         LeftGripOnScreen(pad);
         ApplyScreenButtons(pad);
@@ -702,21 +706,23 @@ bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
             if(!latest.controllerButtons)calibrationInputBlocked=false;
             return true;
         }
+        const bool searching=SearchMenu::session.active();
         if(LadderTrace::log.active.load()){
             LadderTrace::Input in{};
             in.left=(raw.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0;
             in.right=(raw.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
-            ApplyButtons(pad,&in);
+            ApplyButtons(pad,&in,searching);
             in.context=leftGripInteract;in.wait=leftGripWait;in.other=leftGripWeapon;
             in.ladder=leftGripInteract&&leftGripLadder;
             in.mapped=(pad.wButtons&XINPUT_GAMEPAD_X)!=0;
             LadderTrace::log.buttons(now,in);
-        }else ApplyButtons(pad,nullptr);
+        }else ApplyButtons(pad,nullptr,searching);
         if(RoomscaleTrace::log.active.load())RoomscaleTrace::log.button((pad.wButtons&XINPUT_GAMEPAD_X)!=0);
         const bool scopePulse=EngineCamera::ImmersiveScopeButton();
         if(independentScopeWait){if(!scopePulse)independentScopeWait=false;}
-        else if(scopePulse)pad.wButtons|=XINPUT_GAMEPAD_RIGHT_THUMB;
-        if(snapEnabled)SnapTurn(pad);
+        else if(scopePulse&&!searching)pad.wButtons|=XINPUT_GAMEPAD_RIGHT_THUMB;
+        if(searching){snapArmed=false;EngineCamera::CancelDirectSnap();}
+        else if(snapEnabled)SnapTurn(pad);
         else if(stickUpTarget || stickDownTarget)StickButtons(pad);
     }
     if(!fresh || !latest.gamepad.valid || !GameInForeground()){snapArmed=false;EngineCamera::CancelDirectSnap();}

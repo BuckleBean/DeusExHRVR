@@ -1,5 +1,6 @@
 #pragma once
 #include "BoundaryRuntime.h"
+#include "../SearchMenuInput.h"
 #include "PickupNativeCalls.h"
 #include "PickupNativeBindings.h"
 #include "PickupPipeline.h"
@@ -110,7 +111,40 @@ inline void Presented(){
     char line[128]{};sprintf_s(line,"presentation confirmed id=%u readEffects=%u completed=%d",reading.id,
         unsigned(effects->state()),int(done));Log(line);
 }
+inline SecretaryCapture searchReader{};
+inline void ObserveSearch(const PickupNativeHooks::Notice& n,bool entering) noexcept {
+    using K=PickupNativeHooks::Kind;
+    const auto id=uint32_t(uintptr_t(n.self));
+    auto& search=SearchMenu::session;
+    if(n.kind==K::LootClear){
+        if(entering)search.clear(id);
+    }else if(!entering&&n.kind==K::LootOpen){
+        search.opened(searchReader,id,n.completed&&n.count==1?n.args[0]:0);
+    }else if(!entering&&(n.kind==K::LootUpdate||n.kind==K::LootCloseEvent)){
+        if(n.completed)search.updated(searchReader,id);
+        else search.clear(id);
+    }
+}
+// Reuse the existing observers when reading in hand. When it is disabled,
+// request only the four verified loot callbacks through the same installer.
+inline void PrepareSearch(BoundaryRuntime::Functional& f,uintptr_t base){
+    searchReader={uint32_t(base),PickupNativeCalls::Read};
+    if(f.pickups||f.extraCount)return;
+    using K=PickupNativeHooks::Kind;
+    static const PocketSecretaryProbe::Hook hooks[]={
+        PickupNativeBindings::requests[unsigned(K::LootOpen)],
+        PickupNativeBindings::requests[unsigned(K::LootUpdate)],
+        PickupNativeBindings::requests[unsigned(K::LootCloseEvent)],
+        PickupNativeBindings::requests[unsigned(K::LootClear)]
+    };
+    f.extra=hooks;f.extraCount=sizeof(hooks)/sizeof(hooks[0]);
+    f.installed=[](bool ok){
+        PickupNativeHooks::observe=ObserveSearch;
+        PickupNativeHooks::active.store(ok,std::memory_order_release);
+    };
+}
 inline void Observe(const PickupNativeHooks::Notice& n,bool entering) noexcept {
+    ObserveSearch(n,entering);
     if(!pipeline)return;
     using K=PickupNativeHooks::Kind;
     if(GetCurrentThreadId()!=BoundaryRuntime::expectedThread.load()){

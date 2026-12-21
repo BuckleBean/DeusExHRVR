@@ -917,7 +917,7 @@ SnapTurnHideQuickBar=1
 
 ; Optional button layout. [Buttons] applies to gameplay and scoped aiming,
 ; [ScreenButtons] to everything else: the title and pause menus, the in-game
-; menu (map, objectives, inventory), the e-reader and news reader, terminals,
+; menu (map, objectives, inventory), Search when looting, readers, terminals,
 ; hacking, videos, game over and loading screens.
 ; Omitted entries keep the stock layout. Inputs: RightA, RightB, LeftX, LeftY,
 ; LeftGrip, RightGrip, LeftStickClick, RightStickClick, LeftTrigger,

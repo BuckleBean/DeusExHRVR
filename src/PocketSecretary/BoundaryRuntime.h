@@ -161,7 +161,11 @@ inline void OrdinaryBook(bool open,void* controller,uint64_t serial,bool left) n
 inline bool Install(uintptr_t base,const wchar_t* config,Functional functions={}){
     const bool enabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,config)!=0||
         GetPrivateProfileIntW(L"VR",L"PocketSecretaryInHand",1,config)!=0;
-    if(!enabled)return PocketSecretaryNativeBindings::Install(base,config,false);
+    if(!enabled){
+        const bool installed=PocketSecretaryProbe::Install(base,config,functions.extra,functions.extraCount);
+        if(functions.installed)functions.installed(installed);
+        return installed;
+    }
     image=base;
     functional=functions;
     // Logging is optional; filesystem availability must not gate the feature.

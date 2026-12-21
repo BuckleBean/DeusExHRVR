@@ -11185,12 +11185,13 @@ void Install() {
     readerNoIntro=GetPrivateProfileIntW(L"VR",L"ReaderNoIntro",1,config)!=0;
     readerLog=GetPrivateProfileIntW(L"VR",L"ReaderLog",0,config)!=0;
 #if defined(_M_IX86)
-    const auto secretaryFunctions=SecretaryExperiment::FunctionalRuntime::Prepare(base,config,{
+    auto secretaryFunctions=SecretaryExperiment::FunctionalRuntime::Prepare(base,config,{
         SecretaryExperiment::BoundaryRuntime::MutationWindow,IndependentEligible,
         GamepadBridge::RequestIndependentPageInput,GamepadBridge::IndependentPageInputStatus,
         GamepadBridge::ReleaseIndependentPageInput,GamepadBridge::TakeIndependentPageCommand,
         IndependentPlace,IndependentPlacementUpdate,IndependentRemove,IndependentVisible,IndependentStyle,nullptr,
         nullptr,nullptr,IndependentPresented,nullptr});
+    if(enabled)SecretaryExperiment::PickupRuntime::PrepareSearch(secretaryFunctions,base);
     SecretaryExperiment::BoundaryRuntime::Install(base,config,secretaryFunctions);
     if(enabled){
         if(PocketSecretaryNativeHooks::active.load()){

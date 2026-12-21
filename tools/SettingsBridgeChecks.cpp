@@ -338,6 +338,46 @@ int wmain(int argc,wchar_t** argv) {
             assert(!sample(0,XINPUT_GAMEPAD_Y));sample(0,0);
             assert(sample(0,XINPUT_GAMEPAD_Y)==XINPUT_GAMEPAD_Y);sample(0,0);
         }
+        // Quest right B arrives as raw Y. Menu B should work even while the
+        // camera reports gameplay, and its release must not trigger holstering.
+        struct Loot {
+            unsigned wrapper=5,actor=7;
+            bool global(unsigned key,unsigned& v)const{v=8;return key==0x1a07b1c;}
+            bool field(unsigned base,unsigned offset,unsigned,unsigned& v)const{
+                if(base==1||base==2){v=offset==8?wrapper:3;return offset==8||offset==16;}
+                if(base==3&&offset==4){v=actor;return true;}
+                if(base==8&&!offset){v=9;return true;}
+                if(base==9&&offset==4){v=7;return true;}
+                return false;
+            }
+        } loot;
+        auto& search=SearchMenu::session;
+        constexpr WORD rightB=XINPUT_GAMEPAD_Y;
+        search.opened(loot,1,4);assert(!search.active());
+        loot.actor=6;search.opened(loot,1,3);assert(!search.active());
+        loot.actor=7;loot.wrapper=0;search.opened(loot,1,3);assert(!search.active());
+        loot.wrapper=5;
+        sample(0,gripBit);search.opened(loot,1,3);assert(search.active());
+        assert(!sample(0,gripBit));assert(sample(0,gripBit|A)==A);sample(0,0);
+        assert(sample(0,gripBit)==X);sample(0,0);
+        // Check the final XInput merge, including an untouched physical pad.
+        auto merged=[&](WORD vr,WORD real){
+            t={};t.tick=GetTickCount64();t.gamepad.valid=1;t.gamepad.buttons=vr;
+            Transport::WriteTracking(&h,t);physical.wButtons=real;
+            assert(GamepadBridge::GetHook(0,&state)==ERROR_SUCCESS);
+            return state.Gamepad.wButtons;
+        };
+        search.updated(loot,1);assert(merged(rightB,XINPUT_GAMEPAD_Y)==(B|XINPUT_GAMEPAD_Y));
+        assert(merged(rightB,0)==B);
+        loot.wrapper=0;search.updated(loot,1);assert(!search.active());
+        assert(!merged(rightB,0));merged(0,0);
+        assert(sample(0,rightB)==rightB);sample(0,0);
+        loot.wrapper=5;sample(0,0,255);search.opened(loot,1,3);
+        assert(!sample(0,0,255));sample(0,0);
+        search.opened(loot,2,3);search.clear(1);assert(search.active());
+        screenTarget[1]=X;assert(sample(0,rightB)==X);sample(0,0);
+        screenTarget[1]=B;search.clear(2);assert(!search.active());sample(0,0);
+        puts("PASS Search follows menu bindings on the world HUD, local owner, close, replacement and held inputs");
         XINPUT_GAMEPAD axis{};axis.sThumbRY=30000;handoff.scroll=1;
         handoff.stick(axis,true);assert(!axis.sThumbRY);
         axis.sThumbRY=-30000;handoff.stick(axis,true);assert(axis.sThumbRY==-30000&&!handoff.scroll);
