@@ -290,31 +290,47 @@ inline void Hide(uintptr_t pose,uint64_t frame,uintptr_t render,const void* firs
     t.pose=pose;t.frame=frame;t.render=render;t.hidden=true;t.witnessBone=0;
     std::memcpy(t.wrist.data(),firstBone,64);
 }
-inline bool Hidden(uintptr_t pose,uint64_t frame,uintptr_t render) {
-    std::lock_guard lock(tagMutex);
-    for(const auto& t:tags)if(t.hidden && t.pose==pose && t.render==render &&
-       frame>=t.frame && frame-t.frame<=1) {
-        std::array<unsigned char,64> now{};
-        if(HandMeshDiagnostic::Read(pose+16,now.data(),64) && now==t.wrist)return true;
-    }
-    return false;
+inline bool Witness(const Tag& t) {
+    std::array<unsigned char,64> now{};
+    return HandMeshDiagnostic::Read(t.pose+16+t.witnessBone*64,now.data(),64) && now==t.wrist;
 }
 inline std::shared_ptr<const Plan> Match(uintptr_t pose,uint64_t frame,bool* left=nullptr,bool* arms=nullptr) {
     std::lock_guard lock(tagMutex);
-    for(const auto& t:tags)if(t.pose==pose && t.plan && frame>=t.frame && frame-t.frame<=1) {
-        std::array<unsigned char,64> now{};
-        if(HandMeshDiagnostic::Read(pose+16+130*64,now.data(),64) && now==t.wrist){if(left)*left=t.left;if(arms)*arms=t.arms;return t.plan;}
+    for(const auto& t:tags)if(t.pose==pose && t.plan && frame>=t.frame && frame-t.frame<=1 && Witness(t)) {
+        if(left)*left=t.left;
+        if(arms)*arms=t.arms;
+        return t.plan;
     }
     return {};
 }
-template<class Draw> inline bool DrawSelected(void* drawable,void* device,void* state,void* stream,bool twice,uint64_t frame,Draw original) {
+// Hide and Activate invalidate every previous entry for the same palette.
+// Check both cases under one lock. Most draws have no tag and need neither
+// the cached plan nor a palette read. Never hold the lock across a draw.
+struct Selection {
+    std::shared_ptr<const Plan> plan;
+    bool hidden{},left{},arms{};
+};
+inline Selection SelectTag(uintptr_t pose,uintptr_t render,uint64_t frame,bool stream) {
+    if(!pose)return {}; // Empty and invalidated entries also use zero.
+    std::lock_guard lock(tagMutex);
+    for(const auto& t:tags){
+        if(t.pose!=pose || t.render!=render || frame<t.frame || frame-t.frame>1)continue;
+        if(t.hidden)return {{},Witness(t)};
+        // A previous frame's tag can still own a different valid plan.
+        if(stream && t.plan && cached.load() && Witness(t))return {t.plan,false,t.left,t.arms};
+        break;
+    }
+    return {};
+}
+template<class Draw> inline bool DrawSelected(void* drawable,void* device,void* state,void* stream,bool twice,uint64_t frame,Draw original,bool* missed=nullptr) {
     auto words=static_cast<const uint32_t*>(drawable);
-    if(Hidden(words[8],frame,words[3])){if(DiagnosticOptions::hands)++hiddenDraws;return true;}
-    if(!stream)return false;
-    // Match the tagged plan, not the diagnostic capture (which stops after four models).
-    if(!cached.load())return false;
-    bool left=false,arms=false;auto p=Match(words[8],frame,&left,&arms);
-    if(!p || words[3]!=p->render){if(DiagnosticOptions::hands)++bypassed;return false;}
+    const auto [p,hidden,left,arms]=SelectTag(words[8],words[3],frame,stream!=nullptr);
+    if(missed)*missed=stream && !hidden && !p;
+    if(hidden){if(DiagnosticOptions::hands)++hiddenDraws;return true;}
+    if(!p){
+        if(stream && DiagnosticOptions::hands && cached.load())++bypassed;
+        return false;
+    }
     auto gp=uintptr_t(words[6]);
     if(gp<p->groups || (gp-p->groups)%64)return false;
     auto group=(gp-p->groups)/64;

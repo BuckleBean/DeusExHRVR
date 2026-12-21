@@ -67,6 +67,7 @@ FullBodyLog=0
 ; Optional timing metadata on both sides of the VR handoff. No images or raw controller inputs.
 FrameTimingLog=0
 ; Automatic CPU, GPU and driver timing including per-eye draws and seven buffer slots.
+; Counts player lookup misses and small and large draws by engine path and depth or lighting state.
 ; Bounded metadata only. Use tools/SlowFrameReport.py with --draw-csv for decoded counts.
 ; Set to 1 for a test session. Checked every second during camera updates.
 SlowFrameLog=0

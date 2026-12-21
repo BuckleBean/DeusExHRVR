@@ -79,6 +79,8 @@ static void detailChecks(){
     D::begin(5,gen,&ctx,true);
     unsigned submitted=0;
     state[0xce]=1;state[0xcf]=1;
+    constexpr uintptr_t image=0x15000000;
+    auto site=[](uintptr_t address){return address-0x400000+image;};
     for(unsigned eye:{1u,2u}){
         D::Scene scene(false);
         for(int i=0;i<34;++i){
@@ -93,9 +95,11 @@ static void detailChecks(){
                         state[0x5c4]=state[0x5c7]=0;
                         D::flushed(mask,D::dirty(state),now()-start);
                     });
+                    state[0x5c]=1;state[0x60]=i%2==0;state[0x64]=i%2==0?4:3;
+                    D::prepared(image,site(i%2==0?0x540217:0x542b1c),state,0);
                 }
-                D::indexed(&ctx,(i%2==0)?300:301,[&]{++submitted;});
                 D::indexed(&foreign,8,[&]{++submitted;});
+                D::indexed(&ctx,(i%2==0)?300:301,[&]{++submitted;},site(i%2==0?0x54022a:0x542b43));
             });
         }
         scene.end(eye);
@@ -104,11 +108,12 @@ static void detailChecks(){
     D::flushed(0,0,3);
     D::finish(5,gen,100);
     check(!D::active&&submitted==136,"all indexed calls forwarded once, context filter");
-    unsigned work=0,times=0,buffers=0,summary=0,groups=0;
+    unsigned work=0,times=0,buffers=0,summary=0,groups=0,paths=0;
     for(U j=first;j<cursor[0];++j){
         auto& r=file->bank[0][j];
         if(r.frame!=5||r.sequence!=100)exit(11);
-        if(r.kind==DrawSummary&&r.flags==5&&r.a==15&&r.b==385)++summary;
+        if(r.kind==DrawSummary&&r.flags==13&&r.a==15&&r.b==385&&
+           r.cycles1==D::pair(0,17|(17<<16))&&r.cpu0==r.cycles1)++summary;
         if(r.kind==BufferGroup&&((r.flags==0&&r.a==34)||(r.flags==7&&r.a==35)||(r.flags==8&&r.a==1)))++groups;
         if(r.kind==BufferWork&&r.flags==3&&r.a==D::pair(1,1)&&r.cpu0==D::pair(0,1))++buffers;
         if(r.flags!=1&&r.flags!=2)continue;
@@ -116,13 +121,26 @@ static void detailChecks(){
            r.cpu0==D::pair(34,17)&&r.cpu1==D::pair(34,34)&&r.b==10217&&
            r.a==(r.flags==1?D::pair(34,0):D::pair(0,34)))++work;
         if(r.kind==DrawTime&&r.a==D::pair(2,2)&&r.b==2&&r.cycles1>=r.cpu0)++times;
+        if(r.kind==DrawPaths&&r.cycles0==17&&!r.cycles1&&!r.cpu0&&r.cpu1==(U(17)<<16)&&!r.a&&!r.b)++paths;
         if(r.kind==BufferWork&&r.cycles0==34&&r.cycles1==D::pair(0,17)&&r.a==17&&r.cpu1==D::pair(0,34))++buffers;
     }
-    check(work==2&&times==2&&buffers==3&&summary==1&&groups==3,"eye, scope, retry, mixed and exclusive sampling");
+    check(work==2&&times==2&&buffers==3&&summary==1&&groups==3&&paths==2,"eye, scope, retry, mixed and exclusive sampling");
     const auto before=serial;
     D::begin(9,gen,nullptr,false);D::flushed(1,0,1);D::finish(10,gen,101);
     D::begin(13,gen,nullptr,false);D::flushed(1,0,1);D::finish(13,gen+1,101);
     check(!D::active&&serial==before,"discard mismatched frame and generation");
+    D::begin(17,gen,&ctx,false);
+    auto light=[&]{D::prepared(image,site(0x53b463),state,0x1995e4ceb0d05816ull);};
+    auto draw=[&](uintptr_t addr){D::indexed(&ctx,2,[]{},site(addr));};
+    light();draw(0x539bd5);draw(0x539bd5); // consume once
+    light();draw(0x54022a);draw(0x539bd5); // wrong site, cannot leak
+    light();{D::Scene scene(false);draw(0x539bd5);light();scene.end(2);}
+    draw(0x539bd5);
+    light();D::prepared(image,site(0x123456),state,0);draw(0x539bd5);
+    check(D::active->n[D::Path0+18]==1&&D::current.groups[2].n[D::Path0+18]==0&&
+        D::active->n[D::Indexed]==6,"lighting, scene boundary, unknown and mismatched calls");
+    D::finish(18,gen,101); // synthetic unmatched events must not enter the output
+    check(serial==before,"no leaked path rows");
 }
 static void graphics(bool hardware){
     ComPtr<ID3D11Device> d;ComPtr<ID3D11DeviceContext> c;

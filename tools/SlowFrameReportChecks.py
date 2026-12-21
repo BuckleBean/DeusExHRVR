@@ -44,3 +44,28 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
     except FileExistsError:pass
     else:raise AssertionError('overwrote an existing export')
 print('PASS slot widths, mixed costs, incomplete, duplicated, stale, flagged, capture exclusion and CSV')
+
+# 8 small + 48 large. Two large calls deliberately have no native origin.
+legacy = rows[:]
+summary = rows.pop()
+for eye in (1,2):
+    add("DrawPaths", eye, 6 | (16<<16), 0, 2, 30<<16, 0, 0)
+sites = pair(47, 22 | (32<<16))
+rows.append(summary._replace(flags=9,cycles1=sites,cpu0=sites,serial=len(rows)+1))
+f, = decode(rows)
+for eye in ("eye1","eye2"):
+    g=f["groups"][eye]
+    assert (g["selector_misses"], g["model_states"], g["terrain_states"]) == (47,22,32)
+    assert (g["model_depth_write_small"], g["terrain_equal_read_large"]) == (6,30)
+    assert (g["unpaired_small"],g["unpaired_large"]) == (0,2)
+assert not decode(rows[:-2]+rows[-1:])
+assert not decode(rows+[rows[-2]])
+assert not decode(rows[:-2]+[rows[-2]._replace(cycles0=9),rows[-1]])
+assert not decode(rows[:-1]+[rows[-1]._replace(cycles1=pair(61,0))])
+assert not decode(rows[:-1]+[rows[-1]._replace(flags=11)])
+with tempfile.TemporaryDirectory(dir=Path.cwd()) as tmp:
+    f=Path(tmp)/'paths.csv'
+    report.export_detail(f,{'comparison':legacy,'saved0':rows},10_000_000)
+    with f.open(newline='') as fp: old,_,new,_ = csv.DictReader(fp)
+    assert old["model_depth_write_small"]=="" and new["unpaired_large"]=="2"
+print("PASS path totals, unavailable origins, corrupt rows and mixed-generation CSV")

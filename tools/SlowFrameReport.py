@@ -16,7 +16,7 @@ Record = namedtuple("Record", "serial kind thread flags frame sequence start end
 NAMES = ("_ Camera Original CameraLock Actor Skeleton PoseLock Hand Body SceneCreate "
          "SceneDraw Offer Acquire Copy Flush Release Event Mirror Desktop Uploads GpuScene "
          "GpuCopy GpuMissing Trigger Seal Begin Stop CameraTail SceneLock GpuReady BodyBuffer PlayerEntry "
-         "DrawWork DrawTime BufferWork BufferGroup DrawSummary GpuEye").split()
+         "DrawWork DrawTime BufferWork BufferGroup DrawSummary GpuEye DrawPaths").split()
 MISSING = "_ unsupported pending disjoint invalid overflow noScene scopeProbe wrongThread".split()
 
 
@@ -66,7 +66,12 @@ def intervals(rows, stage, hz):
         prev = r
 
 
-DETAIL = ("DrawWork", "DrawTime", "BufferWork", "BufferGroup", "DrawSummary")
+DETAIL = ("DrawWork", "DrawTime", "BufferWork", "BufferGroup", "DrawSummary", "DrawPaths")
+ORIGINS = ("model", "terrain", "other_native")
+PASSES = ("depth_write", "known_light", "equal_read", "other_state")
+SIZES = ("small", "large")
+PATHS = tuple(f"{src}_{stage}_{sz}" for src in ORIGINS for stage in PASSES for sz in SIZES)
+EXTENDED = ("selector_misses", "model_states", "terrain_states", *PATHS, "unpaired_small", "unpaired_large")
 SLOTS = ("world", "scene", "drawable", "skin", "instance", "extra", "tessellation")
 WIDTHS = (192, 912, 64, 2688, 128, 112, 16)
 GROUPS = ("other", "eye1", "eye2", "scope")
@@ -88,11 +93,14 @@ def detail_frames(rows, hz):
         if len(summaries) != 1 or len(items) != len(index):
             continue
         header = summaries[0]
-        if header.flags & ~5 or not 0 < header.a < 16 or header.b >= 512:
+        if header.flags & ~13 or not 0 < header.a < 16 or header.b >= 512:
             continue
         buckets = [i for i in range(4) if header.a & (1 << i)]
         singles = [i for i in range(9) if header.b & (1 << i)]
         expected = {(kind, i) for i in buckets for kind in DETAIL[:3]}
+        if header.flags & 8:
+            expected.update(("DrawPaths", i) for i in buckets if ("DrawWork", i) in index
+                            and unpack_pair(index["DrawWork", i].cpu0)[0])
         expected.update(("BufferGroup", i) for i in singles)
         expected.add(("DrawSummary", header.flags))
         if set(index) != expected:
@@ -117,6 +125,22 @@ def detail_frames(rows, hz):
                      small=small, indices=w.b, calls=calls, mixed=mixed, pending=pending_slots,
                      flush_ticks=b.b, select_ticks=t.cycles0, state_ticks=t.cycles1, native_ticks=t.cpu0,
                      indexed_ticks=t.cpu1, select_samples=nmodels, state_samples=nstates, indexed_samples=t.b)
+            if header.flags & 8:
+                misses, sites = unpack_pair(header[8+i])
+                model, terrain = sites & 65535, sites >> 16
+                if misses > models or model+terrain > states or (draws and not header.flags & 1):
+                    break
+                g.update(selector_misses=misses, model_states=model, terrain_states=terrain)
+                if header.flags & 1:
+                    payload = index["DrawPaths", i][8:] if draws else (0,)*6
+                    values = [(v >> shift) & 65535 for v in payload for shift in (0,16,32,48)]
+                    lost_small = small-sum(values[::2])
+                    lost_large = draws-small-sum(values[1::2])
+                    if (min(lost_small, lost_large)<0 or sum(values[:8])>model or sum(values[8:16])>terrain
+                            or sum(values[16:])>states-model-terrain):
+                        break
+                    g.update(zip(PATHS, values))
+                    g.update(unpaired_small=lost_small, unpaired_large=lost_large)
             for name, width, count in zip(SLOTS, WIDTHS, slots):
                 g[name] = count
                 g[name+"_bytes"] = count*width
@@ -165,6 +189,16 @@ def describe_detail(rows, hz):
             active_draws = [f["groups"][group] for f in window if f["observer"] and group in f["groups"]]
             if active_draws:
                 print("      observed indexed " + " ".join(f"{k}={mean(g[k] for g in active_draws):.1f}" for k in ("indexed","small","indices")))
+            extra = [g for g in work if "selector_misses" in g]
+            if extra:
+                print("      " + " ".join(f"{k}={mean(g[k] for g in extra):.1f}" for k in EXTENDED[:3]))
+            paths = [g for g in active_draws if "unpaired_small" in g]
+            if paths:
+                def sizes(prefix):
+                    return "/".join(f"{mean(g[prefix+'_'+size] for g in paths):.1f}" for size in SIZES)
+                print(f"      small/large per sample by engine state, unpaired={sizes('unpaired')}")
+                for src in ORIGINS:
+                    print("        " + src + " " + " ".join(f"{s}={sizes(src+'_'+s)}" for s in PASSES))
             stages = (("selection","select","select"),("native state excl. buffers","native","state"),
                       ("remaining state hook","extra","state"),("DrawIndexed","indexed","indexed"))
             for name, ticks, sample in stages:
@@ -189,6 +223,8 @@ def export_detail(path, banks, hz):
                     row = dict(bank=bank, qpc_hz=hz, thread=f["thread"], frame=f["frame"],
                                sequence=f["sequence"], indexed_available=f["observer"],
                                interface_shot=f["capture"], group=group, **g)
+                    for key in EXTENDED:
+                        row.setdefault(key, "")
                     # Frame totals appear only once, alongside the first group.
                     first = group == next(iter(f["groups"]))
                     for i, name in enumerate(SLOTS+("mixed", "empty")):

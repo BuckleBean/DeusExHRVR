@@ -87,6 +87,24 @@ int main(int argc,char** argv) {
             Check(HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,render,false,10,bothDraw),"both-hand draw");
         }
         Check(both==7816 && leftTriangles==3908 && bytes==originalBytes,"both hands complete without shared writes");
+        // A deferred draw still owns its tagged plan after the cache switches models.
+        auto newer=std::make_shared<HandOnlyGeometry::Plan>();
+        newer->render=address(reloadedRender);
+        HandOnlyGeometry::cached.store(newer);
+        bool missed=false;
+        const auto oldBoth=both;
+        Check(HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,render,false,11,bothDraw,&missed)
+              && !missed && both>oldBoth,"lost the previous hand plan");
+        Check(!HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,render,false,12,bothDraw,&missed)
+              && missed,"stale tag was not a miss");
+        missed=false;
+        HandOnlyGeometry::Hide(poseAddress,11,address(render),pose.data()+16);
+        Check(HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,nullptr,false,11,bothDraw,&missed)
+              && !missed,"hidden must precede stream check");
+        HandOnlyGeometry::Activate(poseAddress,11,plan,wrist,true);
+        Check(!HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,nullptr,false,11,bothDraw,&missed)
+              && !missed,"stale suppression after palette reuse");
+        HandOnlyGeometry::cached.store(plan);
         HandOnlyGeometry::Invalidate(poseAddress);
         Check(!HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,render,false,10,nativeDraw),"native palette filtered after invalidation");
         Check(!HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,nullptr,false,10,nativeDraw),"null stream intercepted");

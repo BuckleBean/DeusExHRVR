@@ -398,7 +398,7 @@ inline void outcome(Ticket t,bool handled,unsigned runs,uint64_t source=0,unsign
 // DrawSelected may consume a group without emitting a draw. Count its actual
 // forwards, without duplicating selection rules or calling the selector twice.
 template<class DrawFn> inline bool select(void* self,void* device,void* state,void* stream,
-                                          bool twice,uint64_t frame,DrawFn original,bool wrist=false){
+                                          bool twice,uint64_t frame,DrawFn original,bool wrist=false,bool* missed=nullptr){
     if(sampling(frame)){
         const auto t=incoming(frame,static_cast<const uint32_t*>(self),uintptr_t(state),stream!=nullptr,twice);
         if(t.serial){
@@ -406,12 +406,12 @@ template<class DrawFn> inline bool select(void* self,void* device,void* state,vo
             auto emit=[&](void* item,void* dev,void* st,void* data,bool two){
                 ++runs;original(item,dev,st,data,two);
             };
-            bool handled=HandOnlyGeometry::DrawSelected(self,device,state,stream,twice,frame,emit);
+            bool handled=HandOnlyGeometry::DrawSelected(self,device,state,stream,twice,frame,emit,missed);
             outcome(t,handled,runs,0,0,0,wrist);
             return handled;
         }
     }
-    return HandOnlyGeometry::DrawSelected(self,device,state,stream,twice,frame,original);
+    return HandOnlyGeometry::DrawSelected(self,device,state,stream,twice,frame,original,missed);
 }
 
 // Names are valid within a sample only. Never put game addresses in the log.

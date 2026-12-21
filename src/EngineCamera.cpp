@@ -8200,6 +8200,7 @@ void __fastcall RenderStateHook(void* self,void*) {
         (EffectShader::UsesCentreViewMatrix(shader)?128u:0u),boardResult);
     if(DevicePass::current)
         DevicePass::bound(menuBorderMask.TraceContext(),state[0x5ea]?0:1,shader,EffectShader::UsesCentreViewMatrix(shader),boardResult);
+    if(cost.bucket)SlowFrame::Detail::prepared(base,uintptr_t(_ReturnAddress()),state,shader);
 #endif
     // Upload copied the corrected constants. Restore the engine's centre-view
     // copy so subsequent draws/eyes cannot accumulate the eye transform.
@@ -9619,7 +9620,9 @@ void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* st
 #else
     const auto emit=originalModelDraw;
 #endif
-    if(!FullBodyTrace::select(self,device,state,stream,twice,frame,emit)) {
+    bool missed=false;
+    if(!FullBodyTrace::select(self,device,state,stream,twice,frame,emit,false,cost.bucket?&missed:nullptr)) {
+        if(missed)++cost.bucket->n[SlowFrame::Detail::Misses];
         cost.emit(0,[&]{originalModelDraw(self,device,state,stream,twice);});
         if(DiagnosticOptions::hands)HandDrawDiagnostic::Observe(self,stream,twice,frame);
     }

@@ -12,7 +12,7 @@ using U=uint64_t;
 enum Kind : DWORD { Camera=1,Original,CameraLock,Actor,Skeleton,PoseLock,Hand,Body,
     SceneCreate,SceneDraw,Offer,Acquire,Copy,Flush,Release,Event,Mirror,Desktop,
     Uploads,GpuScene,GpuCopy,GpuMissing,Trigger,Seal,Begin,Stop,CameraTail,SceneLock,
-    GpuReady,BodyBuffer,PlayerEntry,DrawWork,DrawTime,BufferWork,BufferGroup,DrawSummary,GpuEye };
+    GpuReady,BodyBuffer,PlayerEntry,DrawWork,DrawTime,BufferWork,BufferGroup,DrawSummary,GpuEye,DrawPaths };
 struct Row {
     LONG serial;
     DWORD kind,thread,flags;

@@ -7,6 +7,7 @@
 #include <atomic>
 #include <mutex>
 #include <tuple>
+#include <intrin.h>
 
 // Selected intervals between two native Presents. The game renderer supplies
 // labels only. The immediate context supplies the order, including calls with
@@ -306,9 +307,11 @@ template<unsigned index,class... Args> struct Tap {
     static inline Fn next{};
     static inline void* indexedTarget{};
     static void STDMETHODCALLTYPE call(Context* ctx,Args... args){
+        uintptr_t caller=0;
+        if constexpr(index==12)caller=uintptr_t(_ReturnAddress());
         auto run=[&]{
             if constexpr(index==12)
-                SlowFrame::Detail::indexed(ctx,std::get<0>(std::tie(args...)),[&]{next(ctx,args...);});
+                SlowFrame::Detail::indexed(ctx,std::get<0>(std::tie(args...)),[&]{next(ctx,args...);},caller);
             else next(ctx,args...);
         };
         if(internal||watching.load(std::memory_order_acquire)!=ctx){run();return;}
