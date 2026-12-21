@@ -73,7 +73,9 @@ FrameTimingLog=0
 SlowFrameLog=0
 ; Quick check for non-player models. 0 restores the full lookup on every model.
 EarlyModelFilter=1
-; Temporary first-view timing for each eye. Uses the same bounded slow file.
+; 1 times the first view of each eye. 2 measures the game thread from camera to scene,
+; including effects, interface, clothing, scene preparation and background job waits.
+; Both modes use the bounded slow file. Use tools/SlowFrameReport.py --scene-csv for mode 2.
 ; Takes priority over SlowFrameLog. Set to 0 after testing. Both switches apply live.
 RenderPrepLog=0
 ; Experimental first-person geometry. 0 hands only, 1 add arms, 2 add arms and body.

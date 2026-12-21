@@ -6,6 +6,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <initializer_list>
+#include "ScenePrep.h"
 
 namespace PocketSecretaryNativeHooks {
 #if defined(_M_IX86)
@@ -88,10 +89,12 @@ inline Word __fastcall Callback(void* self,void*,Word a,Word b,Word c,Word d){
     return scope.complete(original<This4>(Kind::Callback)(self,a,b,c,d));
 }
 inline Word __cdecl OuterUpdate(){
+    SlowFrame::Scene::Phase timing(SlowFrame::Scene::UI);
     Scope scope(Kind::OuterUpdate,nullptr,{});
     return scope.complete(original<Cdecl0>(Kind::OuterUpdate)());
 }
 inline Word __cdecl FrameBegin(Word a,Word b){
+    SlowFrame::Scene::assembly();
     Scope scope(Kind::FrameBegin,nullptr,{a,b});
     return scope.complete(original<Cdecl2>(Kind::FrameBegin)(a,b));
 }

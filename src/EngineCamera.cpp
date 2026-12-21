@@ -107,6 +107,7 @@
 #include "LogState.h"
 #include "FrameTiming.h"
 #include "SlowFrameGpu.h"
+#include "ScenePrepHooks.h"
 #include "SlowFrameDetail.h"
 #include "RenderPrep.h"
 #include "IndependentTracking.h"
@@ -8331,7 +8332,11 @@ void ApplyPlayerPages(){
     alignThirdPerson=align;
 }
 void __fastcall UpdateHook(void* self,void*) {
+    SlowFrame::Scene::reset();
     SlowFrame::reload();
+#if defined(_M_IX86)
+    SlowFrame::Scene::Native::ensure(base);
+#endif
     SlowFrame::Span cameraTime(SlowFrame::Camera);
     if(cameraTime.token){
         cameraTime.frame=frameId.load();
@@ -9451,7 +9456,9 @@ void __fastcall UpdateHook(void* self,void*) {
     UpdateCeilingRoom();
     UpdateThrowMarker();
     tailTime.end();
+    const unsigned sceneToken=cameraTime.token;
     cameraTime.end(cameraTime.flags);
+    SlowFrame::Scene::arm(sceneToken,cameraTime.frame,cameraTime.seq,cameraTime.flags);
     if(timingCamera){
         timingCamera->value[16]=FrameTiming::clockTicks();
         timingCamera->value[17]=frameId.load();
@@ -9571,10 +9578,13 @@ void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* d
             v[8]=2*std::atan(maxY);v[9]=maxX/maxY;viewport=adjusted;
         } else {trace.reason=(p[8]>0 && p[7]>1000)?2:3;snapshot.active=false;}
     }
+    SlowFrame::Scene::Clock gapEnd{};
+    const bool reportGap=SlowFrame::Scene::matched(snapshot.active,snapshot.slowSequence,gapEnd);
     SlowFrame::Span createTime(SlowFrame::SceneCreate,0,snapshot.slowSequence,snapshot.active);
     if(createTime.token)createTime.frame=frameId.load();
     void* result=originalCreate(self,viewport,target,depth,source,sourceDepth,flags);
     createTime.end();
+    if(reportGap)SlowFrame::Scene::publish(snapshot.slowSequence,gapEnd);
     {
         std::lock_guard lock(stateMutex);
         if(snapshot.deviceTag&&snapshot.active&&result&&viewport)
@@ -9727,7 +9737,8 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
         SlowFrame::Span sceneLock(SlowFrame::SceneLock);
         std::lock_guard lock(stateMutex);auto scene=static_cast<unsigned char*>(self)-4;drawing=scenes.Find(scene);
         if(sceneLock.token&&drawing.active){
-            sceneLock.frame=frameId.load()+1;sceneLock.seq=drawing.slowSequence;sceneLock.end();
+            sceneLock.frame=frameId.load()+1;sceneLock.seq=drawing.slowSequence;
+            sceneLock.end(unsigned(scopeLensPass&&SlowFrame::sceneMode(sceneLock.token)));
         }else sceneLock.token=0;
         // Probe mode 2: every per-eye calculation (projection, lighting, sky, HUD) reads
         // eye 0 of drawing.tracking during the extra replay; make that eye the gun's scope.
@@ -11161,6 +11172,14 @@ void Install() {
         IndependentPlace,IndependentPlacementUpdate,IndependentRemove,IndependentVisible,IndependentStyle,nullptr,
         nullptr,nullptr,IndependentPresented,nullptr});
     SecretaryExperiment::BoundaryRuntime::Install(base,config,secretaryFunctions);
+    if(enabled){
+        if(PocketSecretaryNativeHooks::active.load()){
+            SlowFrame::Scene::available(SlowFrame::Scene::UI);
+            SlowFrame::Scene::available(SlowFrame::Scene::Assembly);
+        }
+        SlowFrame::Scene::Native::initialized=true;
+        SlowFrame::Scene::Native::ensure(base);
+    }
     if(!secretaryFunctions.pickups)PlayerPages::cold.fetch_or(PlayerPages::bit(PlayerPages::Secretary));
     else if(!SecretaryExperiment::PickupRuntime::lootEnabledAtStartup)PlayerPages::cold.fetch_or(PlayerPages::bit(PlayerPages::Loot));
     if(SecretaryExperiment::BoundaryRuntime::report){

@@ -54,6 +54,7 @@ static Gate eligible{},queueGate{};
 static Request request{};
 static Submit submit{};
 static unsigned __cdecl observeFrame(unsigned a,unsigned b){
+    SlowFrame::Scene::Phase timing(SlowFrame::Scene::Cleanup);
     const unsigned result=drain(a,b);
     Owner::expire();
     if(quick&&site(_ReturnAddress())==0x6315b6){
@@ -140,7 +141,10 @@ static void install(uintptr_t base){
     auto add=[](uintptr_t address,void* hook,void** original){
         auto p=reinterpret_cast<void*>(address);
         if(MH_CreateHook(p,hook,original)!=MH_OK)return;
-        if(MH_EnableHook(p)==MH_OK)++gateObservers;
+        if(MH_EnableHook(p)==MH_OK){
+            ++gateObservers;
+            if(hook==(void*)&observeFrame)SlowFrame::Scene::available(SlowFrame::Scene::Cleanup);
+        }
         else MH_RemoveHook(p);
     };
     if(!memcmp(reinterpret_cast<void*>(VA(0x6315b1)),"\xe8\x0a\x7c\xfd\xff\x8b\x35",7)&&

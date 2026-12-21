@@ -1,4 +1,5 @@
 #include "ImpactTrial.h"
+#include "ScenePrep.h"
 #include "EffectLifetime.h"
 #include <mutex>
 #include "LogState.h"
@@ -211,6 +212,7 @@ void publish(){
     trial.dirty=false;
 }
 void __cdecl fxHook(uint32_t context){
+    SlowFrame::Scene::Phase timing(SlowFrame::Scene::Effects);
     auto mode=options.load();
     const DWORD id=GetCurrentThreadId();
     DWORD none=0;
@@ -248,7 +250,10 @@ void setupFx(uintptr_t base){
        Reader{}(VA(0x57fba5),list)&&list==VA(0x16b6030)&&
        Reader{}(VA(0x57f665),clock)&&clock==VA(0x16b6018)&&
        MH_CreateHook(fx,(void*)&fxHook,(void**)&update)==MH_OK){
-        if(MH_EnableHook(fx)==MH_OK)fxReady=true;
+        if(MH_EnableHook(fx)==MH_OK){
+            fxReady=true;
+            SlowFrame::Scene::available(SlowFrame::Scene::Effects);
+        }
         else MH_RemoveHook(fx);
     }
     auto* target=reinterpret_cast<void*>(VA(0x58d290));

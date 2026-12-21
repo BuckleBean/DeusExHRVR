@@ -103,3 +103,43 @@ for buffers in (False,True):
         report.describe_prep(rows[:-1]+[rows[-1]._replace(flags=rows[-1].flags|4)],10000000)
     assert "Eye 1" not in output.getvalue()
 print("PASS paired prep rows, missing, duplicate, stale, wrong phase, invalid counts, scope exclusion")
+
+# Two disjoint stages. Join, work and wait are already inside the effects time.
+def phase(i,m,t,c):
+    return T(4,"ScenePhase",7,(1<<16)|(m<<8)|i,21,8,200,200,0,0,0,0,t,c)
+scene=[T(1,"Camera",7,1,21,8,95,99,20,30,0,0,0,0),
+       T(2,"SceneCreate",7,0,22,8,201,205,541,555,0,0,0,0),
+       phase(0,0,10,50),phase(1,0,90,450),phase(1,1,70,350),
+       phase(1,2,30,220),phase(1,3,35,10),
+       T(9,"SceneGap",7,0x7fe,21,8,100,200,40,540,0,0,2,5)]
+def decode_scene(data):
+    return list(report.scene_frames(data,10000))
+one,=decode_scene(scene)
+assert one["gap_ms"]==10 and one["effects_ms"]==9 and one["effects_join_ms"]==7
+assert one["effects_work_cycles"]==220 and one["effects_wait_ms"]==3.5
+assert one["unmatched"]==2 and one["outside_ms"]==0.2
+def view(k,flags):
+    return scene[0]._replace(kind=k,thread=99,flags=flags)
+pair=[view("SceneLock",0),view("SceneDraw",1),view("SceneLock",0),view("SceneDraw",2),view("Offer",259)]
+assert decode_scene(scene+pair)[0]["ordinary"] and not one["ordinary"]
+assert not decode_scene(scene+pair+[view("SceneLock",1)])[0]["ordinary"]
+assert not decode_scene(scene+pair[:-1]+[view("Offer",259|65536)])[0]["ordinary"]
+assert not decode_scene(scene+pair[1:])[0]["ordinary"]
+for i in range(len(scene)):
+    assert not decode_scene(scene[:i]+scene[i+1:])
+for i in range(2,len(scene)-1):
+    for field in ("sequence","frame","thread","end","a","b"):
+        assert not decode_scene(scene[:i]+[scene[i]._replace(**{field:888})]+scene[i+1:])
+assert not decode_scene(scene[:-2]+[scene[4],scene[-1]])
+assert not decode_scene([scene[0]._replace(flags=3),*scene[1:]])
+assert not decode_scene(scene[:-1]+[scene[0]._replace(kind="Stop"),scene[-1]])
+assert not decode_scene(scene[:-1]+[scene[-1]._replace(flags=0x800007fe)])
+partial=scene[:-1]+[scene[-1]._replace(flags=0x3fe)]
+assert decode_scene(partial)[0]["effects_wait_ms"] is None
+with tempfile.TemporaryDirectory() as folder:
+    path=Path(folder)/"scene.csv"
+    report.export_scene(path,{"complete":scene,"lost":scene[1:],"partial":partial},10000)
+    with path.open(newline="") as f:
+        a,b=csv.DictReader(f)
+        assert a["effects_wait_ms"]=="3.5" and b["effects_wait_ms"]==""
+print("PASS scene accounting, nested job timing, scope, missing clocks and rows, switched logs, corrupt groups and CSV")

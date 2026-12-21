@@ -1,4 +1,5 @@
 #include "SaveNotices.h"
+#include "ScenePrep.h"
 #include "SessionTrace.h"
 #include <MinHook.h>
 #include <intrin.h>

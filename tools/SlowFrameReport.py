@@ -17,7 +17,7 @@ NAMES = ("_ Camera Original CameraLock Actor Skeleton PoseLock Hand Body SceneCr
          "SceneDraw Offer Acquire Copy Flush Release Event Mirror Desktop Uploads GpuScene "
          "GpuCopy GpuMissing Trigger Seal Begin Stop CameraTail SceneLock GpuReady BodyBuffer PlayerEntry "
          "DrawWork DrawTime BufferWork BufferGroup DrawSummary GpuEye DrawPaths "
-         "PrepCounts PrepModel PrepUpload PrepSummary").split()
+         "PrepCounts PrepModel PrepUpload PrepSummary ScenePhase SceneGap").split()
 MISSING = "_ unsupported pending disjoint invalid overflow noScene scopeProbe wrongThread".split()
 
 
@@ -337,6 +337,134 @@ def export_detail(path, banks, hz):
                     writer.writerow(row)
 
 
+SCENE = ("unassigned", "effects", "interface", "cloth_join", "cloth_apply",
+         "cleanup", "scene_update", "frame_to_match")
+METRICS = ("total", "join", "work", "wait")
+SCENE_MASK = 0x7fe  # seven stage hooks and three job hooks
+
+
+def scene_frames(rows, hz):
+    """Decode complete camera-thread windows. Metrics inside a stage are inclusive."""
+    # Extra lens replays can occur even with an ordinary camera flag.
+    views = defaultdict(Counter)
+    for r in rows:
+        if r.kind == "SceneLock":
+            views[r.sequence]["locks"] += 1
+            views[r.sequence]["lens"] += int(bool(r.flags & 1))
+        elif r.kind == "SceneDraw":
+            views[r.sequence]["draws"] += 1
+            views[r.sequence][r.flags & 3] += 1
+        elif r.kind == "Offer":
+            views[r.sequence]["offers"] += 1
+            views[r.sequence]["pair"] += int(r.flags == 259)
+    pending = defaultdict(list)
+    cameras, creates = {}, {}
+    for r in rows:
+        key = r.thread, r.sequence
+        if r.kind in ("Begin", "Stop"):
+            pending.clear()
+            cameras.clear()
+            creates.clear()
+        elif r.kind == "Camera":
+            cameras[key] = r
+        elif r.kind == "SceneCreate":
+            creates.setdefault(key, r)
+        elif r.kind == "ScenePhase":
+            pending[key].append(r)
+        elif r.kind == "SceneGap":
+            group = pending.pop(key, [])
+            cam, create = cameras.pop(key, None), creates.pop(key, None)
+            if (not cam or not create or not r.sequence or cam.flags != 1 or cam.frame != r.frame
+                    or not cam.end <= r.start <= r.end <= create.start
+                    or r.flags & ~0xffe or r.cycles1 < r.cycles0 or len(group) != r.b):
+                continue
+            values = {}
+            for part in group:
+                stage, metric, count = part.flags & 255, (part.flags >> 8) & 255, part.flags >> 16
+                if (not count or stage >= len(SCENE) or metric >= len(METRICS)
+                        or (stage, metric) in values or part.frame != r.frame
+                        or part.start != r.end or part.end != r.end):
+                    break
+                values[stage, metric] = (count, part.a, part.b)
+            if len(values) != r.b or (0, 0) not in values:
+                continue
+            ticks = r.end - r.start
+            cycles = r.cycles1 - r.cycles0
+            totals = [v for (_, m), v in values.items() if not m]
+            if sum(v[1] for v in totals) != ticks or sum(v[2] for v in totals) != cycles:
+                continue
+            if any((s, int(m > 1)) not in values or
+                   v[1] > values[s, int(m > 1)][1] or v[2] > values[s, int(m > 1)][2]
+                   for (s, m), v in values.items() if m):
+                continue
+            v = views[r.sequence]
+            ordinary = (v["pair"] == v["offers"] == 1 and not v["lens"] and
+                        v["locks"] == v["draws"] == v[1]+v[2] and v[1] == v[2] > 0)
+            item = dict(sequence=r.sequence, camera=r.frame, thread=r.thread, qpc=r.start, hz=hz,
+                        ordinary=int(ordinary), lens_calls=v["lens"],
+                        coverage=r.flags & SCENE_MASK, nested_wait=int(bool(r.flags & 0x800)),
+                        unmatched=r.a, gap_ms=ticks*1000/hz, gap_cycles=cycles,
+                        outside_ms=(create.start-cam.end-ticks)*1000/hz)
+            for i, label in enumerate(SCENE):
+                for j, suffix in enumerate(METRICS):
+                    prefix = label if not j else label+"_"+suffix
+                    seen = (not i or r.flags & (1 << i)) and (not j or r.flags & (1 << (7+j)))
+                    n, t, c = values.get((i, j), (0, 0, 0))
+                    item[prefix+"_n"] = n if seen else None
+                    item[prefix+"_ms"] = t*1000/hz if seen else None
+                    item[prefix+"_cycles"] = c if seen else None
+            yield item
+
+
+def describe_scene(rows, hz):
+    count = sum(r.kind == "SceneGap" for r in rows)
+    if not count:
+        return
+    decoded = list(scene_frames(rows, hz))
+    covered = [r for r in decoded if r["coverage"] == SCENE_MASK]
+    complete = [r for r in covered if r["ordinary"]]
+    print(f"  Camera to scene: {len(complete)} ordinary, {len(covered)-len(complete)} other or unpaired, "
+          f"{len(decoded)-len(covered)} partial "
+          f"coverage, {count-len(decoded)} rejected. Coverage masks "
+          f"{dict(Counter(hex(r['coverage']) for r in decoded))}")
+    if not complete:
+        return
+    trigger = next((r for r in reversed(rows) if r.kind == "Trigger"), None)
+    groups = [("recorded", complete)]
+    if trigger:
+        onset = trigger.start-trigger.a
+        groups = [("preceding", [x for x in complete if onset-2*hz <= x["qpc"] < onset]),
+                  ("slow window", [x for x in complete if onset <= x["qpc"] <= trigger.end+2*hz])]
+    for label, sample in groups:
+        if not sample:
+            continue
+        def avg(k):
+            return mean(x[k] for x in sample)
+        print(f"  {label}: {len(sample)} windows, mean {avg('gap_ms'):.3f} ms, "
+              f"{avg('gap_cycles')/1e6:.2f} M cycles, {avg('outside_ms'):.3f} ms outside timers, "
+              f"{sum(x['unmatched'] for x in sample)} unmatched creates")
+        print("    Stage              Used    Mean ms   M cycles    Join ms    Work ms    Wait ms   Wait calls")
+        for stage in SCENE:
+            used = sum(x[stage+"_n"] > 0 for x in sample)
+            print(f"    {stage:17} {used:5} {avg(stage+'_ms'):10.4f} {avg(stage+'_cycles')/1e6:10.3f}"
+                  f" {avg(stage+'_join_ms'):10.4f} {avg(stage+'_work_ms'):10.4f}"
+                  f" {avg(stage+'_wait_ms'):10.4f} {sum(x[stage+'_wait_n'] for x in sample):12}")
+        print("    Stage means include skipped calls as zero. Job columns are included in the stage.")
+        print(f"    Wait includes immediate returns. Windows with waits inside helped jobs: "
+              f"{sum(x['nested_wait'] for x in sample)}. Do not add nested columns.")
+
+
+def export_scene(path, banks, hz):
+    with path.open("x", newline="") as f:
+        writer = None
+        for bank, rows in banks.items():
+            for item in scene_frames(rows, hz):
+                if writer is None:
+                    writer = csv.DictWriter(f, fieldnames=["bank", *item])
+                    writer.writeheader()
+                writer.writerow(dict(bank=bank, **item))
+
+
 def describe(name, rows, hz):
     print(f"\n{name}, {len(rows)} records")
     # Spans before the trigger provide the local comparison. Split at the
@@ -376,7 +504,7 @@ def describe(name, rows, hz):
             ready[r.flags] += 1
         elif r.kind == "GpuMissing":
             missing[MISSING[r.flags] if r.flags < len(MISSING) else "unknown"] += 1
-        elif r.kind in DETAIL or r.kind in PREP:
+        elif r.kind in DETAIL or r.kind in PREP or r.kind in ("ScenePhase", "SceneGap"):
             continue
         elif r.kind == "GpuEye":
             if r.b and r.sequence and r.flags in (1, 2):
@@ -405,6 +533,7 @@ def main():
     p.add_argument("--csv", type=Path)
     p.add_argument("--draw-csv", type=Path, help="new decoded per-eye detail file")
     p.add_argument("--prep-csv", type=Path, help="new file of matched first-view RenderPrepLog samples")
+    p.add_argument("--scene-csv", type=Path, help="camera-to-scene breakdown from RenderPrepLog=2")
     args = p.parse_args()
     meta, banks = read(args.file)
     print(meta)
@@ -413,6 +542,9 @@ def main():
         describe(name, rows, meta["hz"])
         describe_detail(rows, meta["hz"])
         describe_prep(rows, meta["hz"])
+        describe_scene(rows, meta["hz"])
+    if args.scene_csv:
+        export_scene(args.scene_csv, banks, meta["hz"])
     if args.prep_csv:
         export_prep(args.prep_csv, banks, meta["hz"])
     if args.draw_csv:

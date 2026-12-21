@@ -14,7 +14,7 @@ enum Kind : DWORD { Camera=1,Original,CameraLock,Actor,Skeleton,PoseLock,Hand,Bo
     SceneCreate,SceneDraw,Offer,Acquire,Copy,Flush,Release,Event,Mirror,Desktop,
     Uploads,GpuScene,GpuCopy,GpuMissing,Trigger,Seal,Begin,Stop,CameraTail,SceneLock,
     GpuReady,BodyBuffer,PlayerEntry,DrawWork,DrawTime,BufferWork,BufferGroup,DrawSummary,GpuEye,DrawPaths,
-    PrepCounts,PrepModel,PrepUpload,PrepSummary };
+    PrepCounts,PrepModel,PrepUpload,PrepSummary,ScenePhase,SceneGap };
 struct Row {
     LONG serial;
     DWORD kind,thread,flags;
@@ -74,6 +74,8 @@ struct Detector {
 
 inline std::atomic<unsigned> generation{},drops{},nextSequence{};
 inline std::atomic<unsigned> prepEpoch{};
+inline std::atomic<unsigned> sceneEpoch{};
+inline bool sceneMode(unsigned token){return token&&token==sceneEpoch.load(std::memory_order_relaxed);}
 inline bool targeted(unsigned token){return token&&token==prepEpoch.load(std::memory_order_relaxed);}
 inline unsigned live(){return generation.load(std::memory_order_relaxed);}
 inline File* file{};
@@ -106,7 +108,8 @@ inline void record(Row row,unsigned token){
                         0,0,0,0,detector.peak,U(full)});
                 detector.rotate();h.bank=detector.bank;h.saved=detector.saved;
             }
-            if(row.kind==Camera&&detector.sample(row.start,h.frequency,(row.flags&1)!=0,targeted(token))){
+            if(row.kind==Camera&&detector.sample(row.start,h.frequency,
+                sceneMode(token)?row.flags==1:(row.flags&1)!=0,targeted(token))){
                 triggerCursor=cursor[detector.bank];
                 append({0,Trigger,row.thread,detector.bank,row.frame,row.sequence,row.end,row.end,
                         0,0,0,0,detector.peak,0});
@@ -188,26 +191,28 @@ inline bool create(){
 }
 // Only the camera thread changes the switch after startup. The mapping remains
 // valid for in-flight events until process exit. No loader-lock teardown.
-inline void configure(bool on,bool prep=false){
-    if(on==bool(live())&&targeted(live())==prep)return;
+inline void configure(bool on,bool prep=false,bool scene=false){
+    if(on==bool(live())&&targeted(live())==prep&&sceneMode(live())==scene)return;
     if(!on){mark(Stop,live());generation.store(0);return;}
     if(!file&&!create())return;
     if(gate.test_and_set(std::memory_order_acquire))return;
     detector.reset();detector.cool=0;
     ++epoch;
+    sceneEpoch.store(scene?epoch:0,std::memory_order_relaxed);
     prepEpoch.store(prep?epoch:0,std::memory_order_relaxed);
     generation.store(epoch,std::memory_order_release);
     gate.clear(std::memory_order_release);
-    mark(Begin,epoch,0,0,unsigned(prep));
+    mark(Begin,epoch,0,0,scene?2u:unsigned(prep));
 }
 inline wchar_t path[MAX_PATH]{};
 inline std::atomic<bool> ready{};
 inline bool settings(){
     ModelFilter::enabled=GetPrivateProfileIntW(L"VR",L"EarlyModelFilter",1,path)!=0;
-    const bool prep=GetPrivateProfileIntW(L"VR",L"RenderPrepLog",0,path)==1;
+    const auto mode=GetPrivateProfileIntW(L"VR",L"RenderPrepLog",0,path);
+    const bool prep=mode==1||mode==2;
     const bool on=prep||GetPrivateProfileIntW(L"VR",L"SlowFrameLog",0,path)==1;
-    configure(on,prep);
-    return on==bool(live())&&targeted(live())==prep;
+    configure(on,prep,mode==2);
+    return on==bool(live())&&targeted(live())==prep&&sceneMode(live())==(mode==2);
 }
 inline void init(const wchar_t* ini){
     wcscpy_s(path,ini);
