@@ -15,6 +15,13 @@ inline bool keypad(const Source& s){
     return s.tag&&s.wrapper&&s.resource==9622&&s.kind==DeviceSurface::Kind::Monitor&&
         s.meshPose&&!s.displayOnly;
 }
+// The wall movie gets the exact fingertip through DeviceSurface. The separate
+// code card (87483) also reads the hidden window cursor, putting Hack over 9.
+// Keep that cursor moving above the card for the whole tap, including hover.
+inline float cursorY(const Sample& sample){
+    const auto& hit=sample.hit;
+    return sample.finger&&keypad(sample.source)&&hit.valid()?.25f+.25f*hit.y:hit.y;
+}
 struct Tip {
     Contact hit{};
     float depth{}; // metres in front of the glass

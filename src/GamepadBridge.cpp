@@ -1179,7 +1179,7 @@ void MenuTick(unsigned screenReasons) {
         pointer.pointerActive=pointer.pointerDown=0;
     }
     if(surface){
-        pointer.pointerX=sample.hit.x;pointer.pointerY=sample.hit.y;
+        pointer.pointerX=sample.hit.x;pointer.pointerY=KeypadTouch::cursorY(sample);
         if(device!=DeviceScreen::session.pointer())pointer.pointerActive=pointer.pointerDown=0;
     }
     if(!pointer.pointerEligible)menuABTick=0;

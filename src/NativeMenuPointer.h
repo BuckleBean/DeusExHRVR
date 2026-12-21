@@ -64,7 +64,12 @@ struct CursorState {
             engaged=true;
         }
         if(!engaged)return;
-        if(!positioned||px!=lastX||py!=lastY){if(place(px,py)){lastX=px;lastY=py;positioned=true;}}
+        if(!positioned||px!=lastX||py!=lastY){
+            if(place(px,py)){lastX=px;lastY=py;positioned=true;}
+            // A previous ray can still be over Hack. Withdraw the wall
+            // hover too if we couldn't move the hidden cursor away.
+            else if(finger)engaged=positioned=false;
+        }
         // Never start a coexistence click at an old cursor location if placement
         // failed. Releases must still pass through, including after focus loss.
         if((coexist||finger)&&want&&!down&&(!positioned||px!=lastX||py!=lastY))return;

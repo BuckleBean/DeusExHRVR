@@ -20,8 +20,32 @@ static void CheckKeypadTouch(){
     Source s{256,1,9622,DeviceSurface::Kind::Monitor,1000};
     assert(!keypad(s));
     s.meshPose=DeviceSurface::smallAxes(matrix.m,s.axes);assert(keypad(s));
+    // A fingertip just right of the centre of 9 also landed inside the
+    // 1280x720 code card's Hack button when both movies used the same UV.
+    Sample nine{s,{382.f/512,374.f/512,20},1000,true};
+    assert(nine.hit.x*1280>927&&nine.hit.x*1280<1060&&nine.hit.y*720>501&&nine.hit.y*720<554);
+    assert(cursorY(nine)<.5f&&nine.hit.x==382.f/512&&nine.hit.y==374.f/512);
+    auto ray=nine;ray.finger=false;assert(cursorY(ray)==ray.hit.y);
+    // Start with a pointer already on Hack. A failed placement must
+    // cancel the fingertip hover and press, but still allow button-up.
+    for(int phase:{0,1,2}){
+        NativeMenuPointer::CursorState cursor;
+        cursor.engaged=cursor.armed=cursor.positioned=true;
+        cursor.lastX=955;cursor.lastY=526;cursor.down=phase==2;
+        DWORD sent{};
+        cursor.Update(true,phase==1,nine.hit.x,cursorY(nine),955,311,false,.02f,
+            [](LONG,LONG){return false;},[]{return true;},
+            [&](DWORD flags){sent=flags;return true;},true,false,true);
+        assert(!cursor.engaged&&!cursor.down&&sent==(phase==2?MOUSEEVENTF_LEFTUP:0u));
+    }
+    auto sweep=nine;
+    for(int y=0;y<512;++y){
+        sweep.hit.y=float(y)/512;
+        assert(cursorY(sweep)>=0&&cursorY(sweep)<=.5f);
+    }
     for(auto resource:{9621u,9580u,9581u,DeviceSurface::alarmMovie}){
         auto other=s;other.resource=resource;assert(!keypad(other));
+        auto untouched=nine;untouched.source=other;assert(cursorY(untouched)==nine.hit.y);
     }
     auto locked=s;locked.displayOnly=true;assert(!keypad(locked));
     auto center=project(s,matrix,{0,48.34536,8.68074+3.16},316);
@@ -40,6 +64,7 @@ static void CheckKeypadTouch(){
         auto press=move(-.01f,true,.7f);
         assert(press.down&&press.hand==hand&&press.sample.hit.x==.5f);
         auto up=move(0,true,.7f);assert(!up.down&&up.sample.hit.x==.5f);
+        assert(cursorY(press.sample)<.5f&&cursorY(press.sample)==cursorY(up.sample)&&up.sample.hit.y==.55f);
         for(int i=0;i<30;++i)assert(!move(i%2?.01f:0,true,i%2?.7f:.3f).down);
         assert(!move(.019f).down&&!move(.001f).down&&move(.001f).down&&!move(0).down);
         assert(move(.02f,true,.5f,false).hand<0&&move(.02f).hand<0&&move(0).hand<0);
@@ -78,6 +103,7 @@ static void CheckKeypadTouch(){
     assert(!trigger.down&&!trigger.nativeTrigger);
     trigger.Update(true,true,0,true,false);
     trigger.Update(true,true,.85f,true,false);assert(trigger.down);
+    printf("PASS %zu-bit keypad touch: separate Hack and wall coordinates, pointer preserved, failed placement cancels touch\n",sizeof(void*)*8);
     printf("PASS %zu-bit keypad priority: approach and withdrawal, dropout, reserved RT, fresh pull, focus and page handoff\n",sizeof(void*)*8);
     printf("PASS %zu-bit keypad touch: both hands, rollover before click, pinned release, repeat, slide, overlap, controls, stale pose, page and tracking loss\n",sizeof(void*)*8);
 }
