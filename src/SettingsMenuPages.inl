@@ -205,6 +205,11 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
                 row(5,L"Apartment MSAA",L"Smooths edges in the main menu apartment. Try 2x for a lighter GPU load or Off for maximum performance.",
                     room.samples!=s.originalImage.apartment.samples);
                 choice(MainRow(5),room.samples==4?L"4x":room.samples==2?L"2x":L"OFF");
+                if(s.originalImage.apartment.hasRaysControl()){
+                    row(6,L"Apartment god rays",L"Sunbeams through the apartment windows. Turn off to reduce GPU work and keep the darker room.",
+                        room.rays!=s.originalImage.apartment.rays);
+                    choice(MainRow(6),room.rays==ApartmentSettings::raysOn?L"ON":L"OFF");
+                }
             }
         }
     }

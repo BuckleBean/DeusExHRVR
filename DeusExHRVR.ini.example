@@ -663,6 +663,10 @@ MainMenuApartmentQuality=1
 MainMenuApartmentResolution=100
 ; Edge smoothing, 0 (off), 2 or 4 samples.
 MainMenuApartmentMSAA=4
+; Darker ambient and reflected light. 0 restores the brighter enhanced room.
+MainMenuApartmentDim=1
+; VR Settings > Image > Apartment god rays. 0 turns off only the sunbeams.
+MainMenuApartmentGodRays=1
 ; 0 renders all reflections even when their surfaces are out of view.
 MainMenuApartmentCullReflections=1
 ; Place the regular virtual screen (including Pause and videos) upright,

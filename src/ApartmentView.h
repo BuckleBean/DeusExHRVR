@@ -36,7 +36,8 @@ struct Camera {
     V3 right;float sx;
     V3 up;float sy;
     V3 forward;float ox;
-    float oy;float unused[3];
+    float oy;
+    struct {float fade,rays,dim;} lighting;
 };
 inline Camera camera(Transport::Pose tv,const Transport::Eye& view){
     auto q=tv.orientation;q.y=-q.y;

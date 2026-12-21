@@ -27,7 +27,7 @@ struct Room {
     bool active{},enabled{},failed{},placed{},quality{true},basic{},discard{},warming{},waiting{};
     uint32_t eyeW{},eyeH{};
     ApartmentSettings::Values graphics{};
-    bool cullReflections{true};
+    bool cullReflections{true},dim{true};
     uint64_t lastTitle{},nextRead{},warmUntil{},fadeStart{};
     XrTime resetAt{};
     using Logger=void(*)(const char*,...);
@@ -41,7 +41,7 @@ struct Room {
         if(pending.valid())pending.wait();
         pending={};release();cache.reset();
         active=enabled=failed=placed=basic=discard=warming=waiting=false;
-        quality=true;lastTitle=nextRead=warmUntil=fadeStart=0;resetAt=0;eyeW=eyeH=0;graphics={};cullReflections=true;
+        quality=true;lastTitle=nextRead=warmUntil=fadeStart=0;resetAt=0;eyeW=eyeH=0;graphics={};cullReflections=dim=true;
     }
     void fallback(Logger log,const char* why){
         active=placed=warming=false;failed=true;
@@ -54,13 +54,17 @@ struct Room {
         const auto next=on?ApartmentSettings::Read(ini):ApartmentSettings::Values{};
         const bool high=next.available();
         cullReflections=!high||GetPrivateProfileIntW(L"VR",L"MainMenuApartmentCullReflections",1,ini)!=0;
-        if(on!=enabled||high!=quality||next!=graphics){
+        dim=high&&GetPrivateProfileIntW(L"VR",L"MainMenuApartmentDim",1,ini)!=0;
+        // Lighting is updated with each eye's camera. Keep the room, its
+        // pending preload, and the TV pose intact on a lighting-only change.
+        if(on!=enabled||high!=quality||next.percent!=graphics.percent||next.samples!=graphics.samples){
             // Never wait on, or publish, an obsolete job after a live change.
-            discard=pending.valid();release();graphics=next;
+            discard=pending.valid();release();
             if(!high)cache.reset();
             enabled=on;quality=high;basic=failed=waiting=false;fadeStart=0;
             if(!high)warming=false;
         }
+        graphics=next;
     }
     void start(XrInstance instance,XrSystemId system,XrSession session,ID3D11Device* device,
                const std::wstring& game=L""){
@@ -195,7 +199,8 @@ struct Room {
         for(UINT i=0;i<2;++i){
             const auto& eye=t.eyes[i];
             auto view=camera(tv,eye);
-            if(renderer->enhanced)renderer->enhanced->draw(ctx,view,images[index].texture,i,light,cullReflections);
+            if(renderer->enhanced)renderer->enhanced->draw(ctx,view,images[index].texture,i,light,cullReflections,
+                graphics.rays==ApartmentSettings::raysOn,dim);
             else renderer->original->draw(ctx,view,images[index].texture,i);
             auto& v=views[i];v={XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
             std::memcpy(&v.pose,&eye.pose,sizeof(v.pose));v.fov={eye.left,eye.right,eye.up,eye.down};

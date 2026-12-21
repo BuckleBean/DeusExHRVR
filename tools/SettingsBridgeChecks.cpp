@@ -781,7 +781,8 @@ int wmain(int argc,wchar_t** argv) {
                 h.menu.requestedWristLayout=0;
                 puts("PASS wrist layout save and reload, legacy override and invalid request");
                 const auto scaleBefore=h.menu.renderPercent;
-                assert(h.menu.apartment.percent==100&&h.menu.apartment.samples==4);
+                assert(h.menu.apartment.percent==100&&h.menu.apartment.samples==4&&h.menu.apartment.rays==2);
+                h.menu.requestedApartment={0,0,3};request(19089,30);assert(h.menu.result==2);
                 h.menu.requestedApartment={52,2};request(19090,30);assert(h.menu.result==2);
                 h.menu.requestedApartment={100,3};request(19091,30);assert(h.menu.result==2);
                 auto saveRoom=[&](unsigned id,ApartmentSettings::Values edit,ApartmentSettings::Values expected){
@@ -790,12 +791,18 @@ int wmain(int argc,wchar_t** argv) {
                     assert(h.menu.saved==id&&h.menu.apartment==expected&&ApartmentSettings::Read(path.c_str())==expected);
                     assert(h.menu.renderPercent==scaleBefore&&h.menu.pages==originalPages);
                 };
-                saveRoom(19092,{0,2},{100,2});
+                saveRoom(19092,{0,2},{100,2,2});
+                assert(GetPrivateProfileIntW(L"VR",ApartmentSettings::raysKey,999,path.c_str())==999);
+                saveRoom(19096,{0,0,1},{100,2,1});
+                assert(GetPrivateProfileIntW(L"VR",ApartmentSettings::raysKey,999,path.c_str())==0);
+                assert(GetPrivateProfileIntW(L"VR",ApartmentSettings::msaaKey,999,path.c_str())==2);
                 assert(GetPrivateProfileIntW(L"VR",ApartmentSettings::resolutionKey,999,path.c_str())==999);
-                saveRoom(19093,{85,0},{85,2});
-                saveRoom(19094,{50,1},{50,1});
+                saveRoom(19093,{85,0},{85,2,1});
+                saveRoom(19094,{50,1},{50,1,1});
                 assert(GetPrivateProfileIntW(L"VR",ApartmentSettings::msaaKey,999,path.c_str())==0);
-                saveRoom(19095,{100,4},{100,4});
+                saveRoom(19095,{100,4,2},{100,4,2});
+                assert(GetPrivateProfileIntW(L"VR",ApartmentSettings::raysKey,999,path.c_str())==1);
+                puts("PASS apartment rays default, invalid, independent, persisted and combined saves");
                 h.menu.requestedApartment={};
                 puts("PASS apartment settings validated, saved independently and reloaded without changing game scale");
                 auto saveWheel=[&](unsigned id,WheelSettings::Values edit){

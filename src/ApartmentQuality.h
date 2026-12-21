@@ -272,8 +272,9 @@ struct QualityRenderer {
     void prepare(ID3D11DeviceContext* ctx){
         if(bake){ctx->ExecuteCommandList(bake.Get(),TRUE);bake.Reset();}
     }
-    void draw(ID3D11DeviceContext* ctx,Camera eye,ID3D11Texture2D* destination,UINT slice,float brightness,bool cullReflections=true)const{
-        eye.unused[0]=brightness;
+    void draw(ID3D11DeviceContext* ctx,Camera eye,ID3D11Texture2D* destination,UINT slice,float brightness,
+              bool cullReflections=true,bool rays=true,bool dim=true)const{
+        eye.lighting={brightness,rays?1.f:0.f,dim?1.f:0.f};
         ctx->UpdateSubresource(view.Get(),0,nullptr,&eye,0,0);
         for(unsigned i=0;i<3;++i)if(!cullReflections||receivers[i].visible(eye))
             ctx->ExecuteCommandList(reflections[i].Get(),TRUE);

@@ -332,6 +332,12 @@ int wmain(int argc,wchar_t** argv) {
             input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,live);
         };
         pressImage(Entry);pressImage(Tab(TabImage));assert(ui.HelpRows()==6&&!ui.Dirty());
+        pressImage(MainRow(6));assert(!ui.Dirty()); // earlier builds have no rays row
+        live.apartment.rays=ApartmentSettings::raysOn;ui.LoadTabDrafts(live);
+        assert(ui.HelpRows()==7);
+        pressImage(MainRow(6));assert(ui.Changes()==1&&ui.draftImage.apartment.rays==ApartmentSettings::raysOff);
+        pressImage(MainRow(6));assert(!ui.Dirty());
+        pressImage(MainRow(6));pressImage(Discard);assert(!ui.Dirty()&&ui.draftImage.apartment==live.apartment);
         pressImage(RenderPlus);pressImage(MainPlus(4));assert(!ui.Dirty());
         for(int i=0;i<12;++i)pressImage(MainMinus(4));
         assert(ui.draftImage.apartment.percent==50&&ui.Changes()==1&&ui.ImageChanged());
@@ -341,7 +347,14 @@ int wmain(int argc,wchar_t** argv) {
         assert(ui.draftImage.apartment.samples==2&&ui.draftImage.scale==ImagePresets::Custom);
         pressImage(Save);assert(ui.saving&&ui.requestedImage.apartment.samples==2);
         assert(!ui.requestedImage.apartment.percent&&!ui.requestedImage.scale&&live.apartment.samples==4);
+        assert(!ui.requestedImage.apartment.rays);
         puts("PASS apartment controls, custom game resolution, limits, discard and MSAA-only save");
+        ui=State{};live.apartment={100,2,ApartmentSettings::raysOn};
+        pressImage(Entry);pressImage(Tab(TabImage));pressImage(MainRow(6));pressImage(Save);
+        const auto change=ui.requestedImage.apartment;
+        assert(ui.saving&&!change.percent&&!change.samples&&change.rays==ApartmentSettings::raysOff);
+        assert(!ui.requestedImage.scale&&live.apartment.rays==ApartmentSettings::raysOn);
+        puts("PASS independent apartment rays, old menu, discard, change count and isolated request");
     }
     auto click=[&](float px,float py){in.rightTrigger=0;update(px,py);in.rightTrigger=.8f;update(px,py);};
     {
@@ -1008,7 +1021,7 @@ int wmain(int argc,wchar_t** argv) {
         assert(draw.Save((out/L"menu-aug-gestures.bmp").c_str(),preview,live));
         preview.tab=SettingsMenu::TabImage;preview.helpRow=3;
         assert(draw.Save((out/L"menu-resolution.bmp").c_str(),preview,live));
-        live.apartment={100,2};preview.LoadTabDrafts(live);preview.helpRow=5;
+        live.apartment={100,2,ApartmentSettings::raysOn};preview.LoadTabDrafts(live);preview.helpRow=6;
         assert(draw.Save((out/L"menu-apartment.bmp").c_str(),preview,live));
     }
     s.tab=SettingsMenu::TabView;s.captureF8.Toggle(123);

@@ -22,6 +22,7 @@ struct Options {
     bool Valid()const{return pages.valid()&&wheel.validRequest()&&apartment.validRequest()&&wrist<=WristSettings::Ends&&(!scale||(scale>=100&&scale<=125&&scale%5==0));}
     bool Allows(Options change)const{
         return change.Valid()&&(!change.apartment.present()||apartment.available())&&
+            (!change.apartment.rays||apartment.hasRaysControl())&&
             (!change.wrist||WristSettings::Available(wrist))&&
             (!change.wheel.present()||wheel.available())&&(!change.scale||(scale&&scale!=Custom));
     }
