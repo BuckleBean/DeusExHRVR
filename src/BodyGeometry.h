@@ -743,7 +743,7 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
             // The open end of the human hand follows the palm. Let the
             // cuff follow the bend as a unit, leaving roll on the sleeve.
             bendAxis[j]=unit(cross(shaft[j],palmAxis[j]),p.bone[h-1].z);
-            fabricBend[j]=std::min(.66f*bend,72.f)*rad;
+            fabricBend[j]=std::min(.90f*bend,100.f)*rad;
         }
 
         for(int k=0;k<=32;k++)band[j][k]=rotateAbout(p.bone[h-2],shaft[j],
@@ -780,11 +780,11 @@ inline bool shape(const Mesh& m,const Input& in,const Pose& p,Shape& s){
                 const float along=node.sleeve?ramp(t0):t0*(1+.28f*(1-t0));
                 if(m.human){
                     const float follow=1-ramp((dist-30)/43);
-                    // Centre the cuff around the opening of the tracked
-                    // hand, 15-19 units behind the palm pivot. Recess the
-                    // third-person hem eight units away from the thumb.
+                    // Keep the fabric behind the thumb and over the open wrist.
+                    // At rest the hem moves 20 units toward the elbow. Split
+                    // the setback between the turning cloth and the palm.
                     rot=rotateAbout(rot,bendAxis[side],fabricBend[side]*follow);
-                    q=arm.wrist+rot.rotate(delta+restAxis[side]*(9.f*follow))
+                    q=arm.wrist+rot.rotate(delta-restAxis[side]*(3.f*follow))
                         -palmAxis[side]*(17.f*follow)-shaft[side]*(extension[side]*along);
                 }else{
                     q=arm.joint+rot.rotate(delta+restAxis[side]*wristDepth);

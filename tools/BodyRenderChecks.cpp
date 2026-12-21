@@ -220,7 +220,27 @@ static void exercise(bool shirt,unsigned style,ID3D11DeviceContext* context,bool
     context->CopyResource(copy.Get(),packet.vertices.Get());
     D3D11_MAPPED_SUBRESOURCE map{};
     assert(SUCCEEDED(context->Map(copy.Get(),0,D3D11_MAP_READ,0,&map)));
-    if(!human){
+    if(human){
+        // Test the final uploaded sleeve, including cloth relaxation. Its
+        // leading edge should sit between the hand opening and palm pivot.
+        const unsigned ba=m.part[4].batch;
+        const auto& batch=m.batch[ba];
+        for(int h:{101,130}){
+            const auto palm=skinFrame(f.data.m[h]);
+            const auto axis=unit(m.bind[h]-m.bind[h-2]);
+            float tip=-1000;
+            for(size_t k=0;k<batch.nodes.size();++k){
+                if(len(m.nodes[batch.nodes[k]].rest-m.bind[h])>=35)continue;
+                V pos;
+                size_t offset=(packet.base[ba]+k)*batch.stride;
+                assert(offset+sizeof pos<=readDesc.ByteWidth);
+                std::memcpy(&pos,static_cast<const uint8_t*>(map.pData)+offset,sizeof pos);
+                auto local=palm.undo(skinFrame(f.data.m[15]).apply(pos));
+                tip=std::max(tip,dot(local-m.bind[h],axis));
+            }
+            assert(tip>-15.f&&tip<0.f);
+        }
+    }else{
         const auto data=static_cast<const uint8_t*>(map.pData)+52*packet.handBase;
         assert(readDesc.ByteWidth==packet.handBase*52+m.handSource.size());
         std::vector<bool> turned(m.handSource.size()/52);
