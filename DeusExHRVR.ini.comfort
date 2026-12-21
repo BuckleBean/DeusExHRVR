@@ -8,9 +8,11 @@ WaterCleanupLog=0
 QuickSaveCleanup=1
 QuickSaveLog=0
 CrashTraceLog=0
-; Graphics crash workaround for one 128-byte shader buffer. Set to 0 for the original upload.
-; The separate diagnostic stays off. Both settings are checked once per second during play.
+; Independent graphics crash workarounds. Set either to 0 to restore its original upload.
+; Animation uses 2,688 bytes and instance data uses 128. Checked once per second during play.
+AnimationBufferUpdate=1
 InstanceBufferUpdate=1
+; Optional instance upload diagnostic, independent of both workarounds.
 InstanceBufferTrace=0
 ;
 ; To change anything: edit DeusExHRVR.ini beside DXHRDC.exe and restart the

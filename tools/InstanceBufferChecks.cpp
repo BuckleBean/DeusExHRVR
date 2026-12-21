@@ -12,29 +12,42 @@ static unsigned count,called[7],passthrough,maps;
 static Buffer wrappers[7]{};
 static void __fastcall upload(Buffer* b,void*,Context* ctx){
     called[count++]=unsigned(b-wrappers);
-    if(b!=wrappers+4)return;
+    if(b!=wrappers+4&&!(b==wrappers+3&&b->bytes==2688))return;
     D3D11_BUFFER_DESC desc{};
     b->gpu->GetDesc(&desc);assert(desc.Usage==D3D11_USAGE_DYNAMIC);
     D3D11_MAPPED_SUBRESOURCE m{};
     auto hr=ctx->Map(b->gpu,0,D3D11_MAP_WRITE_DISCARD,0,&m);
     assert(SUCCEEDED(hr)&&m.pData);
-    memcpy(m.pData,b->cpu,128);ctx->Unmap(b->gpu,0);++maps;
+    memcpy(m.pData,b->cpu,b->bytes);ctx->Unmap(b->gpu,0);++maps;
 }
 static void __fastcall original(void*,void*){++passthrough;}
 static HRESULT fail(Context*,bool,const void*,ID3D11Buffer**){return E_OUTOFMEMORY;}
-static void verify(Context* ctx,ID3D11Buffer* gpu,ID3D11Buffer* staging,const void* data,bool want){
+static void verify(Context* ctx,ID3D11Buffer* gpu,ID3D11Buffer* staging,const void* data,bool want,unsigned bytes=128){
     D3D11_BUFFER_DESC d{};gpu->GetDesc(&d);
     assert(d.Usage==(want?D3D11_USAGE_DEFAULT:D3D11_USAGE_DYNAMIC));
-    assert(d.ByteWidth==128&&d.BindFlags==4&&d.CPUAccessFlags==(want?0u:0x10000u));
+    assert(d.ByteWidth==bytes&&d.BindFlags==4&&d.CPUAccessFlags==(want?0u:0x10000u));
     ctx->CopyResource(staging,gpu);
     D3D11_MAPPED_SUBRESOURCE out{};
     HRESULT status=ctx->Map(staging,0,D3D11_MAP_READ,0,&out);
-    assert(SUCCEEDED(status)&&!memcmp(out.pData,data,128));ctx->Unmap(staging,0);
+    assert(SUCCEEDED(status)&&!memcmp(out.pData,data,bytes));ctx->Unmap(staging,0);
 }
 static void bindings(Context* ctx,ID3D11Buffer* v,ID3D11Buffer* p){
     ComPtr<ID3D11Buffer> vs,ps;
     ctx->VSGetConstantBuffers(5,1,&vs);ctx->PSGetConstantBuffers(5,1,&ps);
     assert(vs.Get()==v&&ps.Get()==p);
+}
+static void settings(){
+    wchar_t temp[MAX_PATH]{},file[MAX_PATH]{};
+    assert(GetTempPathW(MAX_PATH,temp)&&GetTempFileNameW(temp,L"buf",0,file));
+    start(file);assert(requested&&animationRequested&&!BufferTrace::active);
+    for(unsigned mode:{0u,1u,2u,3u}){
+        assert(WritePrivateProfileStringW(L"VR",L"AnimationBufferUpdate",mode&1?L"1":L"0",file));
+        assert(WritePrivateProfileStringW(L"VR",L"InstanceBufferUpdate",mode&2?L"1":L"0",file));
+        reload(true);
+        assert(animationRequested==bool(mode&1)&&requested==bool(mode&2)&&!BufferTrace::active);
+    }
+    assert(DeleteFileW(file));
+    puts("PASS independent VR settings, both enabled by default, trace remains off");
 }
 int main(){
     ComPtr<ID3D11Device> device;
@@ -109,7 +122,48 @@ int main(){
     requested=true;dirty[4]=1;flush(state,0,0);
     verify(ctx,b.gpu,staging.Get(),data,true);
     bindings(ctx,nullptr,nullptr);
-    b.gpu->Release();b.gpu=nullptr;
-    assert(device->GetDeviceRemovedReason()==S_OK);
     puts("PASS unrelated b5 untouched, independent trace off, teardown and fresh allocation");
+    auto& a=wrappers[3];
+    unsigned pose[672]{};
+    a={123,nullptr,pose,168,2688};d.ByteWidth=2688;
+    ComPtr<ID3D11Buffer> readPose;
+    assert(SUCCEEDED(device->CreateBuffer(&d,nullptr,&readPose)));
+    assert(valid<Slot::Animation>(&a)&&!valid<Slot::Animation>(&b)&&!valid(&a));
+    animationRequested=true;BufferTrace::active=log;
+    auto sequence=BufferTrace::serial;
+    state[0x1c]=dirty[3]=dirty[4]=1;
+    data[12]++;pose[671]=0x12345678;
+    flush<fail>(state,5001,2);
+    assert(!a.gpu&&dirty[3]&&!dirty[4]&&state[0x1c]&&BufferTrace::serial==sequence+2);
+    verify(ctx,b.gpu,staging.Get(),data,true);
+    flush(state,5002,2);
+    assert(a.gpu&&!dirty[3]&&!state[0x1c]&&BufferTrace::serial==sequence+2);
+    verify(ctx,a.gpu,readPose.Get(),pose,true,2688);
+    ctx->VSSetConstantBuffers(1,1,&a.gpu);ctx->PSSetConstantBuffers(1,1,other.GetAddressOf());
+    ctx->VSSetConstantBuffers(5,1,&b.gpu);ctx->PSSetConstantBuffers(5,1,&b.gpu);
+    for(unsigned step=0;step<64;++step){
+        const bool skin=bool(step&1),inst=bool(step&2);
+        animationRequested=skin;requested=inst;
+        pose[671-step]++;data[step%32]++;count=0;
+        dirty[3]=dirty[4]=state[0x1c]=1;
+        flush(state,5003+step,2);
+        assert(!dirty[3]&&!dirty[4]&&!state[0x1c]);
+        verify(ctx,a.gpu,readPose.Get(),pose,skin,2688);
+        verify(ctx,b.gpu,staging.Get(),data,inst);
+        ComPtr<ID3D11Buffer> vs,ps;
+        ctx->VSGetConstantBuffers(1,1,&vs);ctx->PSGetConstantBuffers(1,1,&ps);
+        assert(vs.Get()==a.gpu&&ps.Get()==other.Get());
+        bindings(ctx,b.gpu,b.gpu);
+    }
+    assert(BufferTrace::serial==sequence+130);
+    BufferTrace::configure(false);
+    animationRequested=false;pose[0]++;dirty[3]=state[0x1c]=1;
+    flush<fail>(state,5100,2);verify(ctx,a.gpu,readPose.Get(),pose,true,2688);
+    dirty[3]=state[0x1c]=1;
+    flush(state,5101,2);verify(ctx,a.gpu,readPose.Get(),pose,false,2688);
+    assert(!dirty[3]&&!state[0x1c]);
+    ctx->ClearState();a.gpu->Release();b.gpu->Release();a.gpu=b.gpu=nullptr;
+    assert(device->GetDeviceRemovedReason()==S_OK);
+    puts("PASS animation creation and restoration failures, mixed updates, independent b1 and b5, trace remains instance-only");
+    settings();
 }

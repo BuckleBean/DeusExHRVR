@@ -2,9 +2,8 @@
 #include "BufferTrace.h"
 #include <cstddef>
 
-// DXHRDC x86. Only the eight-row instance buffer in the seven-buffer flush
-// uses the alternate path. The game still owns the wrapper, CPU copy and
-// current COM reference, including destruction on device teardown.
+// DXHRDC x86. The game owns the seven wrappers, CPU copies and current COM
+// references, including teardown. Only slots 3 and 4 can change upload path.
 namespace InstanceBuffer {
 struct Buffer {
     uintptr_t vtable;
@@ -20,6 +19,7 @@ inline Upload nativeUpload{};
 inline Flush nativeFlush{};
 inline uintptr_t expectedVtable{};
 inline std::atomic<bool> requested{},alternateAllocated{};
+inline std::atomic<bool> animationRequested{},animationAllocated{};
 inline wchar_t ini[MAX_PATH]{};
 inline std::atomic<bool> watching{};
 inline void reload(bool startup=false){
@@ -32,12 +32,13 @@ inline void reload(bool startup=false){
     WIN32_FILE_ATTRIBUTE_DATA file{};
     if(!GetFileAttributesExW(ini,GetFileExInfoStandard,&file)){
         // A new profile may not exist yet. Keep a saved opt-out through a transient file swap.
-        if(startup&&GetLastError()==ERROR_FILE_NOT_FOUND)requested=true;
+        if(startup&&GetLastError()==ERROR_FILE_NOT_FOUND){requested=true;animationRequested=true;}
         return;
     }
     if(!startup&&!CompareFileTime(&modified,&file.ftLastWriteTime))return;
     modified=file.ftLastWriteTime;
     requested=GetPrivateProfileIntW(L"VR",L"InstanceBufferUpdate",1,ini)==1;
+    animationRequested=GetPrivateProfileIntW(L"VR",L"AnimationBufferUpdate",1,ini)==1;
     BufferTrace::configure(GetPrivateProfileIntW(L"VR",L"InstanceBufferTrace",0,ini)==1);
 }
 inline void start(const wchar_t* path){
@@ -61,15 +62,17 @@ inline bool supported(const void* loop,const void* upload){
     return !memcmp(loop,loopBytes,sizeof(loopBytes)-1)&&!memcmp(upload,uploadBytes,sizeof(uploadBytes)-1);
 }
 
-inline bool valid(const Buffer* b){
-    return b&&b->vtable==expectedVtable&&b->cpu&&b->rows==8&&b->bytes==128;
+enum class Slot : unsigned { Animation=3, Instance=4 };
+template<Slot slot> constexpr unsigned rowCountFor=slot==Slot::Animation?168:8;
+template<Slot slot=Slot::Instance> inline bool valid(const Buffer* b){
+    return b&&b->vtable==expectedVtable&&b->cpu&&b->rows==rowCountFor<slot>&&b->bytes==16*rowCountFor<slot>;
 }
-inline HRESULT allocate(Context* ctx,bool alternate,const void* data,ID3D11Buffer** out){
+template<Slot slot=Slot::Instance> inline HRESULT allocate(Context* ctx,bool alternate,const void* data,ID3D11Buffer** out){
     ID3D11Device* device{};
     ctx->GetDevice(&device);
     if(!device)return E_FAIL;
     D3D11_BUFFER_DESC desc{};
-    desc.ByteWidth=128;desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
+    desc.ByteWidth=16*rowCountFor<slot>;desc.BindFlags=D3D11_BIND_CONSTANT_BUFFER;
     desc.Usage=alternate?D3D11_USAGE_DEFAULT:D3D11_USAGE_DYNAMIC;
     if(!alternate)desc.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
     const D3D11_SUBRESOURCE_DATA initial{data,0,0};
@@ -77,30 +80,35 @@ inline HRESULT allocate(Context* ctx,bool alternate,const void* data,ID3D11Buffe
     device->Release();
     return hr;
 }
-inline void replace(Context* ctx,Buffer& b,ID3D11Buffer* fresh){
+template<Slot slot> inline void replace(Context* ctx,Buffer& b,ID3D11Buffer* fresh){
     auto old=b.gpu;
     b.gpu=fresh;
     if(!old)return;
-    // Cache keys in the game are wrapper addresses. If b5 still contains
-    // the old resource, update it in place. Leave unrelated bindings alone.
-    ID3D11Buffer *vs{},*ps{};
-    ctx->VSGetConstantBuffers(5,1,&vs);
-    ctx->PSGetConstantBuffers(5,1,&ps);
-    if(vs==old)ctx->VSSetConstantBuffers(5,1,&fresh);
-    if(ps==old)ctx->PSSetConstantBuffers(5,1,&fresh);
+    // The game caches wrapper addresses. Mirror only bindings that still
+    // reference this resource. PS b1 is a different wrapper (slot 2).
+    constexpr unsigned binding=slot==Slot::Animation?1:5;
+    ID3D11Buffer* vs{};
+    ctx->VSGetConstantBuffers(binding,1,&vs);
+    if(vs==old)ctx->VSSetConstantBuffers(binding,1,&fresh);
     if(vs)vs->Release();
-    if(ps)ps->Release();
+    if constexpr(slot==Slot::Instance){
+        ID3D11Buffer* ps{};
+        ctx->PSGetConstantBuffers(5,1,&ps);
+        if(ps==old)ctx->PSSetConstantBuffers(5,1,&fresh);
+        if(ps)ps->Release();
+    }
     old->Release();
 }
 struct Result { BufferTrace::Stage stage; HRESULT status; };
 using Allocate=HRESULT(*)(Context*,bool,const void*,ID3D11Buffer**);
-inline Result update(Context* ctx,Buffer& b,bool want,Allocate create=allocate){
+template<Slot slot=Slot::Instance> inline Result update(Context* ctx,Buffer& b,bool want,Allocate create=allocate<slot>){
+    if(!valid<slot>(&b))return {BufferTrace::Retry,E_INVALIDARG};
     bool alternate=false;
     if(b.gpu){
         D3D11_BUFFER_DESC d{};
         b.gpu->GetDesc(&d);
         alternate=d.Usage==D3D11_USAGE_DEFAULT;
-        if(d.ByteWidth!=128||d.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||
+        if(d.ByteWidth!=16*rowCountFor<slot>||d.BindFlags!=D3D11_BIND_CONSTANT_BUFFER||
            (!alternate&&d.Usage!=D3D11_USAGE_DYNAMIC)||d.MiscFlags||d.StructureByteStride||
            d.CPUAccessFlags!=(alternate?0u:unsigned(D3D11_CPU_ACCESS_WRITE)))return {BufferTrace::Retry,E_INVALIDARG};
     }
@@ -109,8 +117,11 @@ inline Result update(Context* ctx,Buffer& b,bool want,Allocate create=allocate){
         ID3D11Buffer* fresh{};
         hr=create(ctx,want,b.cpu,&fresh);
         if(SUCCEEDED(hr)&&fresh){
-            if(want)alternateAllocated.store(true,std::memory_order_relaxed);
-            replace(ctx,b,fresh);
+            if(want){
+                auto& flag=slot==Slot::Animation?animationAllocated:alternateAllocated;
+                flag.store(true,std::memory_order_relaxed);
+            }
+            replace<slot>(ctx,b,fresh);
             return {want?BufferTrace::Created:BufferTrace::Restored,S_OK};
         }
         // Keep any existing resource valid, including on a failed live switch.
@@ -124,32 +135,39 @@ inline Result update(Context* ctx,Buffer& b,bool want,Allocate create=allocate){
     nativeUpload(&b,ctx);
     return {BufferTrace::Native,hr};
 }
+template<Allocate createAnimation=allocate<Slot::Animation>>
 inline void flush(unsigned char* state,DWORD frame,DWORD draw){
+    constexpr auto pose=unsigned(Slot::Animation),instance=unsigned(Slot::Instance);
     auto dirty=state+0x5c4;
     auto buffers=reinterpret_cast<Buffer**>(state+0x5a8);
-    if(!dirty[4]||!valid(buffers[4])){nativeFlush(state);return;}
+    if(!dirty[pose]&&!dirty[instance]){nativeFlush(state);return;}
+    const bool animate=animationRequested.load(std::memory_order_relaxed);
     const bool want=requested.load(std::memory_order_relaxed);
     auto trace=BufferTrace::active.load();
-    if(!want&&!trace){
-        auto gpu=buffers[4]->gpu;
-        if(!gpu||!alternateAllocated.load(std::memory_order_relaxed)){nativeFlush(state);return;}
-        D3D11_BUFFER_DESC d{};gpu->GetDesc(&d);
-        if(d.Usage==D3D11_USAGE_DYNAMIC){nativeFlush(state);return;}
-    }
+    // After disabling either switch, keep checking that resource's actual
+    // usage until restored. A failed restoration must never Map a default buffer.
+    const bool handlePose=dirty[pose]&&(animate||animationAllocated.load(std::memory_order_relaxed));
+    const bool handleInstance=dirty[instance]&&(alternateAllocated.load(std::memory_order_relaxed)||
+        ((want||trace)&&(handlePose||valid(buffers[instance]))));
+    if(!handlePose&&!handleInstance){nativeFlush(state);return;}
     auto ctx=*reinterpret_cast<Context**>(state+0x10);
-    if(!ctx){nativeFlush(state);return;}
-    // Preserve the game's order, including any preceding larger upload.
+    if(!ctx){state[0x1c]=1;return;}
+    // Preserve order. A retry in one slot must not suppress the other.
     bool retry=false;
     for(unsigned i=0;i<7;++i){
         if(!dirty[i])continue;
         auto b=buffers[i];
-        if(i!=4)nativeUpload(b,ctx);
-        else {
+        if(!b){retry=true;continue;}
+        if(i==pose&&handlePose){
+            const auto result=update<Slot::Animation>(ctx,*b,animate,createAnimation);
+            if(result.stage==BufferTrace::Retry){retry=true;continue;}
+        }else if(i==instance&&handleInstance){
+            if(!valid(b)){retry=true;continue;}
             if(trace)BufferTrace::record(trace,ctx,b->gpu,frame,draw,want,BufferTrace::Before);
             const auto result=update(ctx,*b,want);
             if(trace)BufferTrace::record(trace,ctx,b->gpu,frame,draw,want,result.stage,result.status);
             if(result.stage==BufferTrace::Retry){retry=true;continue;}
-        }
+        }else nativeUpload(b,ctx);
         dirty[i]=0;
     }
     state[0x1c]=retry?1:0;
