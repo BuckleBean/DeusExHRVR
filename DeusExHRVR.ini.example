@@ -929,7 +929,7 @@ SnapTurnHideQuickBar=1
 ; [ScreenButtons] to everything else: the title and pause menus, the in-game
 ; menu (map, objectives, inventory), Search when looting, readers, terminals,
 ; hacking, videos, game over and loading screens.
-; Omitted entries keep the stock layout. Inputs: RightA, RightB, LeftX, LeftY,
+; Omitted entries use the defaults for that layout. Inputs: RightA, RightB, LeftX, LeftY,
 ; LeftGrip, RightGrip, LeftStickClick, RightStickClick, LeftTrigger,
 ; RightTrigger. Targets: A B X Y LB RB LS RS LT RT Back Start DPadUp DPadDown
 ; DPadLeft DPadRight QuickSave None. QuickSave presses F5, the game's quicksave
@@ -939,6 +939,12 @@ SnapTurnHideQuickBar=1
 [Buttons]
 
 [ScreenButtons]
+; Quest defaults match A/B/X/Y prompts, with RightGrip=X as an extra X.
+; Native Steam Frame keeps its matching face buttons. Gameplay is unchanged.
+; For the old Quest menu layout uncomment the next three entries.
+; RightB=Y
+; LeftY=B
+; RightGrip=RB
 [Luma]
 ; Native Luma-shader port (sidesteps ReShade). Loads a hash-keyed shader
 ; replacement table from DeusExHRVR/shaders/dxhr/table.csv. Set to 0 to

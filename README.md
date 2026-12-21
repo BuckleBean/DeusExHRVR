@@ -300,7 +300,11 @@ To change what a motion-controller input sends:
 3. Under it, add one line per input you want to change, in the form `Input=Target`, for example `LeftGrip=Y`.
 4. Save the file and restart the game.
 
-Motion-controller buttons can be remapped in `DeusExHRVR.ini` without touching the game's own bindings. `[Buttons]` applies during gameplay and scoped aiming; `[ScreenButtons]` applies to everything else: the title and pause menus, the in-game menu (map, objectives, inventory), Search when looting bodies, the e-reader and news reader, terminals, hacking, videos, game over and loading screens, where one-handed use and a different Select/Back pairing are often easier. Any input not listed keeps the stock layout above. The in-game menu and the readers stay in tracked VR (snap turn still works over a reader); only their buttons follow `[ScreenButtons]`.
+Motion-controller buttons can be remapped in `DeusExHRVR.ini` without touching the game's own bindings. `[Buttons]` applies during gameplay and scoped aiming. `[ScreenButtons]` applies to menus, Search when looting bodies, readers, terminals, hacking, videos, game over and loading screens. You can still snap turn while reading.
+
+**Menu defaults in v0.9.2** match the Xbox prompts on Quest. Press left Y to hack when prompted for Y, right B to go back, right A for A and left X or right grip for X. The native Steam Frame profile keeps its matching face buttons. The Index uses right A/B for A/B and left A/B for X/Y. Other controls keep their gameplay defaults.
+
+Existing `[ScreenButtons]` assignments take priority. Restoring gameplay defaults in VR leaves them intact. To restore the previous Quest menu layout, set `RightB=Y`, `LeftY=B` and `RightGrip=RB` in `[ScreenButtons]`.
 
 ```ini
 [Buttons]

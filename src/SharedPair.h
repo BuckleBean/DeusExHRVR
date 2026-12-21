@@ -13,6 +13,8 @@ inline constexpr uint32_t Magic=0x52485844, Version=53;
 struct AugFeedback {uint64_t right,left;};
 // Tracking quality for optional grip diagnostics. Validity remains in GripPose.
 inline constexpr uint32_t RightTracked=2,LeftTracked=4,HeadTracked=8;
+// Tracking::reserved bit 4. The native Frame profile already sends Xbox face labels.
+inline constexpr uint32_t FrameFaceButtons=1u<<4;
 struct alignas(8) MenuState {
     uint64_t gameTick,hostTick;
     uint32_t eligible,blocked,snapEnabled,request;

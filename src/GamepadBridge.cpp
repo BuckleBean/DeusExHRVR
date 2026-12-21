@@ -226,6 +226,14 @@ std::atomic<bool> swapSticks{}; // Also read on the camera thread for physical w
 // terminals, hacking, videos, game over, loading screens).
 uint32_t screenTarget[buttonCount]{};uint32_t screenLeftTrigger=TargetLT,screenRightTrigger=TargetRT;
 bool screenRemapActive{};
+bool screenProfileFace{};
+uint32_t ScreenTarget(size_t i){
+    // Touch sends physical B as Y and Y as B for gameplay. Native Frame has
+    // already matched the printed letters. Use the profile on this input sample.
+    if(screenProfileFace&&(latest.reserved&Transport::FrameFaceButtons)&&(i==1||i==3))
+        return buttonSources[i].bit;
+    return screenTarget[i];
+}
 std::atomic<bool> inDialogue{};
 bool menuWaitForRelease=true;
 // Remember the physical VR source before either layout remaps it. Only that
@@ -242,7 +250,7 @@ struct MenuHandoff {
             if(target&XINPUT_GAMEPAD_B)backSources|=bit;
         };
         for(size_t i=0;i<buttonCount;++i)
-            source(buttonSources[i].bit,screenRemapActive?screenTarget[i]:buttonSources[i].bit);
+            source(buttonSources[i].bit,screenRemapActive?ScreenTarget(i):buttonSources[i].bit);
         if(pad.bLeftTrigger>127)down|=TargetLT;
         if(pad.bRightTrigger>127)down|=TargetRT;
         if(screenRemapActive){source(TargetLT,screenLeftTrigger);source(TargetRT,screenRightTrigger);}
@@ -321,8 +329,18 @@ void LoadButtons() {
     if(leftTriggerTarget!=TargetLT || rightTriggerTarget!=TargetRT)remapActive=true;
     swapSticks=GetPrivateProfileIntW(L"VR",L"SwapSticks",0,configPath)!=0;
     if(swapSticks)InputLog("swap sticks on");
+    constexpr uint32_t missing=UINT32_MAX;
+    for(size_t i=0;i<buttonCount;i++)
+        screenTarget[i]=ParseTarget(buttonSources[i].key,missing,L"ScreenButtons");
+    auto& rightB=screenTarget[1];
+    auto& leftY=screenTarget[3];
+    screenProfileFace=rightB==missing&&leftY==missing;
+    // A partial legacy swap must not leave two Back buttons or two Hack buttons.
+    if(rightB==missing)rightB=leftY==XINPUT_GAMEPAD_B?XINPUT_GAMEPAD_Y:XINPUT_GAMEPAD_B;
+    if(leftY==missing)leftY=rightB==XINPUT_GAMEPAD_Y?XINPUT_GAMEPAD_B:XINPUT_GAMEPAD_Y;
+    if(screenTarget[5]==missing)screenTarget[5]=XINPUT_GAMEPAD_X;
     for(size_t i=0;i<buttonCount;i++) {
-        screenTarget[i]=ParseTarget(buttonSources[i].key,buttonSources[i].bit,L"ScreenButtons");
+        if(screenTarget[i]==missing)screenTarget[i]=buttonSources[i].bit;
         if(screenTarget[i]!=buttonSources[i].bit)screenRemapActive=true;
     }
     screenLeftTrigger=ParseTarget(L"LeftTrigger",TargetLT,L"ScreenButtons");
@@ -354,7 +372,7 @@ void ApplyScreenButtons(XINPUT_GAMEPAD& pad) {
     pad.bLeftTrigger=pad.bRightTrigger=0;
     for(size_t i=0;i<buttonCount;i++) {
         bool on=(in.wButtons&buttonSources[i].bit)!=0;
-        Emit(pad,screenTarget[i],on,on?BYTE(255):BYTE(0));
+        Emit(pad,ScreenTarget(i),on,on?BYTE(255):BYTE(0));
     }
     Emit(pad,screenLeftTrigger,in.bLeftTrigger>127,in.bLeftTrigger);
     Emit(pad,screenRightTrigger,in.bRightTrigger>127,in.bRightTrigger);

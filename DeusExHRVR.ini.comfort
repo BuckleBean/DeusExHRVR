@@ -156,4 +156,5 @@ PlayerHeightOffsetCm=0
 ; in the VR settings menu, to try it.
 FixedDialogueCamera=0
 
-; No [Buttons] or [ScreenButtons] sections: the stock button layout is kept.
+; Gameplay keeps its original layout. In menus Quest and native Steam Frame
+; face buttons match Xbox prompts. Right grip also sends X in menus.

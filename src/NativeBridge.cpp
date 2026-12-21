@@ -866,6 +866,7 @@ struct Bridge {
             }else titleTiming.direction(0,0);
         }
         tracking.reserved=(crosshairReady?1u:0u)|Transport::PackGrips(controller.raw.leftGrip,controller.raw.rightGrip);
+        if(ButtonBindings::names==ButtonBindings::Names::Frame)tracking.reserved|=Transport::FrameFaceButtons;
         constexpr auto headTracked=XR_SPACE_LOCATION_POSITION_TRACKED_BIT|XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT;
         if((head.locationFlags&headTracked)==headTracked)tracking.reserved|=Transport::HeadTracked;
         if(controller.rightGripTracked)tracking.reserved|=Transport::RightTracked;

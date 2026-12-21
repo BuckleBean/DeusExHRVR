@@ -169,6 +169,38 @@ int wmain(int argc,wchar_t** argv) {
     assert(h.menu.result==2&&EngineCamera::movement==2);
     // Real config loader, live remapper and persistence: preserve tap/hold,
     // screen layout and right-stick directions while changing selected inputs.
+    {
+        using namespace GamepadBridge;
+        constexpr WORD A=XINPUT_GAMEPAD_A,B=XINPUT_GAMEPAD_B,X=XINPUT_GAMEPAD_X,Y=XINPUT_GAMEPAD_Y;
+        constexpr WORD grip=XINPUT_GAMEPAD_RIGHT_SHOULDER;
+        auto screen=[&](WORD raw,bool frame=false){
+            latest.reserved=Transport::PackGrips(.25f,.75f)|(frame?Transport::FrameFaceButtons:0u);
+            XINPUT_GAMEPAD pad{};pad.wButtons=raw;pad.bRightTrigger=197;
+            ApplyScreenButtons(pad);
+            assert(pad.bRightTrigger==197);
+            return pad.wButtons;
+        };
+        LoadButtons();
+        assert(screen(A)==A&&screen(X)==X&&screen(Y)==B&&screen(B)==Y&&screen(grip)==X);
+        assert(screen(Y,true)==Y&&screen(B,true)==B&&screen(grip,true)==X&&screen(Y)==B);
+        assert(buttonTarget[1]==Y&&buttonTarget[3]==B&&buttonTarget[5]==grip);
+        auto set=[&](const wchar_t* key,const wchar_t* value){
+            assert(WritePrivateProfileStringW(L"ScreenButtons",key,value,path.c_str()));
+        };
+        set(L"RightB",L"Y");LoadButtons();
+        assert(screen(Y)==Y&&screen(B)==B&&screen(grip)==X);
+        set(L"RightB",nullptr);set(L"LeftY",L"B");LoadButtons();
+        assert(screen(Y)==Y&&screen(B)==B);
+        set(L"RightB",L"None");set(L"LeftY",L"A");set(L"RightGrip",L"RB");
+        set(L"LeftTrigger",L"Y");LoadButtons();
+        assert(!screen(Y)&&screen(B)==A&&screen(grip)==grip&&screen(B,true)==A&&!screen(Y,true));
+        assert(screenLeftTrigger==Y);
+        set(L"RightB",L"B");set(L"LeftY",L"Y");LoadButtons();
+        assert(screen(Y,true)==B&&screen(B,true)==Y);
+        assert(WritePrivateProfileStringW(L"ScreenButtons",nullptr,nullptr,path.c_str()));
+        latest.reserved=0;
+        puts("PASS default menu letters and grip, native Frame, gameplay isolation, partial and explicit overrides");
+    }
     WritePrivateProfileStringW(L"Buttons",L"RightAHoldMs",L"300",path.c_str());
     WritePrivateProfileStringW(L"Buttons",L"RightATap",L"QuickSave",path.c_str());
     WritePrivateProfileStringW(L"Buttons",L"RightStickUp",L"A",path.c_str());
