@@ -1,5 +1,5 @@
 #pragma once
-#include "ScenePrep.h"
+#include "LoopTiming.h"
 #if defined(_M_IX86)
 #include <MinHook.h>
 namespace SlowFrame::Scene::Native {
@@ -30,6 +30,7 @@ inline WaitFn* waitImport{};
 inline void *afterWait{},*afterRun{},*runTarget{};
 inline __declspec(noinline) DWORD WINAPI timedWait(HANDLE h,DWORD ms){
     Nested t(Wait);
+    Loop::Timed loopWait(Loop::JobWait);
     return (*waitImport)(h,ms);
 }
 inline __declspec(naked) void waitSite(){
@@ -74,6 +75,15 @@ struct Image {
         return matches(0x4d3676,"\x8d\x44\x24\x08\xe8\x01\xfe\xff\xff\x5f\xb0\x01\x5e\x8b\xe5\x5d\xc3")&&
             matches(0x4d3480,"\x56\x8b\xf0\x83\x3e\x01\x57\x0f\x85\xb3\x00\x00\x00");
     }
+    void installWait()const{
+        if(coverage.load()&WaitBit)return;
+        if(!validWait())return;
+        waitImport=static_cast<WaitFn*>(at(0xa81284));afterWait=at(0x4d3bf6);
+        if(attach(at(0x4d3bf0),(void*)&waitSite,nullptr)){
+            coverage.fetch_or(WaitBit);
+            Loop::available(Loop::JobWait);
+        }
+    }
     void install()const{
         const auto have=[](Stage s){return (coverage.load()&(1u<<s))!=0;};
         if(!have(Effects)&&matches(0x57f610,"\x55\x8b\xec\x83\xe4\xf0\x81\xec\x34\x02\x00\x00")&&
@@ -98,10 +108,7 @@ struct Image {
            !matches(0x4d3bb8,"\xe8\x23\xfa\xff\xff\x84\xc0")||
            !attach(at(0x4d3b30),(void*)&joinHook,(void**)&join))return;
         coverage.fetch_or(JoinBit);
-        if(validWait()){
-            waitImport=static_cast<WaitFn*>(at(0xa81284));afterWait=at(0x4d3bf6);
-            if(attach(at(0x4d3bf0),(void*)&waitSite,nullptr))coverage.fetch_or(WaitBit);
-        }
+        installWait();
         if(validRun()){
             runTarget=at(0x4d3480);afterRun=at(0x4d367f);
             if(attach(at(0x4d367a),(void*)&runSite,nullptr))coverage.fetch_or(WorkBit);

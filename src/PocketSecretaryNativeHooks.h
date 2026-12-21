@@ -6,7 +6,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <initializer_list>
-#include "ScenePrep.h"
+#include "LoopTiming.h"
 
 namespace PocketSecretaryNativeHooks {
 #if defined(_M_IX86)
@@ -74,7 +74,11 @@ SECRETARY_THIS0(ResourceDestroy)
 SECRETARY_THIS0(ManagerUpdate)
 SECRETARY_THIS0(Deferred)
 SECRETARY_THIS0(MovieUpdate)
-SECRETARY_THIS0(Submit)
+inline Word __fastcall Submit(void* self,void*){
+    Scope scope(Kind::Submit,self,{});
+    SlowFrame::Loop::Timed time(SlowFrame::Loop::Submit);
+    return scope.complete(original<This0>(Kind::Submit)(self));
+}
 #undef SECRETARY_THIS0
 inline Word __fastcall ManagerRender(void* self,void*,Word a,Word b){
     Scope scope(Kind::ManagerRender,self,{a,b});

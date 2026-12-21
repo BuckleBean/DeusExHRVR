@@ -17,7 +17,8 @@ NAMES = ("_ Camera Original CameraLock Actor Skeleton PoseLock Hand Body SceneCr
          "SceneDraw Offer Acquire Copy Flush Release Event Mirror Desktop Uploads GpuScene "
          "GpuCopy GpuMissing Trigger Seal Begin Stop CameraTail SceneLock GpuReady BodyBuffer PlayerEntry "
          "DrawWork DrawTime BufferWork BufferGroup DrawSummary GpuEye DrawPaths "
-         "PrepCounts PrepModel PrepUpload PrepSummary ScenePhase SceneGap").split()
+         "PrepCounts PrepModel PrepUpload PrepSummary ScenePhase SceneGap "
+         "LoopPhase LoopGap ResourceCost ResourceEye ResourceBuild").split()
 MISSING = "_ unsupported pending disjoint invalid overflow noScene scopeProbe wrongThread".split()
 
 
@@ -471,8 +472,10 @@ def describe(name, rows, hz):
     # beginning of the qualifying 24 intervals, not at detection time.
     trigger = next((r for r in reversed(rows) if r.kind == "Trigger"), None)
     if trigger:
-        onset = trigger.start-trigger.a
-        print(f"  Trigger at frame {trigger.frame}, qualifying mean {trigger.a*1000/(hz*24):.2f} ms")
+        spike = trigger.flags & 256
+        onset = trigger.start-(trigger.a//24 if spike else trigger.a)
+        label = "single camera interval" if spike else "qualifying mean"
+        print(f"  Trigger at frame {trigger.frame}, {label} {trigger.a*1000/(hz*24):.2f} ms")
         earlier = [r for r in rows if onset-2*hz <= r.start < onset and r.serial < trigger.serial]
         if earlier:
             describe("preceding timing", [r for r in earlier if r.kind not in ("Trigger","Seal")], hz)
@@ -499,12 +502,14 @@ def describe(name, rows, hz):
     for r in rows:
         if r.kind in ("Trigger", "Seal"):
             suffix = " (early seal to preserve onset)" if r.kind == "Seal" and r.b else ""
-            print(f"  {r.kind} near frame {r.frame}, 24-interval mean {r.a*1000/(hz*24):.2f} ms{suffix}")
+            label = "single camera interval" if r.flags & 256 else "24-interval mean"
+            print(f"  {r.kind} near frame {r.frame}, {label} {r.a*1000/(hz*24):.2f} ms{suffix}")
         elif r.kind == "GpuReady":
             ready[r.flags] += 1
         elif r.kind == "GpuMissing":
             missing[MISSING[r.flags] if r.flags < len(MISSING) else "unknown"] += 1
-        elif r.kind in DETAIL or r.kind in PREP or r.kind in ("ScenePhase", "SceneGap"):
+        elif r.kind in DETAIL or r.kind in PREP or r.kind in ("ScenePhase", "SceneGap",
+                "LoopPhase", "LoopGap", "ResourceCost", "ResourceEye", "ResourceBuild"):
             continue
         elif r.kind == "GpuEye":
             if r.b and r.sequence and r.flags in (1, 2):
@@ -534,10 +539,13 @@ def main():
     p.add_argument("--draw-csv", type=Path, help="new decoded per-eye detail file")
     p.add_argument("--prep-csv", type=Path, help="new file of matched first-view RenderPrepLog samples")
     p.add_argument("--scene-csv", type=Path, help="camera-to-scene breakdown from RenderPrepLog=2")
+    p.add_argument("--loop-csv", type=Path, help="game loop and per-eye resources from RenderPrepLog=3")
     args = p.parse_args()
     meta, banks = read(args.file)
     print(meta)
     print("Banks can overlap. The rolling bank may include earlier retained rows.")
+    from LoopTimingReport import loop_report
+    loop_report(banks, meta["hz"], args.loop_csv)
     for name, rows in banks.items():
         describe(name, rows, meta["hz"])
         describe_detail(rows, meta["hz"])

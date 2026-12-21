@@ -34,7 +34,7 @@ inline thread_local Eye* active{};
 inline thread_local Chain chain{};
 inline void begin(U frame,unsigned token,bool capture){
     active=nullptr;current.token=0;
-    if(!targeted(token)||sceneMode(token)||(frame&3)!=1)return;
+    if(!targeted(token)||sceneMode(token)||loopMode(token)||(frame&3)!=1)return;
     current={};current.token=token;current.frame=frame;current.capture=capture;
     current.filter=ModelFilter::enabled.load();current.hz=frequency();
     current.buffers=(frame&4)!=0;

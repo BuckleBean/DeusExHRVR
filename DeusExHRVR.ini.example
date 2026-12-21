@@ -75,7 +75,8 @@ SlowFrameLog=0
 EarlyModelFilter=1
 ; 1 times the first view of each eye. 2 measures the game thread from camera to scene,
 ; including effects, interface, clothing, scene preparation and background job waits.
-; Both modes use the bounded slow file. Use tools/SlowFrameReport.py --scene-csv for mode 2.
+; 3 times the game loop before the next camera and graphics resource work for each eye.
+; All use the bounded slow file. Use tools/SlowFrameReport.py --scene-csv (2) or --loop-csv (3).
 ; Takes priority over SlowFrameLog. Set to 0 after testing. Both switches apply live.
 RenderPrepLog=0
 ; Experimental first-person geometry. 0 hands only, 1 add arms, 2 add arms and body.

@@ -14,7 +14,8 @@ enum Kind : DWORD { Camera=1,Original,CameraLock,Actor,Skeleton,PoseLock,Hand,Bo
     SceneCreate,SceneDraw,Offer,Acquire,Copy,Flush,Release,Event,Mirror,Desktop,
     Uploads,GpuScene,GpuCopy,GpuMissing,Trigger,Seal,Begin,Stop,CameraTail,SceneLock,
     GpuReady,BodyBuffer,PlayerEntry,DrawWork,DrawTime,BufferWork,BufferGroup,DrawSummary,GpuEye,DrawPaths,
-    PrepCounts,PrepModel,PrepUpload,PrepSummary,ScenePhase,SceneGap };
+    PrepCounts,PrepModel,PrepUpload,PrepSummary,ScenePhase,SceneGap,
+    LoopPhase,LoopGap,ResourceCost,ResourceEye,ResourceBuild };
 struct Row {
     LONG serial;
     DWORD kind,thread,flags;
@@ -34,31 +35,32 @@ static_assert(sizeof(Header)==64&&sizeof(File)<4*1024*1024);
 inline U now(){LARGE_INTEGER q;QueryPerformanceCounter(&q);return U(q.QuadPart);}
 inline U frequency(){LARGE_INTEGER q;QueryPerformanceFrequency(&q);return U(q.QuadPart);}
 
-// Non-overlapping blocks of 24 game-camera intervals. One hitch cannot
-// qualify. An interruption or a non-game view resets the candidate.
+// Non-overlapping blocks of 24 game-camera intervals. Mode 3 can also
+// qualify on one long interval. Compare both scores in 24-interval units.
 struct Detector {
     U previous{},sum{},until{},peak{},savedPeak[3]{};
     unsigned n{},slow{},fast{},bank{},saved{},cool{};
-    bool steady{};
+    bool steady{},single{};
     void reset(){previous=sum=n=slow=fast=0;steady=false;}
-    bool sample(U tick,U hz,bool play,bool targeted=false){
+    bool sample(U tick,U hz,bool play,bool targeted=false,bool hitches=false){
         if(!play||tick<=previous||!previous||tick-previous>hz/10){
             reset();if(play)previous=tick;return false;
         }
         const U dt=tick-previous;previous=tick;
         sum+=dt;slow+=dt*1000>=(targeted?11:13)*hz;fast+=dt*1000<=11*hz;
-        if(++n<24)return false;
-        const bool bad=slow>=18&&sum*1000>=24*(targeted?12:14)*hz;
-        steady=fast>=20&&sum*1000<=24*10*hz;
-        const U value=sum;
+        const bool spike=hitches&&dt*1000>=20*hz;
+        if(++n<24&&!spike)return false;
+        const bool bad=spike||(slow>=18&&sum*1000>=24*(targeted?12:14)*hz);
+        steady=!spike&&fast>=20&&sum*1000<=24*10*hz;
+        const U value=spike?dt*24:sum;
         n=slow=fast=0;sum=0;
-        if(until){if(bad&&value>peak)peak=value;return false;}
+        if(until){if(bad&&value>peak){peak=value;single=spike;}return false;}
         if(steady)cool=0;
         // Keep the two worst episodes. Allow a distinctly worse escalation
         // during a long incident even before a return to steady play.
-        if(!bad||(cool&&value*10<=peak*12))return false;
+        if(!bad||(!spike&&cool&&value*10<=peak*12))return false;
         if(saved==2&&value<=savedPeak[(bank+1)%3]&&value<=savedPeak[(bank+2)%3])return false;
-        peak=value;until=tick+2*hz;cool=1;
+        single=spike;peak=value;until=tick+2*hz;cool=1;
         return true;
     }
     void rotate(){
@@ -75,6 +77,8 @@ struct Detector {
 inline std::atomic<unsigned> generation{},drops{},nextSequence{};
 inline std::atomic<unsigned> prepEpoch{};
 inline std::atomic<unsigned> sceneEpoch{};
+inline std::atomic<unsigned> loopEpoch{};
+inline bool loopMode(unsigned token){return token&&token==loopEpoch.load(std::memory_order_relaxed);}
 inline bool sceneMode(unsigned token){return token&&token==sceneEpoch.load(std::memory_order_relaxed);}
 inline bool targeted(unsigned token){return token&&token==prepEpoch.load(std::memory_order_relaxed);}
 inline unsigned live(){return generation.load(std::memory_order_relaxed);}
@@ -104,14 +108,14 @@ inline void record(Row row,unsigned token){
             // Keep a quarter for the 24-interval onset and the comparison lead-in.
             const bool full=cursor[detector.bank]-triggerCursor>=Capacity*3/4-1;
             if(detector.until&&(row.end>=detector.until||full)){
-                append({0,Seal,row.thread,detector.bank,row.frame,row.sequence,row.end,row.end,
+                append({0,Seal,row.thread,detector.bank|(detector.single?256u:0u),row.frame,row.sequence,row.end,row.end,
                         0,0,0,0,detector.peak,U(full)});
                 detector.rotate();h.bank=detector.bank;h.saved=detector.saved;
             }
             if(row.kind==Camera&&detector.sample(row.start,h.frequency,
-                sceneMode(token)?row.flags==1:(row.flags&1)!=0,targeted(token))){
+                (sceneMode(token)||loopMode(token))?row.flags==1:(row.flags&1)!=0,targeted(token),loopMode(token))){
                 triggerCursor=cursor[detector.bank];
-                append({0,Trigger,row.thread,detector.bank,row.frame,row.sequence,row.end,row.end,
+                append({0,Trigger,row.thread,detector.bank|(detector.single?256u:0u),row.frame,row.sequence,row.end,row.end,
                         0,0,0,0,detector.peak,0});
             }
             append(row);
@@ -191,28 +195,29 @@ inline bool create(){
 }
 // Only the camera thread changes the switch after startup. The mapping remains
 // valid for in-flight events until process exit. No loader-lock teardown.
-inline void configure(bool on,bool prep=false,bool scene=false){
-    if(on==bool(live())&&targeted(live())==prep&&sceneMode(live())==scene)return;
+inline void configure(bool on,bool prep=false,bool scene=false,bool loop=false){
+    if(on==bool(live())&&targeted(live())==prep&&sceneMode(live())==scene&&loopMode(live())==loop)return;
     if(!on){mark(Stop,live());generation.store(0);return;}
     if(!file&&!create())return;
     if(gate.test_and_set(std::memory_order_acquire))return;
     detector.reset();detector.cool=0;
     ++epoch;
     sceneEpoch.store(scene?epoch:0,std::memory_order_relaxed);
+    loopEpoch.store(loop?epoch:0,std::memory_order_relaxed);
     prepEpoch.store(prep?epoch:0,std::memory_order_relaxed);
     generation.store(epoch,std::memory_order_release);
     gate.clear(std::memory_order_release);
-    mark(Begin,epoch,0,0,scene?2u:unsigned(prep));
+    mark(Begin,epoch,0,0,loop?3u:scene?2u:unsigned(prep));
 }
 inline wchar_t path[MAX_PATH]{};
 inline std::atomic<bool> ready{};
 inline bool settings(){
     ModelFilter::enabled=GetPrivateProfileIntW(L"VR",L"EarlyModelFilter",1,path)!=0;
     const auto mode=GetPrivateProfileIntW(L"VR",L"RenderPrepLog",0,path);
-    const bool prep=mode==1||mode==2;
+    const bool prep=mode>=1&&mode<=3;
     const bool on=prep||GetPrivateProfileIntW(L"VR",L"SlowFrameLog",0,path)==1;
-    configure(on,prep,mode==2);
-    return on==bool(live())&&targeted(live())==prep&&sceneMode(live())==(mode==2);
+    configure(on,prep,mode==2,mode==3);
+    return on==bool(live())&&targeted(live())==prep&&sceneMode(live())==(mode==2)&&loopMode(live())==(mode==3);
 }
 inline void init(const wchar_t* ini){
     wcscpy_s(path,ini);

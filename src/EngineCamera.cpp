@@ -108,6 +108,7 @@
 #include "FrameTiming.h"
 #include "SlowFrameGpu.h"
 #include "ScenePrepHooks.h"
+#include "LoopTimingHooks.h"
 #include "SlowFrameDetail.h"
 #include "RenderPrep.h"
 #include "IndependentTracking.h"
@@ -8338,10 +8339,12 @@ void ApplyPlayerPages(){
     alignThirdPerson=align;
 }
 void __fastcall UpdateHook(void* self,void*) {
+    SlowFrame::Loop::nextCamera();
     SlowFrame::Scene::reset();
     SlowFrame::reload();
 #if defined(_M_IX86)
     SlowFrame::Scene::Native::ensure(base);
+    SlowFrame::Loop::Native::ensure(base);
 #endif
     SlowFrame::Span cameraTime(SlowFrame::Camera);
     if(cameraTime.token){
@@ -9465,6 +9468,7 @@ void __fastcall UpdateHook(void* self,void*) {
     const unsigned sceneToken=cameraTime.token;
     cameraTime.end(cameraTime.flags);
     SlowFrame::Scene::arm(sceneToken,cameraTime.frame,cameraTime.seq,cameraTime.flags);
+    SlowFrame::Loop::arm(sceneToken,cameraTime.seq,cameraTime.frame,cameraTime.flags);
     if(timingCamera){
         timingCamera->value[16]=FrameTiming::clockTicks();
         timingCamera->value[17]=frameId.load();
@@ -9589,7 +9593,9 @@ void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* d
     SlowFrame::Span createTime(SlowFrame::SceneCreate,0,snapshot.slowSequence,snapshot.active);
     if(createTime.token)createTime.frame=frameId.load();
     void* result=originalCreate(self,viewport,target,depth,source,sourceDepth,flags);
+    const auto createToken=createTime.token;
     createTime.end();
+    SlowFrame::Loop::created(createToken,snapshot.slowSequence);
     if(reportGap)SlowFrame::Scene::publish(snapshot.slowSequence,gapEnd);
     {
         std::lock_guard lock(stateMutex);
@@ -9744,7 +9750,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
         std::lock_guard lock(stateMutex);auto scene=static_cast<unsigned char*>(self)-4;drawing=scenes.Find(scene);
         if(sceneLock.token&&drawing.active){
             sceneLock.frame=frameId.load()+1;sceneLock.seq=drawing.slowSequence;
-            sceneLock.end(unsigned(scopeLensPass&&SlowFrame::sceneMode(sceneLock.token)));
+            sceneLock.end(unsigned(scopeLensPass&&(SlowFrame::sceneMode(sceneLock.token)||SlowFrame::loopMode(sceneLock.token))));
         }else sceneLock.token=0;
         // Probe mode 2: every per-eye calculation (projection, lighting, sky, HUD) reads
         // eye 0 of drawing.tracking during the extra replay; make that eye the gun's scope.
@@ -9785,11 +9791,17 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     const bool gpuDraw=drawTime.token&&SlowFrame::gpu.beginDraw(drawTime.frame-1,drawTime.seq,scopeLensProbe);
     SlowFrame::Detail::Scene costScene(scopeLensPass);
     SlowFrame::Prep::startScene(drawing.active,scopeLensPass);
+#if defined(_M_IX86)
+    SlowFrame::Loop::Eye resources(drawTime);
+#endif
     originalDraw(self,pass,other);
     SlowFrame::Prep::endScene(drawing.active?drawnEyes&3:0);
     costScene.end(drawing.active?drawnEyes&3:0);
     if(gpuDraw)SlowFrame::gpu.endDraw(drawnEyes);
     drawTime.end((pass<<8)|(drawnEyes&3));
+#if defined(_M_IX86)
+    resources.finish(drawnEyes&3);
+#endif
     if(DeviceStatus::drawing){
         const auto& result=status.value;
         DeviceStatus::event(DeviceStatus::Draw,unsigned(drawing.deviceFrame),drawing.deviceScene,
@@ -11184,9 +11196,11 @@ void Install() {
         if(PocketSecretaryNativeHooks::active.load()){
             SlowFrame::Scene::available(SlowFrame::Scene::UI);
             SlowFrame::Scene::available(SlowFrame::Scene::Assembly);
+            SlowFrame::Loop::available(SlowFrame::Loop::Submit);
         }
         SlowFrame::Scene::Native::initialized=true;
         SlowFrame::Scene::Native::ensure(base);
+        SlowFrame::Loop::Native::ensure(base);
     }
     if(!secretaryFunctions.pickups)PlayerPages::cold.fetch_or(PlayerPages::bit(PlayerPages::Secretary));
     else if(!SecretaryExperiment::PickupRuntime::lootEnabledAtStartup)PlayerPages::cold.fetch_or(PlayerPages::bit(PlayerPages::Loot));
