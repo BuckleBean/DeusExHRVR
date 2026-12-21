@@ -7,6 +7,15 @@ constexpr float scale=316.f,distance=7*.3048f;
 constexpr float height=Scene::glassHeight/scale,width=height*16.f/9.f;
 constexpr float rise=(Scene::center.z-4915.f)/scale;
 
+// XrTime is in nanoseconds. Use the same predicted time for both eyes and
+// keep the live TV quads outside the fade.
+inline float arrival(uint64_t first,uint64_t now){
+    if(now<=first)return 0.f;
+    if(now-first>=400000000ull)return 1.f;
+    const float t=float(now-first)/400000000.f;
+    return t*t*(3.f-2.f*t);
+}
+
 inline bool title(const Transport::RenderInfo& pair){
     return pair.mode==0&&!pair.eyeMask&&(pair.coverState&Transport::TitleScreen);
 }

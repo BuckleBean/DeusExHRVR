@@ -1,0 +1,237 @@
+#pragma once
+#include "ApartmentRenderer.h"
+#include "ApartmentLighting.h"
+
+namespace Apartment {
+// Session cache contains only the data needed to rebuild the room. No
+// graphics resources, archive handles or pointers into the original Scene.
+struct RoomData {
+    struct Mesh {unsigned id;Material material;std::vector<Vertex> vertices;};
+    std::vector<Mesh> meshes;
+    std::map<unsigned,Bytes> textures;
+    std::array<Light,12> lights{};
+    ComPtr<ID3DBlob> vertex,pixel,sun,up,screen,floor;
+    static ComPtr<ID3DBlob> shader(const char* entry,const char* profile){
+        ComPtr<ID3DBlob> result,errors;
+        check(D3DCompile(roomLighting,sizeof(roomLighting)-1,nullptr,nullptr,nullptr,entry,profile,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,0,&result,&errors),entry);
+        return result;
+    }
+    explicit RoomData(const std::wstring& folder){
+        Scene scene(folder);
+        std::copy_n(scene.lights.begin(),std::min(lights.size(),scene.lights.size()),lights.begin());
+        for(auto& [id,v]:scene.geometry){
+            if(v.empty())continue;
+            auto m=scene.surface(id);
+            for(auto key:{m.color,m.bump})if(key&&!textures.count(key)){
+                auto span=scene.textures.at(key);
+                textures[key].assign(span.data,span.data+span.size);
+            }
+            v.shrink_to_fit();
+            meshes.push_back({id,m,std::move(v)});
+        }
+        vertex=shader("geometry","vs_5_0");
+        pixel=shader("surface","ps_5_0");
+        sun=shader("shadowVS","vs_5_0");
+        up=shader("upwardVS","vs_5_0");
+        screen=compile("full","vs_5_0");
+        floor=shader("occlude","ps_5_0");
+    }
+};
+
+struct QualityRenderer {
+    struct Target {
+        UINT w{},h{};
+        ComPtr<ID3D11Texture2D> resource;
+        ComPtr<ID3D11RenderTargetView> color;
+        ComPtr<ID3D11DepthStencilView> depth;
+        ComPtr<ID3D11ShaderResourceView> read;
+        void create(ID3D11Device* device,UINT x,UINT y,bool z=false,UINT samples=1,
+                    DXGI_FORMAT format=DXGI_FORMAT_R8G8B8A8_UNORM){
+            w=x;h=y;
+            D3D11_TEXTURE2D_DESC d{};
+            d.Width=w;d.Height=h;d.ArraySize=d.MipLevels=1;d.SampleDesc.Count=samples;
+            d.Format=z?DXGI_FORMAT_R32_TYPELESS:format;
+            d.BindFlags=z?D3D11_BIND_DEPTH_STENCIL:D3D11_BIND_RENDER_TARGET;
+            if(samples==1)d.BindFlags|=D3D11_BIND_SHADER_RESOURCE;
+            check(device->CreateTexture2D(&d,nullptr,&resource),"room texture");
+            if(z){
+                D3D11_DEPTH_STENCIL_VIEW_DESC dd{};dd.Format=DXGI_FORMAT_D32_FLOAT;
+                dd.ViewDimension=samples>1?D3D11_DSV_DIMENSION_TEXTURE2DMS:D3D11_DSV_DIMENSION_TEXTURE2D;
+                check(device->CreateDepthStencilView(resource.Get(),&dd,&depth),"room depth");
+            }else check(device->CreateRenderTargetView(resource.Get(),nullptr,&color),"room target");
+            if(samples==1){
+                D3D11_SHADER_RESOURCE_VIEW_DESC rd{};rd.Format=z?DXGI_FORMAT_R32_FLOAT:format;
+                rd.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;rd.Texture2D.MipLevels=1;
+                check(device->CreateShaderResourceView(resource.Get(),&rd,&read),"room surface");
+            }
+        }
+    };
+    struct Group {
+        unsigned id,count;
+        ComPtr<ID3D11Buffer> vertices,material;
+        ID3D11ShaderResourceView* maps[2];
+    };
+    ComPtr<ID3D11Buffer> view;
+    ComPtr<ID3D11CommandList> bake,commands;
+    ComPtr<ID3D11Texture2D> resolved;
+    const UINT w,h;
+    static constexpr UINT sampleCount=4;
+    QualityRenderer(ID3D11Device* device,const RoomData& data,DXGI_FORMAT output,UINT x,UINT y):w(x),h(y){
+        static_assert(sizeof(Camera)==80&&sizeof(Vertex)==32&&sizeof(Light)==32);
+        for(auto format:{output,DXGI_FORMAT_D32_FLOAT}){
+            UINT levels{};
+            check(device->CheckMultisampleQualityLevels(format,sampleCount,&levels),"MSAA");
+            require(levels!=0,"4x MSAA unsupported");
+        }
+        UINT support{};
+        check(device->CheckFormatSupport(output,&support),"output support");
+        require((support&D3D11_FORMAT_SUPPORT_MULTISAMPLE_RESOLVE)!=0,"room resolve");
+        // Reuse one multisampled color/depth pair for both eyes. XR images
+        // stay single-sampled and sRGB. Resolve into a matching UNORM
+        // temporary to keep the already tone-mapped output byte-for-byte.
+        Target color,depth,shadow,under,contact,mirror[3],mirrorDepth;
+        color.create(device,w,h,false,sampleCount,output);
+        depth.create(device,w,h,true,sampleCount);
+        shadow.create(device,4096,2560,true);
+        under.create(device,1024,1024,true);
+        contact.create(device,1024,1024);
+        for(auto& t:mirror)t.create(device,736,736);
+        mirrorDepth.create(device,736,736,true);
+        D3D11_TEXTURE2D_DESC desc{};color.resource->GetDesc(&desc);
+        desc.SampleDesc.Count=1;
+        check(device->CreateTexture2D(&desc,nullptr,&resolved),"room resolve target");
+
+        auto lights=buffer(device,data.lights.data(),sizeof(data.lights),D3D11_BIND_CONSTANT_BUFFER);
+        view=buffer(device,nullptr,sizeof(Camera),D3D11_BIND_CONSTANT_BUFFER);
+        std::map<unsigned,ComPtr<ID3D11ShaderResourceView>> images;
+        for(auto& [id,bytes]:data.textures)images[id]=texture(device,{bytes.data(),bytes.size()});
+        std::vector<Group> groups;
+        for(const auto& g:data.meshes){
+            auto m=g.material;
+            struct {V3 tint;unsigned id,color,normal,padding[2];} p{m.tint,g.id,m.color,m.bump,{}};
+            groups.push_back({g.id,UINT(g.vertices.size()),
+                buffer(device,g.vertices.data(),g.vertices.size()*sizeof(Vertex),D3D11_BIND_VERTEX_BUFFER),
+                buffer(device,&p,sizeof(p),D3D11_BIND_CONSTANT_BUFFER),
+                {images[m.color].Get(),images[m.bump].Get()}});
+        }
+        auto vertex=[&](ID3DBlob* b){
+            ComPtr<ID3D11VertexShader> v;
+            check(device->CreateVertexShader(b->GetBufferPointer(),b->GetBufferSize(),nullptr,&v),"room vertex shader");
+            return v;
+        };
+        auto pixel=[&](ID3DBlob* b){
+            ComPtr<ID3D11PixelShader> p;
+            check(device->CreatePixelShader(b->GetBufferPointer(),b->GetBufferSize(),nullptr,&p),"room pixel shader");
+            return p;
+        };
+        auto mesh=vertex(data.vertex.Get()),sun=vertex(data.sun.Get()),up=vertex(data.up.Get()),full=vertex(data.screen.Get());
+        auto shader=pixel(data.pixel.Get()),coverage=pixel(data.floor.Get());
+        const auto& vs=data.vertex;
+        D3D11_INPUT_ELEMENT_DESC fields[]={
+            {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"NORMAL",0,DXGI_FORMAT_R32G32B32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0},
+            {"TEXCOORD",0,DXGI_FORMAT_R32G32_FLOAT,0,24,D3D11_INPUT_PER_VERTEX_DATA,0}};
+        ComPtr<ID3D11InputLayout> layout;
+        check(device->CreateInputLayout(fields,3,vs->GetBufferPointer(),vs->GetBufferSize(),&layout),"vertex layout");
+        D3D11_RASTERIZER_DESC raster{};raster.FillMode=D3D11_FILL_SOLID;raster.CullMode=D3D11_CULL_NONE;raster.DepthClipEnable=TRUE;raster.MultisampleEnable=TRUE;
+        ComPtr<ID3D11RasterizerState> rs;check(device->CreateRasterizerState(&raster,&rs),"rasterizer");
+        D3D11_SAMPLER_DESC sd{};sd.Filter=D3D11_FILTER_ANISOTROPIC;sd.MaxAnisotropy=8;sd.MaxLOD=16;
+        sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_WRAP;sd.ComparisonFunc=D3D11_COMPARISON_NEVER;
+        ComPtr<ID3D11SamplerState> sampler;check(device->CreateSamplerState(&sd,&sampler),"sampler");
+        ComPtr<ID3D11SamplerState> comparison,linear;
+        sd.AddressU=sd.AddressV=sd.AddressW=D3D11_TEXTURE_ADDRESS_CLAMP;
+        sd.Filter=D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        check(device->CreateSamplerState(&sd,&linear),"room linear sampler");
+        sd.Filter=D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;
+        sd.ComparisonFunc=D3D11_COMPARISON_LESS_EQUAL;
+        check(device->CreateSamplerState(&sd,&comparison),"room shadow sampler");
+        D3D11_DEPTH_STENCIL_DESC dd{};dd.DepthEnable=TRUE;dd.DepthWriteMask=D3D11_DEPTH_WRITE_MASK_ALL;dd.DepthFunc=D3D11_COMPARISON_GREATER;
+        ComPtr<ID3D11DepthStencilState> ds;check(device->CreateDepthStencilState(&dd,&ds),"depth state");
+        D3D11_BLEND_DESC blend{};auto& b=blend.RenderTarget[0];
+        b.BlendEnable=TRUE;b.SrcBlend=D3D11_BLEND_SRC_ALPHA;b.DestBlend=D3D11_BLEND_INV_SRC_ALPHA;
+        b.BlendOp=b.BlendOpAlpha=D3D11_BLEND_OP_ADD;b.SrcBlendAlpha=D3D11_BLEND_ONE;b.DestBlendAlpha=D3D11_BLEND_ZERO;
+        b.RenderTargetWriteMask=D3D11_COLOR_WRITE_ENABLE_ALL;
+        ComPtr<ID3D11BlendState> glass;check(device->CreateBlendState(&blend,&glass),"glass");
+        ComPtr<ID3D11DeviceContext> dc;
+        check(device->CreateDeferredContext(0,&dc),"room context");
+        auto setup=[&](const Target& t){
+            D3D11_VIEWPORT vp{0,0,float(t.w),float(t.h),0,1};
+            dc->RSSetState(rs.Get());dc->RSSetViewports(1,&vp);
+            dc->IASetInputLayout(layout.Get());
+            dc->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        };
+        auto meshes=[&](bool shadowOnly){
+            for(int pass=0;pass<(shadowOnly?1:2);++pass){
+                if(!shadowOnly)dc->OMSetBlendState(pass?glass.Get():nullptr,nullptr,~0u);
+                for(const auto& g:groups){
+                    if(bool(pass)!=(g.id==9087||g.id==9433))continue;
+                    if(shadowOnly&&g.id==9680)continue; // sky
+                    UINT stride=sizeof(Vertex),offset=0;
+                    dc->IASetVertexBuffers(0,1,g.vertices.GetAddressOf(),&stride,&offset);
+                    if(!shadowOnly){
+                        dc->PSSetConstantBuffers(2,1,g.material.GetAddressOf());
+                        dc->VSSetConstantBuffers(2,1,g.material.GetAddressOf());
+                        dc->PSSetShaderResources(0,2,g.maps);
+                    }
+                    dc->Draw(g.count,0);
+                }
+            }
+        };
+        // Fixed at load time. Neither map depends on the viewer's pose.
+        auto cast=[&](Target& map,ID3D11VertexShader* transform){
+            setup(map);
+            dc->ClearDepthStencilView(map.depth.Get(),D3D11_CLEAR_DEPTH,1,0);
+            dc->OMSetRenderTargets(0,nullptr,map.depth.Get());
+            dc->VSSetShader(transform,nullptr,0);
+            meshes(true);
+        };
+        cast(shadow,sun.Get());
+        cast(under,up.Get());
+        dc->OMSetRenderTargets(1,contact.color.GetAddressOf(),nullptr);
+        dc->VSSetShader(full.Get(),nullptr,0);dc->PSSetShader(coverage.Get(),nullptr,0);
+        dc->PSSetShaderResources(8,1,under.read.GetAddressOf());
+        dc->PSSetSamplers(2,1,linear.GetAddressOf());
+        dc->IASetInputLayout(nullptr);dc->Draw(3,0);
+        check(dc->FinishCommandList(FALSE,&bake),"shadow list");
+
+        dc->VSSetShader(mesh.Get(),nullptr,0);dc->PSSetShader(shader.Get(),nullptr,0);
+        ID3D11SamplerState* ss[]={sampler.Get(),comparison.Get(),linear.Get()};
+        dc->PSSetSamplers(0,3,ss);
+        dc->VSSetConstantBuffers(0,1,view.GetAddressOf());
+        dc->PSSetConstantBuffers(0,1,view.GetAddressOf());
+        dc->PSSetConstantBuffers(1,1,lights.GetAddressOf());
+        dc->OMSetDepthStencilState(ds.Get(),0);
+        dc->PSSetShaderResources(2,1,shadow.read.GetAddressOf());
+        dc->PSSetShaderResources(9,1,contact.read.GetAddressOf());
+        auto paint=[&](unsigned stage,Target& rgb,Target& z){
+            setup(rgb);
+            struct {unsigned stage;float x,y;unsigned pad;} p{stage,1.f/rgb.w,1.f/rgb.h,0};
+            auto cb=buffer(device,&p,sizeof(p),D3D11_BIND_CONSTANT_BUFFER);
+            dc->VSSetConstantBuffers(3,1,cb.GetAddressOf());dc->PSSetConstantBuffers(3,1,cb.GetAddressOf());
+            float clear[4]={0,0,0,1};
+            dc->ClearRenderTargetView(rgb.color.Get(),clear);
+            dc->ClearDepthStencilView(z.depth.Get(),D3D11_CLEAR_DEPTH,0,0);
+            dc->OMSetRenderTargets(1,rgb.color.GetAddressOf(),z.depth.Get());
+            meshes(false);
+        };
+        for(unsigned i=0;i<3;++i)paint(i+1,mirror[i],mirrorDepth);
+        dc->OMSetRenderTargets(0,nullptr,nullptr);
+        ID3D11ShaderResourceView* ref[]={mirror[0].read.Get(),mirror[1].read.Get(),mirror[2].read.Get()};
+        dc->PSSetShaderResources(3,3,ref);
+        paint(0,color,depth);
+        dc->OMSetRenderTargets(0,nullptr,nullptr);
+        dc->ResolveSubresource(resolved.Get(),0,color.resource.Get(),0,output);
+        check(dc->FinishCommandList(FALSE,&commands),"room commands");
+    }
+    void prepare(ID3D11DeviceContext* ctx){
+        if(bake){ctx->ExecuteCommandList(bake.Get(),TRUE);bake.Reset();}
+    }
+    void draw(ID3D11DeviceContext* ctx,Camera eye,ID3D11Texture2D* destination,UINT slice,float brightness)const{
+        eye.unused[0]=brightness;
+        ctx->UpdateSubresource(view.Get(),0,nullptr,&eye,0,0);
+        ctx->ExecuteCommandList(commands.Get(),TRUE);
+        ctx->CopySubresourceRegion(destination,slice,0,0,0,resolved.Get(),0,nullptr);
+    }
+};
+}

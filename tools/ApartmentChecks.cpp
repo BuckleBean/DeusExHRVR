@@ -6,6 +6,21 @@
 using namespace Apartment;
 using namespace Transport;
 int main(){
+    constexpr uint64_t first=781234567890123ull;
+    assert(arrival(first,first-1)==0.f&&arrival(first,first)==0.f);
+    assert(arrival(first,first+200000000)==.5f);
+    assert(arrival(first,first+400000000)==1.f);
+    for(unsigned hz:{72,80,90,120,144}){
+        float last=0;
+        for(unsigned i=0;i<=hz;i++){
+            auto stamp=first+1000000000ull*i/hz;
+            float light=arrival(first,stamp);
+            assert(light>=last&&light<=1.f&&arrival(first,stamp)==light);
+            last=light;
+        }
+        assert(last==1.f);
+    }
+    puts("PASS title room fade and repeated timestamps at five refresh rates");
 #ifdef _M_IX86
     // Synthetic manager matching the checked 32-bit executable layout.
     unsigned int mgr[7]{},a[2]{},b[2]{};

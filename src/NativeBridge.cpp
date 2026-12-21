@@ -587,6 +587,7 @@ struct Bridge {
             if(v.maxImageRectWidth)limitWidth=std::min(limitWidth,v.maxImageRectWidth);
             if(v.maxImageRectHeight)limitHeight=std::min(limitHeight,v.maxImageRectHeight);
         }
+        const auto roomWidth=std::min(display.width,limitWidth),roomHeight=std::min(display.height,limitHeight);
         {
             wchar_t imageConfig[MAX_PATH]{},scaleText[32]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,imageConfig,nullptr);
             menuTranslucencyRequested=GetPrivateProfileIntW(L"VR",L"MenuTranslucency",0,imageConfig)!=0;
@@ -664,6 +665,10 @@ struct Bridge {
             if(!ok)controller.Reset();
         }
         device=dev; dev->GetImmediateContext(&context);
+        // The display probe creates a temporary device too. Only the real
+        // companion should load scenery or reserve room rendering resources.
+        if(trackingChannel&&!queryDevice)
+            apartment.preload(instance,system,session,dev,roomWidth,roomHeight,Log);
         Log("OpenXR session created. F6 switches experimental engine tracking; untracked frames use the stereo screen.");
         return true;
     }

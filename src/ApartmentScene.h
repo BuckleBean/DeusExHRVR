@@ -7,6 +7,8 @@
 #include <map>
 #include <memory>
 #include <array>
+#include <atomic>
+#include <future>
 #include <utility>
 
 namespace Apartment {
@@ -79,21 +81,45 @@ struct Archive {
         require(in.u(0)==0x4d524443u,"CDRM");
         const size_t count=in.u(8);require(count&&count<=8192,"blocks");
         size_t pos=Align(16+count*8);
-        Bytes tmp;
+        // Validate the entire package and reserve disjoint output ranges
+        // before starting work. Only large packages share decompression.
+        struct Block {Span input;size_t offset,size;bool compressed;};
+        std::vector<Block> blocks;
+        size_t total=0;
         for(size_t i=0;i<count;++i){
             unsigned tag=in.u(16+8*i);
             size_t expected=tag>>8;
             auto part=in.sub(pos,in.u(20+8*i));pos+=Align(part.size);
             bytes+=Align(expected);require(bytes<192u<<20,"scene capacity");
-            tmp.clear();
-            if((tag&255)==2){
-                require(Inflater(part.data,part.size).Run(tmp,expected),"compressed data");
-                part={tmp.data(),tmp.size()};
-            }else require((tag&255)==1,"compression");
-            require(expected&&part.size==expected,"block size");
-            size_t start=bytesOut.size();bytesOut.resize(start+Align(expected));
-            std::memcpy(bytesOut.data()+start,part.data,expected);
+            require(expected&&((tag&255)==2||((tag&255)==1&&part.size==expected)),"block size or type");
+            blocks.push_back({part,total,expected,(tag&255)==2});
+            total+=Align(expected);
         }
+        bytesOut.resize(total);
+        std::atomic<size_t> next{};
+        auto unpack=[&](){
+            Bytes tmp;
+            for(;;){
+                size_t i=next.fetch_add(1,std::memory_order_relaxed);
+                if(i>=blocks.size())return;
+                auto [part,dst,expected,compressed]=blocks[i];
+                if(compressed){
+                    tmp.clear();
+                    require(Inflater(part.data,part.size).Run(tmp,expected)&&tmp.size()==expected,"compressed data");
+                    part={tmp.data(),tmp.size()};
+                }
+                std::memcpy(bytesOut.data()+dst,part.data,expected);
+            }
+        };
+        // Async futures join before their input storage can leave scope,
+        // including on malformed input. The loader itself is the third worker.
+        std::future<void> helpers[2];
+        if(total>262144)for(size_t i=1;i<count&&i<=2;i++){
+            try{helpers[i-1]=std::async(std::launch::async,unpack);}
+            catch(const std::system_error&){break;}
+        }
+        unpack();
+        for(auto& helper:helpers)if(helper.valid())helper.get();
         Span doc{bytesOut.data(),bytesOut.size()};
         size_t n=doc.u(24);sectionCount+=n;
         require(n>0 && sectionCount<65536,"sections");
