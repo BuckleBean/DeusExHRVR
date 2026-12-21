@@ -37,7 +37,7 @@ static void newspaper(unsigned eye){
         grip.orientation={std::sin(.64f),0,0,std::cos(.64f)};
         CameraMath::Matrix page;
         assert(CameraMath::HandPageClipTransform(t,eye,grip,left,-.8f,-2.3f,.8f,.9f,.42f,
-            {-.0841f,-.049f,-.0279f},.015f,page));
+            {-.0841f,-.049f,-.0179f},.025f,page));
         auto movie=CameraMath::Rotation({0,0,0,1});
         movie.m[11]=-1;movie.m[15]=10635;
         auto projected=CameraMath::Multiply(movie,page);
@@ -177,6 +177,22 @@ int main(){
                 assert(std::abs(mapZ-(enabled?depth(hand,21):0.f))<1e-6f);
                 if(enabled){
                     assert(renderer.applyPanel(ctx.Get(),1-eye,panel)==WrongProjection);
+                    // A late e-reader needs the first mask clear only, even
+                    // if the game submits more of its colors afterward.
+                    auto readerClear=[&](unsigned tag,ID3D11DepthStencilView* view,UINT flags=3){
+                        pendingReaderMask=panel;
+                        const bool kept=renderer.preserveReader(tag,ctx.Get(),view,flags,1.f,0);
+                        assert(!pendingReaderMask.key.tag);
+                        return kept;
+                    };
+                    assert(!readerClear(key.tag+2,writable.Get()));
+                    assert(!readerClear(key.tag,view(z.Get(),1-eye,0).Get()));
+                    assert(!readerClear(key.tag,view(other.Get(),eye,0).Get()));
+                    assert(!readerClear(key.tag,writable.Get(),1));
+                    assert(renderer.needsReaderMask(panel));
+                    assert(readerClear(key.tag,writable.Get()));
+                    assert(!renderer.needsReaderMask(panel));
+                    assert(!readerClear(key.tag,writable.Get()));
                     PanelScope nested;assert(panel.result==Inactive);
                 }
             }
@@ -211,6 +227,6 @@ int main(){
         renderer.reset();assert(renderer.apply(ctx.Get(),1-eye,board)==NoPlayer);
     }
     renderer.reset();
-    puts("PASS tilted newspaper, both grips and eyes, perspective movie, 2 mm nearer and farther");
+    puts("PASS 20 mm pinch, both grips and eyes, perspective movie, 2 mm nearer and farther, one e-reader mask clear");
     puts("PASS WARP 32768 pixels, board and late panels, both eyes, front/behind, stencil, on/off, state restoration and rejection cases");
 }

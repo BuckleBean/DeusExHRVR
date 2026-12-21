@@ -168,12 +168,10 @@ std::atomic<bool> readerFist{true};
 // index finger (behind), the other fingers closed (InteractionCurl::Build pinch=true), and the corner
 // moves from the fist's thumb tip to the point between the two tips (readerPinchHold).
 std::atomic<bool> readerPinch{true};
-// [VR] ReaderPinchOverlapMm (default 10; 0 = off; 0-60). Mark, December 9: "I want 10mm to be default"
-// (after "Let's go with this. It gets us 95% there"). Began as a look test (Mark: "can I see it?", on
-// nudging the page toward the hand so it overlaps the pinching thumb). The page moves this many mm past
-// the pinch point toward the hand along its bottom edge and down along its side. The overlay
-// covers the thumb tip. Newspaper depth keeps the same contact and tests the actual distance.
-std::atomic<int> readerPinchOverlapMm{10};
+// Slide the held corner past the pinch point along both edges. Moving in the
+// plane keeps the page between the thumb and index finger at any grip angle.
+constexpr int defaultPinchOverlapMm=20;
+std::atomic<int> readerPinchOverlapMm{defaultPinchOverlapMm};
 // [VR] ReaderControlsOnBorder (default 1; 0 = the prompts where the game puts them): plan A's controls
 // strip (Mark, December 9: "proceed. Though scroll no longer does anything"). The newspaper's prompts
 // (legendManager_mc, authored mid-page at x 960, y 634) go just below the paper on the side away from the
@@ -221,9 +219,18 @@ std::atomic<bool> readerOnly{true},readerPage{true},readerNoScroll{true},readerL
 std::atomic<unsigned> readerNewsCm{42},readerDeviceCm{30};
 std::atomic<void*> readerController{};std::atomic<int> readerKind{}; // 1 e-reader, 2 newspaper
 std::atomic<uint64_t> readerOpenTick{};
-// Published by the controller hook. An odd tag cannot match a device session
-// (DeviceScreen::Mask). Zero keeps the previous overlay, including all IReaders.
-std::atomic<uint32_t> newsDepthTag{};
+// Both the game's readers and the independent pocket secretary use this
+// boundary. Publish only the opening number, never the game-thread owner.
+void BeginReaderDepth(uint64_t generation,int kind){
+    ReaderSession::depthTag=0;
+    wchar_t path[MAX_PATH]{};
+    const auto size=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,path,nullptr);
+    if(!size||size>=MAX_PATH)return;
+    readerPinchOverlapMm=int(GetPrivateProfileIntW(L"VR",L"ReaderPinchOverlapMm",defaultPinchOverlapMm,path));
+    const auto option=kind==2?L"ReaderNewsDepth":L"ReaderDeviceDepth";
+    if(GetPrivateProfileIntW(L"VR",option,1,path))
+        ReaderSession::depthTag=(uint32_t(generation)<<1)|1u;
+}
 ReaderSession::Owner readerSession; // game-thread identity; never published as a render pointer
 // The page in UI clip units (left, bottom, right, top); game thread writes, render thread reads.
 std::atomic<float> readerRect[4]{};
@@ -1844,7 +1851,7 @@ struct Snapshot {
     Transport::Pose menuAnchor{};
     bool menuAnchored{};
     uint32_t deviceTag{};
-    uint32_t newsTag{};
+    uint32_t readerTag{};
     uint64_t deviceFrame{};
     bool boardDepth{},panelDepth{};
     unsigned deviceScene{};
@@ -6014,7 +6021,10 @@ uint64_t IndependentPlace(void* owner,void* wrapper,bool left,uint64_t now){
     if(readerSession.state().source!=ReaderSession::Source::None||!readerInHand.load()||
         !HudIsolationCheck::LiveWrapper(wrapper))return 0;
     const auto generation=readerSession.open(ReaderSession::Source::Independent,owner,1,left,now);
-    if(generation){readerLeftHand=left;readerKind=1;readerOpenTick=now;readerController=nullptr;readerOpen=true;}
+    if(generation){
+        BeginReaderDepth(generation,1);
+        readerLeftHand=left;readerKind=1;readerOpenTick=now;readerController=nullptr;readerOpen=true;
+    }
     return generation;
 }
 bool IndependentPlacementUpdate(void* owner,void* wrapper,uint64_t generation){
@@ -6031,6 +6041,7 @@ void IndependentRemove(void* owner,void* wrapper,uint64_t generation,bool alive)
             HudIsolationCheck::Write(wrapper,"_root._y",y-readerPark);
     }
     if(ours){
+        ReaderSession::depthTag=0;
         readerParked=false;readerUnparkTick=0;readerOpen=false;readerController=nullptr;
         readerSession.close(ReaderSession::Source::Independent,owner,generation);
     }
@@ -8047,16 +8058,17 @@ void InstallInstanceBuffer(const wchar_t* path){
 #if defined(_M_IX86)
 // Reader draws can be submitted after DrawHook, using lastWorld. Match the
 // actual render interval, eye pose and opening even across quick close/reopen.
-DeviceBoardDepth::Key NewsDepthKey(const Snapshot& s){
-    if(!s.newsTag||s.newsTag!=newsDepthTag.load()||s.deviceTag||!s.active||!s.tracking.valid||
-       s.menuAnchored||s.immersiveScoped||scopeLensPass||!readerOpen||readerKind!=2||
+DeviceBoardDepth::Key ReaderDepthKey(const Snapshot& s){
+    if(!s.readerTag||s.readerTag!=ReaderSession::depthTag.load()||s.deviceTag||!s.active||!s.tracking.valid||
+       s.menuAnchored||s.immersiveScoped||scopeLensPass||!readerOpen||
        !readerInHand||!readerPage||!readerOnly||gameMenuOpen||wheelOpen)return {};
-    return {s.newsTag,frameId.load(),s.tracking.id};
+    return {s.readerTag,frameId.load(),s.tracking.id};
 }
 #endif
 void __fastcall RenderStateHook(void* self,void*) {
     SlowFrame::Detail::State cost(static_cast<unsigned char*>(self));
 #if defined(_M_IX86)
+    if(DeviceBoardDepth::pendingReaderMask.key.tag)DeviceBoardDepth::pendingReaderMask={};
     if(DevicePass::category!=DevicePass::Board)DeviceBoardDepth::scene.boardEye=0;
     DeviceBoardDepth::renderer.restore();
 #endif
@@ -8171,11 +8183,16 @@ void __fastcall RenderStateHook(void* self,void*) {
     if(uiDrawing&&uiSnapshot.panelDepth&&(DevicePass::category==DevicePass::Panel||DevicePass::category==DevicePass::Notice)&&
        uiSnapshot.deviceTag&&DeviceScreen::session.pointer()==uiSnapshot.deviceTag)
         boardResult=DeviceBoardDepth::renderer.applyPanel(menuBorderMask.TraceContext(),state[0x5ea]?0:1,DeviceBoardDepth::panel);
-    else if(uiDrawing&&uiReaderDraw&&uiSnapshot.newsTag){
+    else if(uiDrawing&&uiReaderDraw&&uiSnapshot.readerTag){
         const auto& page=DeviceBoardDepth::panel;
-        const auto key=NewsDepthKey(uiSnapshot);
-        if(key.tag&&key==page.key)
-            boardResult=DeviceBoardDepth::renderer.applyPanel(menuBorderMask.TraceContext(),state[0x5ea]?0:1,page);
+        const auto key=ReaderDepthKey(uiSnapshot);
+        if(key.tag&&key==page.key){
+            auto ctx=menuBorderMask.TraceContext();
+            boardResult=DeviceBoardDepth::renderer.applyPanel(ctx,state[0x5ea]?0:1,page);
+            if(boardResult==DeviceBoardDepth::Applied&&readerKind==1&&
+               DeviceBoardDepth::renderer.needsReaderMask(page)&&InterfaceRecorder::installClear(ctx))
+                DeviceBoardDepth::pendingReaderMask=page;
+        }
     }
     InterfaceRecorder::label(state[0x5ea]?0:1,shader,
         (uiDrawing?1u:0u)|(uiWheel?2u:0u)|(uiReaderDraw?4u:0u)|(uiHandTag?8u:0u)|
@@ -9523,7 +9540,7 @@ void* __fastcall CreateHook(void* self,void*,void* viewport,void* target,void* d
             }
             snapshot.tracking.leftGrip=live.leftGrip;
             snapshot.tracking.rightGrip=live.rightGrip;
-        }else snapshot.newsTag=newsDepthTag.load();
+        }else snapshot.readerTag=ReaderSession::depthTag.load();
     }
     alignas(16) unsigned char adjusted[0xf0];
     SceneTrace trace{};trace.event=1;trace.reason=1;
@@ -9714,13 +9731,14 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     DeviceStatus::Scope status(drawing.active&&drawing.deviceTag&&!scopeLensPass&&DeviceStatus::live());
 #if defined(_M_IX86)
     DevicePass::SceneScope passLog(drawing.active&&!scopeLensPass,drawing,static_cast<unsigned char*>(self)-4,pass);
+    DeviceBoardDepth::pendingReaderMask={};
     InterfaceRecorder::Scene interfaceScene(drawing.deviceScene,pass);
     DeviceBoardDepth::Key boardKey{};
     if(drawing.active&&!scopeLensPass&&(drawing.boardDepth||drawing.panelDepth)&&drawing.deviceTag&&drawing.tracking.valid&&
        drawing.deviceTag==DeviceScreen::session.pointer()&&
        (drawing.panelDepth||DeviceStatus::owners()==(1u<<unsigned(DeviceScreen::Page::Hacking))))
         boardKey={drawing.deviceTag,drawing.deviceFrame,drawing.tracking.id};
-    else if(drawing.newsTag)boardKey=NewsDepthKey(drawing);
+    else if(drawing.readerTag)boardKey=ReaderDepthKey(drawing);
     DeviceBoardDepth::Scope boardScope(boardKey,boardKey.tag&&drawing.deviceTag&&drawing.boardDepth&&
         DeviceBoardDepth::keepRequested.load(std::memory_order_relaxed));
 #endif
@@ -9795,7 +9813,7 @@ void __fastcall MatricesHook(void* self,void*) {
         anchored=uiSnapshot.tracking;anchored.head=uiSnapshot.menuAnchor;hudTracking=&anchored;
     }
     auto clipTransform=CameraMath::HudClipTransform(*hudTracking,eye,fullHud?1.f:hudSizePercent.load(std::memory_order_relaxed)/100.f);
-    bool devicePlane=false,newsPlane=false;
+    bool devicePlane=false,readerPlane=false;
     if(uiWheel){
         auto vp=CameraMath::Multiply(CameraMath::Load(state+0x480),source);
         CameraMath::Matrix plane{};
@@ -9861,7 +9879,7 @@ void __fastcall MatricesHook(void* self,void*) {
             if(CameraMath::HandPageClipTransform(t,eye,grip.pose,left,rect[0],rect[1],rect[2],rect[3],
                     cm/100.f,hold,readerHoldInset+overlap,sheet)){
                 clipTransform=sheet;
-                newsPlane=uiReaderDraw&&isolated&&uiSnapshot.newsTag;
+                readerPlane=uiReaderDraw&&isolated&&uiSnapshot.readerTag;
             }
         }
         // Held up in the fist: bottom edge 6 cm from the grip on the thumb's side (just above the
@@ -9987,10 +10005,10 @@ void __fastcall MatricesHook(void* self,void*) {
     }
     auto projected=CameraMath::Multiply(source,clipTransform);
 #if defined(_M_IX86)
-    if(uiReaderDraw&&uiSnapshot.newsTag){
-        const auto key=NewsDepthKey(uiSnapshot);
+    if(uiReaderDraw&&uiSnapshot.readerTag){
+        const auto key=ReaderDepthKey(uiSnapshot);
         DeviceBoardDepth::panel={key,eye,DeviceBoardDepth::NoPlane};
-        if(newsPlane&&key.tag)
+        if(readerPlane&&key.tag)
             DeviceBoardDepth::panel=DeviceBoardDepth::renderer.prepare(key,eye,uiSnapshot.scale,source.m,projected.m);
     }else if(uiSnapshot.panelDepth&&(DevicePass::category==DevicePass::Panel||DevicePass::category==DevicePass::Notice)){
         DeviceBoardDepth::panel={{},eye,DeviceBoardDepth::NoPlane};
@@ -10467,13 +10485,7 @@ void __cdecl NoteScreen(int index,void* self) {
             const auto now=GetTickCount64();
             const auto generation=readerSession.open(ReaderSession::Source::Controller,self,kind,left,now);
             if(generation){
-                newsDepthTag=0;
-                if(kind==2){
-                    wchar_t path[MAX_PATH]{};
-                    const auto size=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,path,nullptr);
-                    if(size&&size<MAX_PATH&&GetPrivateProfileIntW(L"VR",L"ReaderNewsDepth",1,path))
-                        newsDepthTag=(uint32_t(generation)<<1)|1u;
-                }
+                BeginReaderDepth(generation,kind);
                 readerLeftHand=left;readerKind=kind;readerOpenTick=now;readerController=self;
                 readerOpen=true;
                 if(kind==1)SecretaryExperiment::BoundaryRuntime::OrdinaryBook(true,self,generation,left);
@@ -10481,7 +10493,7 @@ void __cdecl NoteScreen(int index,void* self) {
         } else {
             const auto closing=readerSession.state();
             if(ReaderClosed(self)){
-                newsDepthTag=0;
+                ReaderSession::depthTag=0;
                 readerOpen=false;
                 if(closing.kind==1)SecretaryExperiment::BoundaryRuntime::OrdinaryBook(false,self,closing.generation,closing.left);
             }
@@ -11103,7 +11115,7 @@ void Install() {
     readerHidesCrosshair=GetPrivateProfileIntW(L"VR",L"ReaderHidesCrosshair",1,config)!=0;
     readerFist=GetPrivateProfileIntW(L"VR",L"ReaderFist",1,config)!=0;
     readerPinch=GetPrivateProfileIntW(L"VR",L"ReaderPinch",1,config)!=0;
-    readerPinchOverlapMm=int(GetPrivateProfileIntW(L"VR",L"ReaderPinchOverlapMm",10,config));
+    readerPinchOverlapMm=int(GetPrivateProfileIntW(L"VR",L"ReaderPinchOverlapMm",defaultPinchOverlapMm,config));
     readerControlsOnBorder=GetPrivateProfileIntW(L"VR",L"ReaderControlsOnBorder",1,config)!=0;
     readerOnly=GetPrivateProfileIntW(L"VR",L"ReaderOnly",1,config)!=0;
     readerPage=GetPrivateProfileIntW(L"VR",L"ReaderPage",1,config)!=0;
@@ -11280,6 +11292,9 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     completed.hitHaptics=hitHapticWord.load(std::memory_order_relaxed);
     scenes.Complete(frame);
     lastWorld={};
+#if defined(_M_IX86)
+    DeviceBoardDepth::pendingReaderMask={};
+#endif
     // Before the eye mask check, mode 2 means DrawHook saw different poses.
     if(DiagnosticOptions::hands&&(wheelOpen||(gameMenuOpen&&menuLivePending))&&completed.mode){
         if(completed.mode==2)++wheelMixedPoses;

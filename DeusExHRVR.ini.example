@@ -770,9 +770,11 @@ ReaderFist=1
 ReaderPinch=1
 ; Check hand depth on the held newspaper. 0 restores the overlay on the next opening.
 ReaderNewsDepth=1
+; E-books and pocket secretaries share this depth switch. 0 restores overlay order.
+ReaderDeviceDepth=1
 ; Slide the pinched page this many mm toward the hand (0-60).
 ; 0 = off: the corner stops at the thumb.
-ReaderPinchOverlapMm=10
+ReaderPinchOverlapMm=20
 ; The reader's button prompts sit just below the page, on the side away from the hand holding it, and
 ; the newspaper's Scroll prompt is hidden (it does nothing in the hand). 0 = where the game puts them.
 ReaderControlsOnBorder=1

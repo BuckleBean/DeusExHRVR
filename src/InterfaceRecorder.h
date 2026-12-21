@@ -3,6 +3,7 @@
 #include "SlowFrameDetail.h"
 #include "DevicePass.h"
 #include "DeviceBoardDepth.h"
+#include "ReaderSession.h"
 #include <atomic>
 #include <mutex>
 #include <tuple>
@@ -286,12 +287,15 @@ inline void details(Event& e,ID3D11UnorderedAccessView* v,const void*){e.color[0
 inline void details(Event& e,UINT x,UINT y,UINT z){e.count=x;e.instances=y;e.input[0]=z;}
 inline void details(Event& e,ID3D11Buffer* v,UINT offset){e.input[0]=token(v);e.count=offset;}
 inline void details(Event& e,ID3D11CommandList* list,BOOL restore){e.input[0]=token(list);e.count=restore;}
-// The recorder and the board must share the one immediate-context clear
+// The recorder, reader and board share the one immediate-context clear
 // hook. Apply the live rule before any capture gate, including lock misses.
 inline UINT boardClear(Context* c,ID3D11DepthStencilView* v,UINT& mask,FLOAT depth,UINT8 stencil){
     const UINT requested=mask;
     const auto& scene=DeviceBoardDepth::scene;
-    if(scene.boardEye&&scene.keep&&scene.key.tag==DeviceScreen::session.pointer()&&
+    if(DeviceBoardDepth::pendingReaderMask.key.tag&&
+       DeviceBoardDepth::renderer.preserveReader(ReaderSession::depthTag.load(),c,v,mask,depth,stencil))
+        mask=D3D11_CLEAR_STENCIL;
+    else if(scene.boardEye&&scene.keep&&scene.key.tag==DeviceScreen::session.pointer()&&
        DeviceStatus::owners()==(1u<<unsigned(DeviceScreen::Page::Hacking))&&
        DeviceBoardDepth::renderer.preserve(c,v,mask,depth,stencil))
         mask=D3D11_CLEAR_STENCIL;

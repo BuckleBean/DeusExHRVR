@@ -1,10 +1,14 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <limits>
 
 // Game-thread ownership. Render code must consume a copied presentation snapshot,
 // never this object or its owner pointer. Timestamps are not session identities.
 namespace ReaderSession {
+// The only reader identity shared with the depth and clear hooks. Zero is
+// inactive. An odd number cannot be a DeviceScreen tag (low eight bits zero).
+inline std::atomic<std::uint32_t> depthTag{};
 enum class Source { None, Controller, Independent };
 struct State {
     Source source=Source::None;

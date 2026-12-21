@@ -43,6 +43,8 @@ struct Panel {
     Result result{Inactive};
 };
 inline thread_local Panel panel{};
+// Can span two primitives, even for a late movie outside the world scope.
+inline thread_local Panel pendingReaderMask{};
 struct PanelScope {
     Panel saved=panel;
     PanelScope(){panel={};}
@@ -114,6 +116,7 @@ class Renderer {
         Surface surface;
         D3D11_VIEWPORT viewport;
         ID3D11DeviceContext* context;
+        bool readerCleared{};
     } player[2]{};
     struct Entry {ComPtr<ID3D11DepthStencilState> native,test;};
     Entry cache[4]{};
@@ -144,6 +147,7 @@ public:
     }
     void reset(){
         restore();
+        pendingReaderMask={};
         scene.boardEye=0;
         for(auto& s:player)s={};
         for(auto& e:cache)e={};
@@ -197,15 +201,36 @@ public:
     // The clear view may be different from the draw's read-only view.
     bool preserve(ID3D11DeviceContext* ctx,ID3D11DepthStencilView* view,
                   UINT flags,FLOAT depth,UINT8 stencil) const {
-        if(!scene.keep||!scene.boardEye||scene.boardEye>2||!scene.key.tag||!view||
+        return scene.keep&&scene.boardEye&&scene.boardEye<=2&&
+            matchesClear(scene.key,scene.boardEye-1,ctx,view,flags,depth,stencil);
+    }
+    // The book clears both depth and stencil before its text mask. Only the
+    // first matching reset after a depth-tested reader draw needs protection.
+    bool needsReaderMask(const Panel& p) const {
+        return p.result==Applied&&p.eye<2&&player[p.eye].key==p.key&&!player[p.eye].readerCleared;
+    }
+    bool preserveReader(uint32_t liveTag,ID3D11DeviceContext* ctx,ID3D11DepthStencilView* view,
+                        UINT flags,FLOAT depth,UINT8 stencil){
+        const auto p=pendingReaderMask;
+        pendingReaderMask={};
+        if(p.key.tag!=liveTag||!needsReaderMask(p)||
+           !matchesClear(p.key,p.eye,ctx,view,flags,depth,stencil))return false;
+        player[p.eye].readerCleared=true;
+        return true;
+    }
+private:
+    bool matchesClear(Key key,unsigned eye,ID3D11DeviceContext* ctx,ID3D11DepthStencilView* view,
+                      UINT flags,FLOAT depth,UINT8 stencil) const {
+        if(!key.tag||!view||
            flags!=(D3D11_CLEAR_DEPTH|D3D11_CLEAR_STENCIL)||depth!=1.f||stencil)return false;
-        const auto& s=player[scene.boardEye-1];
-        if(s.context!=ctx||s.key!=scene.key)return false;
+        const auto& s=player[eye];
+        if(s.context!=ctx||s.key!=key)return false;
         D3D11_DEPTH_STENCIL_VIEW_DESC desc{};view->GetDesc(&desc);
         if(desc.Flags!=0&&desc.Flags!=D3D11_DSV_READ_ONLY_DEPTH)return false;
         Surface target{};
         return target.view(view,desc.Flags)&&target==s.surface;
     }
+public:
     Result applyPanel(ID3D11DeviceContext* ctx,unsigned eye,const Panel& p){
         if(p.result!=Applied)return p.result;
         if(eye!=p.eye)return WrongProjection;

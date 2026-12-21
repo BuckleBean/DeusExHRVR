@@ -95,12 +95,13 @@ def report(folder,pid,out=None):
             print(name,'reason',h[6],'flags/pages',h[20:22],'at',h[11],'ms, events',len(draws),
                   'lost/contended',h[14],h[19],'strips/light/skipped/status',h[15],h[26],h[16],h[17],
                   'darkened rows',sum(bool(r['darker']) for r in draws),dict(count))
-            if h[6] in (50,51):
+            if h[7]&64:
+                kind='newspaper' if h[7]&512 else 'reader'
                 for eye in (1,2):
-                    pages=[r for r in draws if r['category']=='newspaper' and r['eye']==eye]
+                    pages=[r for r in draws if r['category']==kind and r['eye']==eye]
                     outcome=Counter(DEPTH[r['decision']] if r['decision']<len(DEPTH) else 'unknown'
                                     for r in pages if r['blend']&7)
-                    print('  newspaper eye',eye,'color depth',dict(outcome),
+                    print(' ',kind,'eye',eye,'color depth',dict(outcome),
                           'non-color',sum(not (r['blend']&7) for r in pages))
             if h[28] or h[29] or any(r['op']==53 and r['count'] for r in draws):
                 kept=[r for r in draws if r['op']==53 and r['decision']==1]
