@@ -93,7 +93,9 @@ unsigned recenterCount{};void Recenter(){++recenterCount;}
 XINPUT_GAMEPAD physical{};
 DWORD WINAPI RealGet(DWORD,XINPUT_STATE* s){*s={};s->Gamepad=physical;return ERROR_SUCCESS;}
 bool ReadVR(XINPUT_GAMEPAD& pad){XINPUT_GAMEPAD physicalSample{};return GamepadBridge::Read(pad,physicalSample,false);}
+#include "KeypadTouchChecks.inl"
 int wmain(int argc,wchar_t** argv) {
+    CheckKeypadTouch();
     EngineCamera::scale.Request(300);EngineCamera::scale.BeginCamera();
     assert(argc==2);std::filesystem::path dir=argv[1];std::filesystem::create_directories(dir);
     auto path=std::filesystem::absolute(dir/L"bridge-test.ini");

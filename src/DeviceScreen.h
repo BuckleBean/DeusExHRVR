@@ -16,7 +16,13 @@ inline constexpr uint32_t Mask=0xffffff00u;
 // A tracked miss is distinct from a missing/stale sample. Only the former
 // can start a controller trigger press. These bits never change page identity.
 inline constexpr uint32_t Surface=4,Hit=8,Miss=16,Board=32,Pad=64;
+// Companion acknowledgement on the same route, independent of right ray hit.
+inline constexpr uint32_t TouchReady=128;
 inline uint32_t route(uint32_t flags){return flags&(Mask|Surface);}
+inline uint32_t touchPermission(uint32_t flags,uint32_t pictureRoute,bool focused,float trigger){
+    return focused&&(flags&Surface)&&!(flags&Board)&&(flags&Mask)&&
+        route(flags)==pictureRoute&&trigger<.05f?TouchReady:0;
+}
 inline bool contact(uint32_t flags){return (flags&(Surface|Hit))==(Surface|Hit);}
 inline uint32_t tag(uint32_t flags){return flags&Mask;}
 inline bool matches(uint32_t menu,uint32_t picture){

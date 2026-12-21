@@ -711,6 +711,20 @@ controls. The saved code appears beside the keys. Hacking uses its own board.
 Set `DeviceKeypadSurface=0` to return to the previous floating keypad and
 pointer on the next visit. Requires DeviceSurface and DeviceLiveView.
 
+**Keypad touch prototype** (`[VR] DeviceKeypadTouch=1`, default). Open a wall
+keypad as usual. Bring either controller close, point Jensen's index finger
+at a key to highlight it and tap the glass. Pull back about 2 cm between
+taps, including repeated digits. No grip or trigger press is needed. Aim
+and RT still work, as do the usual controller controls. Move your hand
+away from the keys to return to pointing. The game handles the code,
+Backspace and Close. Terminals, alarms and hacking are unchanged.
+
+Set `DeviceKeypadTouch=0` to turn touch off or `DeviceKeypadHaptics=0` to
+disable just the brief tap vibration. Both apply on the next device visit.
+Uses the controller-driven hands and the normal terminal cursor. Requires
+DeviceKeypadSurface, DeviceHands, ControllerHandsInteractCurl, HandGripClose,
+TerminalPointer and MenuPointerCursor. Reach depends on your position.
+
 **Alarm panels** (`[VR] DeviceAlarmSurface=1`, default). Active and inactive
 panels stay on the wall. Aim the right controller and press RT or use the
 usual controller buttons. The game decides when you can reset, disable or

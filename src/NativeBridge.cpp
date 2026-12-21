@@ -438,6 +438,8 @@ struct Bridge {
             if(route!=DeviceScreen::route(m.pointerEligible)||
                ((route&DeviceScreen::Surface)&&(!gameMenu||!DeviceScreen::contact(m.pointerEligible))))
                 m.pointerActive=m.pointerDown=0;
+            m.pointerEligible=(m.pointerEligible&~DeviceScreen::TouchReady)|
+                DeviceScreen::touchPermission(m.pointerEligible,route,gameMenu&&devicePicture,controller.raw.rightTrigger);
             m.cursorRequest=cursorWanted?cursorEpoch:0;
             Transport::UnlockMenu(trackingChannel);
         }

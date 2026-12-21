@@ -101,6 +101,7 @@
 #include "FullBodyTrace.h"
 #include "BodyRender.h"
 #include "InteractionCurl.h"
+#include "KeypadTouch.h"
 #include "GamepadBridge.h"
 #include "MuzzleQueryDiagnostic.h"
 #include "HandWeaponMotionDiagnostic.h"
@@ -6347,6 +6348,7 @@ void EndDeviceViewLocked(){
     DeviceBoardDepth::keepRequested=false;
 #endif
     DeviceSurface::reset(false,deviceRender.hideOutgoing,GetTickCount64());
+    KeypadTouch::enabled=false;
     if(DeviceTrace::live())DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1]);
     if(DiagnosticOptions::hands){
         FILE* f{};
@@ -6389,6 +6391,9 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             DeviceSurface::keypadEnabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceKeypadSurface",1,path);
             DeviceLogger::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceNotifications",1,path);
             deviceRender.hands=base&&GetPrivateProfileIntW(L"VR",L"DeviceHands",1,path)&&DeviceHands::install();
+            KeypadTouch::enabled=DeviceSurface::keypadEnabled&&deviceRender.hands&&controllerHandsInteractCurl&&
+                handGripClose&&GetPrivateProfileIntW(L"VR",L"DeviceKeypadTouch",1,path);
+            KeypadTouch::haptics=KeypadTouch::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceKeypadHaptics",1,path);
             deviceRender.selective=GetPrivateProfileIntW(L"VR",L"DeviceSelectiveHands",1,path)!=0;
             deviceRender.boardDepth=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceBoardDepth",1,path)!=0;
             DeviceBoardDepth::keepRequested=deviceRender.boardDepth&&GetPrivateProfileIntW(L"VR",L"DeviceKeepBoardDepth",1,path)!=0;
@@ -6834,6 +6839,7 @@ void LeftHandedSummary() {
 bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n) {
     SlowFrame::Span handTime(SlowFrame::Hand,frameId.load(),0,!wheelHandDrawing);
     CameraMath::Matrix target{},leftTarget{};bool leftValid=false;uint32_t gripBits{};
+    unsigned touchTag{};uint64_t touchTick{};
     const bool wheel=wheelHandDrawing;
 #if defined(_M_IX86)
     BodyView::Input body{};
@@ -6854,6 +6860,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         if(controllerHandsLeft.load())leftValid=
             ModelHandAlignment::GripTarget(tracking,now,current.controllerBase,reference,current.scale,leftTarget,true);
         gripBits=tracking.reserved;
+        if(device&&KeypadTouch::enabled){touchTag=wheelSample.camera.deviceTag;touchTick=tracking.tick;}
 #if defined(_M_IX86)
         if(BodyView::mode.load()&&leftValid&&activeCameraIsPlayer.load()&&!holdingPlayerBase&&
            !handsAsideForScope.load()&&!handsSuspendedByMode.load()&&!handsFarFromBody.load()&&
@@ -6997,6 +7004,8 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         // skip the frame instead (the caller hides the hands).
         if(!mirroredPose){if(DiagnosticOptions::hands)++modelHandBadTransform;return false;}
     }
+    if(touchTag)KeypadTouch::pose(touchTag,touchTick,leftMoved?gripBits:gripBits&~Transport::LeftTracked,
+        handDrawScale,palette,n,curl,leftCurl);
     HandOnlyGeometry::Activate(uintptr_t(data),frameId.load(),plan,palette[130].m,leftMoved);
 #if defined(_M_IX86)
     if(plan->human&&(!leftMoved||!body.owner))
@@ -11382,6 +11391,9 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
         // Only while the camera code keeps asking, so a menu or stall can never leave it dark.
         const auto tick=takedownDarkTick.load(std::memory_order_relaxed);const auto nowMs=GetTickCount64();
         completed.markerReserved=tick&&nowMs>=tick&&nowMs-tick<300?takedownDarkness.load(std::memory_order_relaxed):0u;
+    }
+    if(auto taps=KeypadTouch::pulses.exchange(0,std::memory_order_relaxed)){
+        for(int i=0;i<2;i++)if(taps&(1u<<i))HitHapticPulse(i,.16f);
     }
     completed.hitHaptics=hitHapticWord.load(std::memory_order_relaxed);
     scenes.Complete(frame);

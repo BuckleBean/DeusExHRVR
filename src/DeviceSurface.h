@@ -98,8 +98,8 @@ inline void monitorAxes(const float* pos,const float* angles,float* axes){
 }
 // Meshes 11460 and 9619 have the same square display. The face is in
 // local XY. Fit the full UV span, including the inset around the artwork.
-// Only secondary panels use these axes. Native code textures and hits
-// stay on the game's mesh even if the attachment pose is unavailable.
+// Secondary panels and keypad fingertips use these axes. Native code textures
+// and controller hits stay on the game's mesh.
 // Alarm mesh 25224 is taller and farther forward. Its 512 x 625
 // artwork occupies a 512 square texture. The game maps UVs to artwork.
 inline bool smallAxes(const float* m,float* axes,unsigned resource=9622){
@@ -222,7 +222,7 @@ inline Contact board(const float* axes,const Ray& r){
     return hit.valid()?hit:Contact{};
 }
 
-struct Sample {Source source{};Contact hit{};uint64_t tick{};};
+struct Sample {Source source{};Contact hit{};uint64_t tick{};bool finger{},delivered{};};
 inline std::atomic<bool> enabled{};
 inline std::mutex guard;
 inline Source page,alarmBackdrop;
@@ -296,7 +296,7 @@ inline Source current(unsigned tag,uint64_t now,bool texturePass=false){
 inline void track(const Aim& a){
     std::lock_guard lock(guard);
     aim=a;
-    if(!a.tag){latest={};driven={};}
+    if(!a.tag){latest={};if(!driven.finger)driven={};}
 }
 inline Aim pointing(const Source& s,uint64_t now){
     std::lock_guard lock(guard);
@@ -308,11 +308,16 @@ inline Aim pointing(const Source& s,uint64_t now){
 inline Contact publish(const Source& s,const Aim& a,Contact hit,uint64_t now){
     std::lock_guard lock(guard);
     if(s.displayOnly||!same(s,page)||!enabled||s.tag!=DeviceScreen::session.pointer())return {};
-    if(a.tag!=s.tag||aim.tag!=s.tag||!recent(a.tick,now)){
-        latest={};driven={};return {};
+    const bool tracked=a.tag==s.tag&&aim.tag==s.tag&&recent(a.tick,now);
+    latest=tracked?Sample{s,hit,a.tick}:Sample{};
+    // Keep sampling the ray during touch, including misses. A left finger
+    // never needs the right controller to be aimed at the keypad.
+    if(driven.finger){
+        if(s.resource!=9622||!same(driven.source,s)||!recent(driven.tick,now))return {};
+        driven.delivered=true;
+        return driven.hit;
     }
-    latest={s,hit,a.tick};
-    if(!hit.valid()){driven={};return {};}
+    if(!tracked||!hit.valid()){driven={};return {};}
     return same(driven.source,s)&&recent(driven.tick,now)?driven.hit:Contact{};
 }
 inline unsigned request(unsigned tag,uint64_t now,Sample& sample){
@@ -331,6 +336,7 @@ inline unsigned request(unsigned tag,uint64_t now,Sample& sample){
 }
 inline void engage(const Sample& s,bool active){
     std::lock_guard lock(guard);
-    driven=active&&s.hit.valid()&&same(page,s.source)&&same(page,latest.source)?s:Sample{};
+    driven=active&&s.hit.valid()&&same(page,s.source)&&
+        (s.finger?page.resource==9622&&page.meshPose&&!page.displayOnly:same(page,latest.source))?s:Sample{};
 }
 }

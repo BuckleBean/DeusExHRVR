@@ -1,0 +1,136 @@
+#pragma once
+#include "DeviceSurface.h"
+#include "InteractionCurl.h"
+
+// Only the native wall keypad. A touch is another source for the single
+// foreground cursor. The game owns the button shapes, rollover and click.
+namespace KeypadTouch {
+using DeviceSurface::Contact;
+using DeviceSurface::Source;
+using DeviceSurface::Sample;
+using CameraMath::Matrix;
+inline std::atomic<bool> enabled{},haptics{};
+inline std::atomic<unsigned> pulses{};
+inline bool keypad(const Source& s){
+    return s.tag&&s.wrapper&&s.resource==9622&&s.kind==DeviceSurface::Kind::Monitor&&
+        s.meshPose&&!s.displayOnly;
+}
+struct Tip {
+    Contact hit{};
+    float depth{}; // metres in front of the glass
+    bool keys()const{
+        return hit.valid()&&hit.x>=.16f&&hit.x<=.84f&&hit.y>=.33f&&hit.y<=.975f;
+    }
+};
+struct Frame {Source source{};uint64_t tick{};Tip tips[2]{};};
+inline Frame latest; // guarded with DeviceSurface::guard
+
+// Work in world coordinates after the handedness mirror, like the skin.
+inline Tip project(const Source& s,const Matrix& skin,const ModelHandAlignment::V& bind,float scale){
+    using DeviceSurface::dot;
+    const auto a=s.axes,u=a+4,v=a+8,m=skin.m;
+    const float n[]={u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};
+    const float uu=dot(u,u),vv=dot(v,v),len=std::sqrt(dot(n,n));
+    if(!(scale>0&&std::isfinite(scale)&&len>0))return {};
+    float delta[3];
+    for(int j=0;j<3;++j)delta[j]=(m[12+j]-a[j])+float(bind[0]*m[j]+bind[1]*m[4+j]+bind[2]*m[8+j]);
+    return {{.5f+.5f*dot(delta,u)/uu,.5f-.5f*dot(delta,v)/vv,0},dot(delta,n)/(len*scale)};
+}
+inline Tip point(const Source& s,Matrix* palette,unsigned count,const InteractionCurl::Definition& grip,
+                 bool left,float scale){
+    if(!palette||!grip.valid||grip.palm!=(left?101u:130u)||(count!=162&&count!=223))return {};
+    const auto& palm=palette[grip.palm];
+    // Distal index vertex, shared by the 162 and 223 bone meshes.
+    const ModelHandAlignment::V vertex{left?251.29735:-251.29735,-41.08890,370.69217};
+    const auto rest=project(s,palm,vertex,scale);
+    if(!(rest.depth>-.065f&&rest.depth<.12f&&rest.hit.x>-.15f&&rest.hit.x<1.15f&&
+         rest.hit.y>.1f&&rest.hit.y<1.15f))return {};
+    // Reject a hand approaching backwards or edge-on. Use the knuckle's
+    // actual distance from the glass for the native contact query.
+    const float distance=project(s,palm,grip.pivots[10],scale).depth*scale;
+    if(!(distance-rest.depth*scale>5.f))return {};
+    auto pointing=grip;
+    for(int i=9;i<=11;i++)pointing.target[i]={0,0,0,1};
+    const float amount=std::min(1.f,(.12f-rest.depth)/.04f);
+    if(!InteractionCurl::Apply(palette,count,pointing,amount)||amount<1.f)return {};
+    auto tip=project(s,palette[grip.palm+12],vertex,scale);
+    tip.hit.distance=distance;
+    return tip;
+}
+inline void pose(unsigned tag,uint64_t tick,unsigned tracked,float scale,Matrix* palette,unsigned count,
+                 const InteractionCurl::Definition& right,const InteractionCurl::Definition& left){
+    const auto now=GetTickCount64();
+    const auto s=DeviceSurface::current(tag,now);
+    if(!keypad(s)||!DeviceSurface::recent(tick,now))return;
+    Frame frame{s,tick};
+    if(tracked&Transport::HeadTracked){
+        if(tracked&Transport::RightTracked)frame.tips[0]=point(s,palette,count,right,false,scale);
+        if(tracked&Transport::LeftTracked)frame.tips[1]=point(s,palette,count,left,true,scale);
+    }
+    std::lock_guard lock(DeviceSurface::guard);
+    if(DeviceSurface::same(s,DeviceSurface::page))latest=frame;
+}
+
+struct Action {Sample sample{};int hand{-1};bool down{};};
+struct State {
+    Source source{};
+    Tip last[2]{};
+    bool armed[2]{},yielded[2]{};
+    int owner{-1};
+    enum Phase {Hover,Waiting,Release} phase{};
+    Sample pinned{};
+    uint64_t tick{};
+    Action step(const Frame& f,uint64_t now,bool delivered,bool allow=true){
+        if(!keypad(f.source)||!DeviceSurface::recent(f.tick,now)){*this={};return {};}
+        if(!DeviceSurface::same(source,f.source)||!DeviceSurface::recent(tick,now)){
+            *this={};source=f.source;
+        }
+        tick=f.tick;
+        int first=-1,nearest=-1;
+        constexpr float press=.002f,rearm=.016f,hover=.035f;
+        for(int i=0;i<2;i++){
+            const auto& t=f.tips[i];
+            if(!t.keys()||t.depth>hover)yielded[i]=false;
+            else if(!allow)yielded[i]=true;
+            if(!allow||!t.keys()||yielded[i]){armed[i]=false;last[i]={};continue;}
+            if(t.depth>=rearm)armed[i]=true;
+            if(t.depth<=press){
+                if(armed[i]&&last[i].depth>press&&last[i].depth-t.depth<.065f&&
+                   std::hypot(t.hit.x-last[i].hit.x,t.hit.y-last[i].hit.y)<.18f&&
+                   (first<0||i==owner))first=i;
+                armed[i]=false; // consume both crossings, never queue the second
+            }
+            last[i]=t;
+            if(t.depth<=hover&&(armed[i]||i==owner)&&
+               (nearest<0||t.depth-(i==owner?.006f:0.f)<f.tips[nearest].depth-(nearest==owner?.006f:0.f)))nearest=i;
+        }
+        if(!allow){phase=Hover;owner=-1;return {};}
+        if(phase!=Hover){
+            // Hold the crossing position through button-up. A click can only
+            // follow an actual native query at these exact coordinates.
+            if(!DeviceSurface::recent(pinned.tick,now)||!f.tips[owner].hit.valid()){
+                *this={};return {};
+            }
+            if(phase==Release){phase=Hover;return {pinned,owner,false};}
+            if(delivered)phase=Release;
+            return {pinned,owner,delivered};
+        }
+        owner=first>=0?first:nearest;
+        if(owner<0)return {};
+        Sample sample{source,f.tips[owner].hit,f.tick,true};
+        if(first>=0){pinned=sample;phase=Waiting;}
+        return {sample,owner,false};
+    }
+};
+inline State gesture; // only under GamepadBridge's menu lock
+inline Action read(unsigned tag,uint64_t now,bool allow){
+    if(!tag||!enabled){gesture={};return {};}
+    std::lock_guard lock(DeviceSurface::guard);
+    const auto& page=DeviceSurface::page;
+    const auto& driven=DeviceSurface::driven;
+    if(tag!=page.tag||tag!=DeviceScreen::session.pointer()||!DeviceSurface::recent(page.tick,now)||
+       !DeviceSurface::same(page,latest.source)){gesture={};return {};}
+    return gesture.step(latest,now,driven.finger&&driven.delivered&&driven.tick==gesture.pinned.tick&&
+        driven.hit.x==gesture.pinned.hit.x&&driven.hit.y==gesture.pinned.hit.y,allow);
+}
+}

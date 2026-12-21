@@ -43,7 +43,7 @@ struct CursorState {
     // x,y: 0-1 on the game image; px,py: the cursor position in screen pixels; padInput: controller
     // navigation since the last call; deadZone: how far (0-1 of the image) a still pointer may drift.
     template<class Place,class Nudge,class Button>
-    void Update(bool active,bool pressed,float x,float y,LONG px,LONG py,bool padInput,float deadZone,Place place,Nudge nudge,Button button,bool coexist=false,bool holdAB=false) {
+    void Update(bool active,bool pressed,float x,float y,LONG px,LONG py,bool padInput,float deadZone,Place place,Nudge nudge,Button button,bool coexist=false,bool holdAB=false,bool finger=false) {
         if(!active){armed=false;positioned=false;engaged=false;anchored=false;if(down&&button(MOUSEEVENTF_LEFTUP))down=false;return;}
         if(!pressed)armed=true;
         const bool want=pressed&&armed;
@@ -57,7 +57,7 @@ struct CursorState {
             return;
         }
         if(!anchored){anchorX=x;anchorY=y;anchored=true;}
-        if(!engaged&&(want||std::hypot(x-anchorX,y-anchorY)>deadZone)) {
+        if(!engaged&&(finger||want||std::hypot(x-anchorX,y-anchorY)>deadZone)) {
             if(!place(px,py))return;
             lastX=px;lastY=py;positioned=true;
             if(!want&&!nudge())return; // a click's own button report selects the mouse
@@ -67,7 +67,7 @@ struct CursorState {
         if(!positioned||px!=lastX||py!=lastY){if(place(px,py)){lastX=px;lastY=py;positioned=true;}}
         // Never start a coexistence click at an old cursor location if placement
         // failed. Releases must still pass through, including after focus loss.
-        if(coexist&&want&&!down&&(!positioned||px!=lastX||py!=lastY))return;
+        if((coexist||finger)&&want&&!down&&(!positioned||px!=lastX||py!=lastY))return;
         if(want!=down&&button(want?MOUSEEVENTF_LEFTDOWN:MOUSEEVENTF_LEFTUP))down=want;
     }
 };
@@ -77,7 +77,7 @@ inline std::atomic<uint64_t> padInputTick{}; // last controller navigation (Game
 inline uint64_t padSeen{};
 // For MenuFacingLog: mouse moves this pointer has sent, and their path in 1/100 of the screen width.
 inline std::atomic<uint32_t> sentMoves{},sentPath{};inline LONG pathX{-1},pathY{-1};
-inline void Update(const Transport::MenuState& m,bool eligible,uint64_t now,bool holdAB=false) {
+inline void Update(const Transport::MenuState& m,bool eligible,uint64_t now,bool holdAB=false,bool finger=false) {
     HWND window=GetForegroundWindow();DWORD pid{};GetWindowThreadProcessId(window,&pid);
     bool active=eligible&&Transport::Fresh(m.hostTick,now)&&m.pointerActive&&pid==GetCurrentProcessId();
     RECT client{};POINT origin{};LONG x{},y{};
@@ -98,7 +98,7 @@ inline void Update(const Transport::MenuState& m,bool eligible,uint64_t now,bool
         cursorState.Update(active,m.pointerDown!=0,m.pointerX,m.pointerY,px,py,padInput,deadZone,
             [](LONG cx,LONG cy){return SetCursorPos(cx,cy)!=0;},
             [&]{const bool ok=send(6,0,MOUSEEVENTF_MOVE)&&send(-6,0,MOUSEEVENTF_MOVE);if(ok)sentMoves+=2;return ok;},
-            [&](DWORD flags){return send(0,0,flags);},TerminalKeyboard::cursorLease.active(now),holdAB);
+            [&](DWORD flags){return send(0,0,flags);},TerminalKeyboard::cursorLease.active(now),holdAB,finger);
         if(state.down){state.Update(false,false,0,0,[&](LONG,LONG,DWORD f){return send(0,0,f);});}
         return;
     }

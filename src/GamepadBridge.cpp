@@ -20,6 +20,7 @@
 #include "GameMenuPointer.h"
 #include "DeviceScreen.h"
 #include "DeviceSurface.h"
+#include "KeypadTouch.h"
 #include "DeviceTrace.h"
 #include "ThrowAim.h"
 #include "HandHitSound.h"
@@ -932,6 +933,7 @@ void SetChannel(Transport::Header* header) {
     std::lock_guard lock(guard);
     NativeMenuPointer::Update({},false,GetTickCount64());
     DeviceSurface::engage({},false);
+    KeypadTouch::gesture={};
     if(!configured) {
         GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,configPath,nullptr);
         independentInputEnabled=GetPrivateProfileIntW(L"VR",L"PocketSecretaryIndependentExperiment",0,configPath)!=0||
@@ -962,6 +964,7 @@ void MenuTick(unsigned screenReasons) {
     if(screenReasons)augDelivery.block();
     if(!Transport::LockMenu(channel)){
         DeviceSurface::engage({},false);
+        KeypadTouch::gesture={};
         NativeMenuPointer::Update({},false,GetTickCount64());return;
     }
     auto& m=channel->menu;auto now=GetTickCount64();
@@ -971,6 +974,7 @@ void MenuTick(unsigned screenReasons) {
     if(DeviceTrace::live())DeviceTrace::pointer(m.pointerEligible,m.pointerActive,m.pointerDown,m.pointerX,m.pointerY,
         unsigned(now-m.hostTick),screenReasons);
     const auto previousDevice=DeviceScreen::route(m.pointerEligible);
+    const auto ready=m.pointerEligible&DeviceScreen::TouchReady;
     const auto device=terminalPointer&&screenReasons==1u?DeviceScreen::session.pointer():0u;
     DeviceSurface::Sample sample{};
     const auto surface=DeviceSurface::request(device,now,sample);
@@ -985,6 +989,7 @@ void MenuTick(unsigned screenReasons) {
     m.pointerEligible=(SettingsMenu::PointerEligible(screenReasons)&&(terminalPointer||!(screenReasons&1u))?GameMenuPointer::FlatScreen:0u)|
         (gameMenuPointer&&GameMenuPointer::Eligible(screenReasons)?GameMenuPointer::InGameMenu:0u)|device|surface|
         (boardPad?DeviceScreen::Pad:0u);
+    if(DeviceScreen::route(m.pointerEligible)==previousDevice)m.pointerEligible|=ready;
     if(DeviceScreen::route(m.pointerEligible)!=previousDevice||(surface&&!DeviceScreen::contact(surface)))
         m.pointerActive=m.pointerDown=0;
     m.dialogue=EngineCamera::DialogueEnabled();m.dialogueAvailable=EngineCamera::DialogueAvailable();
@@ -1150,12 +1155,31 @@ void MenuTick(unsigned screenReasons) {
     }
     auto pointer=m;
     Transport::UnlockMenu(channel);
+    const bool holdAB=MenuABHeld(now);
+    const bool releasing=KeypadTouch::gesture.phase==KeypadTouch::State::Release;
+    const auto& cursor=NativeMenuPointer::cursorState;
+    const auto touch=KeypadTouch::read(device,now,(pointer.pointerEligible&DeviceScreen::TouchReady)&&
+        !pointer.blocked&&!pointer.pointerDown&&DeviceSurface::recent(pointer.hostTick,now)&&
+        NativeMenuPointer::cursorMode&&(!cursor.down||releasing)&&!holdAB&&
+        NativeMenuPointer::padInputTick.load()==NativeMenuPointer::padSeen);
+    const bool finger=touch.hand>=0;
+    if(finger){
+        sample=touch.sample;
+        pointer.pointerActive=1;pointer.pointerDown=touch.down;
+    }else if(releasing&&cursor.down){
+        // An interrupted tap still owes a button up. Never transfer its
+        // button hold to a different key, ray or page.
+        pointer.pointerActive=pointer.pointerDown=0;
+    }
     if(surface){
         pointer.pointerX=sample.hit.x;pointer.pointerY=sample.hit.y;
         if(device!=DeviceScreen::session.pointer())pointer.pointerActive=pointer.pointerDown=0;
     }
     if(!pointer.pointerEligible)menuABTick=0;
-    NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now,MenuABHeld(now));
+    NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now,holdAB,finger);
+    if(finger&&!cursor.engaged)KeypadTouch::gesture={};
+    if(finger&&touch.down&&cursor.down&&KeypadTouch::haptics)
+        KeypadTouch::pulses.fetch_or(1u<<touch.hand,std::memory_order_relaxed);
     if(DeviceSurface::enabled)DeviceSurface::engage(sample,pointer.pointerActive&&
         (NativeMenuPointer::cursorMode?NativeMenuPointer::cursorState.engaged:NativeMenuPointer::state.positioned));
 }
