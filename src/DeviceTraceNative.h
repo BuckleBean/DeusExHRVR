@@ -142,12 +142,13 @@ inline void observeMovie(void* movie,const Origin& o){
     if(!serial||kind==DeviceSurface::Kind::Other)return;
     Source s{serial,o.wrapper,o.resource,kind,GetTickCount64()};
     if(kind==DeviceSurface::Kind::Monitor){
+        s.displayOnly=s.resource==alarmMovie&&!(o.flags&16u);
         const auto component=link(movie,0x2f8);
         if(!monitor(component,movie))return;
         const auto instance=link(link(component,8),8);
         float pos[3],angles[3];
         if(read(instance,0x20,pos,sizeof pos)&&read(instance,0x30,angles,sizeof angles)){
-            if(smallDisplay(s.resource))smallInstance(pos,angles,s.axes);
+            if(smallDisplay(s.resource))smallInstance(pos,angles,s.axes,s.resource);
             else monitorAxes(pos,angles,s.axes);
         }
     }else if(!read(movie,0x1c0,s.axes,sizeof s.axes)||!(s.axes[3]==1&&s.axes[7]>0&&s.axes[11]>0))return;
@@ -304,7 +305,7 @@ inline unsigned __fastcall surfaceHook(void* self,void*,float* x,float* y,float*
     const auto s=sourceFor(movie,DeviceSurface::Kind::Monitor);
     Query request{};
     auto previous=query;
-    if(s.tag&&link(movie,0x2f8)==self&&monitor(self,movie)){
+    if(s.tag&&!s.displayOnly&&link(movie,0x2f8)==self&&monitor(self,movie)){
         request.aim=DeviceSurface::pointing(s,GetTickCount64());
         if(DeviceSurface::smallDisplay(s.resource))request.display=s;
         if(request.aim.tag||request.display.tag)request.drawable=link(self,8);

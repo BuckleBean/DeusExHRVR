@@ -297,7 +297,7 @@ inline UINT boardClear(Context* c,ID3D11DepthStencilView* v,UINT& mask,FLOAT dep
        DeviceBoardDepth::renderer.preserveReader(ReaderSession::depthTag.load(),c,v,mask,depth,stencil))
         mask=D3D11_CLEAR_STENCIL;
     else if(scene.boardEye&&scene.keep&&scene.key.tag==DeviceScreen::session.pointer()&&
-       DeviceStatus::owners()==(1u<<unsigned(DeviceScreen::Page::Hacking))&&
+       DeviceScreen::session.boardPages(DeviceStatus::owners())&&
        DeviceBoardDepth::renderer.preserve(c,v,mask,depth,stencil))
         mask=D3D11_CLEAR_STENCIL;
     return requested;

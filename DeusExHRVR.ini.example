@@ -238,6 +238,9 @@ DeviceSurface=1
 ; Place keypad and dedicated terminal artwork and pointing on the physical device.
 ; 0 restores their floating panel on the next visit. Requires DeviceSurface.
 DeviceKeypadSurface=1
+; Keep alarm controls on the wall and hand input to the board during hacking.
+; 0 restores the previous alarm view on the next visit. Requires DeviceSurface.
+DeviceAlarmSurface=1
 ; Allow hands in front of the hacking map to cover it. Requires DeviceSurface.
 ; 0 restores the original map depth behavior on the next interaction.
 DeviceBoardDepth=1

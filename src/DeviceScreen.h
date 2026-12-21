@@ -26,12 +26,19 @@ inline bool enter(bool firstPerson,bool player,bool dialogue,unsigned reasons,in
     return firstPerson && player && !dialogue && reasons==1u && mode==5;
 }
 
+inline constexpr unsigned alarmMask=1u<<unsigned(Page::Alarm),hackMask=1u<<unsigned(Page::Hacking);
 struct Session {
     std::atomic<void*> owners[unsigned(Page::Count)]{};
     std::atomic<uint32_t> serial{};
-    std::atomic<bool> live{};
-    bool blocked()const{
-        return owners[unsigned(Page::Shop)].load() || owners[unsigned(Page::Alarm)].load();
+    std::atomic<bool> live{},alarmEnabled{},alarmVisit{};
+    bool blocked(bool allowAlarm)const{
+        return owners[unsigned(Page::Shop)].load() || (!allowAlarm&&owners[unsigned(Page::Alarm)].load());
+    }
+    bool blocked()const{return blocked(alarmEnabled.load());}
+    // A panel may still be present behind its board. Only this specific
+    // combination admits a second owner. Never include a shop or other UI.
+    bool boardPages(unsigned pages)const{
+        return pages==hackMask||(pages==(hackMask|alarmMask)&&alarmEnabled.load());
     }
     void advance(){
         if(!tag(serial.fetch_add(256u)+256u))serial.fetch_add(256u);
@@ -41,14 +48,19 @@ struct Session {
         auto& owner=owners[unsigned(page)];
         if(opening){
             if(owner.exchange(self)==self)return;
+            if(page==Page::Alarm)alarmVisit=true;
         }
         else if(!owner.compare_exchange_strong(self,nullptr))return;
         advance();
     }
     uint32_t pointer()const{return live&&!blocked()?tag(serial.load()):0u;}
-    void begin(){advance();live=true;}
+    void begin(bool allowAlarm=false){
+        alarmEnabled=allowAlarm;
+        alarmVisit=owners[unsigned(Page::Alarm)].load()!=nullptr;
+        advance();live=true;
+    }
     void reset(){
-        live=false;
+        live=false;alarmEnabled=false;alarmVisit=false;
         for(auto& owner:owners)owner=nullptr;
     }
 };

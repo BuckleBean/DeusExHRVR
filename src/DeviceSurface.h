@@ -14,24 +14,33 @@ struct Source {
     Kind kind{};
     uint64_t tick{};
     float axes[12]{};
-    bool meshPose{};
+    bool meshPose{},displayOnly{};
 };
 inline std::atomic<bool> keypadEnabled{};
-inline bool smallDisplay(unsigned id){return id==9622||id==9621;}
+inline constexpr unsigned alarmMovie=25226;
+inline bool codeDisplay(unsigned id){return id==9622||id==9621;}
+inline bool smallDisplay(unsigned id){return codeDisplay(id)||id==alarmMovie;}
 inline unsigned textureSize(unsigned id){return smallDisplay(id)?512u:1024u;}
 inline bool recent(uint64_t time,uint64_t now){return time&&now>=time&&now-time<120;}
 inline bool same(const Source& a,const Source& b){
-    return a.tag&&a.tag==b.tag&&a.wrapper==b.wrapper&&a.resource==b.resource&&a.kind==b.kind;
+    return a.tag&&a.tag==b.tag&&a.wrapper==b.wrapper&&a.resource==b.resource&&a.kind==b.kind&&a.displayOnly==b.displayOnly;
 }
 inline Kind identify(unsigned id,unsigned flags,unsigned caller,unsigned w,unsigned h,unsigned pages){
     using DeviceScreen::Page;
-    if(smallDisplay(id)){
+    if(id==alarmMovie){
+        // Visible native target, with or without an input registration.
+        // Lockout and the backing panel during hacking can be display-only.
+        return DeviceScreen::session.alarmEnabled&&(flags==30||flags==14)&&caller==0x701fda&&
+            w==512&&h==512&&(pages==DeviceScreen::alarmMask||pages==(DeviceScreen::alarmMask|DeviceScreen::hackMask))
+            ?Kind::Monitor:Kind::Other;
+    }
+    if(codeDisplay(id)){
         const auto owner=id==9622?Page::Keypad:Page::Terminal;
         return keypadEnabled&&flags==30&&caller==0x701fda&&w==512&&h==512&&
             pages==(1u<<unsigned(owner))?Kind::Monitor:Kind::Other;
     }
     if(w!=1024||h!=1024)return Kind::Other;
-    if(id==9581&&flags==25&&caller==0x72d79c&&pages==(1u<<unsigned(Page::Hacking)))return Kind::Board;
+    if(id==9581&&flags==25&&caller==0x72d79c&&DeviceScreen::session.boardPages(pages))return Kind::Board;
     if(flags!=30||caller!=0x701fda)return Kind::Other;
     // The desktop can draw before the login page opens.
     if((id==9583&&(!pages||pages==(1u<<unsigned(Page::Terminal))))||
@@ -91,28 +100,33 @@ inline void monitorAxes(const float* pos,const float* angles,float* axes){
 // local XY. Fit the full UV span, including the inset around the artwork.
 // Only secondary panels use these axes. Native code textures and hits
 // stay on the game's mesh even if the attachment pose is unavailable.
-inline bool smallAxes(const float* m,float* axes){
+// Alarm mesh 25224 is taller and farther forward. Its 512 x 625
+// artwork occupies a 512 square texture. The game maps UVs to artwork.
+inline bool smallAxes(const float* m,float* axes,unsigned resource=9622){
     for(int i=0;i<16;i++)if(!std::isfinite(m[i]))return false;
     if(m[3]||m[7]||m[11]||m[15]!=1)return false;
     for(int i=0;i<3;++i)for(int j=0;j<=i;++j)
         if(std::abs(dot(m+i*4,m+j*4)-(i==j?1.f:0.f))>.005f)return false;
+    const bool alarm=resource==alarmMovie;
+    const float center=alarm?68.34652f:48.34536f,front=alarm?22.03553f:8.68074f;
+    const float halfWidth=alarm?44.31875f:39.73045f,halfHeight=alarm?60.39605f:40.3225f;
     for(int j=0;j<3;++j){
-        axes[j]=m[12+j]+48.34536f*m[4+j]+8.68074f*m[8+j];
-        axes[4+j]=39.73045f*m[j];
-        axes[8+j]=40.3225f*m[4+j];
+        axes[j]=m[12+j]+center*m[4+j]+front*m[8+j];
+        axes[4+j]=halfWidth*m[j];
+        axes[8+j]=halfHeight*m[4+j];
     }
-    axes[3]=1;axes[7]=39.73045f;axes[11]=40.3225f;
+    axes[3]=1;axes[7]=halfWidth;axes[11]=halfHeight;
     return true;
 }
 // The game can draw before its first ray query. Use the authored XYZ
 // orientation until we see the actual transform passed to the mesh.
-inline void smallInstance(const float* pos,const float* a,float* axes){
+inline void smallInstance(const float* pos,const float* a,float* axes,unsigned resource=9622){
     const float x=std::sin(a[0]),y=std::sin(a[1]),z=std::sin(a[2]);
     const float X=std::cos(a[0]),Y=std::cos(a[1]),Z=std::cos(a[2]);
     const float m[]={Y*Z,X*z+x*y*Z,x*z-X*y*Z,0,
                      -Y*z,X*Z-x*y*z,x*Z+X*y*z,0,
                      y,-x*Y,X*Y,0,pos[0],pos[1],pos[2],1};
-    smallAxes(m,axes);
+    smallAxes(m,axes,resource);
 }
 // Secondary Scaleform movies use the same 1280 x 720 stage (20 units per
 // pixel) with different projections. Preserve each movie's own subrectangle
@@ -211,7 +225,7 @@ inline Contact board(const float* axes,const Ray& r){
 struct Sample {Source source{};Contact hit{};uint64_t tick{};};
 inline std::atomic<bool> enabled{};
 inline std::mutex guard;
-inline Source page;
+inline Source page,alarmBackdrop;
 inline Aim aim;
 inline Sample latest,driven;
 // The game can keep issuing the old board for the entire tabbed menu.
@@ -239,7 +253,7 @@ inline void reset(bool on,bool retain=false,uint64_t now=0){
         memcpy(outgoing.rows,page.axes,sizeof outgoing.rows);
         pendingBoard=page.tag;
     }
-    page={};aim={};latest={};driven={};enabled=on;
+    page={};alarmBackdrop={};aim={};latest={};driven={};enabled=on;
 }
 inline bool hideOutgoing(const float* rows,uint64_t now){
     if(!rows||!pendingBoard.load(std::memory_order_relaxed))return false;
@@ -255,6 +269,11 @@ inline bool hideOutgoing(const float* rows,uint64_t now){
 inline void observe(const Source& s){
     std::lock_guard lock(guard);
     if(!enabled||!s.tag||s.tag!=DeviceScreen::session.pointer())return;
+    // Keep the background texture native without replacing the board,
+    // its pose or its pointer, regardless of submission order.
+    if(s.resource==alarmMovie&&DeviceScreen::session.owners[unsigned(DeviceScreen::Page::Hacking)]){
+        alarmBackdrop=s;return;
+    }
     if(!same(s,page)){latest={};driven={};confirmedBoard=0;}
     else if(page.meshPose&&recent(page.tick,s.tick)){page.tick=s.tick;return;}
     page=s;
@@ -262,15 +281,16 @@ inline void observe(const Source& s){
 inline void meshPlacement(const Source& s,const float* matrix){
     if(!smallDisplay(s.resource)||!matrix)return;
     float fit[12]{};
-    if(!smallAxes(matrix,fit))return;
+    if(!smallAxes(matrix,fit,s.resource))return;
     std::lock_guard lock(guard);
     if(!enabled||!same(s,page)||s.tag!=DeviceScreen::session.pointer())return;
     memcpy(page.axes,fit,sizeof fit);
     page.meshPose=true;
 }
-inline Source current(unsigned tag,uint64_t now){
+inline Source current(unsigned tag,uint64_t now,bool texturePass=false){
     if(!enabled||!tag||tag!=DeviceScreen::session.pointer())return {};
     std::lock_guard lock(guard);
+    if(texturePass&&tag==alarmBackdrop.tag&&recent(alarmBackdrop.tick,now))return alarmBackdrop;
     return tag==page.tag&&recent(page.tick,now)?page:Source{};
 }
 inline void track(const Aim& a){
@@ -287,7 +307,7 @@ inline Aim pointing(const Source& s,uint64_t now){
 // Only substitute the position accepted by the foreground cursor pump.
 inline Contact publish(const Source& s,const Aim& a,Contact hit,uint64_t now){
     std::lock_guard lock(guard);
-    if(!same(s,page)||!enabled||s.tag!=DeviceScreen::session.pointer())return {};
+    if(s.displayOnly||!same(s,page)||!enabled||s.tag!=DeviceScreen::session.pointer())return {};
     if(a.tag!=s.tag||aim.tag!=s.tag||!recent(a.tick,now)){
         latest={};driven={};return {};
     }
@@ -298,7 +318,11 @@ inline Contact publish(const Source& s,const Aim& a,Contact hit,uint64_t now){
 inline unsigned request(unsigned tag,uint64_t now,Sample& sample){
     if(!tag||!enabled)return 0;
     std::lock_guard lock(guard);
-    if(tag!=page.tag||tag!=DeviceScreen::session.pointer())return 0;
+    if(tag!=DeviceScreen::session.pointer())return 0;
+    // During the gap between alarm and board, never fall back to a click
+    // on the distant inventory plane. Wait for the new native hit.
+    if(tag!=page.tag)return DeviceScreen::session.alarmVisit?DeviceScreen::Surface:0u;
+    if(page.displayOnly)return DeviceScreen::Surface;
     // A miss stays on the native route, never arming the inventory plane.
     if(!same(latest.source,page)||!recent(latest.tick,now)||!recent(page.tick,now))return DeviceScreen::Surface;
     sample=latest;

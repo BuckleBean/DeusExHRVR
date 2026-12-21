@@ -613,7 +613,50 @@ int wmain(int argc,wchar_t** argv) {
             assert((left/640-1)*card.m[0]+card.m[12]>1.1f);
             assert(std::abs(card.m[0]/card.m[5]-1280.f/720.f)<.0001f);
         }
-        assert(identify(25226,30,0x701fda,512,512,128)==Kind::Other);
+        {
+            using P=DeviceScreen::Page;
+            auto& session=DeviceScreen::session;
+            int alarmOwner{},boardOwner{};
+            session.movie(P::Alarm,true,&alarmOwner);
+            assert(session.blocked(false)&&!session.blocked(true));
+            session.begin(false);
+            assert(!session.pointer()&&identify(alarmMovie,30,0x701fda,512,512,128)==Kind::Other);
+            session.begin(true);DeviceSurface::reset(true);
+            const auto alarmTag=session.pointer();
+            assert(alarmTag&&session.alarmVisit&&textureSize(alarmMovie)==512&&!codeDisplay(alarmMovie));
+            for(unsigned flags:{30u,14u}){
+                assert(identify(alarmMovie,flags,0x701fda,512,512,128)==Kind::Monitor);
+                assert(identify(alarmMovie,flags,0x701fda,512,625,128)==Kind::Other);
+                assert(identify(alarmMovie,flags,0x72d79c,512,512,128)==Kind::Other);
+                assert(identify(alarmMovie,flags,0x701fda,512,512,1)==Kind::Other);
+            }
+            assert(identify(alarmMovie,6,0x701fda,512,512,128)==Kind::Other);
+            Source face{alarmTag,7,alarmMovie,Kind::Monitor,500};
+            assert(smallAxes(upright.m,face.axes,alarmMovie));
+            assert(std::abs(face.axes[1]-68.34652f)<.001f&&std::abs(face.axes[2]-22.03553f)<.001f);
+            assert(std::abs(face.axes[7]-44.31875f)<.001f&&std::abs(face.axes[11]-60.39605f)<.001f);
+            observe(face);Aim hand{};hand.tick=500;hand.tag=alarmTag;track(hand);
+            Sample sample{};publish(face,hand,{.30f,.582f,80},500);
+            assert(DeviceScreen::contact(request(alarmTag,500,sample)));
+            face.displayOnly=true;observe(face);
+            publish(face,hand,{.70f,.58f,80},500);
+            assert(request(alarmTag,500,sample)==DeviceScreen::Surface);
+            session.movie(P::Hacking,true,&boardOwner);
+            const auto hackingTag=session.pointer();
+            assert(hackingTag!=alarmTag&&!current(alarmTag,500).tag);
+            assert(identify(9581,25,0x72d79c,1024,1024,144)==Kind::Board);
+            assert(identify(9581,25,0x72d79c,1024,1024,208)==Kind::Other);
+            assert(request(hackingTag,500,sample)==DeviceScreen::Surface);
+            face.tag=hackingTag;observe(face);
+            Source hack{hackingTag,8,9581,Kind::Board,500};
+            observe(hack);observe(face);
+            assert(current(hackingTag,500).resource==9581&&current(hackingTag,500,true).resource==alarmMovie);
+            session.movie(P::Hacking,false,&boardOwner);
+            assert(!current(hackingTag,500,true).tag&&request(session.pointer(),500,sample)==DeviceScreen::Surface);
+            session.movie(P::Shop,true,&boardOwner);assert(!session.pointer());
+            session.reset();DeviceSurface::reset(false);
+            std::puts("PASS alarm on/off, native shape, display-only, overlap, hacking, stale contacts and shop exclusion");
+        }
         assert(identify(9581,25,0x72d79c,1024,1024,16)==Kind::Board);
         keypadEnabled=false;
         std::puts("PASS keypad and dedicated terminal owner, shape, card and rollback checks");

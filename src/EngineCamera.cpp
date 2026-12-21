@@ -6362,21 +6362,27 @@ void EndDeviceViewLocked(){
 void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* manager,
                             void* player,const CameraMath::Matrix& native,void* equipped){
     const bool same=player && player==current.playerInstance && uintptr_t(manager)==current.managerAddress;
-    if(entering && deviceHooksReady && !DeviceScreen::session.blocked() &&
+    if(entering && deviceHooksReady && !DeviceScreen::session.owners[unsigned(DeviceScreen::Page::Shop)] &&
        DeviceScreen::enter(firstPerson,same,dialogue,screenReasons,cameraModeIndex.load())){
         wchar_t path[MAX_PATH]{};
         const auto size=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,path,nullptr);
         if(size && size<MAX_PATH && GetPrivateProfileIntW(L"VR",L"DeviceLiveView",1,path)){
-            deviceRender={};
-            deviceRender.hideBorder=GetPrivateProfileIntW(L"VR",L"GameMenuHideBorder",1,path)!=0;
-            menuBorderDraws[0]=0;menuBorderDraws[1]=0;
-            BeginTrackedPause();
-            DeviceScreen::session.begin();
+            bool alarms=false;
 #if defined(_M_IX86)
             const bool surfaces=GetPrivateProfileIntW(L"VR",L"DeviceSurface",1,path)!=0;
             const bool trace=DeviceTrace::enabled(path);
             const bool status=GetPrivateProfileIntW(L"VR",L"DeviceStatusLog",0,path)==1;
             const auto hooks=base&&(surfaces||trace||status)?DeviceTrace::install(base):0u;
+            alarms=surfaces&&hooks==1&&GetPrivateProfileIntW(L"VR",L"DeviceAlarmSurface",1,path);
+#endif
+            // The alarm movie may precede or follow the camera change.
+            if(DeviceScreen::session.blocked(alarms)){EndDeviceViewLocked();return;}
+            deviceRender={};
+            deviceRender.hideBorder=GetPrivateProfileIntW(L"VR",L"GameMenuHideBorder",1,path)!=0;
+            menuBorderDraws[0]=0;menuBorderDraws[1]=0;
+            BeginTrackedPause();
+            DeviceScreen::session.begin(alarms);
+#if defined(_M_IX86)
             DeviceSurface::reset(surfaces&&hooks==1);
             DeviceSurface::keypadEnabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceKeypadSurface",1,path);
             DeviceLogger::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceNotifications",1,path);
@@ -9768,7 +9774,7 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     DeviceBoardDepth::Key boardKey{};
     if(drawing.active&&!scopeLensPass&&(drawing.boardDepth||drawing.panelDepth)&&drawing.deviceTag&&drawing.tracking.valid&&
        drawing.deviceTag==DeviceScreen::session.pointer()&&
-       (drawing.panelDepth||DeviceStatus::owners()==(1u<<unsigned(DeviceScreen::Page::Hacking))))
+       (drawing.panelDepth||DeviceScreen::session.boardPages(DeviceStatus::owners())))
         boardKey={drawing.deviceTag,drawing.deviceFrame,drawing.tracking.id};
     else if(drawing.readerTag)boardKey=ReaderDepthKey(drawing);
     DeviceBoardDepth::Scope boardScope(boardKey,boardKey.tag&&drawing.deviceTag&&drawing.boardDepth&&
@@ -9870,7 +9876,7 @@ void __fastcall MatricesHook(void* self,void*) {
         devicePlane=DeviceSurface::overlay(page,uiSnapshot.world,uiSnapshot.tracking,eye,uiSnapshot.scale,clipTransform);
         if(devicePlane&&uiDeviceNotice)
             clipTransform=DeviceSurface::above(clipTransform);
-        if(devicePlane&&uiDeviceCode&&DeviceSurface::smallDisplay(page.resource))
+        if(devicePlane&&uiDeviceCode&&DeviceSurface::codeDisplay(page.resource))
             clipTransform=DeviceSurface::beside(clipTransform,page.resource==9622);
     }
     else if(!uiHandTag && !fullHud && readerOpen.load(std::memory_order_relaxed) && readerInHand.load(std::memory_order_relaxed)) {
@@ -10141,13 +10147,15 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
     }
     if(snapshot.deviceTag&&DeviceSurface::enabled&&!scopeLensPass&&snapshot.tracking.valid){
         const auto now=GetTickCount64();
-        const auto page=DeviceSurface::current(snapshot.deviceTag,now);
         const auto projection=*reinterpret_cast<float**>(state+0x540);
+        const auto matrix=projection?projection:reinterpret_cast<float*>(state+0x440);
+        const bool texturePass=DeviceScreen::session.alarmVisit&&matrix[15]==1.f;
+        const auto page=DeviceSurface::current(snapshot.deviceTag,now,texturePass);
         float rows[8]{};
         auto status=DeviceStatus::drawing;
         if(page.tag&&DeviceTrace::read(DeviceTrace::link(primitiveState,0x20),0,rows,sizeof rows)){
             const auto kind=DeviceSurface::classify(page,snapshot.deviceTag,now,rows,
-                CameraMath::Load(projection?projection:reinterpret_cast<float*>(state+0x440)),
+                CameraMath::Load(matrix),
                 CameraMath::Load(state+0x480),CameraMath::Load(state+0x500));
             // 0x532c70 uses the active target. Confirm the actual viewport
             // and texture before bypassing the HUD transform on the late pass.

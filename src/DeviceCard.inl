@@ -62,7 +62,7 @@ void before(void* root,const DeviceTrace::Origin& movie,DeviceTrace::Rotation& s
     const bool child=known.tag==tag&&known.root==uintptr_t(root);
     if(!child&&movie.resource!=87483)return;
     const auto page=DeviceSurface::current(tag,GetTickCount64());
-    if(page.kind!=DeviceSurface::Kind::Monitor||!(page.axes[7]>0&&page.axes[11]>0)||
+    if(page.resource==DeviceSurface::alarmMovie||page.kind!=DeviceSurface::Kind::Monitor||!(page.axes[7]>0&&page.axes[11]>0)||
        HudIsolationCheck::KindOf(root)!=HudIsolationCheck::Kind::Root)return;
     // In the global HUD the controller can address a child of a shared
     // root. A standalone CodeCollector movie uses its own root instead.

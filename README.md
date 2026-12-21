@@ -692,6 +692,13 @@ controls. The saved code appears beside the keys. Hacking uses its own board.
 Set `DeviceKeypadSurface=0` to return to the previous floating keypad and
 pointer on the next visit. Requires DeviceSurface and DeviceLiveView.
 
+**Alarm panels** (`[VR] DeviceAlarmSurface=1`, default). Active and inactive
+panels stay on the wall. Aim the right controller and press RT or use the
+usual controller buttons. The game decides when you can reset, disable or
+hack the alarm. While hacking, the board takes over pointing and zoom.
+Set `DeviceAlarmSurface=0` to restore the previous alarm view on the next
+visit. Requires DeviceSurface and DeviceLiveView.
+
 **Computer screens and hacking** (`[VR] DeviceSurface=1`, default). Recognized computer
 pages draw directly on the monitor. The hacking board stays where the game places
 it in the room. The cursor and extra interface layers follow the active surface
