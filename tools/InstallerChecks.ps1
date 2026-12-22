@@ -48,6 +48,7 @@ function New-FixturePackage($folder,$old){
             # after truncation. The staged writer must itself detect the short write.
             if($old){
                 $source=$source.Replace('| Set-Content -LiteralPath $manifestPath -Encoding utf8','| Write-FixtureManifest')
+                $source=$source.Replace('[IO.File]::WriteAllText($iniTarget,','Write-OldProfile $iniTarget (').Replace(',(New-Object Text.UTF8Encoding $false))',')')
             }else{
                 $source=$source.Replace('$stream.Write($bytes,0,$bytes.Length)', '$stream.Write($bytes,0,(Get-FixtureLength $path $bytes.Length))')
             }
@@ -71,6 +72,11 @@ function Write-FixtureManifest {
         Set-Content -LiteralPath $manifestPath -Encoding UTF8 -Value $_.Substring(0,$take)
         if($take -lt $_.Length){throw 'Injected interruption in install.json'}
     }
+}
+function Write-OldProfile($target,$text){
+    $take=Get-FixtureLength $target $text.Length
+    Write-Fixture $target $text.Substring(0,$take)
+    if($take -lt $text.Length){throw 'Injected interruption in DeusExHRVR.ini'}
 }
 function Reset-Fixture {
     $ctx.Clear()
@@ -271,6 +277,27 @@ try {
         Assert-Installed
         'PASS invalid final setting refused before changes and interrupted upgrade recovered'
     }
+    foreach($half in $false,$true){
+        Reset-Fixture
+        $ctx.short='DeusExHRVR.ini'
+        $ctx.half=$half
+        Assert-Refused {Invoke-Fixture} 'interruption|Incomplete write'
+        $partial=[IO.File]::Exists($ctx.ini)
+        Assert-True ($ctx.injected -and $partial -eq $Before.IsPresent) 'Unexpected interrupted profile'
+        $ctx.short=$null
+        Invoke-Fixture
+        $complete=(Get-FixtureHash $ctx.ini) -eq (Get-FixtureHash "$package\DeusExHRVR.ini.comfort")
+        Assert-True ($complete -ne $Before.IsPresent) 'SI-04 retry result'
+        "SI-04 half=$half partialProfile=$partial completeAfterRetry=$complete"
+    }
+    foreach($custom in '','[VR]','custom without a VR section'){
+        Reset-Fixture
+        Write-Fixture $ctx.ini $custom
+        $handle=[IO.File]::Open($ctx.ini,'Open','ReadWrite','None')
+        try {Invoke-Fixture; Invoke-Fixture -Remove} finally {$handle.Dispose()}
+        Assert-True ([IO.File]::ReadAllText($ctx.ini) -ceq $custom) 'Existing profile changed'
+    }
+    'PASS existing empty, short and custom INIs held exclusively through install and removal'
     foreach($half in $false,$true){
         foreach($first in $true,$false){
             Reset-Fixture

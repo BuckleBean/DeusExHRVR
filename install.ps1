@@ -37,7 +37,7 @@ function Publish-File($temp,$target) {
     else{[IO.File]::Move($temp,$target)}
 }
 
-function Write-CompleteText($path,$text) {
+function Write-CompleteText($path,$text,[switch]$NewOnly) {
     $temp=Get-TemporaryPath $path
     try {
         $bytes=[Text.UTF8Encoding]::new($false).GetBytes($text)
@@ -45,8 +45,9 @@ function Write-CompleteText($path,$text) {
         try {$stream.Write($bytes,0,$bytes.Length); $stream.Flush($true)} finally {$stream.Dispose()}
         $readback=[IO.File]::ReadAllBytes($temp)
         if(![Linq.Enumerable]::SequenceEqual($bytes,$readback)){throw "Incomplete write to $path"}
-        [Text.Encoding]::UTF8.GetString($readback) | ConvertFrom-Json | Out-Null
-        Publish-File $temp $path
+        if(!$NewOnly){[Text.Encoding]::UTF8.GetString($readback) | ConvertFrom-Json | Out-Null}
+        # A profile created by somebody else while staging must win.
+        if($NewOnly){[IO.File]::Move($temp,$path)}else{Publish-File $temp $path}
     } finally {
         if([IO.File]::Exists($temp)){Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue}
     }
@@ -237,6 +238,7 @@ function Invoke-FileChange {
         $writeProfile=!(Test-Path -LiteralPath $iniTarget)
         if($writeProfile){
             $iniText=[IO.File]::ReadAllText($iniSource)
+            if(!$iniText.StartsWith('[VR]')){throw 'The supplied comfort profile must start with [VR].'}
             $iniNote='Wrote the tested configuration to DeusExHRVR.ini. Snap turn is on.'
         }
     }
@@ -294,7 +296,7 @@ function Invoke-FileChange {
         foreach($s in $settings){Set-GraphicsValue $s}
         # Only retire the backup after every file and setting was restored.
         if($Uninstall){[IO.File]::Move($manifestPath,$retiredPath)}
-        if(!$Uninstall -and $writeProfile){[IO.File]::WriteAllText($iniTarget,$iniText,[Text.UTF8Encoding]::new($false))}
+        if(!$Uninstall -and $writeProfile){Write-CompleteText $iniTarget $iniText -NewOnly}
     } catch {
         $reason=$_.Exception.Message
         $failed=@()
