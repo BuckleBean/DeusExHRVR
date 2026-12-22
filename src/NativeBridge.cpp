@@ -426,8 +426,7 @@ struct Bridge {
             m.requestedSprint=uint8_t(menuUI.requestedSprint);
             m.requestedHandHit=uint8_t(menuUI.requestedHandHit);m.requestedWeaponHit=uint8_t(menuUI.requestedWeaponHit);m.requestedHitSpeed=uint8_t(menuUI.requestedHitSpeed);m.requestedHitSound=uint8_t(menuUI.requestedHitSound);m.requestedObjectSound=uint8_t(menuUI.requestedObjectSound);
             m.requestedInteraction=menuUI.requestedInteraction;m.resetBindings=menuUI.requestedReset;
-            m.devRequest=menuUI.devRequest;m.devMask=menuUI.devMask;m.devValues=menuUI.devValues;
-            m.devHitSound=menuUI.devHitRequest;m.devObjectSound=menuUI.devObjectRequest;
+            menuUI.DevPublish(m);
             m.request=menuUI.request;m.requestedDegrees=menuUI.requested;m.requestedSnap=menuUI.requestedSnap;m.requestedMovement=menuUI.requestedMovement;
             m.requestedBindings=menuUI.requestedBindings;m.bindingMask=menuUI.requestedBindingMask;
             m.requestedLeftHanded=menuUI.requestedLeftHanded;m.requestedSwapSticks=menuUI.requestedSwapSticks;

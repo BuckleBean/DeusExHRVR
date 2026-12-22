@@ -41,7 +41,7 @@ WalkSlideCredit=1
 ; Neutral stick only. Avoid ledges. Keep HeadCenteredTurning on for the headset pivot.
 SnapPositionFollow=1
 ; Developer tools: 1 reveals DEV in VR Settings; 0 (default) hides it.
-; Restart after changing. Diagnostics and sound tuning apply on Save.
+; Restart after changing. Diagnostics apply on Save.
 ; Roomscale and ladder keep the current and previous log segments. Hiding this panel does not reset its saved settings.
 DeveloperMenu=0
 ; Reduce secondary water splashes when fewer than 512 object slots remain.
@@ -616,13 +616,11 @@ HandPunchReachCm=35
 ; refused, missed swings with their closest approach, pushes, and whether the person went down. 0 (default) turns it off.
 HandPunchLog=0
 ; Experimental: an impact sound when a hand or weapon hit lands. 1 (default) is on, 0 is off.
-; Also at VR Settings > DEV > Sound Tuning (Hit sound gain), applied when saved.
 HandHitSound=1
 ; Its volume, in percent of the game's own level for that sound (50 to 2000).
 HandHitSoundVolume=1000
 ; Experimental: a hand or held weapon that pushes a loose object makes that object's own
 ; impact sound, as the game does when it hits something. 1 (default) is on, 0 is off.
-; Also at VR Settings > DEV > Sound Tuning (Object impact strength), applied when saved.
 ObjectHitSound=1
 ; How hard that impact sounds, in percent (10 to 1000): the game sets the volume from it.
 ObjectHitSoundStrength=1000

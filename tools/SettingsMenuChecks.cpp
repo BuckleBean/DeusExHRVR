@@ -1108,9 +1108,11 @@ int wmain(int argc,wchar_t** argv) {
         preview.developer=true;preview.DevLoad(live);preview.devDraft=1u<<10;preview.devPage=1;preview.helpRow=4;preview.pointer=false;
         assert(draw.Save((out/L"menu-developer-diagnostics.bmp").c_str(),preview,live));
         live.devReady=1;live.devConfigured=live.devActive=DeveloperSettings::FailureBit;
-        preview.DevLoad(live);preview.devPage=2;preview.helpRow=5;
+        preview.DevLoad(live);preview.devPage=0;preview.helpRow=0;
+        assert(draw.Save((out/L"menu-developer-first.bmp").c_str(),preview,live));
+        preview.devPage=2;preview.helpRow=5;
         assert(draw.Save((out/L"menu-feature-failures.bmp").c_str(),preview,live));
-        preview.devTab=1;preview.helpRow=1;assert(draw.Save((out/L"menu-developer-sound.bmp").c_str(),preview,live));
+        preview.devPage=5;preview.helpRow=1;assert(draw.Save((out/L"menu-developer-last.bmp").c_str(),preview,live));
         preview.developer=false;preview.tab=SettingsMenu::TabControls;preview.leftHandedAvailable=preview.swapSticksAvailable=true;preview.helpRow=0;
         preview.draftPages=preview.originalPages=live.pages={0xfff,30,42};
         preview.draftImage.wheel=preview.originalImage.wheel=live.wheel={2,24};

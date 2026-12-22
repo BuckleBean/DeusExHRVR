@@ -191,7 +191,13 @@
         assert(!ui.devSaving&&ui.DevDirty()&&ui.developer);click(Save);assert(ui.devRequest==2);
         gm.devAcknowledged=gm.devSaved=2;gm.devResult=0;gm.devConfigured=0;input.rightTrigger=0;ui.Update(true,true,true,0,0,input,gm);
         assert(!ui.devSaving&&!ui.DevDirty()&&ui.Dirty()&&ui.draftResponse==draft&&gm.devStartup==1);
-        click(DevTab(1));click(HitSoundPlus);click(ObjectSoundPlus);assert(ui.devHit==25&&ui.devObject==15);
+        // Former tab rectangles do nothing. The old +/- positions belong to
+        // the visible full-width diagnostic toggles, never to sound settings.
+        click(DevNext);click({240,128,550,56});click({810,128,550,56});
+        assert(ui.developer&&ui.devPage==1&&ui.HelpRows()==DevRows&&!ui.DevDirty());
+        click(DevPrevious);click(MainMinus(0));click(MainMinus(1));assert(ui.devDraft==3);
+        click(MainPlus(0));click(MainPlus(1));assert(!ui.DevDirty());
+        click(MainRow(2));assert(ui.devDraft==4);
         click(Back);assert(ui.devExitConfirm);click(Back);assert(!ui.devExitConfirm&&ui.DevDirty());
         click(Discard);assert(!ui.DevDirty()&&ui.Dirty());click(Back);assert(!ui.developer&&ui.Dirty());
         click(Save);assert(ui.request==1&&ui.requestedResponse==draft&&!ui.requestedHitSound&&!ui.requestedObjectSound);
@@ -204,7 +210,23 @@
             if(i==17)assert((before^ui.devDraft)==DeveloperSettings::FailureBit);
             if(i==18)assert((before^ui.devDraft)==(1u<<17));
         }
-        assert(ui.devDraft==DeveloperSettings::Mask);click(Save);assert(ui.devMask==DeveloperSettings::Mask);
+        assert(ui.devDraft==DeveloperSettings::Mask&&ui.HelpRows()==2);
+        click(DevNext);assert(ui.HelpRows()==2);click(MainRow(2));assert(ui.devDraft==DeveloperSettings::Mask);
+        click(Save);assert(ui.devMask==DeveloperSettings::Mask);
+        auto wire=gm;wire.devHitSound=25;wire.devObjectSound=35;ui.DevPublish(wire);
+        assert(wire.devRequest==ui.devRequest&&wire.devMask==ui.devMask&&wire.devValues==ui.devDraft);
+        assert(!wire.devHitSound&&!wire.devObjectSound);
+        const auto audioIni=std::filesystem::absolute(out/L"developer-custom-sound.ini");
+        const std::string custom="HandHitSound=0\nHandHitSoundVolume=737\nObjectHitSound=1\nObjectHitSoundStrength=413\n";
+        {std::ofstream f(audioIni,std::ios::binary);f<<"[VR]\n"<<custom;}
+        DeveloperSettings::Writer diagnostics;
+        diagnostics.Queue(audioIni.c_str(),wire.devRequest,wire.devMask,wire.devValues,wire.devHitSound,wire.devObjectSound);
+        assert(diagnostics.job.get().ok);
+        std::ifstream savedAudio(audioIni,std::ios::binary);
+        std::string contents((std::istreambuf_iterator<char>(savedAudio)),{});
+        contents.erase(std::remove(contents.begin(),contents.end(),'\r'),contents.end());
+        assert(contents.starts_with("[VR]\n")&&contents.find(custom)!=std::string::npos);
+        puts("PASS DEV opens diagnostics, former tabs inert, all pages save without sound requests or custom sound edits");
         // Clamps, disabled features and inherited values below a menu's floor.
         gm.devEnabled=0;open();click(Tab(TabHands));click(HandHitRow);
         for(int i=0;i<40;++i)click(HitSpeedPlus);assert(ui.draftHitSpeed==HitSpeedMax);

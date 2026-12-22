@@ -45,7 +45,6 @@ inline constexpr unsigned readingRows[]={PlayerPages::InHand,PlayerPages::Secret
 inline constexpr int StatusY=740;
 inline constexpr Rect CaptureSingle{550,68,210,42},CaptureBurst{780,68,210,42};
 inline constexpr Rect DeveloperEntry{1240,68,130,42},Recenter{1010,68,210,42};
-inline constexpr Rect DevTab(int i){return {240+i*570,128,550,56};}
 inline constexpr Rect DevPrevious{650,680,160,45},DevNext{880,680,160,45};
 inline constexpr int DevRows=6;
 // The menu's own scope zoom range. Below 3x the game's black scope surround no
@@ -69,8 +68,6 @@ inline constexpr Rect RenderMinus=MainMinus(3),RenderPlus=MainPlus(3);
 inline constexpr uint32_t HudSizeMin=50,HudSizeMax=100,HudSizeStep=5;
 inline constexpr Rect HandHitRow=MainRow(0),WeaponHitRow=MainRow(1),HitSpeedMinus=MainMinus(2),HitSpeedPlus=MainPlus(2);
 inline constexpr uint32_t HitSpeedMin=20,HitSpeedMax=140,HitSpeedStep=5;
-// Sound controls exist only in the opt-in developer panel.
-inline constexpr Rect HitSoundMinus=MainMinus(0),HitSoundPlus=MainPlus(0),ObjectSoundMinus=MainMinus(1),ObjectSoundPlus=MainPlus(1);
 inline const wchar_t* HitLabel(uint32_t v){return v==3?L"KILL ENEMIES":v==2?L"KNOCK OUT":L"OFF";}
 // Hold delays page: one row per button, 0-1000 ms in 50 ms steps (the INI takes up to 5000).
 inline constexpr int HoldRows=8,HoldStep=50,HoldMenuMax=1000;
@@ -202,9 +199,9 @@ struct State {
     // Transport 24 rows. Grenade aim as sent (Source + 1, 0 = unavailable); the
     // others as on/off with availability. requested 0 = unchanged.
     int tab{};
-    int helpRow{},devPage{},devTab{};bool developer{},devSaving{},devExitConfirm{},exitConfirm{},devLeaveAfterSave{};
-    uint32_t devDraft{},devOriginal{},devRequest{},devMask{},devValues{},devHit{},devHitOriginal{},devObject{},devObjectOriginal{},devHitRequest{},devObjectRequest{};
-    bool DevDirty()const{return devDraft!=devOriginal||devHit!=devHitOriginal||devObject!=devObjectOriginal;}
+    int helpRow{},devPage{};bool developer{},devSaving{},devExitConfirm{},exitConfirm{},devLeaveAfterSave{};
+    uint32_t devDraft{},devOriginal{},devRequest{},devMask{},devValues{};
+    bool DevDirty()const{return devDraft!=devOriginal;}
     ImagePresets::Options originalImage{},draftImage{},requestedImage{};
     bool WristChanged()const{return draftImage.wrist!=originalImage.wrist;}
     bool WheelChanged()const{return draftImage.wheel!=originalImage.wheel;}
@@ -248,12 +245,17 @@ struct State {
         if(!developer&&tab==TabWheel)return 2;
         if(!developer&&tab==TabRoom)return 9;
         if(!developer&&tab==TabMovement)return 8;
-        if(developer)return devTab==1?2:std::min(DevRows,int(DeveloperSettings::Count)-devPage*DevRows);
+        if(developer)return std::min(DevRows,int(DeveloperSettings::Count)-devPage*DevRows);
         if(tab==TabImage&&originalImage.scale)return originalImage.apartment.hasRaysControl()?7:originalImage.apartment.available()?6:4;
         return tab==TabPointers?3:tab==TabCamera?6:tab==TabGrenades?2:(tab==TabHands||tab==TabImage)?3:6;
     }
-    void DevLoad(const Transport::MenuState& game){devDraft=devOriginal=game.devConfigured;devHit=devHitOriginal=game.hitSound;devObject=devObjectOriginal=game.objectSound;devExitConfirm=false;helpRow=0;}
-    void DevSubmit(){devLeaveAfterSave=devExitConfirm;devMask=devDraft^devOriginal;devValues=devDraft;devHitRequest=devHit!=devHitOriginal?devHit:0;devObjectRequest=devObject!=devObjectOriginal?devObject:0;++devRequest;devSaving=true;}
+    void DevLoad(const Transport::MenuState& game){devDraft=devOriginal=game.devConfigured;devExitConfirm=false;helpRow=0;}
+    void DevSubmit(){devLeaveAfterSave=devExitConfirm;devMask=devDraft^devOriginal;devValues=devDraft;++devRequest;devSaving=true;}
+    void DevPublish(Transport::MenuState& menu)const{
+        menu.devRequest=devRequest;menu.devMask=devMask;menu.devValues=devValues;
+        // Zero means keep. Clear both legacy fields even on a reused channel.
+        menu.devHitSound=menu.devObjectSound=0;
+    }
 
     uint32_t draftThrowAim{},originalThrowAim{},requestedThrowAim{};
     uint32_t draftMenuPointer{},originalMenuPointer{},requestedMenuPointer{};
@@ -492,16 +494,9 @@ struct State {
                     }else if(Back.Has(x,y)){if(DevDirty())devExitConfirm=true;else developer=false;}
                     else if(Discard.Has(x,y))DevLoad(game);
                     else if(Save.Has(x,y)&&DevDirty())DevSubmit();
-                    else if(DevTab(0).Has(x,y)){devTab=0;helpRow=0;}
-                    else if(DevTab(1).Has(x,y)){devTab=1;helpRow=0;}
-                    else if(devTab==0){
-                        if(DevPrevious.Has(x,y)){devPage=std::max(0,devPage-1);helpRow=0;}
-                        else if(DevNext.Has(x,y)){devPage=std::min(int((DeveloperSettings::Count-1)/DevRows),devPage+1);helpRow=0;}
-                        else for(int i=0;i<DevRows;++i){int index=devPage*DevRows+i;if(index<int(DeveloperSettings::Count)&&MainRow(i).Has(x,y))devDraft^=1u<<DeveloperSettings::MenuIndex(index);}
-                    }else{
-                        if(devHitOriginal&&(HitSoundMinus.Has(x,y)||HitSoundPlus.Has(x,y)))devHit=HitSoundPlus.Has(x,y)?HandHitSound::WireUp(devHit):HandHitSound::WireDown(devHit);
-                        if(devObjectOriginal&&(ObjectSoundMinus.Has(x,y)||ObjectSoundPlus.Has(x,y)))devObject=ObjectSoundPlus.Has(x,y)?ObjectHitSound::WireUp(devObject):ObjectHitSound::WireDown(devObject);
-                    }
+                    else if(DevPrevious.Has(x,y)){devPage=std::max(0,devPage-1);helpRow=0;}
+                    else if(DevNext.Has(x,y)){devPage=std::min(int((DeveloperSettings::Count-1)/DevRows),devPage+1);helpRow=0;}
+                    else for(int i=0;i<DevRows;++i){int index=devPage*DevRows+i;if(index<int(DeveloperSettings::Count)&&MainRow(i).Has(x,y))devDraft^=1u<<DeveloperSettings::MenuIndex(index);}
                 }
             }
             else if(exitConfirm&&!saving){
@@ -557,7 +552,7 @@ struct State {
                 else {open=false;armed=false;}
             }
             else if(!saving&&Discard.Has(x,y)){if(committed){open=false;armed=false;}else ResetDraft();}
-            else if(!saving&&game.devEnabled&&DeveloperEntry.Has(x,y)){developer=true;devTab=devPage=0;DevLoad(game);}
+            else if(!saving&&game.devEnabled&&DeveloperEntry.Has(x,y)){developer=true;devPage=0;DevLoad(game);}
             else if(!saving&&tab==TabControls&&draftImage.wheel.available()&&MainRow(7).Has(x,y)){tab=TabWheel;helpRow=0;}
             else if(!saving&&tab==TabWheel&&draftImage.wheel.available()&&MainRow(0).Has(x,y)){
                 auto& mode=draftImage.wheel.mode;

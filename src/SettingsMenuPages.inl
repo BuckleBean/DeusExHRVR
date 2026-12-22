@@ -247,33 +247,22 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
 }
 void Developer(const SettingsMenu::State& s,const Transport::MenuState& game){
     using namespace SettingsMenu;auto hover=[&](Rect r){return s.pointer&&r.Has(s.x,s.y)&&!s.devSaving;};
-    Text(L"DEVELOPER TOOLS",240,60,900,55,true,true);
-    Flat(DevTab(0),L"DIAGNOSTICS",s.devTab==0||hover(DevTab(0)),!s.devSaving);Flat(DevTab(1),L"SOUND TUNING",s.devTab==1||hover(DevTab(1)),!s.devSaving);
-    Accent(DevTab(s.devTab),s.devTab==0?L"DIAGNOSTICS":L"SOUND TUNING");
-    Fill(1080,216,300,490,RGB(25,29,22));wchar_t value[160];
-    if(s.devTab==0){
-        for(int row=0;row<DevRows;++row){unsigned i=DeveloperSettings::MenuIndex(s.devPage*DevRows+row);if(i>=DeveloperSettings::Count)break;
-            Text(DeveloperSettings::Diagnostics[i].label,240,MainRowY(row),400,52,false,true);
-            const auto bit=1u<<i;swprintf_s(value,L"%ls%ls",s.devDraft&bit?L"ON":L"OFF",(s.devDraft^s.devOriginal)&bit?L"  *":L"");Flat(MainRow(row),value,s.helpRow==row||hover(MainRow(row)),!s.devSaving);
-        }
-        unsigned selected=DeveloperSettings::MenuIndex(s.devPage*DevRows+s.helpRow);
-        if(selected<DeveloperSettings::Count){const auto& entry=DeveloperSettings::Diagnostics[selected];uint32_t bit=1u<<selected;
-            Paragraph(entry.key,240,625,800,42,RGB(170,166,145));
-            Paragraph(entry.label,1100,236,260,85,RGB(233,185,79));
-            swprintf_s(value,L"Now: %ls\nSaved: %ls\nDraft: %ls",DeveloperSettings::Status(game,bit),game.devConfigured&bit?L"ON":L"OFF",s.devDraft&bit?L"ON":L"OFF");
-            Paragraph(value,1100,326,260,150);
-            Paragraph(entry.help,1100,490,260,150);Paragraph(L"APPLIES ON SAVE",1100,652,260,48,RGB(233,185,79));
-        }
-        Flat(DevPrevious,L"< PREV",hover(DevPrevious)&&s.devPage>0,!s.devSaving&&s.devPage>0);Flat(DevNext,L"NEXT >",hover(DevNext)&&unsigned((s.devPage+1)*DevRows)<DeveloperSettings::Count,!s.devSaving&&unsigned((s.devPage+1)*DevRows)<DeveloperSettings::Count);
-        swprintf_s(value,L"Page %d of %u",s.devPage+1,(DeveloperSettings::Count+DevRows-1)/DevRows);Text(value,240,680,380,45,false,true);
-    }else{
-        Text(L"Hit sound gain",240,MainRowY(0),400,52,false,true);Text(L"Object impact strength",240,MainRowY(1),400,52,false,true);
-        auto sound=[&](uint32_t v,uint32_t available,Rect minus,Rect plus){if(!available)wcscpy_s(value,L"UNAVAILABLE");else if(v==1)wcscpy_s(value,L"OFF");else swprintf_s(value,L"%u%%",v*10);Text(value,720,minus.y,250,52,true);Flat(minus,L"-",hover(minus)&&available,available&&!s.devSaving);Flat(plus,L"+",hover(plus)&&available,available&&!s.devSaving);};
-        sound(s.devHit,s.devHitOriginal,HitSoundMinus,HitSoundPlus);sound(s.devObject,s.devObjectOriginal,ObjectSoundMinus,ObjectSoundPlus);
-        Paragraph(s.helpRow==1?L"OBJECT IMPACT STRENGTH":L"HIT SOUND GAIN",1100,236,260,85,RGB(233,185,79));
-        Paragraph(s.helpRow==1?L"Scales impact strength supplied to the game's object sound system. Requires a supported pushed object.":L"Scales the impact sound gain. Sound plays only when an enabled hand or weapon hit lands.",1100,340,260,240);
-        Paragraph(L"APPLIES AFTER SAVE",1100,652,260,48,RGB(233,185,79));
+    Text(L"DEVELOPER TOOLS  /  DIAGNOSTICS",240,102,800,56,true,true);
+    Fill(1080,102,300,604,RGB(25,29,22));wchar_t value[160];
+    for(int row=0;row<DevRows;++row){unsigned i=DeveloperSettings::MenuIndex(s.devPage*DevRows+row);if(i>=DeveloperSettings::Count)break;
+        Text(DeveloperSettings::Diagnostics[i].label,240,MainRowY(row),400,52,false,true);
+        const auto bit=1u<<i;swprintf_s(value,L"%ls%ls",s.devDraft&bit?L"ON":L"OFF",(s.devDraft^s.devOriginal)&bit?L"  *":L"");Flat(MainRow(row),value,s.helpRow==row||hover(MainRow(row)),!s.devSaving);
     }
+    unsigned selected=DeveloperSettings::MenuIndex(s.devPage*DevRows+s.helpRow);
+    if(selected<DeveloperSettings::Count){const auto& entry=DeveloperSettings::Diagnostics[selected];uint32_t bit=1u<<selected;
+        Paragraph(entry.key,240,625,800,42,RGB(170,166,145));
+        Paragraph(entry.label,1100,122,260,85,RGB(233,185,79));
+        swprintf_s(value,L"Now: %ls\nSaved: %ls\nDraft: %ls",DeveloperSettings::Status(game,bit),game.devConfigured&bit?L"ON":L"OFF",s.devDraft&bit?L"ON":L"OFF");
+        Paragraph(value,1100,212,260,150);
+        Paragraph(entry.help,1100,376,260,264);Paragraph(L"APPLIES ON SAVE",1100,652,260,48,RGB(233,185,79));
+    }
+    Flat(DevPrevious,L"< PREV",hover(DevPrevious)&&s.devPage>0,!s.devSaving&&s.devPage>0);Flat(DevNext,L"NEXT >",hover(DevNext)&&unsigned((s.devPage+1)*DevRows)<DeveloperSettings::Count,!s.devSaving&&unsigned((s.devPage+1)*DevRows)<DeveloperSettings::Count);
+    swprintf_s(value,L"Page %d of %u",s.devPage+1,(DeveloperSettings::Count+DevRows-1)/DevRows);Text(value,240,680,380,45,false,true);
     Text(s.devSaving?L"Saving developer settings...":game.devResult==3?L"Save failed; some values may be saved. Retry to complete.":game.devResult==2?L"Change refused. Reopen Developer Tools and retry.":s.DevDirty()?L"Developer changes only. Player edits stay separate.":L"Armed waits for data. Full means the session limit was reached.",240,StatusY,1120,40,false,true);
     Flat(Back,L"VR SETTINGS",hover(Back),!s.devSaving);Flat(Discard,L"DISCARD CHANGES",hover(Discard)&&s.DevDirty(),!s.devSaving&&s.DevDirty());Flat(SettingsMenu::Save,L"SAVE CHANGES",hover(SettingsMenu::Save)&&s.DevDirty(),!s.devSaving&&s.DevDirty());
     if(s.DevDirty()&&!s.devSaving)Accent(SettingsMenu::Save,L"SAVE CHANGES");
