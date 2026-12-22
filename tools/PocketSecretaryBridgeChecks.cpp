@@ -40,8 +40,7 @@ void NoteThrowRelease(uint64_t){++throws;}
 void NoteDetonatePress(uint64_t){++throws;}
 bool DetonateReady(){return false;}
 bool LeftHandOwnsPrompt(){return false;}
-bool LeftHandCarrying(){return false;}
-bool RightHandCarrying(){return false;}
+CarryState CurrentCarry(){return {};}
 bool LeftHandNearWeapon(){return false;}
 void SetLeftHandOnWeapon(bool){}
 bool LeftHanded(){return false;}

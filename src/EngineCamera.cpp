@@ -3556,8 +3556,8 @@ void InstallInteractionProbes(){
         if(ladderLog||roomLog)LadderTrace::log.start(installed);
         if(roomLog)RoomscaleTrace::log.start(LadderTrace::log.active.load());
     }
-    if(leftCarryThrow||carriedThrowAim||carriedItemAtHand) {
-        // Hooked on their own: a mismatch only turns this option off.
+    // Grip-to-drop also needs the player's grab events with native throws and placement.
+    {
         auto dispatch=reinterpret_cast<void*>(VA(0x8206d0)),target=reinterpret_cast<void*>(VA(0x661680));
         bool carryHooks=forgivingAimEnabled&&!memcmp(dispatch,"\x83\xec\x0c\x8b\x4c\x24\x18",7)&&!memcmp(target,"\x55\x8b\xec\x83\xe4\xf0\x83\xec\x08\x56\x8b\xf1",12);
         bool madeDispatch=false,madeTarget=false;
@@ -11626,8 +11626,10 @@ void SetScopeShadow(unsigned percent){if(scopeLensOn&&percent<=100)scopeLensShad
 void SetThrowAiming(bool aiming){throwAiming=aiming;}
 void NoteThrowRelease(uint64_t heldMs){throwHeldMs=heldMs;}
 bool DetonateReady(){return detonateReady.load();}
-bool LeftHandCarrying(){return carryUsesHandControls.load()&&grabActive.load()&&grabLeft.load();}
-bool RightHandCarrying(){return carryUsesHandControls.load()&&grabActive.load()&&!grabLeft.load();}
+CarryState CurrentCarry(){
+    if(!grabActive.load())return {};
+    return {true,grabLeft.load(),carryUsesHandControls.load()};
+}
 bool LeftHandNearWeapon(){const auto tick=leftNearWeaponTick.load(std::memory_order_relaxed);const auto now=GetTickCount64();return twoHandedWeapons&&!SprintBlocksTwoHand()&&tick&&now>=tick&&now-tick<250;}
 void SetLeftHandOnWeapon(bool on){leftOnWeapon=on;}
 bool LeftHanded(){return leftHanded;}

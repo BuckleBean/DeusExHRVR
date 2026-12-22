@@ -44,13 +44,7 @@ void PublishInteraction(bool down,uint64_t now,bool visual=true){
     interactionPress.store(down?now:0,std::memory_order_relaxed);
     if(interactionVisualEnabled.load(std::memory_order_relaxed))interactionVisualPress.store(down&&visual?now:0,std::memory_order_relaxed);
 }
-// Left grip: decided when the press starts and kept until release. While the left
-// hand owns the prompt it is Interact, exactly like the Interact button; otherwise
-// it does whatever the layout says. If Interact opens a screen with the grip still
-// down, the rest of that press is swallowed so it cannot act as a new one.
-enum class LeftGrip {Normal,Interact,Swallow};
-bool leftGripInteract{},leftGripWeapon{},leftGripWait{},leftGripPrevious{};
-bool leftGripLadder{};
+bool carryGripDrop=true;
 LeftCarry::TriggerSwap carryTriggers;
 std::atomic<bool> lastInteractLeft{};bool interactPrevious{};
 std::atomic<bool> pickupInputObservation{};
@@ -72,74 +66,69 @@ void RecordPickupDelivery(DWORD index,XINPUT_STATE* state,DWORD result,unsigned 
         if(state->Gamepad.wButtons&XINPUT_GAMEPAD_X){pickupDelivery.sources=sources;pickupDelivery.physicalInteract=physical;}
     }
 }
-// Left-handed mode: the support hand is the right one, so the right grip (RB) gets the
-// weapon hold and the left grip keeps only Interact. Same rules, its own state.
-bool supportGripWeapon{},supportGripWait{},supportGripPrevious{};
-LeftGrip SupportGripStep(bool on,bool wheel) {
-    if(supportGripWeapon&&EngineCamera::TwoHandSprintBlocked()) {
-        supportGripWeapon=false;supportGripWait=on;
-        EngineCamera::SetLeftHandOnWeapon(false);
+// Choose once on the physical down edge. Starting a carry cannot turn a held
+// pickup into a drop, and ending it cannot fire the grip's normal tap binding.
+struct GripState {
+    enum Role { Binding,Prompt,Drop,Ladder,Weapon,Screen,Wait };
+    Role role=Binding;
+    bool down{};
+    bool interacting()const{return role==Prompt||role==Drop||role==Ladder;}
+    void cancel(){
+        if(role==Weapon)EngineCamera::SetLeftHandOnWeapon(false);
+        if(role!=Binding&&role!=Screen)role=Wait;
     }
-    if(supportGripWait){if(!on)supportGripWait=false;supportGripPrevious=on;return LeftGrip::Swallow;}
-    if(on&&!supportGripPrevious&&!wheel) {
-        supportGripWeapon=!EngineCamera::TwoHandSprintBlocked()&&EngineCamera::LeftHandNearWeapon();
-        if(supportGripWeapon)EngineCamera::SetLeftHandOnWeapon(true);
+    void screen(XINPUT_GAMEPAD& pad,WORD bit,bool carrying){
+        cancel();
+        const bool on=(pad.wButtons&bit)!=0;
+        if(!on)role=Binding;
+        else if(role==Wait||(role==Binding&&down&&carrying)){
+            role=Wait;
+            pad.wButtons&=~bit;
+        }else role=Screen;
+        down=on;
     }
-    supportGripPrevious=on;
-    if(!on) {
-        const bool was=supportGripWeapon;
-        if(supportGripWeapon)EngineCamera::SetLeftHandOnWeapon(false);
-        supportGripWeapon=false;
-        return was?LeftGrip::Swallow:LeftGrip::Normal;
-    }
-    return supportGripWeapon?LeftGrip::Swallow:LeftGrip::Normal;
-}
-LeftGrip LeftGripStep(bool on,bool wheel,bool ladderAllowed=false) {
-    if(!on||!leftGripPrevious||!leftGripInteract)leftGripLadder=false;
-    if(leftGripWeapon&&EngineCamera::TwoHandSprintBlocked()) {
-        leftGripWeapon=false;leftGripWait=on;
-        EngineCamera::SetLeftHandOnWeapon(false);
-    }
-    if(leftGripWait){if(!on)leftGripWait=false;leftGripPrevious=on;return LeftGrip::Swallow;}
-    if(on&&!leftGripPrevious&&!wheel) {
-        // A prompt comes first, so holding the weapon never makes interaction harder.
-        leftGripInteract=EngineCamera::LeftHandOwnsPrompt();
-        leftGripWeapon=!leftGripInteract&&!EngineCamera::LeftHanded()&&!EngineCamera::TwoHandSprintBlocked()&&EngineCamera::LeftHandNearWeapon();
-        if(leftGripWeapon)EngineCamera::SetLeftHandOnWeapon(true);
-        // Use the same native ladder approval for Sprint and unbound grips.
-        // Keep the normal Interact latch through release.
-        if(!leftGripInteract&&!leftGripWeapon&&ladderAllowed&&
-           EngineCamera::InteractionAim()==DirectionConfig::Interaction::Both&&LadderGrip::gate.available(GetTickCount64())&&
-           !EngineCamera::LeftHanded()&&!EngineCamera::TwoHandSprintBlocked()&&
-           !EngineCamera::LeftHandCarrying()&&!EngineCamera::RightHandCarrying()){
-            leftGripLadder=leftGripInteract=true;
+    bool step(bool left,bool on,bool wheel,EngineCamera::CarryState carry,bool ladderAllowed){
+        const bool fresh=on&&!down;
+        const bool carrying=carryGripDrop&&carry.active&&carry.left==left;
+        // A held menu selection must not become a fresh gameplay X on return.
+        if(role==Screen)role=carrying?Wait:Binding;
+        down=on;
+        if(!on){
+            const bool consumed=role!=Binding;
+            if(role==Weapon)EngineCamera::SetLeftHandOnWeapon(false);
+            role=Binding;
+            return consumed;
         }
+        if((role==Weapon&&EngineCamera::TwoHandSprintBlocked())||(role==Drop&&wheel))cancel();
+        if(fresh&&!wheel){
+            if(carrying)role=Drop;
+            else if(left&&EngineCamera::LeftHandOwnsPrompt())role=Prompt;
+            else if(left!=EngineCamera::LeftHanded()&&!EngineCamera::TwoHandSprintBlocked()){
+                if(!carry.active&&EngineCamera::LeftHandNearWeapon()){
+                    role=Weapon;
+                    EngineCamera::SetLeftHandOnWeapon(true);
+                }else if(left&&ladderAllowed&&!carry.active&&
+                         EngineCamera::InteractionAim()==DirectionConfig::Interaction::Both&&
+                         LadderGrip::gate.available(GetTickCount64()))role=Ladder;
+            }
+        }
+        return role!=Binding;
     }
-    leftGripPrevious=on;
-    if(!on) {
-        const bool was=leftGripInteract||leftGripWeapon;
-        if(leftGripWeapon)EngineCamera::SetLeftHandOnWeapon(false);
-        leftGripInteract=leftGripWeapon=false;
-        return was?LeftGrip::Swallow:LeftGrip::Normal;
-    }
-    return leftGripInteract?LeftGrip::Interact:leftGripWeapon?LeftGrip::Swallow:LeftGrip::Normal;
-}
-void LeftGripOnScreen(XINPUT_GAMEPAD& pad) {
-    const bool on=(pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0;
-    if(leftGripInteract){leftGripInteract=false;leftGripWait=true;}
-    if(leftGripWeapon){leftGripWeapon=false;leftGripWait=true;EngineCamera::SetLeftHandOnWeapon(false);}
-    if(leftGripWait) {
-        if(on)pad.wButtons&=~XINPUT_GAMEPAD_LEFT_SHOULDER;
-        else leftGripWait=false;
-    }
-    leftGripPrevious=on;
-    const bool right=(pad.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
-    if(supportGripWeapon){supportGripWeapon=false;supportGripWait=true;EngineCamera::SetLeftHandOnWeapon(false);}
-    if(supportGripWait) {
-        if(right)pad.wButtons&=~XINPUT_GAMEPAD_RIGHT_SHOULDER;
-        else supportGripWait=false;
-    }
-    supportGripPrevious=right;
+};
+GripState leftGrip,rightGrip;
+// If a poll was forced neutral, resuming the same squeeze would send another
+// X edge. Also cover the original pickup made with a plain RightGrip=X binding.
+void InterruptCarryGrip(){
+    if(!leftGrip.down&&!rightGrip.down)return;
+    const auto carry=EngineCamera::CurrentCarry();
+    auto interrupt=[&](GripState& grip,bool left){
+        if(grip.role==GripState::Drop||(grip.down&&carryGripDrop&&carry.active&&carry.left==left)){
+            grip.cancel();
+            grip.role=GripState::Wait;
+        }
+    };
+    interrupt(leftGrip,true);
+    interrupt(rightGrip,false);
 }
 Transport::Header* channel{};
 Transport::Tracking latest{};
@@ -213,11 +202,10 @@ uint32_t leftTriggerTarget=TargetLT,rightTriggerTarget=TargetRT;
 // only if that puts RT on the carrying hand's own trigger: with the default layout a
 // left-hand carry swaps; with LeftTrigger=RT and RightTrigger=LT (left-handed), a
 // right-hand carry does.
-bool CarrySwap(bool wheel) {
-    if(wheel)return false;
-    if(EngineCamera::LeftHandCarrying())return leftTriggerTarget!=TargetRT&&rightTriggerTarget==TargetRT;
-    if(EngineCamera::RightHandCarrying())return rightTriggerTarget!=TargetRT&&leftTriggerTarget==TargetRT;
-    return false;
+bool CarrySwap(bool wheel,EngineCamera::CarryState carry) {
+    if(wheel||!carry.active||!carry.handThrow)return false;
+    if(carry.left)return leftTriggerTarget!=TargetRT&&rightTriggerTarget==TargetRT;
+    return rightTriggerTarget!=TargetRT&&leftTriggerTarget==TargetRT;
 }
 bool remapActive{};
 // [VR] SwapSticks=1 (default 0): the thumbsticks change roles (move with the right, turn
@@ -310,7 +298,11 @@ uint32_t ParseTarget(const wchar_t* key,uint32_t fallback,const wchar_t* section
     InputLog("[%ls] %ls=%ls not recognized; keeping default",section,key,value);
     return fallback;
 }
+void LoadCarryGripDrop(){
+    carryGripDrop=GetPrivateProfileIntW(L"VR",L"CarryGripDrop",1,configPath)!=0;
+}
 void LoadButtons() {
+    LoadCarryGripDrop();
     readerCloseWaitsForRelease=GetPrivateProfileIntW(L"VR",L"ReaderCloseWaitsForRelease",1,configPath)!=0;
     menuWaitForRelease=GetPrivateProfileIntW(L"VR",L"MenuWaitForRelease",1,configPath)!=0;
     InputLog("reader close waits for release=%d",int(readerCloseWaitsForRelease));
@@ -425,23 +417,31 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr,bool sea
             else heldFromReader[i]=false;
         }
     }
+    const auto carry=EngineCamera::CurrentCarry();
     if(!gameplay && (searching||reasons!=16)) {
         for(size_t i=0;i<buttonCount;i++){buttonWasDown[i]=false;buttonTapUntil[i]=0;}ResetThrowHold();
-        LeftGripOnScreen(pad);
+        leftGrip.screen(pad,XINPUT_GAMEPAD_LEFT_SHOULDER,carryGripDrop&&carry.active&&carry.left);
+        rightGrip.screen(pad,XINPUT_GAMEPAD_RIGHT_SHOULDER,carryGripDrop&&carry.active&&!carry.left);
         ApplyScreenButtons(pad);
         return;
     }
     const bool ladderFree=gameplay&&!allReasons&&
         !(pad.wButtons&(XINPUT_GAMEPAD_RIGHT_SHOULDER|XINPUT_GAMEPAD_X));
+    const bool wheel=(allReasons&128)!=0;
+    auto gripButton=[&](WORD bit,bool on,bool ladderAllowed){
+        const bool left=bit==XINPUT_GAMEPAD_LEFT_SHOULDER;
+        auto& grip=left?leftGrip:rightGrip;
+        if(!grip.step(left,on,wheel,carry,ladderAllowed))return false;
+        if(grip.interacting())Emit(pad,XINPUT_GAMEPAD_X,true,BYTE(255),left?1u:2u);
+        return true;
+    };
     if(!remapActive){
         if(pad.wButtons&XINPUT_GAMEPAD_X)pickupMappedSources|=1;
         ResetThrowHold();
-        const auto grip=LeftGripStep((pad.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0,(allReasons&128)!=0,ladderFree);
-        if(grip!=LeftGrip::Normal)pad.wButtons&=~XINPUT_GAMEPAD_LEFT_SHOULDER;
-        if(grip==LeftGrip::Interact){pad.wButtons|=XINPUT_GAMEPAD_X;pickupMappedSources|=1;}
-        if(EngineCamera::LeftHanded()&&SupportGripStep((pad.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0,(allReasons&128)!=0)!=LeftGrip::Normal)
-            pad.wButtons&=~XINPUT_GAMEPAD_RIGHT_SHOULDER;
-        carryTriggers.Apply(CarrySwap((allReasons&128)!=0),pad.bLeftTrigger,pad.bRightTrigger);
+        constexpr WORD grips[]{XINPUT_GAMEPAD_LEFT_SHOULDER,XINPUT_GAMEPAD_RIGHT_SHOULDER};
+        for(WORD bit:grips)
+            if(gripButton(bit,(pad.wButtons&bit)!=0,ladderFree))pad.wButtons&=~bit;
+        carryTriggers.Apply(CarrySwap(wheel,carry),pad.bLeftTrigger,pad.bRightTrigger);
         return;
     }
     const XINPUT_GAMEPAD in=pad;
@@ -449,25 +449,17 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr,bool sea
     pad.wButtons=in.wButtons&~owned; // D-pad gestures, Back and Start pulses stay as-is
     pad.bLeftTrigger=pad.bRightTrigger=0;
     auto now=GetTickCount64();
-    bool wheel=(allReasons&128)!=0;
     bool aiming=false;
     for(size_t i=0;i<buttonCount;i++) {
         bool on=(in.wButtons&buttonSources[i].bit)!=0;
-        if(buttonSources[i].bit==XINPUT_GAMEPAD_LEFT_SHOULDER) {
+        if(buttonSources[i].bit==XINPUT_GAMEPAD_LEFT_SHOULDER||buttonSources[i].bit==XINPUT_GAMEPAD_RIGHT_SHOULDER) {
             const bool unbound=buttonTarget[i]==0;
             const bool ladderAllowed=ladderFree&&!buttonHoldMs[i]&&!buttonTapTarget[i]&&
                 (unbound||buttonTarget[i]==XINPUT_GAMEPAD_LEFT_SHOULDER);
-            const auto grip=LeftGripStep(on,wheel,ladderAllowed);
-            if(grip!=LeftGrip::Normal) {
-                if(grip==LeftGrip::Interact)Emit(pad,XINPUT_GAMEPAD_X,true,BYTE(255),1);
-                buttonWasDown[i]=on;buttonTapUntil[i]=0;plainPress[i]=false;
+            if(gripButton(buttonSources[i].bit,on,ladderAllowed)){
+                buttonWasDown[i]=on;buttonTapUntil[i]=0;plainPress[i]=false;throwHold[i].Reset();
                 continue;
             }
-        }
-        if(buttonSources[i].bit==XINPUT_GAMEPAD_RIGHT_SHOULDER&&EngineCamera::LeftHanded()&&
-           SupportGripStep(on,wheel)!=LeftGrip::Normal) {
-            buttonWasDown[i]=on;buttonTapUntil[i]=0;plainPress[i]=false;
-            continue;
         }
         if(on && !buttonWasDown[i])plainPress[i]=EngineCamera::DetonateReady();
         if(!wheel && ThrowInput(i) && plainPress[i]) {
@@ -507,7 +499,7 @@ void ApplyButtons(XINPUT_GAMEPAD& pad,LadderTrace::Input* trace=nullptr,bool sea
     }
     EngineCamera::SetThrowAiming(aiming);
     BYTE leftValue=in.bLeftTrigger,rightValue=in.bRightTrigger;
-    const bool swapCarry=CarrySwap(wheel);
+    const bool swapCarry=CarrySwap(wheel,carry);
     carryTriggers.Apply(swapCarry,leftValue,rightValue);
     Emit(pad,leftTriggerTarget,leftValue>127,leftValue,swapCarry?4:1);
     Emit(pad,rightTriggerTarget,rightValue>127,rightValue,swapCarry?4:2);
@@ -604,9 +596,8 @@ bool ClearIndependentPendingInput(){
         buttonWasDown[i]=false;buttonDownAt[i]=buttonTapUntil[i]=0;plainPress[i]=false;
     }
     ResetThrowHold();
-    if(leftGripWeapon||supportGripWeapon)EngineCamera::SetLeftHandOnWeapon(false);
-    leftGripInteract=leftGripWeapon=leftGripWait=leftGripPrevious=false;
-    supportGripWeapon=supportGripWait=supportGripPrevious=false;
+    leftGrip.cancel();rightGrip.cancel();
+    leftGrip={};rightGrip={};
     interactPrevious=false;PublishInteraction(false,0);
     snapArmed=false;EngineCamera::CancelDirectSnap();EngineCamera::SetGameSprintHeld(false);
     ResetPageScroll();quickSaveWanted=false;
@@ -705,6 +696,7 @@ bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
     }
     if(independentExclusive){pad={};connected=true;return true;}
     if(vrAvailable&&!latest.controllerButtons)independentCalibrationWait=false;
+    if(!vrAvailable||menuBlocked)InterruptCarryGrip();
     if(menuBlocked){
         PublishInteraction(false,0);
         pad={};quickSaveWanted=false;
@@ -718,6 +710,7 @@ bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
         if(swapSticks){std::swap(pad.sThumbLX,pad.sThumbRX);std::swap(pad.sThumbLY,pad.sThumbRY);}
         if(latest.controllerButtons==3&&!independentCalibrationWait)calibrationInputBlocked=true;
         if(calibrationInputBlocked){
+            InterruptCarryGrip();
             PublishInteraction(false,0);
             pad={};
             for(size_t i=0;i<buttonCount;i++){buttonWasDown[i]=false;buttonTapUntil[i]=0;}ResetThrowHold();
@@ -731,8 +724,8 @@ bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
             in.left=(raw.wButtons&XINPUT_GAMEPAD_LEFT_SHOULDER)!=0;
             in.right=(raw.wButtons&XINPUT_GAMEPAD_RIGHT_SHOULDER)!=0;
             ApplyButtons(pad,&in,searching);
-            in.context=leftGripInteract;in.wait=leftGripWait;in.other=leftGripWeapon;
-            in.ladder=leftGripInteract&&leftGripLadder;
+            in.context=leftGrip.interacting();in.wait=leftGrip.role==GripState::Wait;in.other=leftGrip.role==GripState::Weapon;
+            in.ladder=leftGrip.role==GripState::Ladder;
             in.mapped=(pad.wButtons&XINPUT_GAMEPAD_X)!=0;
             LadderTrace::log.buttons(now,in);
         }else ApplyButtons(pad,nullptr,searching);
@@ -747,10 +740,10 @@ bool Read(XINPUT_GAMEPAD& pad,XINPUT_GAMEPAD& physical,bool physicalAvailable) {
     if(!fresh || !latest.gamepad.valid || !GameInForeground()){snapArmed=false;EngineCamera::CancelDirectSnap();}
     {
         const bool interact=fresh&&latest.gamepad.valid&&(pad.wButtons&XINPUT_GAMEPAD_X)!=0;
-        if(interact&&!interactPrevious)lastInteractLeft=leftGripInteract;
+        if(interact&&!interactPrevious)lastInteractLeft=leftGrip.interacting();
         interactPrevious=interact;
     }
-    PublishInteraction(fresh && latest.gamepad.valid && (pad.wButtons&XINPUT_GAMEPAD_X)!=0,now,!leftGripInteract);
+    PublishInteraction(fresh && latest.gamepad.valid && (pad.wButtons&XINPUT_GAMEPAD_X)!=0,now,!leftGrip.interacting());
     // Keep the device connected after first activation, but release every
     // button/axis on focus loss, sleeping controllers or a stalled companion.
     return connected;
@@ -1099,9 +1092,7 @@ void MenuTick(unsigned screenReasons) {
             if(m.requestedLeftHanded) {
                 EngineCamera::SetLeftHanded(m.requestedLeftHanded==2);m.leftHanded=m.requestedLeftHanded;
                 // Any grip press in progress is held back until released.
-                if(leftGripWeapon||leftGripInteract)leftGripWait=true;
-                if(supportGripWeapon)supportGripWait=true;
-                leftGripWeapon=leftGripInteract=supportGripWeapon=false;
+                leftGrip.cancel();rightGrip.cancel();
             }
             EngineCamera::SetMovementResponse(m.requestedResponse);m.response=m.requestedResponse;
             snapEnabled=m.requestedSnap!=0;EngineCamera::SetDirectSnapEnabled(snapEnabled);m.snapEnabled=snapEnabled;
@@ -1135,6 +1126,7 @@ void MenuTick(unsigned screenReasons) {
         else {
             m.saved=m.acknowledged;m.result=0;
             if(imageSequence==m.saved) {
+                LoadCarryGripDrop();
                 if(imagePending.scale)m.renderPercent=imageNext.scale=imagePending.scale;
                 imageNext.apartment.apply(imagePending.apartment);
                 m.apartment=imageNext.apartment;

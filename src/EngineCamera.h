@@ -50,10 +50,9 @@ void NoteThrowRelease(uint64_t heldMs);
 bool DetonateReady();
 // True while the game's current interaction target belongs to the left hand.
 bool LeftHandOwnsPrompt();
-// Something the left hand grabbed is being carried (triggers swap so left throws).
-bool LeftHandCarrying();
-// Something the right hand grabbed is being carried.
-bool RightHandCarrying();
+// GrabObject records the hand at pickup. Only trigger routing depends on handThrow.
+struct CarryState { bool active{},left{},handThrow{}; };
+CarryState CurrentCarry();
 // Two-handed weapons: the left hand is close enough to take the weapon, and the grip
 // press that is holding it there.
 bool LeftHandNearWeapon();

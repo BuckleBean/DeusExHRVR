@@ -640,6 +640,10 @@ InteractionTimingLog=0
 ; editing.
 LeftHandInteract=1
 LeftHandCarryThrow=1
+; Release the pickup grip, then squeeze the carrying hand's grip again to drop
+; a body or object without a prompt. Requires ForgivingAim for grab ownership.
+; 0 restores the previous grip bindings. Re-read on VR Settings save.
+CarryGripDrop=1
 ; Boxes and carried bodies throw along the controller aim of the hand that grabbed them.
 ; Uses the game's normal strength, not controller swing speed. Needs motion controls and
 ; ForgivingAim=1 for grab ownership. Tracking loss falls back to the native camera direction.

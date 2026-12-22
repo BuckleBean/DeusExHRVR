@@ -69,7 +69,8 @@ bool throwMarker{},throwAiming{};uint64_t throwHeld{};
 bool ThrowMarkerEnabled(){return throwMarker;}void SetThrowAiming(bool v){throwAiming=v;}void NoteThrowRelease(uint64_t ms){throwHeld=ms;}
 bool detonate{};uint64_t detonateHeld{};
 bool leftOwns{};bool LeftHandOwnsPrompt(){return leftOwns;}
-bool leftCarry{};bool LeftHandCarrying(){return leftCarry;}bool rightCarry{};bool RightHandCarrying(){return rightCarry;}
+bool leftCarry{},rightCarry{},handThrow=true;
+CarryState CurrentCarry(){return {leftCarry||rightCarry,leftCarry,handThrow};}
 bool leftNear{},leftOnWeapon{};bool LeftHandNearWeapon(){return leftNear;}void SetLeftHandOnWeapon(bool v){leftOnWeapon=v;}bool gameSprint{};void SetGameSprintHeld(bool v){gameSprint=v;}
 bool TwoHandSprintBlocked(){return gameSprint;}
 bool leftHanded{};bool LeftHanded(){return leftHanded;}void SetLeftHanded(bool v){leftHanded=v;}
@@ -117,10 +118,13 @@ int wmain(int argc,wchar_t** argv) {
     auto request=[&](uint32_t id,float angle,unsigned reasons=2){
         h.menu.hostTick=GetTickCount64();h.menu.blocked=1;h.menu.request=id;h.menu.requestedDegrees=angle;h.menu.requestedSnap=1;GamepadBridge::MenuTick(reasons);
     };
+    assert(WritePrivateProfileStringW(L"VR",L"CarryGripDrop",L"0",path.c_str()));
     request(1,45);assert(h.menu.acknowledged==1&&h.menu.degrees==45&&GamepadBridge::snapCounts==450);
     request(1,90);assert(h.menu.degrees==45); // duplicate request cannot reapply
     for(int n=0;n<200&&h.menu.saved!=1;++n){Sleep(10);GamepadBridge::MenuTick(2);}
     assert(h.menu.saved==1&&h.menu.result==0);
+    assert(!GamepadBridge::carryGripDrop);
+    assert(WritePrivateProfileStringW(L"VR",L"CarryGripDrop",nullptr,path.c_str()));
     assert(GetPrivateProfileIntW(L"VR",L"SnapTurnDegrees",0,path.c_str())==45);
     request(2,181);assert(h.menu.result==2&&h.menu.degrees==45);
     request(3,60,0);assert(h.menu.result==2&&h.menu.degrees==45);
@@ -153,6 +157,7 @@ int wmain(int argc,wchar_t** argv) {
     assert(!EngineCamera::directPending&&!EngineCamera::directEnabled&&!GamepadBridge::snapArmed);
     for(int n=0;n<200&&h.menu.saved!=6;++n){Sleep(10);GamepadBridge::MenuTick(2);}
     assert(h.menu.saved==6&&GetPrivateProfileIntW(L"VR",L"SnapTurn",2,path.c_str())==0);
+    assert(GamepadBridge::carryGripDrop);
     GamepadBridge::LoadSnap();assert(!GamepadBridge::snapEnabled&&GamepadBridge::snapDegrees==oldAngle);
     request(7,oldAngle);assert(h.menu.snapEnabled&&GamepadBridge::snapCounts==oldCounts);
     for(int n=0;n<200&&h.menu.saved!=7;++n){Sleep(10);GamepadBridge::MenuTick(2);}
@@ -460,7 +465,7 @@ int wmain(int argc,wchar_t** argv) {
             GamepadBridge::buttonTarget[4]=LB;
             for(unsigned method:{1u,2u,3u,0u}){
                 EngineCamera::interaction=method;
-                ready();assert(grip(true)==LB&&!GamepadBridge::leftGripLadder);assert(!grip(false));
+                ready();assert(grip(true)==LB&&GamepadBridge::leftGrip.role!=GamepadBridge::GripState::Ladder);assert(!grip(false));
             }
             EngineCamera::interaction=4;
             for(bool remappedGrip:{false,true}){
@@ -468,7 +473,7 @@ int wmain(int argc,wchar_t** argv) {
                 gate.reset();assert(grip(true)==LB);
                 ready();assert(grip(true)==LB);assert(!grip(false));
                 // Native approval alone suffices, even without any hand-to-ladder geometry.
-                ready();assert(grip(true)==X&&GamepadBridge::leftGripLadder);
+                ready();assert(grip(true)==X&&GamepadBridge::leftGrip.role==GamepadBridge::GripState::Ladder);
                 gate.reset();assert(grip(true)==X);assert(!grip(false));
                 ready();gate.observe(GetTickCount64(),42,false);
                 assert(grip(true)==LB);assert(!grip(false));
@@ -477,10 +482,11 @@ int wmain(int argc,wchar_t** argv) {
             puts("PASS contextual ladder grip: stock and remapped sprint, no extra reach test, refusal, held sprint");
             GamepadBridge::buttonTarget[4]=0;
             gate.reset();assert(!grip(true));ready();assert(!grip(true));assert(!grip(false));
-            ready();assert(grip(true)==X&&GamepadBridge::leftGripLadder);
+            ready();assert(grip(true)==X&&GamepadBridge::leftGrip.role==GamepadBridge::GripState::Ladder);
             gate.reset();assert(grip(true)==X);assert(!grip(false));
-            EngineCamera::leftCarry=true;ready();assert(!grip(true));assert(!grip(false));EngineCamera::leftCarry=false;
-            EngineCamera::leftOwns=true;ready();assert(grip(true)==X&&!GamepadBridge::leftGripLadder);
+            EngineCamera::leftCarry=true;ready();assert(grip(true)==X&&GamepadBridge::leftGrip.role==GamepadBridge::GripState::Drop);assert(!grip(false));EngineCamera::leftCarry=false;
+            EngineCamera::rightCarry=true;ready();assert(!grip(true));assert(!grip(false));EngineCamera::rightCarry=false;
+            EngineCamera::leftOwns=true;ready();assert(grip(true)==X&&GamepadBridge::leftGrip.role==GamepadBridge::GripState::Prompt);
             assert(!grip(false));EngineCamera::leftOwns=false;
             gate.enabled=false;gate.reset();GamepadBridge::buttonTarget[4]=Y;EngineCamera::interaction=priorMethod;
             puts("PASS left grip ladder: fresh local approval, no competing target, preserve bindings and latch until release");
@@ -562,6 +568,98 @@ int wmain(int argc,wchar_t** argv) {
         assert((trig(0,0)==std::pair<int,int>(0,0)));assert((trig(200,0)==std::pair<int,int>(200,0)));assert((trig(0,0)==std::pair<int,int>(0,0)));
         GamepadBridge::remapActive=false;EngineCamera::leftCarry=true;trig(0,0);assert((trig(200,0)==std::pair<int,int>(0,200)));   // default layout
         trig(0,0);EngineCamera::leftCarry=false;trig(0,0);GamepadBridge::remapActive=true;
+        {
+            using namespace GamepadBridge;
+            constexpr WORD RB=XINPUT_GAMEPAD_RIGHT_SHOULDER,B=XINPUT_GAMEPAD_B;
+            auto poll=[&](WORD buttons,bool valid=true){
+                t={};t.tick=GetTickCount64();t.gamepad.valid=valid;t.gamepad.buttons=buttons;
+                Transport::WriteTracking(&h,t);
+                assert(GetHook(0,&state)==ERROR_SUCCESS);
+                return state.Gamepad.wButtons;
+            };
+            // The native grab event latches LastInteractWasLeft, then target
+            // selection can expire before the next grip press. Use Mark's layout.
+            buttonTarget[4]=0;buttonTarget[5]=X;
+            for(bool left:{true,false}){
+                const WORD owner=left?LB:RB;
+                EngineCamera::leftOwns=left;
+                assert(poll(owner)==X&&LastInteractWasLeft()==left);
+                EngineCamera::leftCarry=LastInteractWasLeft();
+                EngineCamera::rightCarry=!LastInteractWasLeft();
+                EngineCamera::leftOwns=false; // no selection within the last 250 ms
+                const DWORD pickupPacket=state.dwPacketNumber;
+                for(int n=0;n<8;++n)assert(poll(owner)==X&&state.dwPacketNumber==pickupPacket);
+                assert(!poll(0)&&!InteractionHeld(GetTickCount64()));
+                assert(poll(owner)==X&&LastInteractWasLeft()==left);
+                assert(pickupMappedSources==(left?1u:2u));
+                assert(InteractionVisualHeld(GetTickCount64())!=left);
+                assert(poll(owner)==X&&!poll(0));
+                if(left)assert(poll(RB)==X&&!LastInteractWasLeft()&&!poll(0)); // fallback
+                assert(poll(owner)==X&&!poll(owner,false)&&!poll(owner)&&!poll(0));
+                assert(poll(owner)==X);
+                EngineCamera::leftCarry=EngineCamera::rightCarry=false;
+                assert(poll(owner)==X&&!poll(0)); // keep a single ordinary X until release
+                assert(poll(owner)==(left?0:X)&&!poll(0));
+            }
+            puts("PASS carry drop: pickup held, prompt expired, first fresh grip, right fallback, hand identity, interrupted input, release after carry");
+            // RightGrip=X starts as a plain binding. An interruption or a menu
+            // selection on this same grip must not produce a second gameplay X.
+            const auto oldScreenGrip=screenTarget[5];
+            const bool oldScreenLayout=screenRemapActive;
+            screenTarget[5]=X;screenRemapActive=true;
+            for(bool menu:{false,true}){
+                assert(poll(RB)==X);
+                EngineCamera::rightCarry=true;
+                if(menu){EngineCamera::reasons=2;assert(!poll(RB));EngineCamera::reasons=0;}
+                else assert(!poll(RB,false));
+                assert(!poll(RB)&&!poll(0));
+                EngineCamera::reasons=2;assert(poll(RB)==X&&poll(RB)==X);
+                EngineCamera::reasons=0;assert(!poll(RB)&&!poll(0));
+                assert(poll(RB)==X);
+                EngineCamera::reasons=128;assert(!poll(RB));
+                EngineCamera::reasons=0;assert(!poll(RB)&&!poll(0));
+                EngineCamera::rightCarry=false;
+            }
+            screenTarget[5]=oldScreenGrip;screenRemapActive=oldScreenLayout;
+            puts("PASS carry drop: mapped X pickup and menu selection cannot replay on resume, wheel cancels a held drop");
+            for(bool customGrip:{false,true})for(bool left:{true,false}){
+                remapActive=customGrip;
+                buttonTarget[4]=buttonTarget[5]=Y;
+                const WORD owner=left?LB:RB,other=left?RB:LB,normal=customGrip?Y:owner;
+                assert(poll(owner)==normal);
+                EngineCamera::leftCarry=left;EngineCamera::rightCarry=!left;
+                EngineCamera::handThrow=false;
+                assert(poll(owner)==normal&&!poll(0)); // already squeezed at grab start
+                assert(poll(other)==(customGrip?Y:other)&&!poll(0));
+                assert((trig(200,0)==std::pair<int,int>(200,0)));
+                carryGripDrop=false;assert(poll(owner)==normal&&!poll(0));carryGripDrop=true;
+                EngineCamera::leftHanded=!left;EngineCamera::leftNear=true;
+                assert(poll(owner)==X&&!EngineCamera::leftOnWeapon); // beats stale weapon proximity
+                EngineCamera::leftHanded=EngineCamera::leftNear=false;
+                EngineCamera::reasons=2;assert(!poll(owner));
+                EngineCamera::reasons=0;assert(!poll(owner)&&!poll(0));
+                EngineCamera::reasons=128;assert(poll(owner)==normal);
+                EngineCamera::reasons=0;assert(poll(owner)==normal&&!poll(0));
+                assert(poll(owner)==X&&!poll(0));
+                EngineCamera::leftCarry=EngineCamera::rightCarry=false;
+                EngineCamera::handThrow=true;
+                assert(poll(owner)==normal&&!poll(0));
+            }
+            puts("PASS carry drop: both stock and custom grips, hand throws off, override off, menu, wheel, weapon priority and ordinary bindings restored");
+            for(bool left:{true,false}){
+                const unsigned i=left?4:5;
+                const WORD owner=left?LB:RB;
+                buttonHoldMs[i]=500;buttonTapTarget[i]=B;
+                EngineCamera::leftCarry=left;EngineCamera::rightCarry=!left;
+                assert(poll(owner)==X);
+                EngineCamera::leftCarry=EngineCamera::rightCarry=false;
+                assert(!poll(0)&&!buttonTapUntil[i]&&!buttonWasDown[i]);
+                assert(!poll(owner)&&poll(0)==B); // ordinary tap restored
+                buttonTapUntil[i]=buttonTapTarget[i]=0;buttonHoldMs[i]=0;
+            }
+            buttonTarget[5]=0;
+            puts("PASS carry drop: no stray hold or delayed tap on release from either grip");
+        }
         GamepadBridge::leftTriggerTarget=savedLeftTrigger;
         GamepadBridge::buttonTarget[4]=0;GamepadBridge::buttonTarget[0]=X;GamepadBridge::rightTriggerTarget=savedTrigger;
     }
