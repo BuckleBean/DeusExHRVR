@@ -121,6 +121,33 @@ function Assert-Installed {
     }
     Assert-True ($ctx.graphics.Count -eq 4 -and $ctx.graphics.StereoMode -eq 1 -and $ctx.graphics.EnableVSync -eq 0) 'Graphics defaults'
 }
+function Test-InstallerLock {
+    foreach($remove in $false,$true){
+        Reset-Fixture
+        if($remove){Invoke-Fixture}
+        $lockFile=Join-Path $ctx.game 'DeusExHRVR-install.lock'
+        Write-Fixture $lockFile 'existing lock'
+        $was=Get-Snapshot
+        if($BeforeReview){
+            Assert-Refused {Invoke-Fixture -Remove:$remove} '\.ctor|already exists'
+            Assert-Same $was
+            "D remove=$remove raw constructor error"
+            continue
+        }
+        $message='Wait.*restart.*rename.*DeusExHRVR-install\.lock'
+        Assert-Refused {Invoke-Fixture -Remove:$remove} $message
+        Assert-Same $was
+        $busy=[IO.File]::Open($lockFile,'Open','ReadWrite','None')
+        try {Assert-Refused {Invoke-Fixture -Remove:$remove} $message}finally {$busy.Dispose()}
+        Assert-Same $was
+        [IO.File]::Move($lockFile,"$lockFile.old")
+        Invoke-Fixture -Remove:$remove
+        if($remove){Assert-True (![IO.File]::Exists($ctx.manifest)) 'Removal retry blocked'}
+        else{Assert-Installed}
+        Assert-True (![IO.File]::Exists($lockFile)) 'New lock survived normal completion'
+        "PASS D remove=$remove stale and busy locks preserved, guidance shown, retry succeeded"
+    }
+}
 function Test-InterruptedBackup {
     foreach($partial in $false,$true){
         Reset-Fixture
@@ -210,6 +237,7 @@ try {
     if(!$Before){
         Test-Downgrade
         Test-InterruptedBackup
+        Test-InstallerLock
     }
     if($BeforeReview){return}
     Reset-Fixture

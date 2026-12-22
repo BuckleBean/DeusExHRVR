@@ -357,5 +357,14 @@ if(!$Uninstall){
 }
 # Keep simultaneous operations out of the gap between checks and publication.
 $lockPath=Join-Path $gameRoot 'DeusExHRVR-install.lock'
-$lock=[IO.FileStream]::new($lockPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,1,[IO.FileOptions]::DeleteOnClose)
+try {
+    $lock=[IO.FileStream]::new($lockPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,1,[IO.FileOptions]::DeleteOnClose)
+} catch {
+    # Never clear a lock on the player's behalf. Another process may still own it.
+    $cause=$_.Exception.GetBaseException()
+    if([IO.File]::Exists($lockPath) -or ($cause.HResult -band 0xffff) -in 32,33,80,183){
+        throw "Another install or uninstall may be running. Wait for it to finish. If the problem continues, restart the computer. Before opening any installer, rename DeusExHRVR-install.lock in the game folder to DeusExHRVR-install.lock.old if it is still there. Then try again."
+    }
+    throw "Could not create the installer lock in $gameRoot. Check that you can write to this folder. $($cause.Message)"
+}
 try {Invoke-FileChange} finally {$lock.Dispose()}
