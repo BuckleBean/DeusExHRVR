@@ -121,6 +121,45 @@ function Assert-Installed {
     }
     Assert-True ($ctx.graphics.Count -eq 4 -and $ctx.graphics.StereoMode -eq 1 -and $ctx.graphics.EnableVSync -eq 0) 'Graphics defaults'
 }
+function Test-InterruptedBackup {
+    foreach($partial in $false,$true){
+        Reset-Fixture
+        $proxy=Join-Path $ctx.game $files[0]
+        Write-Fixture $proxy 'original before interrupted setup'
+        [void][IO.Directory]::CreateDirectory($ctx.backup)
+        if($partial){Write-Fixture (Join-Path $ctx.backup 'atidxx32.dll.partial') 'unfinished'}
+        $was=Get-Snapshot
+        Assert-Refused {Invoke-Fixture -Remove} 'No active installation backup'
+        Assert-Same $was
+        if($BeforeReview){
+            Assert-Refused {Invoke-Fixture} 'Existing backup folder has no usable record'
+            Assert-Same $was
+            "B partial=$partial blocked by recordless folder"
+            continue
+        }
+        Invoke-Fixture
+        Assert-Installed
+        $archives=@(Get-ChildItem -LiteralPath $ctx.game -Directory -Filter 'DeusExHRVR-backup-incomplete-*')
+        Assert-True ($archives.Count -eq 1) 'Expected one archived folder'
+        if($partial){
+            $oldPart=Join-Path $archives[0].FullName 'atidxx32.dll.partial'
+            Assert-True ([IO.File]::ReadAllText($oldPart) -eq 'unfinished') 'Partial backup lost'
+        }
+        Invoke-Fixture -Remove
+        Assert-True ([IO.File]::ReadAllText($proxy) -eq 'original before interrupted setup') 'Did not restore original'
+        Assert-True ($ctx.graphics.Count -eq 2 -and $ctx.graphics.EnableVSync -eq 1) 'Did not restore graphics'
+        "PASS B partial=$partial archived recordless folder, installed and restored originals"
+    }
+    if(!$BeforeReview){
+        Reset-Fixture
+        Invoke-Fixture
+        [IO.File]::Delete($ctx.manifest)
+        $was=Get-Snapshot
+        Assert-Refused {Invoke-Fixture} 'companion.*install.json'
+        Assert-Same $was
+        'PASS B missing record with an existing VR host refused without changes'
+    }
+}
 function Test-Downgrade {
     foreach($directRemoval in $true,$false){
         Reset-Fixture
@@ -168,7 +207,10 @@ try {
     New-FixturePackage $package $Before.IsPresent
     New-FixturePackage $legacy $true
     "PowerShell $($PSVersionTable.PSVersion), before=$Before beforeReview=$BeforeReview"
-    if(!$Before){Test-Downgrade}
+    if(!$Before){
+        Test-Downgrade
+        Test-InterruptedBackup
+    }
     if($BeforeReview){return}
     Reset-Fixture
     $was=Get-Snapshot

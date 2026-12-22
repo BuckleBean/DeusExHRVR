@@ -228,6 +228,13 @@ function Invoke-FileChange {
         if($retired){'Already restored. No files or settings changed.'; return}
         throw 'No active installation backup found.'
     }
+    # v0.9.2 created this directory before publishing its first record. If
+    # the VR host is already present we could be looking at a lost active
+    # record instead. Never back up the installed mod as the original game.
+    if(!$record -and !$retired -and [IO.Directory]::Exists($backupRoot) -and
+       [IO.File]::Exists((Join-Path $gameRoot $core[3]))){
+        throw "The VR companion is present but install.json is missing. Restore the matching DeusExHRVR-backup folder from this installation before retrying. Leave the current files in place."
+    }
     if(!(Test-Path -LiteralPath $regPath)){throw "Game graphics settings not found. Check the Windows account used to play the game."}
     $graphics=@(Get-GraphicsSnapshot)
     if($Uninstall){
@@ -268,16 +275,16 @@ function Invoke-FileChange {
             [IO.File]::Move($retiredPath,(Join-Path $backupRoot "restored-$id.json"))
         }
         if(!$record){
-            # Publish the first snapshot as a complete directory. Keep retired backups
-            # separate, including those left behind by old uninstallers.
+            # Finish the new snapshot before moving an earlier or unfinished one.
             [void][IO.Directory]::CreateDirectory($pending)
             $entries=foreach($item in $plan){Save-Original $item.path $pending}
             $record=[ordered]@{version=2;gameRoot=$gameRoot;files=@($entries);settings=$graphics}
             Write-CompleteText (Join-Path $pending 'install.json') ($record | ConvertTo-Json -Depth 5)
             if([IO.Directory]::Exists($backupRoot)){
-                if(!$retired){throw "Existing backup folder has no usable record. Keep it intact and check $backupRoot."}
-                $archive=Join-Path $gameRoot "DeusExHRVR-backup-restored-$id"
+                $kind=if($retired){'restored'}else{'incomplete'}
+                $archive=Join-Path $gameRoot "DeusExHRVR-backup-$kind-$id"
                 [IO.Directory]::Move($backupRoot,$archive)
+                if(!$retired){"Kept the unfinished backup in $archive."}
             }
             [IO.Directory]::Move($pending,$backupRoot)
             $newBackup=$true
