@@ -1,107 +1,272 @@
-param([Parameter(Mandatory=$true)][string]$GameDirectory)
+param(
+    [Parameter(Mandatory=$true)][string]$GameDirectory,
+    [switch]$Uninstall
+)
+# Both public entry points use the same checks and recovery path. Removal needs no dist folder.
 $ErrorActionPreference='Stop'
-$gameRoot=(Resolve-Path -LiteralPath $GameDirectory).Path
-$exe=Join-Path $gameRoot 'DXHRDC.exe'
-if(!(Test-Path -LiteralPath $exe)){throw 'DXHRDC.exe not found.'}
-if(Get-Process DXHRDC -ErrorAction SilentlyContinue){throw 'Close Deus Ex before installation.'}
-if(Get-Process DeusExHRVRHost -ErrorAction SilentlyContinue){throw 'The VR companion (DeusExHRVRHost) is still running. End it in Task Manager or restart the computer, then run this again. Nothing was changed.'}
-if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne '8266B6B4A5BF25F2F4E8DE068AA3720F6289C962BB1C2BB70A7B1C111BA510A1'){throw 'This build is staged for the inspected Steam DXHRDC 2.0.66.0 executable only.'}
-$payload=Join-Path $PSScriptRoot 'dist'
-$files=@('d3d11.dll','atidxx32.dll','atiadlxy.dll','DeusExHRVR\DeusExHRVRHost.exe')
-$shaderRoot=Join-Path $payload 'DeusExHRVR\shaders\dxhr'
-if(Test-Path -LiteralPath (Join-Path $shaderRoot 'table.csv')){
-    $files+='DeusExHRVR\shaders\dxhr\table.csv'
-    foreach($shader in Get-ChildItem -LiteralPath (Join-Path $shaderRoot 'compiled') -Filter '*.cso' -File){
-        if($shader.Name -notmatch '^[A-Za-z0-9_. -]+\.cso$'){throw 'Unexpected shader filename.'}
-        $files+='DeusExHRVR\shaders\dxhr\compiled\'+$shader.Name
-    }
-}
-foreach($f in $files){if(!(Test-Path -LiteralPath (Join-Path $payload $f))){throw "Missing payload: $f"}}
+$gameRoot=(Resolve-Path -LiteralPath $GameDirectory).ProviderPath
 $backupRoot=Join-Path $gameRoot 'DeusExHRVR-backup'
 $manifestPath=Join-Path $backupRoot 'install.json'
 $regPath='HKCU:\Software\Eidos\Deus Ex: HRDC\Graphics'
 $changes=@{EnableDirectX11=1;StereoMode=1;EnableVSync=0;AntiAliasingMode=0}
-if(!(Test-Path -LiteralPath $regPath)){throw "The game's graphics settings were not found ($regPath). Start Deus Ex once without the mod, close it, then run this again. Nothing was changed."}
-if(!(Test-Path -LiteralPath $manifestPath)) {
-    New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null
-    $reg=Get-Item -LiteralPath $regPath
-    $entries=@();$settings=@()
-    foreach($f in $files){
-        $target=Join-Path $gameRoot $f;$exists=Test-Path -LiteralPath $target
-        if($exists){$dest=Join-Path $backupRoot $f;New-Item -ItemType Directory -Path (Split-Path $dest) -Force|Out-Null;Copy-Item -LiteralPath $target -Destination $dest}
-        $entries+=@{path=$f;existed=$exists}
-    }
-    foreach($key in $changes.Keys){$exists=$reg.GetValueNames() -contains $key;$settings+=@{name=$key;existed=$exists;value=if($exists){$reg.GetValue($key)}else{$null}}}
-    @{version=1;gameRoot=$gameRoot;files=$entries;settings=$settings} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-}
-# Extend an older installation's backup before installing newly added payloads.
-$manifest=Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-if($manifest.gameRoot -ne $gameRoot){throw 'Backup belongs to another game directory.'}
-foreach($f in $files){
-    if($f -in @($manifest.files.path)){continue}
-    $target=Join-Path $gameRoot $f;$exists=Test-Path -LiteralPath $target
-    if($exists){$dest=Join-Path $backupRoot $f;New-Item -ItemType Directory -Path (Split-Path $dest) -Force|Out-Null;Copy-Item -LiteralPath $target -Destination $dest}
-    $manifest.files=@($manifest.files)+@([pscustomobject]@{path=$f;existed=$exists})
-}
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-# All of the files or none: the DLL and the companion must match. The files being
-# replaced are set aside first, and put back if anything goes wrong.
-$previous=Join-Path $backupRoot ('previous-'+[guid]::NewGuid().ToString('N'))
-$had=@{};$touched=@()
-foreach($f in $files){
-    $target=Join-Path $gameRoot $f;$had[$f]=Test-Path -LiteralPath $target
-    if($had[$f]){$dest=Join-Path $previous $f;New-Item -ItemType Directory -Path (Split-Path $dest) -Force|Out-Null;Copy-Item -LiteralPath $target -Destination $dest}
-}
-try {
-    foreach($f in $files){
-        $target=Join-Path $gameRoot $f;$source=Join-Path $payload $f
-        New-Item -ItemType Directory -Path (Split-Path $target) -Force|Out-Null
-        $touched+=$f
-        Copy-Item -LiteralPath $source -Destination $target -Force
-    }
-    foreach($f in $files){
-        if((Get-FileHash -LiteralPath (Join-Path $gameRoot $f) -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath (Join-Path $payload $f) -Algorithm SHA256).Hash){throw "$f was not copied correctly."}
-    }
-} catch {
-    $reason=$_.Exception.Message;$notRestored=@()
-    foreach($f in $touched){
-        $target=Join-Path $gameRoot $f
-        try {
-            if($had[$f]){
-                $kept=Join-Path $previous $f
-                # A file that could not be replaced is still the old one; leave it.
-                if(!(Test-Path -LiteralPath $target) -or (Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $kept -Algorithm SHA256).Hash){Copy-Item -LiteralPath $kept -Destination $target -Force}
-            } elseif(Test-Path -LiteralPath $target){Remove-Item -LiteralPath $target -Force}
-        } catch {$notRestored+=$f}
-    }
-    if($notRestored.Count){throw "Installation failed: $reason These files could not be put back: $($notRestored -join ', '). Your previous files are in $previous. Close anything using the game's files and run this again."}
-    if(Test-Path -LiteralPath $previous){Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue}
-    throw "Installation failed: $reason Your previous files were put back. Close anything using the game's files and run this again."
-}
-if(Test-Path -LiteralPath $previous){Remove-Item -LiteralPath $previous -Recurse -Force -ErrorAction SilentlyContinue}
-try {
-foreach($key in $changes.Keys){New-ItemProperty -LiteralPath $regPath -Name $key -Value $changes[$key] -PropertyType DWord -Force|Out-Null}
-
-# First install only: put the tested configuration in place, so the mod is
-# actually the tested experience out of the box rather than compiled defaults
-# (which leave the hands, the comfort options and the motion-sickness fixes all
-# off). An existing DeusExHRVR.ini is somebody's own setup and is never read,
-# written or backed up here - upgrades keep it untouched.
+$core=@('d3d11.dll','atidxx32.dll','atiadlxy.dll','DeusExHRVR\DeusExHRVRHost.exe')
+$payload=Join-Path $PSScriptRoot 'dist'
 $iniTarget=Join-Path $gameRoot 'DeusExHRVR.ini'
 $iniSource=Join-Path $PSScriptRoot 'DeusExHRVR.ini.comfort'
-if(Test-Path -LiteralPath $iniTarget){
-    $iniNote='Kept your existing DeusExHRVR.ini.'
-}elseif(Test-Path -LiteralPath $iniSource){
-    # No BOM: the mod reads this with GetPrivateProfile*, which silently ignores
-    # the whole [VR] section if the file starts with one.
-    [IO.File]::WriteAllText($iniTarget,[IO.File]::ReadAllText($iniSource),(New-Object Text.UTF8Encoding $false))
-    $iniNote='Wrote the tested configuration to DeusExHRVR.ini. Snap turn is on; see the comments in that file to use smooth turning instead.'
-}else{
-    $iniNote='DeusExHRVR.ini.comfort not found; no configuration was written and the mod will run on its defaults.'
-}
-} catch {
-    throw "The mod's files are installed, but setting the game's graphics options or writing DeusExHRVR.ini failed: $($_.Exception.Message) Run this again; it is safe to repeat. Your original files and settings are in $backupRoot."
+
+function Assert-GameClosed {
+    if(Get-Process DXHRDC -ErrorAction SilentlyContinue){throw 'Close Deus Ex first.'}
+    if(Get-Process DeusExHRVRHost -ErrorAction SilentlyContinue){throw 'Close the VR companion first.'}
 }
 
-'Installed native stereo bridge. Original files/settings are in '+$backupRoot
-$iniNote
+function Get-ContentHash($path) {
+    try {$hash=(Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash}
+    catch {throw "Could not read $path. $($_.Exception.Message)"}
+    if(!$hash){throw "Could not read $path"}
+    return $hash
+}
+
+function Get-TemporaryPath($path) {
+    return "$path.$([guid]::NewGuid().ToString('N')).tmp"
+}
+
+# Only replace complete, verified files. Never truncate a live file to start a write.
+function Publish-File($temp,$target) {
+    if([IO.File]::Exists($target)){[IO.File]::Replace($temp,$target,[NullString]::Value)}
+    else{[IO.File]::Move($temp,$target)}
+}
+
+function Write-CompleteText($path,$text) {
+    Set-Content -LiteralPath $path -Value $text -Encoding UTF8
+}
+
+function Copy-VerifiedFile($source,$target,$expected) {
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
+    $temp=Get-TemporaryPath $target
+    try {
+        [IO.File]::Copy($source,$temp)
+        if((Get-ContentHash $temp) -ne $expected){throw "Copy verification failed for $source"}
+        Publish-File $temp $target
+        if((Get-ContentHash $target) -ne $expected){throw "Verification failed for $target"}
+    } finally {
+        if([IO.File]::Exists($temp)){Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue}
+    }
+}
+
+function Get-GraphicsSnapshot {
+    $reg=Get-Item -LiteralPath $regPath
+    foreach($key in $changes.Keys){
+        $exists=$reg.GetValueNames() -contains $key
+        $value=if($exists){$reg.GetValue($key)}
+        if($exists -and $value -isnot [int]){throw "Unexpected graphics value for $key. No changes made."}
+        [pscustomobject]@{name=$key;existed=$exists;value=$value}
+    }
+}
+
+function Set-GraphicsValue($setting) {
+    if($setting.existed){
+        New-ItemProperty -LiteralPath $regPath -Name $setting.name -Value $setting.value -PropertyType DWord -Force | Out-Null
+    } elseif((Get-Item -LiteralPath $regPath).GetValueNames() -contains $setting.name){
+        Remove-ItemProperty -LiteralPath $regPath -Name $setting.name
+    }
+}
+
+function Save-Original($relative,$folder) {
+    $source=Join-Path $gameRoot $relative
+    $exists=Test-Path -LiteralPath $source
+    $hash=$null
+    if($exists){
+        $hash=Get-ContentHash $source
+        Copy-VerifiedFile $source (Join-Path $folder $relative) $hash
+    }
+    return [pscustomobject]@{path=$relative;existed=$exists;sha256=$hash}
+}
+
+# Validate the entire restore plan before the first target changes, including files
+# no longer in today's payload. The first four names and four settings date back to v1.
+function Read-Backup {
+    try {
+        $record=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if(!$record -or $record -is [array]){throw 'Empty backup'}
+    } catch {
+        throw "Cannot read install.json. Keep $backupRoot intact. Recover the complete record for this installation before retrying."
+    }
+    if($record.gameRoot -isnot [string] -or $record.gameRoot -ne $gameRoot -or
+       $record.version -notin 1,2 -or $record.files -isnot [array] -or $record.settings -isnot [array]){
+        throw 'Wrong game directory or unsupported install.json format.'
+    }
+    $seen=@{}
+    foreach($entry in $record.files){
+        $name=$entry.path
+        if($name -isnot [string] -or $entry.existed -isnot [bool] -or $seen.ContainsKey($name) -or
+            ($name -notin $core -and $name -ne 'DeusExHRVR\shaders\dxhr\table.csv' -and
+             $name -notmatch '\ADeusExHRVR\\shaders\\dxhr\\compiled\\[A-Za-z0-9_. -]+\.cso\z')){
+            throw 'Invalid or duplicate file in the backup record.'
+        }
+        $seen[$name]=$true
+        if($entry.existed){
+            $hash=Get-ContentHash (Join-Path $backupRoot $name)
+            if($record.version -eq 1){
+                # Old backups have no checksum. We can verify readability now and
+                # protect against later damage, not prove their historical contents.
+                Add-Member -InputObject $entry -NotePropertyName sha256 -NotePropertyValue $hash
+            } elseif($entry.sha256 -isnot [string] -or $hash -ne $entry.sha256){
+                throw "Original backup damaged: $name. Keep the backup folder and recover the original before retrying."
+            }
+        }
+    }
+    foreach($name in $core){if(!$seen[$name]){throw "Missing backup entry for $name"}}
+    $seen=@{}
+    foreach($s in $record.settings){
+        if($s.name -isnot [string] -or !$changes.ContainsKey($s.name) -or $seen.ContainsKey($s.name) -or
+           $s.existed -isnot [bool] -or ($s.existed -and $s.value -isnot [int] -and $s.value -isnot [long])){
+            throw 'Invalid or duplicate graphics setting in the backup record.'
+        }
+        $seen[$s.name]=$true
+    }
+    if($seen.Count -ne $changes.Count){throw 'Incomplete graphics backup.'}
+    return $record
+}
+
+function Test-OriginalFile($entry) {
+    $path=Join-Path $gameRoot $entry.path
+    if(!(Test-Path -LiteralPath $path)){return !$entry.existed}
+    return $entry.existed -and (Get-ContentHash $path) -eq $entry.sha256
+}
+
+function Get-PayloadFiles {
+    $files=$core
+    $shaderRoot=Join-Path $payload 'DeusExHRVR\shaders\dxhr'
+    if(Test-Path -LiteralPath (Join-Path $shaderRoot 'table.csv')){
+        $files+='DeusExHRVR\shaders\dxhr\table.csv'
+        foreach($shader in Get-ChildItem -LiteralPath (Join-Path $shaderRoot 'compiled') -Filter '*.cso' -File){
+            if($shader.Name -notmatch '\A[A-Za-z0-9_. -]+\.cso\z'){throw 'Unexpected shader filename.'}
+            $files+='DeusExHRVR\shaders\dxhr\compiled\'+$shader.Name
+        }
+    }
+    foreach($name in $files){
+        $path=Join-Path $payload $name
+        if(![IO.File]::Exists($path)){throw "Missing payload: $name"}
+        [pscustomobject]@{path=$name;existed=$true;sha256=(Get-ContentHash $path)}
+    }
+}
+
+function Set-GameFile($entry,$from) {
+    $target=Join-Path $gameRoot $entry.path
+    try {
+        if($entry.existed){
+            Copy-VerifiedFile (Join-Path $from $entry.path) $target $entry.sha256
+        } elseif([IO.File]::Exists($target)){
+            [IO.File]::Delete($target)
+        }
+    } catch {throw "Could not update $target. $($_.Exception.Message)"}
+}
+
+function Remove-ScratchFolder($path) {
+    if([IO.Path]::GetDirectoryName($path) -ne $gameRoot.TrimEnd('\') -or
+       [IO.Path]::GetFileName($path) -notmatch '^DeusExHRVR-(previous|pending)-[0-9a-f]{32}$'){throw 'Unexpected temporary folder.'}
+    if([IO.Directory]::Exists($path)){Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue}
+}
+
+function Invoke-FileChange {
+    $record=$null
+    if([IO.Directory]::Exists($backupRoot) -and ([IO.File]::GetAttributes($backupRoot) -band [IO.FileAttributes]::ReparsePoint)){
+        throw 'The backup folder must be a real folder inside this game directory.'
+    }
+    if(Test-Path -LiteralPath $manifestPath){$record=Read-Backup}
+    if($Uninstall -and !$record){throw 'No active installation backup found.'}
+    if(!(Test-Path -LiteralPath $regPath)){throw "Game graphics settings not found. Check the Windows account used to play the game."}
+    $graphics=@(Get-GraphicsSnapshot)
+    if($Uninstall){
+        $plan=$record.files
+        $from=$backupRoot
+        $settings=$record.settings
+    } else {
+        $plan=@(Get-PayloadFiles)
+        $from=$payload
+        $settings=foreach($key in $changes.Keys){[pscustomobject]@{name=$key;existed=$true;value=$changes[$key]}}
+        $iniNote='Kept your existing DeusExHRVR.ini.'
+        $writeProfile=!(Test-Path -LiteralPath $iniTarget)
+        if($writeProfile){
+            $iniText=[IO.File]::ReadAllText($iniSource)
+            $iniNote='Wrote the tested configuration to DeusExHRVR.ini. Snap turn is on.'
+        }
+    }
+
+    $id=[guid]::NewGuid().ToString('N')
+    $previous=Join-Path $gameRoot "DeusExHRVR-previous-$id"
+    $pending=Join-Path $gameRoot "DeusExHRVR-pending-$id"
+    $keepPrevious=$false
+    $touched=@()
+    $graphicsStarted=$false
+    $before=@{}
+    try {
+        # Take an independent snapshot of the outgoing set for either direction.
+        [void][IO.Directory]::CreateDirectory($previous)
+        foreach($item in $plan){$before[$item.path]=Save-Original $item.path $previous}
+        Write-CompleteText (Join-Path $previous 'graphics.json') (ConvertTo-Json -InputObject $graphics)
+        Assert-GameClosed
+        if(!$record){
+            [void][IO.Directory]::CreateDirectory($pending)
+            $entries=foreach($item in $plan){Save-Original $item.path $pending}
+            $record=[ordered]@{version=2;gameRoot=$gameRoot;files=@($entries);settings=$graphics}
+            Write-CompleteText (Join-Path $pending 'install.json') ($record | ConvertTo-Json -Depth 5)
+            [IO.Directory]::Move($pending,$backupRoot)
+        } elseif(!$Uninstall){
+            foreach($item in $plan){
+                if($item.path -in @($record.files.path)){continue}
+                $record.files+=Save-Original $item.path $backupRoot
+            }
+            $record.version=2
+            Write-CompleteText $manifestPath ($record | ConvertTo-Json -Depth 5)
+        }
+        foreach($item in $plan){
+            if(!(Test-OriginalFile $before[$item.path])){throw "File changed during backup: $($item.path)"}
+            $touched+=$item.path
+            Set-GameFile $item $from
+        }
+        $graphicsStarted=$true
+        foreach($s in $settings){Set-GraphicsValue $s}
+        if(!$Uninstall -and $writeProfile){[IO.File]::WriteAllText($iniTarget,$iniText,[Text.UTF8Encoding]::new($false))}
+    } catch {
+        $reason=$_.Exception.Message
+        $failed=@()
+        foreach($name in $touched){
+            try {
+                if(!(Test-OriginalFile $before[$name])){Set-GameFile $before[$name] $previous}
+            } catch {$failed+=$name}
+        }
+        if($graphicsStarted){
+            foreach($s in $graphics){
+                try {Set-GraphicsValue $s} catch {$failed+=$s.name}
+            }
+        }
+        if($failed.Count){
+            $keepPrevious=$true
+            throw "Change failed: $reason Recovery needs attention for $($failed -join ', '). Keep $previous and $backupRoot."
+        }
+        throw "Change failed: $reason Game files and graphics settings were left as they were before this run."
+    } finally {
+        if(!$keepPrevious){Remove-ScratchFolder $previous}
+        Remove-ScratchFolder $pending
+    }
+    if($Uninstall){
+        'Restored original graphics settings and files. Your profile, calibration, logs and backup folder were kept.'
+    } else {
+        "Installed native stereo bridge. Original files and settings are in $backupRoot"
+        $iniNote
+    }
+}
+
+Assert-GameClosed
+if(!$Uninstall){
+    $exe=Join-Path $gameRoot 'DXHRDC.exe'
+    if(!(Test-Path -LiteralPath $exe)){throw 'DXHRDC.exe not found.'}
+    if((Get-ContentHash $exe) -ne '8266B6B4A5BF25F2F4E8DE068AA3720F6289C962BB1C2BB70A7B1C111BA510A1'){
+        throw 'This build is staged for the inspected Steam DXHRDC 2.0.66.0 executable only.'
+    }
+}
+# Keep simultaneous operations out of the gap between checks and publication.
+$lockPath=Join-Path $gameRoot 'DeusExHRVR-install.lock'
+$lock=[IO.FileStream]::new($lockPath,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None,1,[IO.FileOptions]::DeleteOnClose)
+try {Invoke-FileChange} finally {$lock.Dispose()}

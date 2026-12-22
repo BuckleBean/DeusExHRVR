@@ -1,0 +1,200 @@
+# Run from the repository with Windows PowerShell 5.1 or PowerShell 7.
+# -Before expects the public installer failures in the v0.9.2 scripts.
+param([switch]$Before)
+$ErrorActionPreference='Stop'
+$root=Split-Path $PSScriptRoot
+$lab=Join-Path $root ('build-fixture-'+[guid]::NewGuid().ToString('N').Substring(0,10))
+$dummyHash='8266B6B4A5BF25F2F4E8DE068AA3720F6289C962BB1C2BB70A7B1C111BA510A1'
+$files=@('d3d11.dll','atidxx32.dll','atiadlxy.dll','DeusExHRVR\DeusExHRVRHost.exe')
+$ctx=@{}
+$fakeKey=Join-Path $lab 'fake-graphics'
+$regLiteral='HKCU:\Software\Eidos\Deus Ex: HRDC\Graphics'
+$package=Join-Path $lab 'package'
+$legacy=Join-Path $lab 'legacy'
+function Assert-True($ok,$message){if(!$ok){throw $message}}
+function Write-Fixture($path,$value){
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+    [IO.File]::WriteAllText($path,$value,[Text.UTF8Encoding]::new($false))
+}
+function Get-FixtureHash($path){(Microsoft.PowerShell.Utility\Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash}
+function Get-Process($Name){if($ctx.running -and $ctx.running -in $Name){return $ctx.running}}
+function Get-Item($LiteralPath){
+    if($LiteralPath -ne $fakeKey){throw "Unexpected key: $LiteralPath"}
+    $item=[pscustomobject]@{}
+    Add-Member -InputObject $item -MemberType ScriptMethod -Name GetValueNames -Value {return @($ctx.graphics.Keys)}
+    Add-Member -InputObject $item -MemberType ScriptMethod -Name GetValue -Value {param($k) return $ctx.graphics[$k]}
+    return $item
+}
+function New-ItemProperty($LiteralPath,$Name,$Value,$PropertyType,[switch]$Force){
+    if($LiteralPath -ne $fakeKey){throw 'Unexpected settings write'}
+    if($ctx.failKey -eq $Name){$ctx.failKey=$null;throw "Injected settings failure: $Name"}
+    $ctx.graphics[$Name]=$Value
+}
+function Remove-ItemProperty($LiteralPath,$Name){
+    if($LiteralPath -ne $fakeKey){throw 'Unexpected settings removal'}
+    $ctx.graphics.Remove($Name)
+}
+function New-FixturePackage($folder,$old){
+    foreach($script in 'install.ps1','uninstall.ps1'){
+        if($old){
+            $source=(git --no-optional-locks -C $root show "eb3d461:$script") -join [Environment]::NewLine
+            if($LASTEXITCODE){throw 'v0.9.2 scripts unavailable'}
+        }else{$source=[IO.File]::ReadAllText((Join-Path $root $script))}
+        # Even a missing mock cannot route fixture settings to the Windows registry.
+        $source=$source.Replace($regLiteral,$fakeKey.Replace("'","''")).Replace($dummyHash,(Get-FixtureHash $ctx.exe))
+        if($source -match 'HKCU:|HKEY_CURRENT_USER'){throw 'Fixture registry isolation failed'}
+        Write-Fixture (Join-Path $folder $script) $source
+    }
+    foreach($f in $files){Write-Fixture (Join-Path "$folder\dist" $f) "VR $f"}
+    Copy-Item -LiteralPath (Join-Path $root 'DeusExHRVR.ini.comfort') -Destination $folder
+}
+function Reset-Fixture {
+    $ctx.Clear()
+    $ctx.game=Join-Path $lab ([guid]::NewGuid().ToString('N').Substring(0,6))
+    $ctx.exe=Join-Path $ctx.game 'DXHRDC.exe'
+    $ctx.ini=Join-Path $ctx.game 'DeusExHRVR.ini'
+    $ctx.backup=Join-Path $ctx.game 'DeusExHRVR-backup'
+    $ctx.manifest=Join-Path $ctx.backup 'install.json'
+    $ctx.graphics=@{EnableVSync=1;StereoMode=0}
+    Write-Fixture $ctx.exe 'fixture'
+    Write-Fixture $fakeKey 'simulated registry'
+}
+function Invoke-Fixture([switch]$Remove,[switch]$Old){
+    $folder=if($Old){$legacy}else{$package}
+    $command=if($Remove){'uninstall.ps1'}else{'install.ps1'}
+    & (Join-Path $folder $command) -GameDirectory $ctx.game | Out-Null
+}
+function Assert-Refused([scriptblock]$action,$pattern){
+    try {& $action} catch {
+        if($_.Exception.Message -notmatch $pattern){throw}
+        return
+    }
+    throw "Expected a refusal matching $pattern"
+}
+function Get-Snapshot {
+    $data=foreach($file in Get-ChildItem -LiteralPath $ctx.game -Recurse -Force -File | Sort-Object FullName){
+        $file.FullName+' '+(Get-FixtureHash $file.FullName)
+    }
+    return ($data -join '|')+' '+(($ctx.graphics.GetEnumerator() | Sort-Object Name | ForEach-Object {$_.Key+'='+$_.Value}) -join ',')
+}
+function Assert-Same($was){
+    $now=Get-Snapshot
+    if($now -cne $was){throw "Unexpected change in files or graphics settings. Before $was After $now"}
+}
+function Assert-Installed {
+    foreach($f in $files){
+        Assert-True ((Get-FixtureHash (Join-Path $ctx.game $f)) -eq (Get-FixtureHash (Join-Path "$package\dist" $f))) "Payload mismatch $f"
+    }
+    Assert-True ($ctx.graphics.Count -eq 4 -and $ctx.graphics.StereoMode -eq 1 -and $ctx.graphics.EnableVSync -eq 0) 'Graphics defaults'
+}
+try {
+    Reset-Fixture
+    New-FixturePackage $package $Before.IsPresent
+    New-FixturePackage $legacy $true
+    "PowerShell $($PSVersionTable.PSVersion), before=$Before"
+    Reset-Fixture
+    $was=Get-Snapshot
+    foreach($process in 'DXHRDC','DeusExHRVRHost'){
+        $ctx.running=$process
+        Assert-Refused {Invoke-Fixture} 'close|running'
+        Assert-Refused {Invoke-Fixture -Remove} 'close|running'
+        Assert-Same $was
+    }
+    $ctx.running=$null
+    Write-Fixture $ctx.exe 'wrong'
+    Assert-Refused {Invoke-Fixture} 'executable'
+    Write-Fixture $ctx.exe 'fixture'
+    [IO.File]::Delete($fakeKey)
+    Assert-Refused {Invoke-Fixture} 'graphics settings'
+    Assert-Same $was
+    'PASS game and companion refusals in both directions, wrong executable and missing graphics key'
+    Reset-Fixture
+    $proxy=Join-Path $ctx.game $files[0]
+    Write-Fixture $proxy 'original proxy'
+    Invoke-Fixture
+    Assert-Installed
+    Assert-True ((Get-FixtureHash $ctx.ini) -eq (Get-FixtureHash "$package\DeusExHRVR.ini.comfort")) 'Wrong first INI bytes'
+    Assert-True ([IO.File]::ReadAllBytes($ctx.ini)[0] -eq 91) 'Profile BOM'
+    Write-Fixture $ctx.ini "Custom settings with no standard header"
+    $custom=Get-FixtureHash $ctx.ini
+    $manifest=Get-FixtureHash $ctx.manifest
+    Write-Fixture (Join-Path "$package\dist" $files[1]) 'new mod version'
+    Invoke-Fixture
+    Assert-Installed
+    Assert-True ((Get-FixtureHash $ctx.manifest) -eq $manifest) 'Unchanged manifest content'
+    Invoke-Fixture -Remove
+    Assert-True ((Get-FixtureHash $ctx.ini) -eq $custom) 'Custom INI changed'
+    Assert-True ([IO.File]::ReadAllText($proxy) -eq 'original proxy') 'Original proxy lost'
+    Assert-True ($ctx.graphics.Count -eq 2 -and $ctx.graphics.EnableVSync -eq 1 -and $ctx.graphics.StereoMode -eq 0) 'Original graphics not restored'
+    foreach($f in $files[1..3]){Assert-True (![IO.File]::Exists((Join-Path $ctx.game $f))) "Stray file $f"}
+    'PASS fresh profile bytes, upgrade first snapshot, uninstall, custom INI and settings'
+    foreach($damage in 'missing','locked','corrupt'){
+        Reset-Fixture
+        $second=Join-Path $ctx.game $files[1]
+        $saved=Join-Path $ctx.backup $files[1]
+        Write-Fixture $second 'original'
+        Invoke-Fixture
+        if($damage -eq 'missing'){[IO.File]::Delete($saved)}
+        if($damage -eq 'corrupt'){Write-Fixture $saved 'damaged'}
+        $was=Get-Snapshot
+        if($damage -eq 'locked'){$handle=[IO.File]::Open($saved,'Open','Read','None')}
+        try {
+            if($Before -and $damage -eq 'corrupt'){Invoke-Fixture -Remove}
+            else {Assert-Refused {Invoke-Fixture -Remove} 'atidxx32.dll|used by another process'}
+        }finally {if($damage -eq 'locked'){$handle.Dispose()}}
+        $unchanged=(Get-Snapshot) -ceq $was
+        Assert-True ($unchanged -ne $Before.IsPresent) "SI-24 $damage"
+        "SI-24 later backup $damage, all files and settings unchanged=$unchanged"
+        Write-Fixture $saved 'original'
+        Invoke-Fixture -Remove
+        Assert-True ([IO.File]::ReadAllText($second) -eq 'original') 'Backup retry failed'
+    }
+    if(!$Before){
+        Reset-Fixture
+        Write-Fixture (Join-Path $ctx.game $files[1]) 'old driver'
+        Invoke-Fixture -Old
+        [IO.File]::Delete((Join-Path $ctx.backup $files[1]))
+        $was=Get-Snapshot
+        Assert-Refused {Invoke-Fixture -Remove} 'atidxx32.dll'
+        Assert-Same $was
+        Reset-Fixture
+        Write-Fixture (Join-Path $ctx.game $files[1]) 'original'
+        Invoke-Fixture
+        $was=Get-Snapshot
+        $handle=[IO.File]::Open((Join-Path $ctx.game $files[1]),'Open','Read','Read')
+        try {Assert-Refused {Invoke-Fixture -Remove} 'before this run'} finally {$handle.Dispose()}
+        Assert-Same $was
+        $ctx.failKey='StereoMode'
+        Assert-Refused {Invoke-Fixture -Remove} 'Injected settings'
+        Assert-Same $was
+        Invoke-Fixture -Remove
+        Assert-True ([IO.File]::ReadAllText((Join-Path $ctx.game $files[1])) -eq 'original') 'Uninstall retry failed'
+        'PASS legacy missing backup, locked later target, registry failure, rollback and retry'
+        Reset-Fixture
+        Invoke-Fixture
+        $record=Get-Content -LiteralPath $ctx.manifest -Raw | ConvertFrom-Json
+        $record.settings[-1].name='unexpected'
+        Write-Fixture $ctx.manifest ($record | ConvertTo-Json -Depth 5)
+        $was=Get-Snapshot
+        Assert-Refused {Invoke-Fixture -Remove} 'graphics setting'
+        Assert-Same $was
+        Reset-Fixture
+        Invoke-Fixture
+        $target=Join-Path $ctx.game $files[3]
+        $was=Get-Snapshot
+        Write-Fixture (Join-Path "$package\dist" $files[1]) 'upgrade dll'
+        Write-Fixture (Join-Path "$package\dist" $files[3]) 'upgrade host'
+        $handle=[IO.File]::Open($target,'Open','Read','Read')
+        try {Assert-Refused {Invoke-Fixture} 'DeusExHRVRHost.exe'}finally {$handle.Dispose()}
+        Assert-Same $was
+        Invoke-Fixture
+        Assert-Installed
+        'PASS invalid final setting refused before changes and interrupted upgrade recovered'
+    }
+} finally {
+    if([IO.Directory]::Exists($lab)){
+        $absolute=(Resolve-Path -LiteralPath $lab).ProviderPath
+        if([IO.Path]::GetDirectoryName($absolute) -ne $root -or [IO.Path]::GetFileName($absolute) -notmatch '^build-fixture-[0-9a-f]{10}$'){throw 'Unsafe fixture location'}
+        Remove-Item -LiteralPath $absolute -Recurse -Force
+    }
+}
