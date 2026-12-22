@@ -1190,7 +1190,7 @@ void MenuTick(unsigned screenReasons) {
     if(!pointer.pointerEligible)menuABTick=0;
     NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now,holdAB,finger,touchTag);
     if(finger&&!cursor.engaged)KeypadTouch::gesture={};
-    if(finger&&touch.down&&cursor.down&&KeypadTouch::haptics)
+    if(finger&&touch.down&&cursor.down&&(KeypadTouch::keypad(sample.source)?KeypadTouch::haptics:KeypadTouch::deviceHaptics))
         KeypadTouch::pulses.fetch_or(1u<<touch.hand,std::memory_order_relaxed);
     if(DeviceSurface::enabled)DeviceSurface::engage(sample,!touch.clearHack&&pointer.pointerActive&&
         (NativeMenuPointer::cursorMode?NativeMenuPointer::cursorState.engaged:NativeMenuPointer::state.positioned));

@@ -17,7 +17,9 @@ struct Source {
     bool meshPose{},displayOnly{};
 };
 inline std::atomic<bool> keypadEnabled{};
+inline std::atomic<bool> computerTouch{};
 inline constexpr unsigned alarmMovie=25226;
+inline bool computer(unsigned id){return id==9580||id==9582||id==9583||id==22558;}
 inline bool codeDisplay(unsigned id){return id==9622||id==9621;}
 inline bool smallDisplay(unsigned id){return codeDisplay(id)||id==alarmMovie;}
 inline unsigned textureSize(unsigned id){return smallDisplay(id)?512u:1024u;}
@@ -102,11 +104,27 @@ inline void monitorAxes(const float* pos,const float* angles,float* axes){
 // and controller hits stay on the game's mesh.
 // Alarm mesh 25224 is taller and farther forward. Its 512 x 625
 // artwork occupies a 512 square texture. The game maps UVs to artwork.
-inline bool smallAxes(const float* m,float* axes,unsigned resource=9622){
+inline bool rigid(const float* m){
     for(int i=0;i<16;i++)if(!std::isfinite(m[i]))return false;
     if(m[3]||m[7]||m[11]||m[15]!=1)return false;
     for(int i=0;i<3;++i)for(int j=0;j<=i;++j)
         if(std::abs(dot(m+i*4,m+j*4)-(i==j?1.f:0.f))>.005f)return false;
+    return true;
+}
+// Use the current mesh transform for tilted monitors too. The fitted
+// display is inclined relative to the monitor's own vertical axis.
+inline bool computerAxes(const float* m,float* axes){
+    if(!rigid(m))return false;
+    for(int j=0;j<3;++j){
+        axes[j]=m[12+j]-.589255f*m[j]+54.0371f*m[4+j]+132.34707f*m[8+j];
+        axes[4+j]=133.21055f*m[j];
+        axes[8+j]=38.61437f*m[4+j]+64.43830f*m[8+j];
+    }
+    axes[3]=1;axes[7]=133.21055f;axes[11]=75.12235f;
+    return true;
+}
+inline bool smallAxes(const float* m,float* axes,unsigned resource=9622){
+    if(!rigid(m))return false;
     const bool alarm=resource==alarmMovie;
     const float center=alarm?68.34652f:48.34536f,front=alarm?22.03553f:8.68074f;
     const float halfWidth=alarm?44.31875f:39.73045f,halfHeight=alarm?60.39605f:40.3225f;
@@ -233,7 +251,7 @@ struct Sample {
     Contact wallHit()const{
         // Hack uses the code card's mouse handler. Keep the wall movie
         // on its non-interactive display above the keys for the whole tap.
-        return hack?Contact{.5f,.125f,hit.distance}:hit;
+        return hack?Contact{.5f,source.resource==9621?.04f:.125f,hit.distance}:hit;
     }
 };
 inline std::atomic<bool> enabled{};
@@ -251,6 +269,12 @@ struct Outgoing {
 };
 inline Outgoing outgoing;
 inline std::atomic<unsigned> confirmedBoard{},pendingBoard{};
+inline bool touchSurface(const Source& s){
+    if(!s.tag||!s.wrapper||s.displayOnly)return false;
+    if(s.kind==Kind::Board)return s.resource==9581&&confirmedBoard==s.tag&&
+        s.axes[3]==1&&s.axes[7]>0&&s.axes[11]>0;
+    return s.kind==Kind::Monitor&&s.meshPose&&(smallDisplay(s.resource)||computer(s.resource));
+}
 inline void forgetBoard(){
     std::lock_guard lock(guard);
     pendingBoard=0;outgoing={};
@@ -292,9 +316,11 @@ inline void observe(const Source& s){
     page=s;
 }
 inline void meshPlacement(const Source& s,const float* matrix){
-    if(!smallDisplay(s.resource)||!matrix)return;
+    if(!matrix)return;
     float fit[12]{};
-    if(!smallAxes(matrix,fit,s.resource))return;
+    if(computer(s.resource)){
+        if(!computerTouch||!computerAxes(matrix,fit))return;
+    }else if(!smallDisplay(s.resource)||!smallAxes(matrix,fit,s.resource))return;
     std::lock_guard lock(guard);
     if(!enabled||!same(s,page)||s.tag!=DeviceScreen::session.pointer())return;
     memcpy(page.axes,fit,sizeof fit);
@@ -324,9 +350,9 @@ inline Contact publish(const Source& s,const Aim& a,Contact hit,uint64_t now){
     const bool tracked=a.tag==s.tag&&aim.tag==s.tag&&recent(a.tick,now);
     latest=tracked?Sample{s,hit,a.tick}:Sample{};
     // Keep sampling the ray during touch, including misses. A left finger
-    // never needs the right controller to be aimed at the keypad.
+    // never needs the right controller to be aimed at the device.
     if(driven.finger){
-        if(s.resource!=9622||!same(driven.source,s)||!recent(driven.tick,now))return {};
+        if(!touchSurface(page)||!same(driven.source,s)||!recent(driven.tick,now))return {};
         driven.delivered=true;
         return driven.wallHit();
     }
@@ -350,6 +376,6 @@ inline unsigned request(unsigned tag,uint64_t now,Sample& sample){
 inline void engage(const Sample& s,bool active){
     std::lock_guard lock(guard);
     driven=active&&s.hit.valid()&&same(page,s.source)&&
-        (s.finger?page.resource==9622&&page.meshPose&&!page.displayOnly:same(page,latest.source))?s:Sample{};
+        (s.finger?touchSurface(page):same(page,latest.source))?s:Sample{};
 }
 }

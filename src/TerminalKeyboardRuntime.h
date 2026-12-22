@@ -175,7 +175,7 @@ inline float __fastcall AdvanceHook(void* movie,void*,float delta,unsigned flags
 inline void* originalVisibility{};inline void* visibleContinuation{};
 inline bool (*cursorForeground)()=&Foreground;
 // Native decision, force visible for pointing, or hide only the cursor
-// during keypad touch. Native hit testing and button rollover keep running.
+// during device touch. Native hit testing and button rollover keep running.
 inline unsigned __cdecl CursorDecision(){
     const auto now=GetTickCount64();
     const auto mode=cursorLease.hidden(now)?2u:cursorLease.visible(now)?1u:0u;

@@ -19,12 +19,12 @@ inline constexpr uint32_t Surface=4,Hit=8,Miss=16,Board=32,Pad=64;
 // Companion acknowledgement on the same route, independent of right ray hit.
 inline constexpr uint32_t TouchReady=128;
 inline uint32_t route(uint32_t flags){return flags&(Mask|Surface);}
-// Pad on a board gives RT to zoom. On the keypad it reserves input for a
-// nearby fingertip instead. Never advertise a simultaneous ray hit or miss.
+// Pad with a board hit gives RT to zoom. Pad without either ray result
+// reserves input for a close fingertip, including on a hacking board.
 inline uint32_t reserveTouch(uint32_t flags){return (flags&~(Hit|Miss))|Pad;}
-inline bool touching(uint32_t flags){return (flags&(Surface|Board|Pad|Hit|Miss))==(Surface|Pad);}
+inline bool touching(uint32_t flags){return (flags&(Surface|Pad|Hit|Miss))==(Surface|Pad);}
 inline uint32_t touchPermission(uint32_t flags,uint32_t pictureRoute,bool focused,float trigger){
-    return focused&&(flags&Surface)&&!(flags&Board)&&(flags&Mask)&&
+    return focused&&(flags&Surface)&&(flags&Mask)&&
         route(flags)==pictureRoute&&(touching(flags)||trigger<.05f)?TouchReady:0;
 }
 inline bool contact(uint32_t flags){return (flags&(Surface|Hit))==(Surface|Hit);}

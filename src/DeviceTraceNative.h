@@ -307,7 +307,7 @@ inline unsigned __fastcall surfaceHook(void* self,void*,float* x,float* y,float*
     auto previous=query;
     if(s.tag&&!s.displayOnly&&link(movie,0x2f8)==self&&monitor(self,movie)){
         request.aim=DeviceSurface::pointing(s,GetTickCount64());
-        if(DeviceSurface::smallDisplay(s.resource))request.display=s;
+        if(DeviceSurface::smallDisplay(s.resource)||(DeviceSurface::computerTouch&&DeviceSurface::computer(s.resource)))request.display=s;
         if(request.aim.tag||request.display.tag)request.drawable=link(self,8);
     }
     query=request.drawable?&request:nullptr;

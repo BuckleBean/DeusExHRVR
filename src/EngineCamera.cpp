@@ -6350,6 +6350,7 @@ void EndDeviceViewLocked(){
     DeviceSurface::reset(false,deviceRender.hideOutgoing,GetTickCount64());
     KeypadTouch::enabled=false;
     KeypadTouch::hackEnabled=false;
+    KeypadTouch::boardEnabled=KeypadTouch::panelEnabled=DeviceSurface::computerTouch=false;
     if(DeviceTrace::live())DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1]);
     if(DiagnosticOptions::hands){
         FILE* f{};
@@ -6392,9 +6393,13 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             DeviceSurface::keypadEnabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceKeypadSurface",1,path);
             DeviceLogger::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceNotifications",1,path);
             deviceRender.hands=base&&GetPrivateProfileIntW(L"VR",L"DeviceHands",1,path)&&DeviceHands::install();
-            KeypadTouch::enabled=DeviceSurface::keypadEnabled&&deviceRender.hands&&controllerHandsInteractCurl&&
-                handGripClose&&GetPrivateProfileIntW(L"VR",L"DeviceKeypadTouch",1,path);
+            const bool touch=DeviceSurface::enabled&&deviceRender.hands&&controllerHandsInteractCurl&&handGripClose;
+            KeypadTouch::enabled=touch&&DeviceSurface::keypadEnabled&&GetPrivateProfileIntW(L"VR",L"DeviceKeypadTouch",1,path);
             KeypadTouch::haptics=KeypadTouch::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceKeypadHaptics",1,path);
+            KeypadTouch::boardEnabled=touch&&GetPrivateProfileIntW(L"VR",L"DeviceBoardTouch",1,path);
+            DeviceSurface::computerTouch=touch&&GetPrivateProfileIntW(L"VR",L"DeviceComputerTouch",1,path);
+            KeypadTouch::panelEnabled=touch&&GetPrivateProfileIntW(L"VR",L"DevicePanelTouch",1,path);
+            KeypadTouch::deviceHaptics=touch&&GetPrivateProfileIntW(L"VR",L"DeviceTouchHaptics",1,path);
             deviceRender.selective=GetPrivateProfileIntW(L"VR",L"DeviceSelectiveHands",1,path)!=0;
             deviceRender.boardDepth=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceBoardDepth",1,path)!=0;
             DeviceBoardDepth::keepRequested=deviceRender.boardDepth&&GetPrivateProfileIntW(L"VR",L"DeviceKeepBoardDepth",1,path)!=0;
@@ -6863,7 +6868,7 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         if(controllerHandsLeft.load())leftValid=
             ModelHandAlignment::GripTarget(tracking,now,current.controllerBase,reference,current.scale,leftTarget,true);
         gripBits=tracking.reserved;
-        if(device&&KeypadTouch::enabled){touchTag=wheelSample.camera.deviceTag;touchTick=tracking.tick;}
+        if(device&&KeypadTouch::anyEnabled()){touchTag=wheelSample.camera.deviceTag;touchTick=tracking.tick;}
 #if defined(_M_IX86)
         if(BodyView::mode.load()&&leftValid&&activeCameraIsPlayer.load()&&!holdingPlayerBase&&
            !handsAsideForScope.load()&&!handsSuspendedByMode.load()&&!handsFarFromBody.load()&&

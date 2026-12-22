@@ -251,6 +251,14 @@ DeviceKeypadTouch=1
 DeviceKeypadHackTouch=1
 ; Set to 0 to disable controller vibration on keypad taps.
 DeviceKeypadHaptics=1
+; Either index finger can hover and tap on these live device screens.
+; Each setting applies on the next visit. Set any to 0 to keep only the existing controls there.
+DeviceBoardTouch=1
+DeviceComputerTouch=1
+; Alarm panels and dedicated laser terminals.
+DevicePanelTouch=1
+; Vibration for the three touch options above. Keypads have their own switch.
+DeviceTouchHaptics=1
 ; Keep alarm controls on the wall and hand input to the board during hacking.
 ; 0 restores the previous alarm view on the next visit. Requires DeviceSurface.
 DeviceAlarmSurface=1

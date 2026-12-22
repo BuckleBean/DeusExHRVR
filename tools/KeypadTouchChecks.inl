@@ -8,13 +8,15 @@ static void CheckKeypadTouch(){
         assert(touchPermission(flags,routeA,false,0)==0);
         assert(touchPermission(flags,routeA,true,.05f)==0);
         assert(touchPermission(flags,512|Surface,true,0)==0);
-        assert(touchPermission(flags|Board,routeA,true,0)==0);
+        assert(touchPermission(flags|Board,routeA,true,0)==TouchReady);
+        assert(!touchPermission(flags|Board,routeA,true,.8f));
         assert(route(flags|TouchReady)==routeA);
         const auto reserved=reserveTouch(flags);
         assert(touching(reserved)&&!contact(reserved)&&!(reserved&Miss)&&route(reserved)==routeA);
         assert(touchPermission(reserved,routeA,true,1)==TouchReady);
         assert(!touchPermission(reserved,routeA,false,1)&&!touchPermission(reserved,512|Surface,true,1));
-        assert(!touching(reserved|Board));
+        assert(touching(reserved|Board)&&touchPermission(reserved|Board,routeA,true,.8f)==TouchReady);
+        assert(!touching(routeA|Board|Hit|Pad)); // actual controller zoom
     }
     auto matrix=CameraMath::Rotation({0,0,0,1});
     Source s{256,1,9622,DeviceSurface::Kind::Monitor,1000};
@@ -81,6 +83,41 @@ static void CheckKeypadTouch(){
         auto untouched=nine;untouched.source=other;assert(cursorY(untouched)==nine.hit.y);
     }
     auto locked=s;locked.displayOnly=true;assert(!keypad(locked));
+    // New surfaces use their full interactive face, including the top
+    // corners. A fresh mesh (or confirmed board) is required.
+    const auto priorBoard=DeviceSurface::confirmedBoard.exchange(s.tag);
+    for(unsigned id:{9580u,9582u,9583u,22558u,9581u,9621u,DeviceSurface::alarmMovie}){
+        auto page=s;page.resource=id;page.meshPose=false;
+        assert(!DeviceSurface::touchSurface(page));
+        if(id==9581){
+            page.kind=DeviceSurface::Kind::Board;
+            page.axes[7]=209.35f;page.axes[11]=115.275f;
+            auto stale=page;stale.tag+=256;assert(!DeviceSurface::touchSurface(stale));
+        }else if(DeviceSurface::computer(id)){
+            page.meshPose=DeviceSurface::computerAxes(matrix.m,page.axes);
+        }else page.meshPose=DeviceSurface::smallAxes(matrix.m,page.axes,id);
+        assert(DeviceSurface::touchSurface(page));
+        auto background=page;background.displayOnly=true;assert(!DeviceSurface::touchSurface(background));
+        for(int hand:{0,1}){
+            State input;
+            Frame f{page,2000};
+            auto send=[&](float z,float x=.03f,bool delivered=true){
+                f.tick+=10;
+                f.tips[hand]={{x,.04f,15},z};
+                return input.step(f,f.tick,delivered);
+            };
+            assert(send(0).hand<0&&send(.03f).hand==hand&&!send(0).down&&!send(0,.03f,false).down);
+            auto tap=send(.001f);assert(tap.down&&tap.hand==hand&&tap.sample.hit.y==.04f);
+            assert(!send(0).down&&!send(0).down);
+            assert(!send(.02f).down&&!send(0,.9f).down&&!send(0,.9f).down);
+            assert(!send(.02f,.9f).down&&!send(0,.9f).down);
+            f.source=background;assert(send(0,.9f).hand<0&&!input.reserved());
+        }
+    }
+    DeviceSurface::confirmedBoard=priorBoard;
+    auto unsupported=s;unsupported.resource=41780;assert(!DeviceSurface::touchSurface(unsupported));
+    const auto laser=KeypadTouch::button(141.95f,160.95f,133.1f,53.4f,false);
+    assert(laser.x>1&&std::abs(laser.x-hack.x)<1e-5f&&std::abs(laser.y-hack.y)<1e-5f);
     auto center=project(s,matrix,{0,48.34536,8.68074+3.16},316);
     assert(std::abs(center.depth-.01f)<1e-6f&&center.hit.x==.5f&&center.hit.y==.5f);
     for(int hand:{0,1}){
@@ -138,6 +175,7 @@ static void CheckKeypadTouch(){
     trigger.Update(true,true,.85f,true,false);assert(trigger.down);
     printf("PASS %zu-bit keypad touch: separate Hack and wall coordinates, pointer preserved, failed placement cancels touch\n",sizeof(void*)*8);
     printf("PASS %zu-bit Hack button: card placement, either hand, hover, tap, neutral wall hit and no transfer to or from 9\n",sizeof(void*)*8);
+    printf("PASS %zu-bit device touch: hacking, computer pages, laser and alarm panels, edges, display-only, large jumps, held contact and both hands\n",sizeof(void*)*8);
     printf("PASS %zu-bit keypad priority: approach and withdrawal, dropout, reserved RT, fresh pull, focus and page handoff\n",sizeof(void*)*8);
     printf("PASS %zu-bit keypad touch: both hands, rollover before click, pinned release, repeat, slide, overlap, controls, stale pose, page and tracking loss\n",sizeof(void*)*8);
 }

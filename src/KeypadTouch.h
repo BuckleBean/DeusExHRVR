@@ -2,25 +2,41 @@
 #include "DeviceSurface.h"
 #include "InteractionCurl.h"
 
-// Only the native wall keypad. A touch is another source for the single
-// foreground cursor. The game owns the button shapes, rollover and click.
+// One foreground cursor for the controller ray and both fingertips.
+// The game owns hit testing, rollover and click handling on every surface.
 namespace KeypadTouch {
 using DeviceSurface::Contact;
 using DeviceSurface::Source;
 using DeviceSurface::Sample;
 using CameraMath::Matrix;
 inline std::atomic<bool> enabled{},haptics{},hackEnabled{};
+inline std::atomic<bool> boardEnabled{},panelEnabled{},deviceHaptics{};
 inline std::atomic<unsigned> pulses{};
+inline bool anyEnabled(){return enabled||boardEnabled||panelEnabled||DeviceSurface::computerTouch;}
 inline bool keypad(const Source& s){
     return s.tag&&s.wrapper&&s.resource==9622&&s.kind==DeviceSurface::Kind::Monitor&&
         s.meshPose&&!s.displayOnly;
+}
+inline bool accepts(const Source& s){
+    if(!DeviceSurface::touchSurface(s))return false;
+    if(s.resource==9622)return enabled;
+    if(s.kind==DeviceSurface::Kind::Board)return boardEnabled;
+    if(DeviceSurface::computer(s.resource))return DeviceSurface::computerTouch;
+    return panelEnabled; // 9621 laser terminal and 25226 alarm panel
+}
+inline bool cardEnabled(const Source& s){
+    return s.resource==9622?hackEnabled.load():s.resource==9621&&panelEnabled;
 }
 // The wall movie gets the exact fingertip through DeviceSurface. The separate
 // code card (87483) also reads the hidden window cursor, putting Hack over 9.
 // Keep that cursor moving above the card for the whole tap, including hover.
 inline float cursorY(const Sample& sample){
     const auto& hit=sample.hit;
-    return sample.finger&&!sample.hack&&keypad(sample.source)&&hit.valid()?.25f+.25f*hit.y:hit.y;
+    if(!sample.finger||sample.hack||!hit.valid())return hit.y;
+    if(keypad(sample.source))return .25f+.25f*hit.y;
+    // The dedicated terminal's card occupies the top of the HUD.
+    if(sample.source.resource==9621&&panelEnabled)return .5f+.25f*hit.y;
+    return hit.y;
 }
 // The code card is coplanar with the keypad, beyond its right edge.
 // Convert the visible button rectangle using the same transform as drawing.
@@ -30,9 +46,10 @@ struct HackButton {
         return halfX>0&&std::abs(p.x-x)<=halfX+margin&&std::abs(p.y-y)<=halfY+margin;
     }
 };
-inline HackButton button(float left,float top,float width,float height){
-    if(!(left>=767&&left+width<=1170&&top>=437&&top+height<=590&&width>0&&height>0))return {};
-    const auto transform=DeviceSurface::codePlacement(true);
+inline HackButton button(float left,float top,float width,float height,bool isKeypad=true){
+    const float x=isKeypad?767.f:-18.f,y=isKeypad?437.f:97.f;
+    if(!(left>=x&&left+width<=x+403&&top>=y&&top+height<=y+153&&width>0&&height>0))return {};
+    const auto transform=DeviceSurface::codePlacement(isKeypad);
     const float u=(left+width*.5f)/1280.f,v=(top+height*.5f)/720.f;
     return {.5f+.5f*((2*u-1)*transform.m[0]+transform.m[12]),
             .5f-.5f*((1-2*v)*transform.m[5]+transform.m[13]),
@@ -43,7 +60,7 @@ struct Card {
     uint64_t tick{};
     HackButton target{};
     bool live(const Source& s,uint64_t now)const{
-        return hackEnabled&&s.tag==tag&&s.wrapper==wrapper&&target.halfX>0&&DeviceSurface::recent(tick,now);
+        return cardEnabled(s)&&s.tag==tag&&s.wrapper==wrapper&&target.halfX>0&&DeviceSurface::recent(tick,now);
     }
 };
 inline Card card; // guarded with DeviceSurface::guard, no retained movie pointer
@@ -55,13 +72,13 @@ struct Tip {
     Contact hit{};
     float depth{}; // metres in front of the glass
     bool hack{};
-    bool keys()const{
-        return hit.valid()&&(hack||(hit.x>=.16f&&hit.x<=.84f&&hit.y>=.33f&&hit.y<=.975f));
+    bool keys(bool full=false)const{
+        return hit.valid()&&(full||hack||(hit.x>=.16f&&hit.x<=.84f&&hit.y>=.33f&&hit.y<=.975f));
     }
     // Reserve the whole keypad while crossing the gaps between buttons.
     // A larger exit distance lets the user lift for another tap.
-    bool close(bool retained)const{
-        return hit.valid()&&depth<=(retained?.105f:.070f)&&hit.x>=.06f&&hit.x<=.94f&&hit.y>=.20f;
+    bool close(bool retained,bool full=false)const{
+        return hit.valid()&&depth<=(retained?.105f:.070f)&&(full||(hit.x>=.06f&&hit.x<=.94f&&hit.y>=.20f));
     }
 };
 struct Frame {Source source{};uint64_t tick{};Tip tips[2]{};};
@@ -85,7 +102,7 @@ inline Tip point(const Source& s,Matrix* palette,unsigned count,const Interactio
     // Distal index vertex, shared by the 162 and 223 bone meshes.
     const ModelHandAlignment::V vertex{left?251.29735:-251.29735,-41.08890,370.69217};
     const auto rest=project(s,palm,vertex,scale);
-    const bool wall=rest.hit.x>-.15f&&rest.hit.x<1.15f&&rest.hit.y>.1f&&rest.hit.y<1.15f;
+    const bool wall=rest.hit.x>-.15f&&rest.hit.x<1.15f&&rest.hit.y>(keypad(s)?.1f:-.15f)&&rest.hit.y<1.15f;
     if(!(rest.depth>-.065f&&rest.depth<.12f&&(wall||target.contains(rest.hit,.1f))))return {};
     // Reject a hand approaching backwards or edge-on. Use the knuckle's
     // actual distance from the glass for the native contact query.
@@ -109,9 +126,9 @@ inline void pose(unsigned tag,uint64_t tick,unsigned tracked,float scale,Matrix*
                  const InteractionCurl::Definition& right,const InteractionCurl::Definition& left){
     const auto now=GetTickCount64();
     const auto s=DeviceSurface::current(tag,now);
-    if(!keypad(s)||!DeviceSurface::recent(tick,now))return;
+    if(!accepts(s)||!DeviceSurface::recent(tick,now))return;
     HackButton target{};
-    if(hackEnabled){
+    if(cardEnabled(s)){
         std::lock_guard lock(DeviceSurface::guard);
         if(card.live(s,now))target=card.target;
     }
@@ -135,7 +152,7 @@ struct State {
     uint64_t tick{},nearTick{};
     bool reserved()const{return nearTick!=0;}
     Action step(const Frame& f,uint64_t now,bool delivered,bool allow=true){
-        if(!keypad(f.source)||!DeviceSurface::recent(f.tick,now)){*this={};return {};}
+        if(!DeviceSurface::touchSurface(f.source)||!DeviceSurface::recent(f.tick,now)){*this={};return {};}
         if(!DeviceSurface::same(source,f.source)||!DeviceSurface::recent(tick,now)){
             *this={};source=f.source;
         }
@@ -144,21 +161,26 @@ struct State {
         constexpr float press=.002f,rearm=.016f,hover=.055f;
         // Separate pointer ownership from contact. Keep the ray out through
         // a lift, edge crossing or brief loss, without inventing a fingertip.
-        if(f.tips[0].close(reserved())||f.tips[1].close(reserved())){
+        const bool full=!keypad(source);
+        if(f.tips[0].close(reserved(),full)||f.tips[1].close(reserved(),full)){
             if(allow||reserved())nearTick=tick;
         }else if(tick-nearTick>=90||f.tips[0].depth>.105f||f.tips[1].depth>.105f)nearTick=0;
         for(int i=0;i<2;i++){
             const auto& t=f.tips[i];
-            if(!t.keys()||t.depth>hover)yielded[i]=false;
+            if(!t.keys(full)||t.depth>hover)yielded[i]=false;
             else if(!allow)yielded[i]=true;
-            if(!allow||!reserved()||!t.keys()||t.depth>.08f||yielded[i]){armed[i]=false;last[i]={};continue;}
+            if(!allow||!reserved()||!t.keys(full)||t.depth>.08f||yielded[i]){armed[i]=false;last[i]={};continue;}
             // A 9 and a Hack sample can have almost identical cursor
             // coordinates. Never carry an approach across the two surfaces.
             if(t.hack!=last[i].hack)armed[i]=false;
             if(t.depth>=rearm)armed[i]=true;
             if(t.depth<=press){
+                // Keep the same lateral tolerance in world units on a
+                // wide board as on the small keypad. Reject tracking jumps.
+                const float dx=(t.hit.x-last[i].hit.x)*source.axes[7];
+                const float dy=(t.hit.y-last[i].hit.y)*source.axes[11];
                 if(armed[i]&&last[i].depth>press&&last[i].depth-t.depth<.065f&&
-                   std::hypot(t.hit.x-last[i].hit.x,t.hit.y-last[i].hit.y)<.18f&&
+                   (full?std::hypot(dx,dy)<7.2f:std::hypot(t.hit.x-last[i].hit.x,t.hit.y-last[i].hit.y)<.18f)&&
                    (first<0||i==owner))first=i;
                 armed[i]=false; // consume both crossings, never queue the second
             }
@@ -188,11 +210,11 @@ struct State {
 };
 inline State gesture; // only under GamepadBridge's menu lock
 inline Action read(unsigned tag,uint64_t now,bool allow){
-    if(!tag||!enabled){gesture={};return {};}
+    if(!tag||!anyEnabled()){gesture={};return {};}
     std::lock_guard lock(DeviceSurface::guard);
     const auto& page=DeviceSurface::page;
     const auto& driven=DeviceSurface::driven;
-    if(tag!=page.tag||tag!=DeviceScreen::session.pointer()||!DeviceSurface::recent(page.tick,now)||
+    if(tag!=page.tag||tag!=DeviceScreen::session.pointer()||!accepts(page)||!DeviceSurface::recent(page.tick,now)||
        !DeviceSurface::same(page,latest.source)){gesture={};return {};}
     auto frame=latest;
     if(!card.live(page,now)){

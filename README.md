@@ -724,7 +724,7 @@ Backspace and Close.
 You can also tap **Hack** on the panel beside the keypad. Hover with either
 index finger, then press straight in. Lift before moving between the keys
 and Hack. The game decides whether hacking is available. Use the usual
-controls on the hacking board. Set `DeviceKeypadHackTouch=0` to disable
+controls or touch reachable points on the hacking board. Set `DeviceKeypadHackTouch=0` to disable
 only this button on the next device visit. Default 1, requires DeviceFlatCode.
 
 Set `DeviceKeypadTouch=0` to turn touch off or `DeviceKeypadHaptics=0` to
@@ -732,6 +732,29 @@ disable just the brief tap vibration. Both apply on the next device visit.
 Uses the controller-driven hands and the normal terminal cursor. Requires
 DeviceKeypadSurface, DeviceHands, ControllerHandsInteractCurl, HandGripClose,
 TerminalPointer and MenuPointerCursor. Reach depends on your position.
+
+**Fingertip input on devices** (prototype). Bring either index finger near
+the visible control, then tap straight in. Lift about 2 cm between taps.
+The pointer pauses near the surface. Pull both hands about 11 cm clear to
+resume pointing. Use the pointer for distant targets and held clicks.
+Stick navigation, scrolling and trigger zoom stay available. The game
+still controls which actions are available. The tabbed menu is unchanged.
+
+Each option below defaults to 1 in `[VR]`. Set it to 0 before the next
+device visit to turn off just that part.
+
+| Setting | Applies to |
+| --- | --- |
+| `DeviceBoardTouch` | Hacking boards, including boards opened from a panel |
+| `DeviceComputerTouch` | Computer login, desktop, email and security screens |
+| `DevicePanelTouch` | Alarm panels and dedicated laser terminals |
+| `DeviceTouchHaptics` | Tap vibration on these three groups |
+
+These use DeviceLiveView, DeviceSurface, DeviceHands, ControllerHandsInteractCurl,
+HandGripClose, TerminalPointer and MenuPointerCursor. Alarm panels require
+DeviceAlarmSurface. Dedicated terminals require DeviceKeypadSurface. The
+separate Hack button beside a dedicated terminal requires DeviceFlatCode.
+The keypad touch switches remain independent.
 
 **Alarm panels** (`[VR] DeviceAlarmSurface=1`, default). Active and inactive
 panels stay on the wall. Aim the right controller and press RT or use the

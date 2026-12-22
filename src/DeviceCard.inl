@@ -35,7 +35,7 @@ unsigned state(void* root,const char* path){
 }
 // Read only layout and visibility while this particular code box is flat.
 // The icon and translated text can change the button's dimensions.
-KeypadTouch::HackButton hackButton(void* root,const char* path,double y){
+KeypadTouch::HackButton hackButton(void* root,const char* path,double y,bool keypad){
     char field[256]{};
     const int length=int(strrchr(path,'.')-path);
     auto property=[&](const char* suffix){
@@ -46,11 +46,11 @@ KeypadTouch::HackButton hackButton(void* root,const char* path,double y){
     double alpha{},x{},bx{},by{},w{},h{};
     if(flag(root,property("_visible"))!=2||flag(root,property("button_mc._visible"))!=2||
        !number("_alpha",alpha)||alpha<=0||!number("button_mc._alpha",alpha)||alpha<=0||
-       !number("_x",x)||std::abs(x-1135.)>=1.||
+       !number("_x",x)||std::abs(x-(keypad?1135.:350.))>=1.||
        !number("button_mc._x",bx)||!number("button_mc._y",by)||
        !number("button_mc._width",w)||!number("button_mc._height",h))return {};
     // CodeCollector's origin in the 1280 x 720 HUD is (39,39) twips.
-    return KeypadTouch::button(float(x+bx+1.95),float(y+by+1.95),float(w),float(h));
+    return KeypadTouch::button(float(x+bx+1.95),float(y+by+1.95),float(w),float(h),keypad);
 }
 void login(void* root,unsigned tag,unsigned frame){
     static thread_local unsigned lastTag{},lastFrame{};
@@ -89,7 +89,7 @@ void before(void* root,const DeviceTrace::Origin& movie,DeviceTrace::Rotation& s
     double angle{};
     const bool compactScreen=DeviceSurface::smallDisplay(page.resource);
     const bool keypad=page.resource==9622;
-    const bool touch=KeypadTouch::hackEnabled&&KeypadTouch::keypad(page);
+    const bool touch=KeypadTouch::cardEnabled(page)&&DeviceSurface::touchSurface(page);
     if(!HudIsolationCheck::Read(root,path,angle)||!std::isfinite(angle)||
        std::abs(angle-(keypad?10.:-10.))>.01){
         if(touch)KeypadTouch::observeCard(page,{});
@@ -115,7 +115,7 @@ void before(void* root,const DeviceTrace::Origin& movie,DeviceTrace::Rotation& s
            HudIsolationCheck::Write(root,saved.position,saved.y+DeviceSurface::codeShift)){
             taggedPage=tag;taggedUntil=GetTickCount64()+250;
         }else saved.position[0]=0;
-        if(touch)KeypadTouch::observeCard(page,saved.position[0]?hackButton(root,path,saved.y):KeypadTouch::HackButton{});
+        if(touch)KeypadTouch::observeCard(page,saved.position[0]?hackButton(root,path,saved.y,keypad):KeypadTouch::HackButton{});
     }
     if(DeviceStatus::live()){
         double check{};
