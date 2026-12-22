@@ -1,7 +1,9 @@
 # Run from the repository with Windows PowerShell 5.1 or PowerShell 7.
 # -Before expects the public installer failures in the v0.9.2 scripts.
-param([switch]$Before)
+# -BeforeReview runs the additional review cases against the first Phase 1 fixes.
+param([switch]$Before,[switch]$BeforeReview)
 $ErrorActionPreference='Stop'
+if($Before -and $BeforeReview){throw 'Choose one baseline at a time.'}
 $root=Split-Path $PSScriptRoot
 $lab=Join-Path $root ('build-fixture-'+[guid]::NewGuid().ToString('N').Substring(0,10))
 $dummyHash='8266B6B4A5BF25F2F4E8DE068AA3720F6289C962BB1C2BB70A7B1C111BA510A1'
@@ -37,9 +39,10 @@ function Remove-ItemProperty($LiteralPath,$Name){
 }
 function New-FixturePackage($folder,$old){
     foreach($script in 'install.ps1','uninstall.ps1'){
-        if($old){
-            $source=(git --no-optional-locks -C $root show "eb3d461:$script") -join [Environment]::NewLine
-            if($LASTEXITCODE){throw 'v0.9.2 scripts unavailable'}
+        if($old -or $BeforeReview){
+            $rev=if($old){'eb3d461'}else{'782b64a'}
+            $source=(git --no-optional-locks -C $root show ($rev+':'+$script)) -join [Environment]::NewLine
+            if($LASTEXITCODE){throw "Missing scripts at $rev"}
         }else{$source=[IO.File]::ReadAllText((Join-Path $root $script))}
         # Even a missing mock cannot route fixture settings to the Windows registry.
         $source=$source.Replace($regLiteral,$fakeKey.Replace("'","''")).Replace($dummyHash,(Get-FixtureHash $ctx.exe))
@@ -118,11 +121,55 @@ function Assert-Installed {
     }
     Assert-True ($ctx.graphics.Count -eq 4 -and $ctx.graphics.StereoMode -eq 1 -and $ctx.graphics.EnableVSync -eq 0) 'Graphics defaults'
 }
+function Test-Downgrade {
+    foreach($directRemoval in $true,$false){
+        Reset-Fixture
+        Invoke-Fixture
+        Invoke-Fixture -Remove
+        $retired=Join-Path $ctx.backup 'restored.json'
+        $retiredHash=Get-FixtureHash $retired
+        $proxy=Join-Path $ctx.game $files[0]
+        Write-Fixture $proxy 'new original before downgrade'
+        $ctx.graphics.AntiAliasingMode=7
+        Invoke-Fixture -Old
+        $was=Get-Snapshot
+        if($BeforeReview){
+            Assert-Refused {Invoke-Fixture -Remove:$directRemoval} 'Both active and restored'
+            Assert-Same $was
+            "A directRemoval=$directRemoval blocked by two records"
+            continue
+        }
+        if(!$directRemoval){
+            Invoke-Fixture
+            Assert-Installed
+        }
+        Invoke-Fixture -Remove
+        Assert-True ([IO.File]::ReadAllText($proxy) -eq 'new original before downgrade') 'Restored the wrong generation of files'
+        Assert-True ($ctx.graphics.AntiAliasingMode -eq 7) 'Restored obsolete graphics settings'
+        $saved=@(Get-ChildItem -LiteralPath $ctx.backup -File -Filter 'restored-*.json')
+        Assert-True ($saved.Count -eq 1 -and (Get-FixtureHash $saved[0].FullName) -eq $retiredHash) 'Earlier record lost'
+        Assert-True ([IO.File]::Exists($retired) -and ![IO.File]::Exists($ctx.manifest)) 'Active record not retired'
+        "PASS A directRemoval=$directRemoval restored downgrade originals and retained previous record"
+    }
+    if(!$BeforeReview){
+        Reset-Fixture
+        Invoke-Fixture
+        Invoke-Fixture -Remove
+        Write-Fixture $ctx.manifest '{"version":'
+        $was=Get-Snapshot
+        Assert-Refused {Invoke-Fixture} 'Cannot read install.json'
+        Assert-Refused {Invoke-Fixture -Remove} 'Cannot read install.json'
+        Assert-Same $was
+        'PASS A damaged active record refused even with a valid retired record'
+    }
+}
 try {
     Reset-Fixture
     New-FixturePackage $package $Before.IsPresent
     New-FixturePackage $legacy $true
-    "PowerShell $($PSVersionTable.PSVersion), before=$Before"
+    "PowerShell $($PSVersionTable.PSVersion), before=$Before beforeReview=$BeforeReview"
+    if(!$Before){Test-Downgrade}
+    if($BeforeReview){return}
     Reset-Fixture
     $was=Get-Snapshot
     foreach($process in 'DXHRDC','DeusExHRVRHost'){

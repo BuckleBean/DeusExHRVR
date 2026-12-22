@@ -213,7 +213,8 @@ function Invoke-FileChange {
     }
     $retired=Test-Path -LiteralPath $retiredPath
     if(Test-Path -LiteralPath $manifestPath){
-        if($retired){throw 'Both active and restored backup records exist. Keep both for inspection.'}
+        # v0.9.2 can create a new active record beside an earlier restored.json.
+        # Only the active record describes this install. Never fall back to the old one.
         $record=Read-Backup
         # Even a newer manifest may have been left by the old uninstaller. A
         # missing host is a reason to check for that history before overwriting.
@@ -262,6 +263,10 @@ function Invoke-FileChange {
         foreach($item in $plan){$before[$item.path]=Save-Original $item.path $previous}
         Write-CompleteText (Join-Path $previous 'graphics.json') (ConvertTo-Json -InputObject $graphics)
         Assert-GameClosed
+        if($record -and $retired){
+            # Keep the prior record, leaving the name free for the next removal.
+            [IO.File]::Move($retiredPath,(Join-Path $backupRoot "restored-$id.json"))
+        }
         if(!$record){
             # Publish the first snapshot as a complete directory. Keep retired backups
             # separate, including those left behind by old uninstallers.
