@@ -772,10 +772,12 @@ pointing. Use the pointer for distant targets and held clicks.
 Stick navigation, scrolling and trigger zoom stay available. The game
 still controls which actions are available. The tabbed menu is unchanged.
 
-**Email.** Touch a row and lift to open it. Slide a finger up to read further
-down, or down to go back. Each half inch scrolls one wheel step. The swipe
-stays in the list or message where it began. On a computer, shallow presses
-visually stop at the glass without changing the lift needed for the next tap.
+**Email.** Touch a row to open it and feel a single vibration on contact.
+Keep your finger down and slide to scroll the inbox. To scroll the message,
+touch its text and slide. Each half inch scrolls one wheel step. The swipe
+stays in the area where it began. Lift to finish without another click.
+On a computer, shallow presses visually stop at the glass without changing
+the lift needed for the next tap.
 
 **Hacking.** Touch open space on the grid, slide your finger while keeping
 contact and lift to let go. This moves the game's canvas inside the board.

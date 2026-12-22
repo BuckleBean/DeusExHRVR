@@ -189,23 +189,28 @@ static void CheckKeypadTouch(){
             return input.step(f,f.tick,ack,allow);
         };
         assert(send(.024f).hand==hand&&!send(0).down);
+        // Press on the very first confirmed contact, before any movement
+        // or lift. The bridge uses the down edge for the haptic pulse.
+        auto contact=send(0);
+        assert(contact.down&&contact.hand==hand&&input.holding()&&!contact.wheel);
         for(int i=0;i<40;++i){auto a=send(0);assert(!a.down&&!a.wheel);}
         const float stride=.5f*inch*scale/(2*mail.axes[11]);
-        auto scroll=send(0,.4f,.4f-stride*1.1f);
-        assert(!scroll.down&&scroll.wheel==-1&&scroll.sample.hit.y==.4f);
+        auto scroll=send(0,.8f,.4f-stride*1.1f);
+        assert(!scroll.down&&scroll.wheel==-1&&scroll.sample.hit.x==.4f&&scroll.sample.hit.y==.4f);
         assert(!send(0,.4f,.4f-stride).wheel);
         assert(send(0,.4f,.4f+stride*.1f).wheel==1);
         assert(!send(.009f).down&&!send(0).down&&send(.009f).down);
         assert(!send(.01f).down&&!send(0).down&&!send(.02f,.4f,.4f,true,false).down);
-        // Movement first seen on withdrawal belongs to neither pane's swipe.
-        // The native sample can arrive before, during or after that lift.
+        // The initial press and release stay at the first contact. Lifting
+        // across either pane must not add a wheel step or second click.
         for(float drift:{-stride*1.125f,stride*1.125f})for(bool lateral:{false,true}){
-            input={};send(.03f);send(0);send(0);
+            input={};send(.03f);send(0);
             const auto dx=lateral?drift:0.f,dy=lateral?0.f:drift;
-            auto tap=send(.009f,.4f+dx,.4f+dy);
+            auto tap=send(0);
             assert(tap.down&&!tap.wheel&&tap.sample.hit.x==.4f&&tap.sample.hit.y==.4f);
-            auto up=send(.02f,.4f+dx,.4f+dy);
+            auto up=send(.009f,.4f+dx,.4f+dy);
             assert(!up.down&&!up.wheel&&up.sample.hit.x==.4f&&up.sample.hit.y==.4f);
+            assert(!send(.02f).down);
             input={};send(.03f);send(0);
             assert(!send(.009f,.4f+dx,.4f+dy,false).down);
             auto delayed=send(.015f,.4f+dx,.4f+dy);
@@ -219,10 +224,27 @@ static void CheckKeypadTouch(){
         assert(!next.down&&next.sample.hit.y==.41f);
         auto second=send(.02f);
         assert(second.down&&second.sample.hit.y==.41f&&!send(.02f).down);
-        // A real swipe observed before the native query cannot select on lift.
+        // A fast swipe still presses once. Motion already seen at the
+        // confirmed press counts, motion on withdrawal does not.
         input={};send(.03f);send(0);
         assert(!send(0,.4f,.4f+stride*1.1f,false).down);
-        assert(!send(.009f).down&&!send(.02f).down);
+        auto fast=send(0,.4f,.4f+stride*1.1f);
+        assert(fast.down&&!fast.wheel&&fast.sample.hit.y==.4f);
+        auto end=send(.009f,.4f,.4f-stride*1.1f);
+        assert(!end.down&&end.wheel==1&&!send(.02f).down);
+        // The reading pane owns a swipe started there. Lift ends the
+        // gesture, and the next press can target a different pane.
+        input={};send(.03f,.8f);send(0,.8f);assert(send(0,.8f).down);
+        auto body=send(0,.2f,.4f+stride*1.1f);
+        assert(!body.down&&body.wheel==1&&body.sample.hit.x==.8f);
+        assert(!send(.009f,.2f).wheel&&!send(0,.2f).down&&send(0,.2f).down);
+        input={};send(.03f);send(0);assert(send(0).down);
+        auto cancel=send(0,.4f,.4f-stride*2,true,false);
+        assert(!cancel.down&&!cancel.wheel&&!send(0).down);
+        mailScroll=false;
+        input={};send(.03f);send(0);assert(send(0).down);
+        assert(!send(0,.4f,.4f+stride*2).wheel&&!send(.009f).down);
+        mailScroll=true;
         input={};send(.03f);send(0);send(.009f,.4f,.4f,false);
         assert(!send(.02f,.4f,.4f,true,false).down&&!send(.02f).down);
         input={};send(.03f);send(0);
@@ -248,7 +270,7 @@ static void CheckKeypadTouch(){
         assert(std::abs(displacement(palm)-.01f)<1e-5f);
     }
     mailScroll=oldMail;boardDrag=oldDrag;computerStop=oldStop;
-    puts("PASS email taps at initial contact coordinates, lift drift, delayed samples, fast repeats and swipe exclusion");
+    puts("PASS email press before lift, delayed samples, fast repeats, swipe after press and scrolling disabled");
     puts("PASS email pane swipes and taps, board pan, interrupted presses, computer glass, both hands and three scales");
     {
         ShopPanel::Panel panel;

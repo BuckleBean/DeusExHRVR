@@ -185,10 +185,10 @@ struct State {
     Tip last[2]{};
     bool armed[2]{},yielded[2]{},tapped[2]{};
     int owner{-1};
-    enum Phase {Hover,Waiting,Release,MailNext,Mail,MailTap,Scrolling,BoardHold} phase{};
-    float scrollY{};
+    enum Phase {Hover,Waiting,Release,MailNext,MailRelease,Scrolling,BoardHold} phase{};
+    float scrollY{},pressY{};
     bool moved{};
-    bool holding()const{return phase==BoardHold||phase==Release;}
+    bool holding()const{return phase==BoardHold||phase==Release||phase==MailRelease;}
     Sample pinned{};
     uint64_t tick{},nearTick{};
     bool reserved()const{return nearTick!=0;}
@@ -278,40 +278,32 @@ struct State {
                 delivered=false;
                 phase=Waiting;
             }
-            if(phase==Waiting&&source.resource==9582&&mailScroll){
-                phase=Mail;scrollY=pinned.hit.y;
-            }
-            if(phase==Mail||phase==MailTap||phase==Scrolling){
-                if(!mailScroll||!(f.scale>0&&std::isfinite(f.scale))){phase=Hover;return {};}
-                // Decide from motion on the glass. Once the finger lifts,
-                // keep the original tap even if the native query arrives late.
-                // A swipe already in progress can never turn back into a tap.
-                if(phase==Mail&&lifted)phase=MailTap;
-                const float dy=(hit.y-scrollY)*2*source.axes[11]/f.scale;
-                constexpr float stride=.5f*inch;
-                if(phase==Mail){
-                    const float dx=(hit.x-pinned.hit.x)*2*source.axes[7]/f.scale;
-                    if(std::abs(dx)>stride&&std::abs(dx)>std::abs(dy)){
-                        phase=Hover;return {};
-                    }
-                    if(std::abs(dy)>=stride)phase=Scrolling;
+            if(phase==MailRelease||phase==Scrolling){
+                // Send the normal button-up first. Wheel steps then stay over
+                // the original row or message, even if the finger drifts across.
+                // A fast slide may already have crossed a step on button-down.
+                if((lifted&&phase==Scrolling)||!mailScroll||!(f.scale>0&&std::isfinite(f.scale))){
+                    phase=Hover;return {pinned,owner,false};
                 }
+                phase=lifted?Hover:Scrolling;
                 if(!delivered)return {pinned,owner,false};
                 pinned.tick=tick;
-                if(phase==Scrolling){
-                    int wheel=0;
-                    if(lifted){phase=Hover;tapped[owner]=true;if(tip.depth>=repeat)armed[owner]=true;}
-                    else if(std::abs(dy)>=stride){
-                        // Moving the paper up reveals lower lines (wheel down).
-                        wheel=dy>0?1:-1;
-                        scrollY+=wheel*stride*f.scale/(2*source.axes[11]);
-                    }
-                    return {pinned,owner,false,false,wheel};
-                }
-                if(phase!=MailTap)return {pinned,owner,false};
+                const float y=lifted?pressY:hit.y;
+                const float dy=(y-scrollY)*2*source.axes[11]/f.scale;
+                constexpr float stride=.5f*inch;
+                if(!(std::abs(dy)>=stride))return {pinned,owner,false};
+                const int wheel=dy>0?1:-1;
+                scrollY+=wheel*stride*f.scale/(2*source.axes[11]);
+                return {pinned,owner,false,false,wheel};
             }
             if(delivered){
                 phase=source.kind==DeviceSurface::Kind::Board&&boardDrag&&!lifted?BoardHold:Release;
+                // Mail uses the same confirmed press and haptic as every other
+                // device. Only the motion after the click is special.
+                if(source.resource==9582&&mailScroll&&!lifted){
+                    phase=MailRelease;pinned.tick=tick;
+                    scrollY=pinned.hit.y;pressY=hit.y;
+                }
                 moved=false;
                 // The hand can already be lifting when the query arrives.
                 if(f.tips[owner].keys(full)&&f.tips[owner].depth<=.08f){
