@@ -185,7 +185,7 @@ struct State {
     Tip last[2]{};
     bool armed[2]{},yielded[2]{},tapped[2]{};
     int owner{-1};
-    enum Phase {Hover,Waiting,Release,Mail,Scrolling,BoardHold} phase{};
+    enum Phase {Hover,Waiting,Release,MailNext,Mail,MailTap,Scrolling,BoardHold} phase{};
     float scrollY{};
     bool moved{};
     bool holding()const{return phase==BoardHold||phase==Release;}
@@ -246,10 +246,20 @@ struct State {
                pinned.hack!=f.tips[owner].hack){
                 phase=Hover;owner=-1;return {};
             }
-            if(phase==Release){phase=Hover;return {pinned,owner,false};}
             const auto& tip=f.tips[owner];
             const auto& hit=tip.hit;
             const bool lifted=tip.depth>=std::min(.005f,repeat);
+            if(phase==Release){
+                const Action up{pinned,owner,false};
+                phase=Hover;
+                // A quick repeat can cross the glass while the mail row is
+                // still owed button-up. Finish that release at its own point.
+                if(source.resource==9582&&mailScroll&&first==owner){
+                    pinned={source,hit,tick,true};
+                    phase=MailNext;
+                }
+                return up;
+            }
             if(phase==BoardHold){
                 // The game's 1580 x 870 canvas interprets a release within
                 // ten pixels of the press as Select. Filter tremor before pan.
@@ -262,22 +272,32 @@ struct State {
                 pinned.tick=tick;
                 return {pinned,owner,true};
             }
-            if(phase==Waiting&&delivered&&source.resource==9582&&mailScroll){
+            if(phase==MailNext){
+                // The last native query belonged to the previous release,
+                // even if both taps shared a clock tick and coordinates.
+                delivered=false;
+                phase=Waiting;
+            }
+            if(phase==Waiting&&source.resource==9582&&mailScroll){
                 phase=Mail;scrollY=pinned.hit.y;
             }
-            if(phase==Mail||phase==Scrolling){
+            if(phase==Mail||phase==MailTap||phase==Scrolling){
                 if(!mailScroll||!(f.scale>0&&std::isfinite(f.scale))){phase=Hover;return {};}
-                // Keep wheel events over the original list or reading pane.
-                // A swipe must never select the row underneath on release.
-                const float dx=(hit.x-pinned.hit.x)*2*source.axes[7]/f.scale;
+                // Decide from motion on the glass. Once the finger lifts,
+                // keep the original tap even if the native query arrives late.
+                // A swipe already in progress can never turn back into a tap.
+                if(phase==Mail&&lifted)phase=MailTap;
                 const float dy=(hit.y-scrollY)*2*source.axes[11]/f.scale;
                 constexpr float stride=.5f*inch;
-                if(phase==Mail&&std::abs(dx)>stride&&std::abs(dx)>std::abs(dy)){
-                    phase=Hover;return {};
+                if(phase==Mail){
+                    const float dx=(hit.x-pinned.hit.x)*2*source.axes[7]/f.scale;
+                    if(std::abs(dx)>stride&&std::abs(dx)>std::abs(dy)){
+                        phase=Hover;return {};
+                    }
+                    if(std::abs(dy)>=stride)phase=Scrolling;
                 }
                 if(!delivered)return {pinned,owner,false};
                 pinned.tick=tick;
-                if(phase==Mail&&std::abs(dy)>=stride)phase=Scrolling;
                 if(phase==Scrolling){
                     int wheel=0;
                     if(lifted){phase=Hover;tapped[owner]=true;if(tip.depth>=repeat)armed[owner]=true;}
@@ -288,7 +308,7 @@ struct State {
                     }
                     return {pinned,owner,false,false,wheel};
                 }
-                if(!lifted)return {pinned,owner,false};
+                if(phase!=MailTap)return {pinned,owner,false};
             }
             if(delivered){
                 phase=source.kind==DeviceSurface::Kind::Board&&boardDrag&&!lifted?BoardHold:Release;

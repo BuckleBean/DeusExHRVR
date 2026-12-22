@@ -197,6 +197,34 @@ static void CheckKeypadTouch(){
         assert(send(0,.4f,.4f+stride*.1f).wheel==1);
         assert(!send(.009f).down&&!send(0).down&&send(.009f).down);
         assert(!send(.01f).down&&!send(0).down&&!send(.02f,.4f,.4f,true,false).down);
+        // Movement first seen on withdrawal belongs to neither pane's swipe.
+        // The native sample can arrive before, during or after that lift.
+        for(float drift:{-stride*1.125f,stride*1.125f})for(bool lateral:{false,true}){
+            input={};send(.03f);send(0);send(0);
+            const auto dx=lateral?drift:0.f,dy=lateral?0.f:drift;
+            auto tap=send(.009f,.4f+dx,.4f+dy);
+            assert(tap.down&&!tap.wheel&&tap.sample.hit.x==.4f&&tap.sample.hit.y==.4f);
+            auto up=send(.02f,.4f+dx,.4f+dy);
+            assert(!up.down&&!up.wheel&&up.sample.hit.x==.4f&&up.sample.hit.y==.4f);
+            input={};send(.03f);send(0);
+            assert(!send(.009f,.4f+dx,.4f+dy,false).down);
+            auto delayed=send(.015f,.4f+dx,.4f+dy);
+            assert(delayed.down&&!delayed.wheel&&delayed.sample.hit.y==.4f);
+        }
+        // A second contact on the release tick must be sampled separately.
+        input={};send(.03f);send(0);assert(send(.009f).down);
+        auto priorUp=send(0,.4f,.41f);
+        assert(!priorUp.down&&priorUp.sample.hit.y==.4f);
+        auto next=send(.009f,.4f,.41f);
+        assert(!next.down&&next.sample.hit.y==.41f);
+        auto second=send(.02f);
+        assert(second.down&&second.sample.hit.y==.41f&&!send(.02f).down);
+        // A real swipe observed before the native query cannot select on lift.
+        input={};send(.03f);send(0);
+        assert(!send(0,.4f,.4f+stride*1.1f,false).down);
+        assert(!send(.009f).down&&!send(.02f).down);
+        input={};send(.03f);send(0);send(.009f,.4f,.4f,false);
+        assert(!send(.02f,.4f,.4f,true,false).down&&!send(.02f).down);
         input={};send(.03f);send(0);
         assert(!send(0,.4f,.2f,false).wheel);
         f.source=canvas;assert(!send(0).down);
@@ -220,6 +248,7 @@ static void CheckKeypadTouch(){
         assert(std::abs(displacement(palm)-.01f)<1e-5f);
     }
     mailScroll=oldMail;boardDrag=oldDrag;computerStop=oldStop;
+    puts("PASS email taps at initial contact coordinates, lift drift, delayed samples, fast repeats and swipe exclusion");
     puts("PASS email pane swipes and taps, board pan, interrupted presses, computer glass, both hands and three scales");
     {
         ShopPanel::Panel panel;
