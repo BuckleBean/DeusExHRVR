@@ -2,6 +2,7 @@
 #include "SharedPair.h"
 #include "PairCapture.h"
 #include "FrameCapture.h"
+#include "FailureLog.h"
 #include "FrameTiming.h"
 #include "SlowFrameGpu.h"
 #include "SlowFrameDetail.h"
@@ -36,7 +37,20 @@ struct Producer {
     IDXGISwapChain* owner{};FrameCapture::Request f8;
     uint64_t rateTick{},rateFrame{},rateSent{};
     void ClearTexture(){SlowFrame::gpu.reset();keyed.Reset();shared.Reset();device.Reset();context.Reset();width=height=0;}
+    uint64_t textureFailureTick{};
+    void TextureFailed(const char* reason) {
+        // The companion still owns a view of this mapping. Closing our side
+        // would strand it on the old generation and prevent us recreating it.
+        const auto now=GetTickCount64();
+        if(!textureFailureTick){
+            textureFailureTick=now;
+            FailureLog::record("picture",reason,frame,header->generation,now,now);
+        }
+        ClearTexture();
+        retry=now+5000;
+    }
     void Reset(){
+        textureFailureTick=0;
         f8.pending=false;
         NativeCursorVisibility::Release();
         NativeCursorVisibility::requests={};
@@ -152,7 +166,11 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     if(GetTickCount64()<p.retry)return;
     ComPtr<ID3D11Device> dev;pair->GetDevice(&dev);
     if(!p.shared||p.device.Get()!=dev.Get()||d.Width!=p.width||h!=p.height||d.Format!=p.format) {
-        if(!p.Init(dev.Get(),d,h)){p.Reset();p.retry=GetTickCount64()+5000;return;}
+        if(!p.Init(dev.Get(),d,h)){
+            if(p.header)p.TextureFailed("shared texture setup failed");
+            else {p.Reset();p.retry=GetTickCount64()+5000;} // Incomplete mapping.
+            return;
+        }
         p.owner=chain;
     }
     // Tag only the pair actually transferred. Resume recording after the
@@ -201,7 +219,7 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     if(timing){timing->acquired=FrameTiming::clockTicks();timing->key=uint32_t(hr);timing->outcome=1;}
     acquire.end(DWORD(hr));
     if(hr==WAIT_TIMEOUT)return; // Drop the WHOLE pair if companion has not consumed it.
-    if(hr!=S_OK){Log("Producer keyed mutex failed=%08lx",hr);p.Reset();p.retry=GetTickCount64()+5000;return;}
+    if(hr!=S_OK){Log("Producer keyed mutex failed=%08lx",hr);p.TextureFailed("AcquireSync failed");return;}
     const bool gpuCopy=offer.span.token&&SlowFrame::gpu.startCopy();
     SlowFrame::Span copy(SlowFrame::Copy,p.frame,seq);
     p.context->CopyResource(p.shared.Get(),pair);
@@ -223,7 +241,11 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     MemoryBarrier();hr=p.keyed->ReleaseSync(1);
     release.end(DWORD(hr));
     if(timing){timing->released=FrameTiming::clockTicks();timing->release=uint32_t(hr);timing->outcome=FAILED(hr)?2:3;}
-    if(FAILED(hr)){Log("Producer ReleaseSync failed=%08lx",hr);p.Reset();return;}
+    if(FAILED(hr)){Log("Producer ReleaseSync failed=%08lx",hr);p.TextureFailed("ReleaseSync failed");return;}
+    if(p.textureFailureTick){
+        FailureLog::record("picture","new pair released",p.frame,p.header->generation,GetTickCount64(),p.textureFailureTick);
+        p.textureFailureTick=0;
+    }
     // Read the still-owned game image only after releasing the shared texture.
     if(p.f8.pending) {
         p.f8.pending=false;
