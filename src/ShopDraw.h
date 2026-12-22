@@ -35,7 +35,7 @@ struct Depth {
         // A later colour pass without a matching write must not erase
         // the reason we rejected the preceding depth target.
         if(ShopLog::live()&&(!prepass||!writeFailure||strcmp(prepass,"no-matching-write")))writeFailure=prepass;
-        issue=DeviceBoardDepth::renderer.playerColor(ctx,eye,p,vp,source.GetAddressOf(),slice);
+        issue=DeviceBoardDepth::renderer.shopPlayerColor(ctx,eye,p,vp,source.GetAddressOf(),slice);
         if(issue){
             if(writeFailure&&(!strcmp(issue,"write-context-changed")||!strcmp(issue,"write-frame-changed")))issue=writeFailure;
             return;

@@ -188,16 +188,26 @@ public:
         s={scene.key,scene.player[eye],target,vp,ctx};
         return nullptr;
     }
-    // On a player colour draw, require the exact depth written by this
-    // eye's preceding geometry pass. It can now have a read-only view.
-    const char* playerColor(ID3D11DeviceContext* ctx,unsigned eye,Projection& p,D3D11_VIEWPORT& vp,
-                            ID3D11Resource** resource,unsigned& slice)const{
+    // Trading can draw the hands with the usual first-person projection
+    // or the room projection. The recorded room pair (1.0003836, -40.01535)
+    // has near = -b/a = 40 game units. Allow the far plane to vary while
+    // validating both terms. The shop shader uses the actual per-eye pair.
+    static bool shopProjection(Projection p){
+        if(!std::isfinite(p.b)||!(p.b<0))return false;
+        return std::abs(p.a-.1f)<.001f ||
+               (p.a>1.f&&p.a<1.001f&&std::abs(p.b+40.f*p.a)<.001f);
+    }
+    // Require this eye's depth write and hand colour pass to agree.
+    // The depth view can become read-only between the two passes.
+    const char* shopPlayerColor(ID3D11DeviceContext* ctx,unsigned eye,Projection& p,D3D11_VIEWPORT& vp,
+                                ID3D11Resource** resource,unsigned& slice)const{
         if(!ctx||eye>1||!scene.key.tag)return "missing-scene";
         const auto& s=player[eye];
         if(s.context!=ctx)return "write-context-changed";
         if(s.key!=scene.key)return "write-frame-changed";
         if(s.surface.mip)return "depth-mip";
-        if(!(std::abs(s.projection.a-.1f)<.001f&&s.projection.b<0&&std::isfinite(s.projection.b)))return "projection";
+        if(!shopProjection(s.projection))return "projection";
+        if(scene.player[eye].a!=s.projection.a||scene.player[eye].b!=s.projection.b)return "projection-changed";
         ComPtr<ID3D11DepthStencilState> state;
         ctx->OMGetDepthStencilState(&state,nullptr);
         if(!state)return "no-colour-state";

@@ -7,6 +7,7 @@
 #include "KeypadTouch.h"
 #include <cstdio>
 #include <cassert>
+#include <limits>
 #include <vector>
 using namespace ShopDraw;
 int main(){
@@ -54,9 +55,27 @@ int main(){
             (y>525&&y<=640&&abs(dx-(y-525)/4)<29)||(y>473&&y<531&&abs(dx-5)<12);
     };
     unsigned now=1000,start=now;
-    // Bit masks 0..3 specify which eyes get a depth sample. Then try a
-    // viewport mismatch, a frame mismatch, each hand alone and a dropped pair.
-    for(unsigned test=0;test<18;test++){
+    // Recorded in both eyes at the merchant. The board still requires
+    // the original player projection. Only the shop can use the room pair.
+    constexpr Projection room{1.0003836154937744f,-40.01534652709961f};
+    constexpr Projection usual{.1f,-.8f};
+    const auto accepts=DeviceBoardDepth::Renderer::shopProjection;
+    assert(accepts(room)&&accepts(usual)&&accepts({1.0002f,-40.008f}));
+    assert(!accepts({room.a,usual.b})&&!accepts({1.f,usual.b})&&!accepts({1.1f,-44.f}));
+    assert(!accepts({room.a,0})&&!accepts({room.a,-room.b})&&!accepts({room.a,-40.f}));
+    assert(!accepts({std::numeric_limits<float>::quiet_NaN(),room.b}));
+    assert(!accepts({room.a,-std::numeric_limits<float>::infinity()}));
+    auto boardVp=vp;
+    assert(!DeviceBoardDepth::align(room,{1.f,-40.f},boardVp));
+    // Repeat both eye orders and all loss cases with both projections.
+    // Modes 9 and 10 change one projection between passes or supply
+    // incompatible depth coefficients in just the right eye.
+    // Mode 11 probes four depths across the tilted glass. Alternate the
+    // strip order by eye so a swapped copy cannot pass the pixel checks.
+    auto strip=[](unsigned x,unsigned y,int eye){
+        return x>=260&&x<380&&y>=360&&y<540?int((x-260)/30)^(eye?3:0):-1;
+    };
+    for(auto projection:{usual,room})for(unsigned test=0;test<24;test++){
         bool swap=test&1;int mode=test/2;
         unsigned grips=mode==6?Transport::RightTracked:mode==7?Transport::LeftTracked:Transport::RightTracked|Transport::LeftTracked;
         live.reserved=Transport::HeadTracked|grips;
@@ -69,8 +88,18 @@ int main(){
         for(int eye=0;eye<2;eye++){
             for(unsigned y=0;y<h;y++)for(unsigned x=0;x<w;x++){
                 bool front=shape(x,y,eye);
-                const float meters=front?.254f:1.0f;
-                z[x+w*y]=unsigned(.98f*(.1f-.8f/(316*meters))*16777215.f+.5f);
+                float meters=front?.254f:1.0f;
+                const int probe=mode==11?strip(x,y,eye):-1;
+                if(probe>=0){
+                    // Independent ray intersection in inches with the panel
+                    // centred 17 ahead, 10 down, tilted 18 degrees.
+                    const float down=(2.f*(y+.5f)/h-1.f)*std::tan(1.02f);
+                    const float tilt=std::tan(18.f*3.14159265f/180.f);
+                    constexpr float offset[]={-1.f,0.f,.125f,.5f};
+                    meters=.0254f*((17.f+10.f*tilt)/(1.f+down*tilt)+offset[probe]);
+                    front=true;
+                }
+                z[x+w*y]=unsigned(.98f*(projection.a+projection.b/(316*meters))*16777215.f+.5f);
                 picture[x+w*(y+((swap?1-eye:eye)*h))]=front?foreground:back;
             }
             auto depth=make(w,h,DXGI_FORMAT_D24_UNORM_S8_UINT,D3D11_BIND_DEPTH_STENCIL,z.data());
@@ -80,7 +109,8 @@ int main(){
             assert(SUCCEEDED(dev->CreateDepthStencilView(depth.Get(),&detail,&ro)));
             ctx->RSSetViewports(1,&vp);ctx->OMSetRenderTargets(1,eyeTarget.GetAddressOf(),ds.Get());
             ctx->OMSetDepthStencilState(state.Get(),0);
-            DeviceBoardDepth::scene.player[eye]={.1f,-.8f};
+            DeviceBoardDepth::scene.player[eye]=projection;
+            if(mode==10&&eye==1)DeviceBoardDepth::scene.player[eye]={room.a,usual.b};
             DeviceBoardDepth::renderer.observe(ctx,eye);
             r.depth[eye].capture(ctx,eye);assert(!r.depth[eye].ready);
             ctx->ClearDepthStencilView(ds.Get(),D3D11_CLEAR_STENCIL,1,0);
@@ -88,6 +118,7 @@ int main(){
             ctx->OMSetDepthStencilState(colors.Get(),0);
             if(mode==4&&eye==1){auto changed=vp;changed.Width-=1;ctx->RSSetViewports(1,&changed);}
             if(mode==5&&eye==0)DeviceBoardDepth::scene.key.frame++;
+            if(mode==9&&eye==1)DeviceBoardDepth::scene.player[eye]=projection.a==room.a?usual:room;
             DeviceBoardDepth::renderer.observe(ctx,eye);
             if(mode>=3||(mode&(1<<eye)))r.depth[eye].capture(ctx,eye);
             DeviceBoardDepth::scene.key=key;
@@ -98,10 +129,12 @@ int main(){
         assert(!r.draw(ctx,pair.Get(),h,swap,tag,139,now));
         assert(!r.draw(ctx,pair.Get(),h,swap,tag+256,138,now));
         const bool visible=r.draw(ctx,pair.Get(),h,swap,tag,138,now);
-        assert(visible==(mode==3||mode>=6));
+        assert(visible==(mode==3||(mode>=6&&mode<=8)||mode==11));
         if(!visible)assert(r.failure&&!strcmp(r.failure,"missing-eye-depth"));
         if(mode==4)assert(!strcmp(r.depth[1].issue,"viewport"));
         if(mode==5)assert(!strcmp(r.depth[0].issue,"write-frame-changed"));
+        if(mode==9)assert(!strcmp(r.depth[1].issue,"projection-changed"));
+        if(mode==10)assert(!strcmp(r.depth[1].issue,"projection"));
         const bool released=visible&&mode!=8;
         DeviceSurface::shopPresented(tag,released?page:DeviceSurface::Source{},grips,now);
         page=DeviceSurface::current(tag,now);
@@ -123,15 +156,22 @@ int main(){
         }
         ctx->CopyResource(staging.Get(),pair.Get());
         D3D11_MAPPED_SUBRESOURCE m{};assert(SUCCEEDED(ctx->Map(staging.Get(),0,D3D11_MAP_READ,0,&m)));
-        unsigned total=0,covered=0,changed=0;
+        unsigned total=0,covered=0,changed=0,probes[4]{};
         for(int y=0;y<h*2;y++)for(int x=0;x<w;x++){
             auto before=picture[y*w+x],after=((unsigned*)((char*)m.pData+y*m.RowPitch))[x];
-            if(before==foreground){total++;covered+=before!=after;}
+            const int probe=mode==11?strip(x,y%h,(y/h)^int(swap)):-1;
+            if(probe>=0){
+                ++probes[probe];
+                // The shader preserves an extra quarter inch at contact.
+                assert(before==foreground&&(before==after)==(probe<3));
+            }else if(before==foreground){total++;covered+=before!=after;}
             changed+=before!=after;
         }
+        if(mode==11)for(auto count:probes)assert(count==2*30*180);
         ctx->Unmap(staging.Get(),0);r.finish();
         assert(total>1000&&!covered&&(visible?changed>100000:!changed));
-        printf("PASS mode %d swap %d, protected foreground %u/%u, panel pixels %u, input %u\n",mode,int(swap),total-covered,total,changed,int(released));
+        printf("PASS %s mode %d swap %d, protected foreground %u/%u, panel pixels %u, input %u\n",
+            projection.a==room.a?"room":"first-person",mode,int(swap),total-covered,total,changed,int(released));
     }
     // Exercise the real event layout, including stale and replaced sources
     // and a pair that fails after a valid draw. No configuration file needed.
