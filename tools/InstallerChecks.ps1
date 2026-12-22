@@ -244,8 +244,9 @@ try {
     $was=Get-Snapshot
     foreach($process in 'DXHRDC','DeusExHRVRHost'){
         $ctx.running=$process
-        Assert-Refused {Invoke-Fixture} 'close|running'
-        Assert-Refused {Invoke-Fixture -Remove} 'close|running'
+        $guidance=if($process -eq 'DXHRDC'){'close'}else{'Task Manager or restart the computer'}
+        Assert-Refused {Invoke-Fixture} $guidance
+        Assert-Refused {Invoke-Fixture -Remove} $guidance
         Assert-Same $was
     }
     $ctx.running=$null
@@ -253,9 +254,9 @@ try {
     Assert-Refused {Invoke-Fixture} 'executable'
     Write-Fixture $ctx.exe 'fixture'
     [IO.File]::Delete($fakeKey)
-    Assert-Refused {Invoke-Fixture} 'graphics settings'
+    Assert-Refused {Invoke-Fixture} 'graphics settings.*start Deus Ex once without the mod, close it'
     Assert-Same $was
-    'PASS game and companion refusals in both directions, wrong executable and missing graphics key'
+    'PASS C game and companion refusals, Task Manager guidance, executable guard and first-launch guidance'
     Reset-Fixture
     $proxy=Join-Path $ctx.game $files[0]
     Write-Fixture $proxy 'original proxy'

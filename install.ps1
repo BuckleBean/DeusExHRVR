@@ -17,7 +17,9 @@ $iniSource=Join-Path $PSScriptRoot 'DeusExHRVR.ini.comfort'
 
 function Assert-GameClosed {
     if(Get-Process DXHRDC -ErrorAction SilentlyContinue){throw 'Close Deus Ex first.'}
-    if(Get-Process DeusExHRVRHost -ErrorAction SilentlyContinue){throw 'Close the VR companion first.'}
+    if(Get-Process DeusExHRVRHost -ErrorAction SilentlyContinue){
+        throw 'The VR companion (DeusExHRVRHost.exe) is still running. End it in Task Manager or restart the computer, then try again.'
+    }
 }
 
 function Get-ContentHash($path) {
@@ -235,7 +237,9 @@ function Invoke-FileChange {
        [IO.File]::Exists((Join-Path $gameRoot $core[3]))){
         throw "The VR companion is present but install.json is missing. Restore the matching DeusExHRVR-backup folder from this installation before retrying. Leave the current files in place."
     }
-    if(!(Test-Path -LiteralPath $regPath)){throw "Game graphics settings not found. Check the Windows account used to play the game."}
+    if(!(Test-Path -LiteralPath $regPath)){
+        throw 'Game graphics settings not found. Check that you are using the Windows account you play with. For a first install, start Deus Ex once without the mod, close it, then run this again.'
+    }
     $graphics=@(Get-GraphicsSnapshot)
     if($Uninstall){
         $plan=$record.files
