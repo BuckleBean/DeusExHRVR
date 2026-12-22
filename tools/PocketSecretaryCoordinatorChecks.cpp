@@ -111,6 +111,16 @@ int wmain(int argc,wchar_t** argv){
         rows.find("Private")==std::string::npos&&rows.find("secret body")==std::string::npos,
         "R-2 record each confirmed refusal once and count without text");
     puts("PASS R-2 first Blocked cause, 100 frames quiet, world/loot/full counts 1/2/3, no text, off silent, ownership retained");
+    stream.close();
+    // Simulate more confirmed pickups over many resets. No repeated frame
+    // events should consume the shared log or hide a later feature failure.
+    DiagnosticOptions::runtime=true;
+    for(unsigned i=4;i<=1024;++i)BlockedPageLog::ready(false,false);
+    WaitForThreadpoolWorkCallbacks(FailureLog::worker.load(),FALSE);
+    Check(BlockedPageLog::refused==1024&&FailureLog::written==69&&
+        FailureLog::events[68].count==1024,"R-2 long blocked session consumed the shared log");
+    DiagnosticOptions::runtime=false;
+    puts("PASS R-2 1024 refusals counted in 68 records plus first reason");
     {Fixture f(false);
      Check(f.coordinator.beginCaptured(0x5000,{"Secretary","Body"},true,7,1),"read-effects presentation test starts captured page");
      f.frame(100);f.frame(200);f.frame(201);

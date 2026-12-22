@@ -943,7 +943,8 @@ HandTakedownLog=0
 ; Periodic controller status and native-pair transition observations.
 ; Also log pickup capture shutdowns and world resets to DeusExHRVR-failures.log.
 ; After a late opt-in, the next world reset can still explain a disabled pickup reader.
-; Include blocked pocket secretary reasons and subsequent refused pickup counts.
+; Include blocked pocket secretary reasons, even on the next pickup after enabling.
+; Count refused openings individually through 64 and then at each doubling.
 ; Record each failed interaction search and the third failure disabling targeting.
 ; Fatal companion transfer errors go to DeusExHRVR-host-exit.log with both process IDs.
 ; Off by default. Save Runtime / controllers in Developer Tools to change live.

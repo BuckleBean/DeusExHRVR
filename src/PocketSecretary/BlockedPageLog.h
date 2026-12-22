@@ -4,18 +4,32 @@
 namespace SecretaryExperiment::BlockedPageLog {
 // The main-thread capture ledger publishes a confirmed page once. A blocked
 // owner prevents take(), so waiting for a submitLoaded call would miss it.
-// Keep only the generation, elapsed time and count. No message data.
+// Report a persistent block only when diagnostics are enabled.
 inline bool (*requested)(bool loot){};
 inline uint64_t page{},since{},refused{};
+// Preserve the first local cause across a late opt-in. No message text,
+// game pointers or native owner are retained by this diagnostic.
+inline char firstCause[128]{};
+inline bool announced{};
 inline void blocked(uint64_t generation,const char* reason) noexcept {
-    if(!DiagnosticOptions::runtime||page)return;
+    if(page)return;
     page=generation;since=GetTickCount64();
-    FailureLog::record("page Blocked until restart",reason,page,1,since,since);
+    for(size_t i=0;i+1<sizeof(firstCause)&&reason[i];++i)firstCause[i]=reason[i];
+    if(DiagnosticOptions::runtime){
+        FailureLog::record("page Blocked until restart",firstCause,page,1,since,since);
+        announced=true;
+    }
 }
 inline void ready(bool loot,bool full) noexcept {
     if(!DiagnosticOptions::runtime||!page||(requested&&!requested(loot)))return;
+    if(!announced){
+        FailureLog::record("page still Blocked",firstCause,page,1,GetTickCount64(),since);
+        announced=true;
+    }
+    // Leave room for other failure records even over many world resets.
     ++refused;
-    FailureLog::record("page opening refused",full?"Blocked and ready queue full":
+    if(refused>64&&(refused&(refused-1))!=0)return;
+    FailureLog::record(refused>64?"page refusal total":"page opening refused",full?"Blocked and ready queue full":
         loot?"Blocked loot pickup":"Blocked world pickup",page,refused,GetTickCount64(),since);
 }
 }

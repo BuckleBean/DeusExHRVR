@@ -609,8 +609,10 @@ that leave it off include elapsed time since shutdown and a running count.
 If you turn logging on later, the next world reset can still report the cause.
 While logging is off, the game keeps that label and time in memory only.
 A blocked pocket secretary records which identity or lifetime check failed.
-Each later confirmed pickup that cannot open in the occupied slot contributes
-one record with the blocked page number, elapsed time and running count.
+If logging starts after the block, the next confirmed pickup that cannot
+open reports the original reason. While enabled, the log shows the page number,
+elapsed time and running count for the first 64 refusals, then at 128, 256
+and each doubling. This leaves room for other failures.
 Once the pickup queue fills, further openings may never reach that check.
 The same log records the reason for each failed interaction search and when
 the third failure turns contact targeting off until restart. An empty search
