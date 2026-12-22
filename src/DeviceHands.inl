@@ -125,6 +125,12 @@ void complete(void* renderer,bool fromActor=false){
     bool selective=false;
     const auto report=[&](Outcome result,unsigned ordinal=0,unsigned mode=0){
         event(fromActor?DeviceStatus::Player:DeviceStatus::Submit,frame,ordinal,result,mode,source);
+        if(ShopLog::live()){
+            static thread_local ShopLog::Change change;
+            const auto visit=DeviceScreen::session.shopVisit.load();
+            if(visit&&change.take(visit,result,source))
+                ShopLog::event("hand-submission",visit,frame,result,source|(ordinal<<8));
+        }
     };
     if(handDrawing||wheelHandDrawing||!originalSkeleton||HandDrawDiagnostic::hookStatus!=1||
        controllerHandsForceFallback||at<uintptr_t>(renderer,0)!=VA(0xa976fc)||

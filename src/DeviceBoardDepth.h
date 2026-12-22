@@ -87,22 +87,31 @@ struct Surface {
     uintptr_t token{};
     UINT mip{},slice{};
     bool operator==(const Surface&) const = default;
-    bool read(ID3D11DeviceContext* ctx,bool board){
+    bool read(ID3D11DeviceContext* ctx,bool board,const char** reason=nullptr){
         ComPtr<ID3D11DepthStencilView> ds;
         ComPtr<ID3D11RenderTargetView> rt;
         ctx->OMGetRenderTargets(1,&rt,&ds);
-        if(!ds||!rt)return false;
-        return view(ds.Get(),board?D3D11_DSV_READ_ONLY_DEPTH:0u);
+        if(!ds||!rt){
+            if(reason)*reason=!ds?"no-write-depth":"no-write-colour";
+            return false;
+        }
+        return view(ds.Get(),board?D3D11_DSV_READ_ONLY_DEPTH:0u,reason);
     }
-    bool view(ID3D11DepthStencilView* ds,unsigned flags){
+    bool view(ID3D11DepthStencilView* ds,unsigned flags,const char** reason=nullptr){
         if(!ds)return false;
         D3D11_DEPTH_STENCIL_VIEW_DESC d{};ds->GetDesc(&d);
-        if(d.Format!=DXGI_FORMAT_D24_UNORM_S8_UINT||d.Flags!=flags)return false;
+        if(d.Format!=DXGI_FORMAT_D24_UNORM_S8_UINT||d.Flags!=flags){
+            if(reason)*reason=d.Flags!=flags?"write-depth-flags":"write-depth-format";
+            return false;
+        }
         if(d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2D){
             mip=d.Texture2D.MipSlice;slice=0;
         }else if(d.ViewDimension==D3D11_DSV_DIMENSION_TEXTURE2DARRAY&&d.Texture2DArray.ArraySize==1){
             mip=d.Texture2DArray.MipSlice;slice=d.Texture2DArray.FirstArraySlice;
-        }else return false;
+        }else{
+            if(reason)*reason="write-depth-dimension";
+            return false;
+        }
         ComPtr<ID3D11Resource> resource;
         ds->GetResource(&resource);
         token=reinterpret_cast<uintptr_t>(resource.Get());
@@ -153,48 +162,59 @@ public:
         for(auto& e:cache)e={};
         next=0;
     }
-    void observe(ID3D11DeviceContext* ctx,unsigned eye){
-        if(!ctx||eye>1||!scene.key.tag||!scene.player[eye].a)return;
+    // Report the existing state tests to the optional shop recorder.
+    // No extra GPU queries. Other screens only use the saved sample.
+    const char* observe(ID3D11DeviceContext* ctx,unsigned eye){
+        if(!ctx)return "missing-context";
+        if(eye>1||!scene.key.tag)return "missing-scene";
+        if(!scene.player[eye].a)return "missing-projection";
         auto& s=player[eye];
-        if(s.key==scene.key&&s.context==ctx)return;
+        if(s.key==scene.key&&s.context==ctx)return nullptr;
         ComPtr<ID3D11DepthStencilState> state;
         ctx->OMGetDepthStencilState(&state,nullptr);
-        if(!state)return;
+        if(!state)return "no-write-state";
         D3D11_DEPTH_STENCIL_DESC d{};state->GetDesc(&d);
         if(!d.DepthEnable||d.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ALL||
-           d.DepthFunc!=D3D11_COMPARISON_LESS_EQUAL)return;
+           d.DepthFunc!=D3D11_COMPARISON_LESS_EQUAL)return "no-matching-write";
         Surface target{};
-        if(!target.read(ctx,false))return;
+        const char* rejected="invalid-write-target";
+        if(!target.read(ctx,false,&rejected))return rejected;
         // The engine may reuse the same texture and slice serially for
         // both eyes. A later write invalidates the other eye's evidence.
         auto& other=player[1-eye];
         if(other.surface==target)other={};
         D3D11_VIEWPORT vp{};
-        if(viewport(ctx,vp))s={scene.key,scene.player[eye],target,vp,ctx};
+        if(!viewport(ctx,vp))return "invalid-write-viewport";
+        s={scene.key,scene.player[eye],target,vp,ctx};
+        return nullptr;
     }
     // On a player colour draw, require the exact depth written by this
     // eye's preceding geometry pass. It can now have a read-only view.
-    bool playerColor(ID3D11DeviceContext* ctx,unsigned eye,Projection& p,D3D11_VIEWPORT& vp,
-                     ID3D11Resource** resource,unsigned& slice)const{
-        if(!ctx||eye>1||!scene.key.tag)return false;
+    const char* playerColor(ID3D11DeviceContext* ctx,unsigned eye,Projection& p,D3D11_VIEWPORT& vp,
+                            ID3D11Resource** resource,unsigned& slice)const{
+        if(!ctx||eye>1||!scene.key.tag)return "missing-scene";
         const auto& s=player[eye];
-        if(s.context!=ctx||s.key!=scene.key||s.surface.mip||
-           !(std::abs(s.projection.a-.1f)<.001f&&s.projection.b<0&&std::isfinite(s.projection.b)))return false;
+        if(s.context!=ctx)return "write-context-changed";
+        if(s.key!=scene.key)return "write-frame-changed";
+        if(s.surface.mip)return "depth-mip";
+        if(!(std::abs(s.projection.a-.1f)<.001f&&s.projection.b<0&&std::isfinite(s.projection.b)))return "projection";
         ComPtr<ID3D11DepthStencilState> state;
         ctx->OMGetDepthStencilState(&state,nullptr);
-        if(!state)return false;
+        if(!state)return "no-colour-state";
         D3D11_DEPTH_STENCIL_DESC z{};state->GetDesc(&z);
         if(!z.DepthEnable||z.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO||
-           (z.DepthFunc!=D3D11_COMPARISON_EQUAL&&z.DepthFunc!=D3D11_COMPARISON_LESS_EQUAL))return false;
+           (z.DepthFunc!=D3D11_COMPARISON_EQUAL&&z.DepthFunc!=D3D11_COMPARISON_LESS_EQUAL))return "no-hand-colour-pass";
         ComPtr<ID3D11DepthStencilView> ds;
         ComPtr<ID3D11RenderTargetView> rt;
         ctx->OMGetRenderTargets(1,&rt,&ds);
-        if(!ds||!rt||!viewport(ctx,vp)||!compatible(vp,s.viewport))return false;
+        if(!ds||!rt)return "missing-colour-target";
+        if(!viewport(ctx,vp)||!compatible(vp,s.viewport))return "viewport";
         D3D11_DEPTH_STENCIL_VIEW_DESC d{};ds->GetDesc(&d);
         Surface surface{};
-        if(!surface.view(ds.Get(),d.Flags)||surface!=s.surface)return false;
+        if(!surface.view(ds.Get(),d.Flags))return "unsupported-depth-view";
+        if(surface!=s.surface)return "depth-target-changed";
         p=s.projection;slice=surface.slice;ds->GetResource(resource);
-        return *resource!=nullptr;
+        return *resource?nullptr:"no-depth-resource";
     }
     // The overlay transform maps a homogeneous movie position onto a
     // plane in metres. W after projection is eye distance times the

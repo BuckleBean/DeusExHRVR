@@ -2,6 +2,7 @@
 #include "DeviceTrace.h"
 #include "DeviceScreen.h"
 #include "DeviceStatus.h"
+#include "ShopLog.h"
 #include "DeviceSurface.h"
 #include "CameraMath.h"
 #include <d3d11.h>
@@ -139,12 +140,23 @@ inline void observeMovie(void* movie,const Origin& o){
     const unsigned serial=DeviceScreen::session.pointer();
     auto desc=link(movie,8);
     auto kind=identify(o.resource,o.flags,o.call,at<unsigned>(desc,0xa8),at<unsigned>(desc,0xac),owners());
+    if(o.resource==ShopPanel::movie&&ShopLog::live()){
+        static thread_local ShopLog::Change change;
+        if(change.take(serial,o.flags,unsigned(kind)))ShopLog::event(kind==DeviceSurface::Kind::Monitor?"movie-identified":"movie-rejected",
+            serial,o.frame,o.flags,at<unsigned>(desc,0xa8)|(at<unsigned>(desc,0xac)<<16));
+    }
     if(!serial||kind==DeviceSurface::Kind::Other)return;
     Source s{serial,o.wrapper,o.resource,kind,GetTickCount64()};
     if(kind==DeviceSurface::Kind::Monitor){
         s.displayOnly=s.resource==alarmMovie&&!(o.flags&16u);
         const auto component=link(movie,0x2f8);
-        if(!monitor(component,movie))return;
+        if(!monitor(component,movie)){
+            if(s.resource==ShopPanel::movie&&ShopLog::live()){
+                static thread_local ShopLog::Change missing;
+                if(missing.take(serial,1,0))ShopLog::event("movie-not-monitor",serial,o.frame);
+            }
+            return;
+        }
         if(s.resource==ShopPanel::movie){observe(s);return;}
         const auto instance=link(link(component,8),8);
         float pos[3],angles[3];
@@ -155,20 +167,26 @@ inline void observeMovie(void* movie,const Origin& o){
     }else if(!read(movie,0x1c0,s.axes,sizeof s.axes)||!(s.axes[3]==1&&s.axes[7]>0&&s.axes[11]>0))return;
     observe(s);
 }
-inline bool monitorTarget(ID3D11DeviceContext* context,unsigned movieId,ID3D11Texture2D** shop=nullptr){
+inline bool monitorTarget(ID3D11DeviceContext* context,unsigned movieId,ID3D11Texture2D** shop=nullptr,
+                          const char** reason=nullptr){
+    if(reason)*reason="no-movie-context";
     if(!context)return false;
     const auto size=DeviceSurface::textureSize(movieId);
     D3D11_VIEWPORT vp{};UINT count=1;context->RSGetViewports(&count,&vp);
+    if(reason)*reason="movie-viewport";
     if(count!=1||vp.TopLeftX||vp.TopLeftY||vp.Width!=size||vp.Height!=size)return false;
     Microsoft::WRL::ComPtr<ID3D11RenderTargetView> rt;
     context->OMGetRenderTargets(1,rt.GetAddressOf(),nullptr);
+    if(reason)*reason="no-movie-target";
     if(!rt)return false;
     Microsoft::WRL::ComPtr<ID3D11Resource> resource;
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
     rt->GetResource(resource.GetAddressOf());
     if(!resource||FAILED(resource.As(&texture)))return false;
     D3D11_TEXTURE2D_DESC d{};texture->GetDesc(&d);
+    if(reason)*reason="movie-format-or-size";
     if(d.Width!=size||d.Height!=size||d.Format!=DXGI_FORMAT_R8G8B8A8_UNORM)return false;
+    if(reason)*reason="movie-samples-or-array";
     if(shop&&d.SampleDesc.Count==1&&d.ArraySize==1)*shop=texture.Detach();
     return true;
 }
@@ -216,6 +234,11 @@ inline void upload(void* builder,unsigned index,unsigned caller,unsigned id){
     if(!TryAcquireSRWLockExclusive(&bindingLock)){++drops;return;}
     bindings[bucket]=record;
     ReleaseSRWLockExclusive(&bindingLock);
+    if(record.count&&owner.resource==ShopPanel::movie&&ShopLog::live()){
+        static thread_local ShopLog::Change uploaded;
+        const auto visit=DeviceScreen::session.shopVisit.load();
+        if(uploaded.take(visit,1,0))ShopLog::event("movie-rows",visit,owner.frame,index+1);
+    }
     if(!id||!record.count||!reserve(id,Upload,owner.wrapper^caller,10))return;
     auto r=make(Upload);r.k[0]=owner.wrapper;r.k[1]=owner.resource;r.k[2]=owner.flags;
     r.k[3]=address;r.k[4]=record.count;r.k[5]=caller;r.k[6]=owner.call;

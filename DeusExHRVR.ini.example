@@ -271,8 +271,10 @@ DeviceMailScroll=1
 DeviceBoardDrag=1
 ; Ease shallow fingertip penetration on monitors. Requires DeviceComputerTouch.
 DeviceComputerGlass=1
-; Reachable shop panel and tracked fingertip markers. 0 restores the normal shop view.
+; Reachable shop panel with tracked hands. 0 restores the normal shop view.
 DeviceShopTouch=1
+; Record shop presentation and fallback decisions at the next visit.
+DeviceShopLog=0
 ; Device and shop tap vibration. Keypads have their own switch.
 DeviceTouchHaptics=1
 ; Lift to about 5/16 inch between taps on any device, including repeated keypad digits.

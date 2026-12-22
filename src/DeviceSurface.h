@@ -275,14 +275,18 @@ inline Sample latest,driven;
 // Authorize contact only after the protected pair has been released to
 // the companion. The last success time is separate from permission so
 // intermittent misses never renew the fallback timer.
-inline void shopPresented(unsigned tag,const Source& s,unsigned hands,uint64_t now){
+// Return the exact decision made under the same lock as the tap gate.
+inline const char* shopPresented(unsigned tag,const Source& s,unsigned hands,uint64_t now){
     std::lock_guard lock(guard);
-    if(!enabled||!tag||tag!=DeviceScreen::session.shopVisit||tag!=DeviceScreen::session.pointer())return;
-    shopReady=shopAxes[3]&&same(s,page)&&s.resource==ShopPanel::movie&&recent(page.tick,now);
+    if(!enabled||!tag||tag!=DeviceScreen::session.shopVisit||tag!=DeviceScreen::session.pointer())return "handoff-visit-ended";
+    const char* failure=!shopAxes[3]?"no-anchor":!same(s,page)?"handoff-source-changed":
+        s.resource!=ShopPanel::movie?"handoff-not-shop":!recent(page.tick,now)?"stale-after-release":nullptr;
+    shopReady=!failure;
     if(shopReady)shopShown=now;
     else{latest={};driven={};}
     shopHands=shopReady?hands:0;
     if(page.resource==ShopPanel::movie)page.meshPose=shopReady;
+    return failure?failure:"shown";
 }
 inline void shopRecenter(){
     std::lock_guard lock(guard);
@@ -373,9 +377,10 @@ inline void meshPlacement(const Source& s,const float* matrix){
     memcpy(page.axes,fit,sizeof fit);
     page.meshPose=true;
 }
-inline Source current(unsigned tag,uint64_t now,bool texturePass=false){
+inline Source current(unsigned tag,uint64_t now,bool texturePass=false,uint64_t* sampledTick=nullptr){
     if(!enabled||!tag||tag!=DeviceScreen::session.pointer())return {};
     std::lock_guard lock(guard);
+    if(sampledTick)*sampledTick=page.tick;
     if(texturePass&&tag==alarmBackdrop.tag&&recent(alarmBackdrop.tick,now))return alarmBackdrop;
     return tag==page.tag&&recent(page.tick,now)?page:Source{};
 }

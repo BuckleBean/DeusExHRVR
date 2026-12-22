@@ -167,28 +167,37 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     // Defer shop input until we know what reached the headset pair.
     // On a dropped pair also release any outstanding mouse-down.
     struct TradeInput {
-        unsigned tag;
+        unsigned tag,frame,flags;
+        const char* transfer{"before-copy"};
+        const char* result{"not-drawn"};
         bool drawn{};
         void finish(bool released){
             if(!tag)return;
             const auto* picture=released&&drawn?ShopDraw::watching:nullptr;
-            DeviceSurface::shopPresented(tag,picture?picture->page:DeviceSurface::Source{},
+            const auto gate=DeviceSurface::shopPresented(tag,picture?picture->page:DeviceSurface::Source{},
                 picture?picture->tracking.reserved:0u,GetTickCount64());
+            ShopDraw::report(tag,frame,flags,picture?gate:result,released?"released":transfer);
             tag=0;
             GamepadBridge::MenuTick(EngineCamera::CurrentScreenReasons());
         }
         ~TradeInput(){finish(false);}
-    } trade{DeviceScreen::session.shopVisit.load()};
+    } trade{DeviceScreen::session.shopVisit.load(),unsigned(p.frame),unsigned(rendered.eyeMask)|(unsigned(rendered.mode)<<8)};
     if(!trade.tag)
 #endif
         GamepadBridge::MenuTick(EngineCamera::CurrentScreenReasons());
     SessionTrace::heartbeat(p.frame,EngineCamera::CurrentScreenReasons());
     NativeCursorVisibility::Tick(p.header,p.frame);
     if(p.process&&WaitForSingleObject(p.process,0)==WAIT_OBJECT_0){p.Reset();p.retry=GetTickCount64()+5000;}
+#if defined(_M_IX86)
+    trade.transfer="retry-delay";
+#endif
     if(GetTickCount64()<p.retry)return;
     ComPtr<ID3D11Device> dev;pair->GetDevice(&dev);
     if(!p.shared||p.device.Get()!=dev.Get()||d.Width!=p.width||h!=p.height||d.Format!=p.format) {
         if(!p.Init(dev.Get(),d,h)){
+#if defined(_M_IX86)
+            trade.transfer="setup-failed";
+#endif
             if(p.header)p.TextureFailed("shared texture setup failed");
             else {p.Reset();p.retry=GetTickCount64()+5000;} // Incomplete mapping.
             return;
@@ -221,7 +230,12 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     if(capture&&!linked&&!menuShot) {
         Log("Capture native frame=%llu success=%d",p.frame,int(CaptureNativePair(p.device.Get(),p.context.Get(),pair,h,p.frame)));
     }
-    if(!p.Launch()){p.Reset();p.retry=GetTickCount64()+5000;return;}
+#if defined(_M_IX86)
+    trade.transfer="companion-failed";
+#endif
+    if(!p.Launch()){
+        p.Reset();p.retry=GetTickCount64()+5000;return;
+    }
     uint32_t titleOffer=0;
     if(rendered.coverState&Transport::TitleScreen){
         static ULONGLONG nextRead{};
@@ -240,6 +254,9 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     HRESULT hr=p.keyed->AcquireSync(0,100);
     if(timing){timing->acquired=FrameTiming::clockTicks();timing->key=uint32_t(hr);timing->outcome=1;}
     acquire.end(DWORD(hr));
+#if defined(_M_IX86)
+    trade.transfer=hr==WAIT_TIMEOUT?"acquire-timeout":"acquire-failed";
+#endif
     if(hr==WAIT_TIMEOUT)return; // Drop the WHOLE pair if companion has not consumed it.
     if(hr!=S_OK){Log("Producer keyed mutex failed=%08lx",hr);p.TextureFailed("AcquireSync failed");return;}
     const bool gpuCopy=offer.span.token&&SlowFrame::gpu.startCopy();
@@ -251,8 +268,18 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
 #if defined(_M_IX86)
     if(trade.tag){
         const auto tag=DeviceScreen::tag(rendered.coverState);
-        trade.drawn=tag==trade.tag&&rendered.mode==1&&rendered.eyeMask==3&&ShopDraw::watching&&
-            ShopDraw::watching->draw(p.context.Get(),p.shared.Get(),h,swap,tag,rendered.tracking.id,GetTickCount64());
+        trade.transfer="release-failed";
+        if(tag!=trade.tag)trade.result="picture-tag-mismatch";
+        // OnPresent also marks a one-eye pair as mixed. Keep the more
+        // specific missing-eye reason ahead of that general mode.
+        else if(rendered.eyeMask!=3)trade.result="incomplete-eyes";
+        else if(rendered.mode!=1)trade.result="not-stereo";
+        else if(!ShopDraw::watching)trade.result="no-renderer";
+        else{
+            auto& renderer=*ShopDraw::watching;
+            trade.drawn=renderer.draw(p.context.Get(),p.shared.Get(),h,swap,tag,rendered.tracking.id,GetTickCount64());
+            trade.result=trade.drawn?"drawn":renderer.failure;
+        }
         if(!trade.drawn)rendered.coverState&=~DeviceScreen::Mask;
     }
 #endif

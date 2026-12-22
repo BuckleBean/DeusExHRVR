@@ -99,6 +99,9 @@ int main(){
         assert(!r.draw(ctx,pair.Get(),h,swap,tag+256,138,now));
         const bool visible=r.draw(ctx,pair.Get(),h,swap,tag,138,now);
         assert(visible==(mode==3||mode>=6));
+        if(!visible)assert(r.failure&&!strcmp(r.failure,"missing-eye-depth"));
+        if(mode==4)assert(!strcmp(r.depth[1].issue,"viewport"));
+        if(mode==5)assert(!strcmp(r.depth[0].issue,"write-frame-changed"));
         const bool released=visible&&mode!=8;
         DeviceSurface::shopPresented(tag,released?page:DeviceSurface::Source{},grips,now);
         page=DeviceSurface::current(tag,now);
@@ -130,6 +133,31 @@ int main(){
         assert(total>1000&&!covered&&(visible?changed>100000:!changed));
         printf("PASS mode %d swap %d, protected foreground %u/%u, panel pixels %u, input %u\n",mode,int(swap),total-covered,total,changed,int(released));
     }
+    // Exercise the real event layout, including stale and replaced sources
+    // and a pair that fails after a valid draw. No configuration file needed.
+    static ShopLog::Row records[ShopLog::capacity]{};
+    ShopLog::active=records;
+    ShopDraw::watching=&r;
+    DeviceSurface::Source s{tag,42,ShopPanel::movie,DeviceSurface::Kind::Monitor,now};
+    DeviceSurface::observe(s);
+    s=DeviceSurface::current(tag,now);
+    assert(!strcmp(DeviceSurface::shopPresented(tag,s,0,now),"shown"));
+    auto other=s;other.wrapper++;
+    assert(!strcmp(DeviceSurface::shopPresented(tag,other,0,now),"handoff-source-changed"));
+    assert(!strcmp(DeviceSurface::shopPresented(tag,s,0,now+120),"stale-after-release"));
+    assert(!DeviceSurface::shopReady);
+    r.depth[0].issue="viewport";r.depth[1].issue="captured";
+    ShopDraw::report(tag,123,259,"drawn","release-failed");
+    const auto& recorded=records[0];
+    assert(recorded.serial==1&&recorded.tag==tag&&recorded.frame==123);
+    assert(!strcmp(recorded.result,"drawn")&&!strcmp(recorded.transfer,"release-failed"));
+    assert(!strcmp(recorded.eye[0],"viewport")&&!strcmp(recorded.eye[1],"captured"));
+    for(unsigned i=0;i<ShopLog::capacity;i++)ShopLog::event("cycle",tag,i);
+    assert(records[0].serial==ShopLog::capacity+1&&records[0].frame==ShopLog::capacity-1);
+    ShopLog::close(tag);const auto saved=ShopLog::serial;
+    ShopLog::event("off",tag);assert(ShopLog::serial==saved);
+    ShopDraw::watching=nullptr;
+    puts("PASS shop transfer and post-release decisions, eye labels, bounded wrap and off");
     const auto last=DeviceSurface::shopShown;assert(last>start);
     for(unsigned i=0;i<=5000;i+=50){
         DeviceSurface::Source page{tag,42,ShopPanel::movie,DeviceSurface::Kind::Monitor,last+i};

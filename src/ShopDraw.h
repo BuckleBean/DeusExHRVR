@@ -3,6 +3,7 @@
 #include "DeviceBoardDepth.h"
 #include "DrawStateStack.h"
 #include "ShopPanelBlobs.h"
+#include "ShopLog.h"
 
 // Immediate render thread only. Retain the game's resources only through
 // this pair. Reuse the mod's own depth copies until the visit ends.
@@ -18,18 +19,31 @@ struct Depth {
     ID3D11Device* owner{}; // identity only, kept alive by copy
     ComPtr<ID3D11ShaderResourceView> view;
     bool ready{};
-    void finish(){key={};ready=false;}
+    const char* issue{"no-hand-draw"};
+    const char* writeFailure{};
+    Projection observed{};
+    void finish(){key={};ready=false;writeFailure=nullptr;issue="no-hand-draw";observed={};}
     // Capture once at the first hand colour draw, after the eye's depth
     // pass and before any UI mask reset or reuse by the other eye.
-    void capture(ID3D11DeviceContext* ctx,unsigned eye){
+    void capture(ID3D11DeviceContext* ctx,unsigned eye,const char* prepass=nullptr){
         const auto k=DeviceBoardDepth::scene.key;
         if(!k.tag||k.tag!=DeviceScreen::session.shopVisit||ready)return;
         ComPtr<ID3D11Resource> source;
         unsigned slice{};
-        if(!DeviceBoardDepth::renderer.playerColor(ctx,eye,p,vp,source.GetAddressOf(),slice))return;
+        if(eye>1)return;
+        observed=DeviceBoardDepth::scene.player[eye];
+        // A later colour pass without a matching write must not erase
+        // the reason we rejected the preceding depth target.
+        if(ShopLog::live()&&(!prepass||!writeFailure||strcmp(prepass,"no-matching-write")))writeFailure=prepass;
+        issue=DeviceBoardDepth::renderer.playerColor(ctx,eye,p,vp,source.GetAddressOf(),slice);
+        if(issue){
+            if(writeFailure&&(!strcmp(issue,"write-context-changed")||!strcmp(issue,"write-frame-changed")))issue=writeFailure;
+            return;
+        }
         ComPtr<ID3D11Texture2D> texture;
-        if(FAILED(source.As(&texture)))return;
+        if(FAILED(source.As(&texture))){issue="no-depth-texture";return;}
         D3D11_TEXTURE2D_DESC d{},have{};texture->GetDesc(&d);
+        issue=d.SampleDesc.Count!=1?"multisampled-depth":slice>=d.ArraySize?"depth-slice":"depth-extent";
         if(d.SampleDesc.Count!=1||slice>=d.ArraySize||
            !(vp.Width>0&&vp.Height>0&&vp.TopLeftX>=0&&vp.TopLeftY>=0&&
              vp.Width+vp.TopLeftX<=d.Width&&vp.Height+vp.TopLeftY<=d.Height))return;
@@ -43,12 +57,12 @@ struct Depth {
             D3D11_SHADER_RESOURCE_VIEW_DESC s{};
             s.Format=DXGI_FORMAT_R24_UNORM_X8_TYPELESS;s.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;
             s.Texture2D.MipLevels=1;
-            if(FAILED(dev->CreateTexture2D(&t,nullptr,&copy))||
-               FAILED(dev->CreateShaderResourceView(copy.Get(),&s,&view)))return;
+            if(FAILED(dev->CreateTexture2D(&t,nullptr,&copy))){issue="depth-copy-allocation";return;}
+            if(FAILED(dev->CreateShaderResourceView(copy.Get(),&s,&view))){issue="depth-copy-view";return;}
             owner=dev.Get();
         }
         ctx->CopySubresourceRegion(copy.Get(),0,0,0,0,texture.Get(),slice*d.MipLevels,nullptr);
-        key=k;ready=true;
+        key=k;ready=true;issue="captured";
     }
 };
 struct Constants {
@@ -85,7 +99,12 @@ struct Renderer {
     CameraMath::Matrix world{};
     Transport::Tracking tracking{};
     float scale{};
+    const char* failure{};
+    const char* source{"no-shop-texture"};
+    uint64_t sampledTick{};
+    bool reject(const char* why){failure=why;return false;}
     void finish(){
+        failure=nullptr;source="no-shop-texture";sampledTick=0;
         movie.Reset();key={};page={};
         for(auto& d:depth)d.finish();
         if(!DeviceScreen::session.shopVisit){pipe={};depth[0]={};depth[1]={};}
@@ -94,30 +113,39 @@ struct Renderer {
         key=k;world=head;tracking=live;scale=units;
     }
     void target(const DeviceSurface::Source& s,ID3D11Texture2D* acquired){
-        movie.Attach(acquired);page=s;
+        movie.Attach(acquired);page=s;source="bound";
     }
     bool protectedPair()const{
         return key.tag&&depth[0].ready&&depth[1].ready&&depth[0].key==key&&depth[1].key==key;
     }
     bool draw(ID3D11DeviceContext* ctx,ID3D11Texture2D* pair,UINT h,bool swap,
               unsigned tag,uint64_t pose,uint64_t now){
-        if(!ctx||!pair||!h||!movie||!protectedPair()||tag!=DeviceScreen::session.shopVisit||
-           key.tag!=tag||key.tracking!=pose||tracking.id!=pose||page.tag!=tag)return false;
-        const auto anchored=DeviceSurface::current(tag,now);
-        if(!DeviceSurface::same(page,anchored)||anchored.resource!=ShopPanel::movie)return false;
+        failure=nullptr;
+        if(!ctx||!pair||!h)return reject("invalid-output");
+        if(!movie)return reject("no-shop-texture");
+        if(!key.tag)return reject("no-player-scene");
+        if(!depth[0].ready||!depth[1].ready)return reject("missing-eye-depth");
+        if(!protectedPair())return reject("depth-frame-mismatch");
+        if(tag!=DeviceScreen::session.shopVisit||key.tag!=tag||page.tag!=tag)return reject("visit-mismatch");
+        if(key.tracking!=pose||tracking.id!=pose)return reject("tracking-mismatch");
+        const auto anchored=DeviceSurface::current(tag,now,false,&sampledTick);
+        if(!anchored.tag)return reject(!sampledTick?"missing-source":now<sampledTick?"future-source":
+            !DeviceSurface::recent(sampledTick,now)?"stale-shop-source":"inactive-source");
+        if(!DeviceSurface::same(page,anchored)||anchored.resource!=ShopPanel::movie)return reject("shop-source-changed");
         ComPtr<ID3D11Device> dev,owner;ctx->GetDevice(&dev);movie->GetDevice(&owner);
-        if(owner.Get()!=dev.Get()||depth[0].owner!=dev.Get()||depth[1].owner!=dev.Get()||!pipe.init(dev.Get()))return false;
+        if(owner.Get()!=dev.Get()||depth[0].owner!=dev.Get()||depth[1].owner!=dev.Get())return reject("device-mismatch");
+        if(!pipe.init(dev.Get()))return reject("shader-setup");
         D3D11_TEXTURE2D_DESC d{};pair->GetDesc(&d);
-        if(!d.Width||d.Height<2*h||!(d.BindFlags&D3D11_BIND_RENDER_TARGET))return false;
+        if(!d.Width||d.Height<2*h||!(d.BindFlags&D3D11_BIND_RENDER_TARGET))return reject("invalid-pair");
         ComPtr<ID3D11RenderTargetView> output;
         ComPtr<ID3D11ShaderResourceView> image;
-        if(FAILED(dev->CreateRenderTargetView(pair,nullptr,&output))||
-           FAILED(dev->CreateShaderResourceView(movie.Get(),nullptr,&image)))return false;
+        if(FAILED(dev->CreateRenderTargetView(pair,nullptr,&output)))return reject("pair-view");
+        if(FAILED(dev->CreateShaderResourceView(movie.Get(),nullptr,&image)))return reject("texture-view");
         Constants c[2]{};
         for(unsigned half=0;half<2;half++){
             const unsigned eye=swap?1-half:half;
             auto& k=c[half];
-            if(!DeviceSurface::overlay(anchored,world,tracking,eye,scale,k.clip))return false;
+            if(!DeviceSurface::overlay(anchored,world,tracking,eye,scale,k.clip))return reject(eye?"right-placement":"left-placement");
             const auto& z=depth[eye];const auto& v=z.vp;
             k.uv[0]=v.Width/d.Width;k.uv[1]=v.Height/h;
             k.uv[2]=v.TopLeftX;k.uv[3]=v.TopLeftY-half*v.Height;
@@ -151,6 +179,29 @@ inline thread_local Renderer* watching{};
 inline Renderer& frame(){
     static thread_local Renderer renderer;
     watching=&renderer;return renderer;
+}
+// Publish only once per attempted transfer. The source and both depth
+// copies still belong to this presentation until PairScope finishes.
+inline void report(unsigned tag,unsigned frameId,unsigned flags,const char* result,const char* transfer){
+    if(!ShopLog::live())return;
+    ShopLog::Row row{};
+    row.frame=frameId;row.flags=flags;
+    ShopLog::label(row.transfer,transfer);
+    if(auto* r=watching){
+        row.scene=unsigned(r->key.frame);
+        row.left=unsigned(r->depth[0].key.frame);row.right=unsigned(r->depth[1].key.frame);
+        row.tracking=unsigned(r->key.tracking);
+        ShopLog::label(row.source,r->source);
+        const auto now=GetTickCount64();
+        const auto tick=r->sampledTick?r->sampledTick:r->page.tick;
+        row.age=tick&&now>=tick?DWORD(now-tick):~0u;
+        for(unsigned i=0;i<2;i++){
+            const auto& d=r->depth[i];
+            ShopLog::label(row.eye[i],d.ready&&d.key!=r->key?"different-frame-or-pose":d.issue);
+            row.projection[2*i]=d.observed.a;row.projection[2*i+1]=d.observed.b;
+        }
+    }
+    ShopLog::emit(row,result,tag);
 }
 struct PairScope {
     ~PairScope(){

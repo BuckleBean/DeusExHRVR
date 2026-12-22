@@ -895,6 +895,18 @@ The virtual screen also remains available when the camera or player cannot be id
 `HandDiagnosticLog=1`, the camera log reports stereo pairs, hand poses, hidden weapon
 draws and frame masks on exit.
 
+**Shop diagnostics** (`[VR] DeviceShopLog=0`, default off). Set to `1` before
+opening trading to record why the in-world shop appeared or fell back to
+the original screen. Set to `0` for subsequent visits. Independent of
+`DeviceStatusLog` and `InterfaceCapture`. One rolling 896 KiB file per
+enabled game session, `DeusExHRVR-shop-*.bin` in the game folder, keeps
+the last 4,096 records. It includes shop entry and exit, hand submission,
+depth and camera checks per eye, shop texture, frame matching, transfer
+and tap availability. It records no images, player input, purchases or
+controller positions. Use `python tools/ShopLog.py <file>` for a summary
+or add `--all` for individual records. A released pair confirms transfer
+from the game. Only the player can confirm what appeared in the headset.
+
 **Login, hand and rendering diagnostic** (`[VR] DeviceStatusLog=0`, default off).
 Set to `1` to record page changes, login visibility, saved-card alignment,
 monitor matching and hand and body draw decisions in live device views.
