@@ -195,11 +195,17 @@ static void CheckKeypadTouch(){
         assert(contact.down&&contact.hand==hand&&input.holding()&&!contact.wheel);
         for(int i=0;i<40;++i){auto a=send(0);assert(!a.down&&!a.wheel);}
         const float stride=.5f*inch*scale/(2*mail.axes[11]);
-        auto scroll=send(0,.8f,.4f-stride*1.1f);
+        assert(!send(0,.4f,.4f-stride*.55f).wheel);
+        assert(!send(0,.4f,.4f-stride*1.1f).wheel);
+        auto scroll=send(0,.4f,.4f-stride*1.65f);
         assert(!scroll.down&&scroll.wheel==-1&&scroll.sample.hit.x==.4f&&scroll.sample.hit.y==.4f);
-        assert(!send(0,.4f,.4f-stride).wheel);
-        assert(send(0,.4f,.4f+stride*.1f).wheel==1);
-        assert(!send(.009f).down&&!send(0).down&&send(.009f).down);
+        assert(!send(0,.8f,.4f-stride*2.1f).wheel);
+        auto across=send(0,.8f,.4f-stride*2.7f);
+        assert(across.wheel==-1&&across.sample.hit.x==.4f);
+        assert(send(0,.8f,.4f-stride*1.6f).wheel==1);
+        assert(!send(.009f,.4f,.4f+stride*2).wheel);
+        assert(!send(.009f).down);
+        assert(!send(0).down&&send(.009f).down);
         assert(!send(.01f).down&&!send(0).down&&!send(.02f,.4f,.4f,true,false).down);
         // The initial press and release stay at the first contact. Lifting
         // across either pane must not add a wheel step or second click.
@@ -224,18 +230,55 @@ static void CheckKeypadTouch(){
         assert(!next.down&&next.sample.hit.y==.41f);
         auto second=send(.02f);
         assert(second.down&&second.sample.hit.y==.41f&&!send(.02f).down);
-        // A fast swipe still presses once. Motion already seen at the
-        // confirmed press counts, motion on withdrawal does not.
+        // Previously, drift at the confirmed press sent a scroll on lift.
         input={};send(.03f);send(0);
         assert(!send(0,.4f,.4f+stride*1.1f,false).down);
         auto fast=send(0,.4f,.4f+stride*1.1f);
         assert(fast.down&&!fast.wheel&&fast.sample.hit.y==.4f);
         auto end=send(.009f,.4f,.4f-stride*1.1f);
-        assert(!end.down&&end.wheel==1&&!send(.02f).down);
+        assert(!end.down&&!end.wheel&&!send(.02f).down);
+        for(float direction:{-1.f,1.f}){
+            auto move=[&](float steps,float depth=0.f){
+                auto a=send(depth,.4f,.4f+direction*steps*stride);
+                assert(!a.down);return a.wheel;
+            };
+            // A jump and rebound, even after a long hold, cannot scroll.
+            input={};send(.03f);send(0);assert(send(0).down);
+            assert(!move(1.1f)&&!move(-.07f)&&!move(0,.009f));
+            input={};send(.03f);send(0);assert(send(0).down);
+            for(int j=0;j<20;j++)assert(!move(3));
+            assert(!move(0)&&!move(0,.009f));
+            // Isolated shifts separated by pauses are not a single slide.
+            input={};send(.03f);send(0);assert(send(0).down);
+            for(int j=1;j<=4;j++)for(int pause=0;pause<16;pause++)assert(!move(j*.55f));
+            assert(!move(0,.009f));
+            // Motion up to the old threshold, then withdrawal. Even a
+            // large final displacement in either direction is ignored.
+            input={};send(.03f);send(0);assert(send(0).down);
+            for(int j=1;j<=11;j++)assert(!move(.1f*j));
+            assert(!move(2,.003f)&&!move(3,.009f));
+            // Sideways and inward motion are not deliberate vertical travel.
+            input={};send(.03f);send(0);assert(send(0).down);
+            for(int j=1;j<=5;j++)assert(!send(0,.4f+j*.03f,.4f+direction*stride*.55f*j).wheel);
+            input={};send(.03f);send(0);assert(send(0).down);
+            for(int j=1;j<=5;j++)assert(!move(j*.55f,-.009f*j));
+            // Multiple menu ticks for one pose supply no extra evidence.
+            input={};send(.03f);send(0);assert(send(0).down);
+            assert(!move(.55f));
+            for(int j=2;j<=5;j++){
+                f.tips[hand].hit.y=.4f+direction*stride*.55f*j;
+                assert(!input.step(f,f.tick,true).wheel);
+            }
+            assert(!move(1.1f)&&move(1.65f)==int(direction));
+            auto stop=send(0,.4f,.4f+direction*stride*3,true,false);
+            assert(!stop.down&&!stop.wheel&&!move(4));
+        }
         // The reading pane owns a swipe started there. Lift ends the
         // gesture, and the next press can target a different pane.
         input={};send(.03f,.8f);send(0,.8f);assert(send(0,.8f).down);
-        auto body=send(0,.2f,.4f+stride*1.1f);
+        for(int j=1;j<=4;j++)assert(!send(0,.8f,.4f+stride*.32f*j).wheel);
+        assert(send(0,.8f,.4f+stride*1.6f).wheel==1);
+        auto body=send(0,.2f,.4f+stride*2.7f);
         assert(!body.down&&body.wheel==1&&body.sample.hit.x==.8f);
         assert(!send(.009f,.2f).wheel&&!send(0,.2f).down&&send(0,.2f).down);
         input={};send(.03f);send(0);assert(send(0).down);
@@ -243,7 +286,8 @@ static void CheckKeypadTouch(){
         assert(!cancel.down&&!cancel.wheel&&!send(0).down);
         mailScroll=false;
         input={};send(.03f);send(0);assert(send(0).down);
-        assert(!send(0,.4f,.4f+stride*2).wheel&&!send(.009f).down);
+        for(int j=1;j<=8;j++)assert(!send(0,.4f,.4f+stride*.55f*j).wheel);
+        assert(!send(.009f).down);
         mailScroll=true;
         input={};send(.03f);send(0);send(.009f,.4f,.4f,false);
         assert(!send(.02f,.4f,.4f,true,false).down&&!send(.02f).down);
@@ -271,6 +315,7 @@ static void CheckKeypadTouch(){
     }
     mailScroll=oldMail;boardDrag=oldDrag;computerStop=oldStop;
     puts("PASS email press before lift, delayed samples, fast repeats, swipe after press and scrolling disabled");
+    puts("PASS deliberate email slides, separate panes, no scroll on press drift, rebound, stale poses or withdrawal");
     puts("PASS email pane swipes and taps, board pan, interrupted presses, computer glass, both hands and three scales");
     {
         ShopPanel::Panel panel;

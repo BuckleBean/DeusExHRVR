@@ -775,9 +775,11 @@ Stick navigation, scrolling and trigger zoom stay available. The game
 still controls which actions are available. The tabbed menu is unchanged.
 
 **Email.** Touch a row to open it and feel a single vibration on contact.
-Keep your finger down and slide to scroll the inbox. To scroll the message,
-touch its text and slide. Each half inch scrolls one wheel step. The swipe
-stays in the area where it began. Lift to finish without another click.
+Keep your finger down and slide up or down to scroll the inbox. To scroll
+the message, touch its text and slide. Scrolling starts with a steady
+vertical slide of about ¾ inch. Each additional ½ inch scrolls one step.
+The swipe stays in the area where it began. Lift to finish without another
+click or scroll step.
 On a computer, shallow presses visually stop at the glass without changing
 the lift needed for the next tap.
 

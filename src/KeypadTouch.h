@@ -179,6 +179,42 @@ inline void pose(unsigned tag,uint64_t tick,unsigned tracked,float scale,Matrix*
     if(DeviceSurface::same(s,DeviceSurface::page))latest=frame;
 }
 
+// A wheel step in the inbox also selects a message. Start measuring only
+// after the normal press, and require several samples of deliberate motion.
+struct MailSlide {
+    Tip mark{};
+    uint64_t tick{},lastMove{};
+    float travel{};
+    bool active{};
+    int step(const Tip& tip,const Frame& f){
+        if(f.tick<=tick)return 0; // multiple menu updates can share one pose
+        tick=f.tick;
+        const float height=2*f.source.axes[11]/f.scale;
+        const float dy=(tip.hit.y-mark.hit.y)*height;
+        if(!active){
+            // Accumulate small movements from the last meaningful position.
+            // Reject sideways motion and pushing into or out of the glass.
+            const float dx=(tip.hit.x-mark.hit.x)*2*f.source.axes[7]/f.scale;
+            const float dz=tip.depth-mark.depth;
+            const float other=std::max(std::abs(dx),std::abs(dz));
+            if(std::max(std::abs(dy),other)<inch/16)return 0;
+            mark=tip;
+            if(std::abs(dy)<=other){travel=0;return 0;}
+            if(!DeviceSurface::recent(lastMove,tick)||dy*travel<0)travel=0;
+            lastMove=tick;
+            // Even a large jump counts for at most a quarter inch. A single
+            // pose, a pause or a rebound cannot turn a tap into a scroll.
+            travel+=std::clamp(dy,-inch/4,inch/4);
+            if(!(std::abs(travel)>=.75f*inch))return 0;
+            active=true;
+        }else{
+            constexpr float stride=.5f*inch;
+            if(!(std::abs(dy)>=stride))return 0;
+            mark.hit.y+=std::copysign(stride,dy)/height;
+        }
+        return dy>0?1:-1;
+    }
+};
 struct Action {Sample sample{};int hand{-1};bool down{},clearHack{};int wheel{};};
 struct State {
     Source source{};
@@ -186,7 +222,7 @@ struct State {
     bool armed[2]{},yielded[2]{},tapped[2]{};
     int owner{-1};
     enum Phase {Hover,Waiting,Release,MailNext,MailRelease,Scrolling,BoardHold} phase{};
-    float scrollY{},pressY{};
+    MailSlide slide{};
     bool moved{};
     bool holding()const{return phase==BoardHold||phase==Release||phase==MailRelease;}
     Sample pinned{};
@@ -279,30 +315,23 @@ struct State {
                 phase=Waiting;
             }
             if(phase==MailRelease||phase==Scrolling){
-                // Send the normal button-up first. Wheel steps then stay over
-                // the original row or message, even if the finger drifts across.
-                // A fast slide may already have crossed a step on button-down.
-                if((lifted&&phase==Scrolling)||!mailScroll||!(f.scale>0&&std::isfinite(f.scale))){
+                // Keep the cursor on the original row or message. Never
+                // turn the motion of a withdrawing finger into a wheel step.
+                if(!(tip.depth<=press)||!mailScroll||!(f.scale>0&&std::isfinite(f.scale))){
                     phase=Hover;return {pinned,owner,false};
                 }
-                phase=lifted?Hover:Scrolling;
+                phase=Scrolling;
                 if(!delivered)return {pinned,owner,false};
                 pinned.tick=tick;
-                const float y=lifted?pressY:hit.y;
-                const float dy=(y-scrollY)*2*source.axes[11]/f.scale;
-                constexpr float stride=.5f*inch;
-                if(!(std::abs(dy)>=stride))return {pinned,owner,false};
-                const int wheel=dy>0?1:-1;
-                scrollY+=wheel*stride*f.scale/(2*source.axes[11]);
-                return {pinned,owner,false,false,wheel};
+                return {pinned,owner,false,false,slide.step(tip,f)};
             }
             if(delivered){
                 phase=source.kind==DeviceSurface::Kind::Board&&boardDrag&&!lifted?BoardHold:Release;
                 // Mail uses the same confirmed press and haptic as every other
                 // device. Only the motion after the click is special.
-                if(source.resource==9582&&mailScroll&&!lifted){
+                if(source.resource==9582&&mailScroll&&tip.depth<=press){
                     phase=MailRelease;pinned.tick=tick;
-                    scrollY=pinned.hit.y;pressY=hit.y;
+                    slide={tip,tick};
                 }
                 moved=false;
                 // The hand can already be lifting when the query arrives.
