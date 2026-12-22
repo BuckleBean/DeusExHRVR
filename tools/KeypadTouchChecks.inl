@@ -351,6 +351,16 @@ static void CheckKeypadTouch(){
         const auto head=CameraMath::HorizontalDirection(matrix,matrix);
         for(float scale:{240.f,316.f,420.f}){
             assert(ShopPanel::place(head,scale,shop.axes)&&accepts(shop));
+            assert(!ShopPanel::place(head,scale,shop.axes,13)&&!ShopPanel::place(head,scale,shop.axes,31));
+            for(unsigned distance=14;distance<=30;++distance){
+                float axes[12]{};
+                assert(ShopPanel::place(head,scale,axes,distance));
+                for(int j=0;j<3;++j){
+                    const float forward=(axes[j]-shop.axes[j])/(scale*ShopPanel::inch);
+                    assert(std::abs(forward-(float(distance)-19)*head.m[8+j])<.0001f);
+                    assert(axes[4+j]==shop.axes[4+j]&&axes[8+j]==shop.axes[8+j]);
+                }
+            }
             const auto a=shop.axes;
             assert(std::abs(a[7]/scale-16*ShopPanel::inch)<.00001f);
             assert(std::abs(a[11]/scale-9*ShopPanel::inch)<.00001f&&a[2]+a[10]<0);
@@ -370,6 +380,28 @@ static void CheckKeypadTouch(){
             assert(tap(.04f).hand==hand&&!tap(.001f).down&&tap(.001f).down&&!tap(.001f).down);
             assert(!tap(.010f).down&&!tap(.001f).down&&tap(.001f).down);
         }
+        const auto priorSwipe=shopScroll.load(),priorMail=mailScroll.load();
+        for(bool swipe:{false,true})for(int hand:{0,1})for(int direction:{-1,1}){
+            shopScroll=swipe;mailScroll=!swipe;
+            State input;Frame f{shop,3000};f.scale=420;
+            auto move=[&](float distance,float depth=0.f,bool ack=true){
+                f.tick+=10;f.tips[hand]={{.5f,.5f+direction*distance/18.f,15},depth};
+                return input.step(f,f.tick,ack);
+            };
+            assert(move(0,.03f).hand==hand&&!move(0).down&&!move(0,0,false).down);
+            const auto tap=move(0);
+            assert(tap.down&&tap.hand==hand&&!tap.wheel);
+            for(float y:{0.f,.2f,.4f,.6f}){
+                auto a=move(y);assert(!a.wheel&&!a.down);
+            }
+            const auto first=move(.8f);
+            assert(!first.down&&first.wheel==(swipe?direction:0));
+            if(swipe)assert(first.sample.hit.y==.5f);
+            assert(!move(1.f).wheel&&move(1.4f).wheel==(swipe?direction:0));
+            assert(!move(2.4f,.009f).wheel&&!move(2.4f).down&&move(2.4f).down);
+        }
+        shopScroll=priorSwipe;mailScroll=priorMail;
+        puts("PASS 14 through 30 inch shop placements, immediate taps, independent swipes, both directions and repeat on lift");
         DeviceSurface::shopTouch=false;assert(!accepts(shop));
         DeviceSurface::shopTouch=savedTouch;session.shopVisit=savedVisit;
         puts("PASS shop reach, ray and fingertip agreement, both hands, repeat taps and opt-out");

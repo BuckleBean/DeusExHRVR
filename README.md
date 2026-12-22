@@ -792,7 +792,17 @@ contact and lift to let go. This moves the game's canvas inside the board.
 A short stationary press and release still selects a node or action.
 
 **Shops.** From a conversation held at player height, trading opens a
-32-inch-wide panel centered 17 inches ahead and 10 inches below eye level.
+32-inch-wide panel centered 19 inches ahead and 10 inches below eye level.
+Set **Shop distance** in **VR Settings > View & HUD > Pointers & Menus**
+to 14–30 inches in one-inch steps (`DeviceShopDistanceInches`). Save and
+reopen the shop to use the new distance. The previous position was 17 inches.
+
+A tap still acts immediately. To scroll, keep either fingertip on the list
+or item details and slide up or down about 3/4 inch. Each additional 1/2 inch
+sends another wheel step. Lift to stop. Start on the content you want to scroll
+because touching a Buy or Sell button still presses it. **Shop touch scrolling**
+on the same settings page switches off just these swipes for the next visit.
+
 It stays in place when you turn or lean. Use the same hands, pointer and
 buttons as at a computer. The existing body setting still applies. The
 game handles purchases and confirmations. Set `DeviceShopTouch=0` for the
@@ -814,6 +824,7 @@ device visit to turn off just that part.
 | `DeviceComputerGlass` | Visual hand stop on computer screens with computer touch |
 | `DeviceBoardDrag` | Dragging the hacking grid with board touch |
 | `DeviceShopTouch` | In-world trading with the same hand controls as computers |
+| `DeviceShopScroll` | Vertical fingertip scrolling in shops |
 | `DeviceTouchHaptics` | Tap vibration on devices and shops, separate from keypads |
 | `DeviceShortLift` | Shorter lift between taps on all devices, including keypads and Hack buttons. Set to 0 for the original 5/8 inch lift. |
 | `DeviceEarlyPoint` | Earlier pointing and cursor handoff on all touch-enabled devices. Set to 0 for the previous distances. |

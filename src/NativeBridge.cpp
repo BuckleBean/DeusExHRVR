@@ -422,6 +422,7 @@ struct Bridge {
             m.requestedWheel=menuUI.requestedImage.wheel;
             m.requestedWristLayout=menuUI.requestedImage.wrist;
             m.requestedApartment=menuUI.requestedImage.apartment;
+            m.requestedShop=menuUI.requestedImage.shop;
             m.requestedPages=menuUI.requestedPages;
             m.requestedSprint=uint8_t(menuUI.requestedSprint);
             m.requestedHandHit=uint8_t(menuUI.requestedHandHit);m.requestedWeaponHit=uint8_t(menuUI.requestedWeaponHit);m.requestedHitSpeed=uint8_t(menuUI.requestedHitSpeed);m.requestedHitSound=uint8_t(menuUI.requestedHitSound);m.requestedObjectSound=uint8_t(menuUI.requestedObjectSound);

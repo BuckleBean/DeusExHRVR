@@ -370,6 +370,32 @@ int wmain(int argc,wchar_t** argv) {
         assert(!ui.requestedImage.scale&&!ui.requestedImage.wheel.present()&&!ui.requestedPages.present());
     }
     puts("PASS wrist layouts in all three modes, HUD enable, discard, reverse and save");
+    {
+        using namespace SettingsMenu;
+        for(bool scrollOnly:{false,true}){
+            State ui;Transport::MenuState live{};GamepadMapping::Input input{};input.active=true;
+            live.shop={19,2};live.degrees=30;live.worldScale=live.activeWorldScale=300;
+            live.menuPointer=live.menuScroll=2;
+            auto clickShop=[&](Rect r){
+                input.rightTrigger=0;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,live);
+                input.rightTrigger=1;ui.Update(true,true,true,float(r.x+30),float(r.y+25),input,live);
+            };
+            clickShop(Entry);clickShop(Tab(TabView));clickShop(Pointers);
+            assert(ui.tab==TabPointers&&ui.HelpRows()==5&&!ui.Dirty());
+            for(int i=0;i<20;++i)clickShop(MainPlus(3));
+            assert(ui.draftImage.shop.inches==30&&ui.ShopChanged());
+            for(int i=0;i<20;++i)clickShop(MainMinus(3));
+            assert(ui.draftImage.shop.inches==14);
+            clickShop(MainRow(4));assert(ui.Changes()==2&&ui.draftImage.shop.scroll==1);
+            clickShop(Discard);assert(!ui.Dirty()&&ui.draftImage.shop==live.shop);
+            clickShop(scrollOnly?MainRow(4):MainPlus(3));clickShop(Back);
+            assert(ui.tab==TabView&&ui.Changes()==1&&ui.ShopChanged());
+            clickShop(Save);assert(ui.saving&&ui.requestedImage.shop.inches==(scrollOnly?0:20));
+            assert(ui.requestedImage.shop.scroll==(scrollOnly?1:0));
+            assert(!ui.requestedMenuPointer&&!ui.requestedMenuScroll&&!ui.requestedImage.wheel.present());
+        }
+        puts("PASS shop distance and swipe controls, limits, discard, separate saves and existing pointers");
+    }
     // Edits stay local, including rapid clicks, until explicit save.
     {
         using namespace SettingsMenu;
@@ -1050,8 +1076,10 @@ int wmain(int argc,wchar_t** argv) {
     s.open=true;s.draftScale=s.originalScale=game.worldScale=game.activeWorldScale=300;s.draftInteraction=s.originalInteraction=2;game.dialogueAvailable=1;assert(draw.Save((out/L"menu-panel.bmp").c_str(),s,game));
     {
         auto preview=s;auto live=game;live.menuPointer=live.menuScroll=2;live.handPointers=HandPointer::Both;
-        preview.LoadTabDrafts(live);preview.pointer=false;preview.tab=SettingsMenu::TabPointers;preview.helpRow=1;
+        live.shop={19,2};preview.LoadTabDrafts(live);preview.pointer=false;preview.tab=SettingsMenu::TabPointers;preview.helpRow=1;
         assert(draw.Save((out/L"menu-pointers-menus.bmp").c_str(),preview,live));
+        preview.helpRow=3;assert(draw.Save((out/L"menu-shop-distance.bmp").c_str(),preview,live));
+        preview.helpRow=4;assert(draw.Save((out/L"menu-shop-scroll.bmp").c_str(),preview,live));
         preview.helpRow=2;assert(draw.Save((out/L"menu-pointers-scroll.bmp").c_str(),preview,live));
         preview.draftMenuPointer=preview.originalMenuPointer=3;preview.helpRow=1;
         assert(draw.Save((out/L"menu-pointers-custom.bmp").c_str(),preview,live));

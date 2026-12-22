@@ -264,10 +264,10 @@ inline float shopAxes[12]{};
 inline uint64_t shopShown{};
 inline unsigned shopHands{}; // physical tracked grips on the last protected pair
 inline bool shopReady{};
-inline void anchorShop(unsigned tag,const Matrix& head,float scale){
+inline void anchorShop(unsigned tag,const Matrix& head,float scale,unsigned inches=ShopSettings::defaultInches){
     std::lock_guard lock(guard);
     if(!enabled||!tag||tag!=DeviceScreen::session.shopVisit||shopAxes[3]||!rigid(head.m))return;
-    if(ShopPanel::place(head,scale,shopAxes)&&page.resource==ShopPanel::movie)
+    if(ShopPanel::place(head,scale,shopAxes,inches)&&page.resource==ShopPanel::movie)
         memcpy(page.axes,shopAxes,sizeof shopAxes);
 }
 inline Aim aim;

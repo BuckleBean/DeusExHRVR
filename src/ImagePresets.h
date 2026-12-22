@@ -5,6 +5,7 @@
 #include "RenderScale.h"
 #include "PlayerPages.h"
 #include "WheelSettings.h"
+#include "ShopSettings.h"
 #include "WristSettings.h"
 #include "ApartmentSettings.h"
 
@@ -18,10 +19,12 @@ struct Options {
     WheelSettings::Values wheel{};
     uint8_t wrist{};
     ApartmentSettings::Values apartment{};
-    bool Changed()const{return scale!=0||pages.after.present()||wheel.present()||wrist||apartment.present();}
-    bool Valid()const{return pages.valid()&&wheel.validRequest()&&apartment.validRequest()&&wrist<=WristSettings::Ends&&(!scale||(scale>=100&&scale<=125&&scale%5==0));}
+    ShopSettings::Values shop{};
+    bool Changed()const{return scale!=0||pages.after.present()||wheel.present()||wrist||apartment.present()||shop.present();}
+    bool Valid()const{return pages.valid()&&wheel.validRequest()&&shop.validRequest()&&apartment.validRequest()&&wrist<=WristSettings::Ends&&(!scale||(scale>=100&&scale<=125&&scale%5==0));}
     bool Allows(Options change)const{
-        return change.Valid()&&(!change.apartment.present()||apartment.available())&&
+        return change.Valid()&&(!change.shop.present()||shop.available())&&
+            (!change.apartment.present()||apartment.available())&&
             (!change.apartment.rays||apartment.hasRaysControl())&&
             (!change.wrist||WristSettings::Available(wrist))&&
             (!change.wheel.present()||wheel.available())&&(!change.scale||(scale&&scale!=Custom));
@@ -32,7 +35,7 @@ inline Options Read(const wchar_t* path) {
     GetPrivateProfileStringW(L"VR",L"ExperimentalRenderScale",L"1",text,64,path);
     wchar_t* end{};
     const auto scale=wcstof(text,&end);
-    Options result{Custom,{},WheelSettings::Read(path),WristSettings::Read(path),ApartmentSettings::Read(path)};
+    Options result{Custom,{},WheelSettings::Read(path),WristSettings::Read(path),ApartmentSettings::Read(path),ShopSettings::Read(path)};
     if(end!=text&&!*end)for(int p=100;p<=125;p+=5)if(scale==p/100.f)result.scale=uint8_t(p);
     return result;
 }
@@ -43,6 +46,7 @@ inline bool Save(const wchar_t* path,Options next) {
     if(!WheelSettings::Save(path,next.wheel))return false;
     if(!WristSettings::Save(path,next.wrist))return false;
     if(!ApartmentSettings::Save(path,next.apartment))return false;
+    if(!ShopSettings::Save(path,next.shop))return false;
     if(!next.scale)return true;
     wchar_t text[16]{};
     swprintf_s(text,L"1.%02d",int(next.scale)-100);

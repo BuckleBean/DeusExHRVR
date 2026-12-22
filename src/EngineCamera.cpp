@@ -1933,6 +1933,7 @@ struct DeviceRender {
     void* shopConversation{};
     bool centerShop{};
     uint64_t shopStart{};
+    unsigned shopDistance{ShopSettings::defaultInches};
     unsigned sceneCount{};
     unsigned pairs{},incomplete{};
 };
@@ -6426,7 +6427,8 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
         const bool live=size&&size<MAX_PATH&&GetPrivateProfileIntW(L"VR",L"DeviceLiveView",1,path);
         if(shop&&!live)ShopLog::event("live-view-off",DeviceScreen::session.serial.load());
         if(live){
-            if(shop&&!GetPrivateProfileIntW(L"VR",L"DeviceShopTouch",1,path)){
+            const auto trade=shop?ShopSettings::Read(path):ShopSettings::Values{};
+            if(shop&&!trade.available()){
                 ShopLog::event("shop-touch-off",DeviceScreen::session.serial.load());
                 return;
             }
@@ -6446,6 +6448,7 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             deviceRender={};
             if(shop){
                 deviceRender.shopConversation=tradeOrigin;
+                deviceRender.shopDistance=trade.inches;
                 deviceRender.shopStart=GetTickCount64();
                 // The displaced dialogue camera can be far from the actor.
                 // The held player base, validated on entry, is used instead.
@@ -6472,6 +6475,7 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             KeypadTouch::mailScroll=DeviceSurface::computerTouch&&GetPrivateProfileIntW(L"VR",L"DeviceMailScroll",1,path);
             KeypadTouch::boardDrag=KeypadTouch::boardEnabled&&GetPrivateProfileIntW(L"VR",L"DeviceBoardDrag",1,path);
             DeviceSurface::shopTouch=shop&&touch;
+            KeypadTouch::shopScroll=DeviceSurface::shopTouch&&trade.scroll==ShopSettings::Values::on;
             KeypadTouch::computerStop=(DeviceSurface::computerTouch||DeviceSurface::shopTouch)&&GetPrivateProfileIntW(L"VR",L"DeviceComputerGlass",1,path);
             KeypadTouch::deviceHaptics=touch&&GetPrivateProfileIntW(L"VR",L"DeviceTouchHaptics",1,path);
             KeypadTouch::shortLift=GetPrivateProfileIntW(L"VR",L"DeviceShortLift",1,path)!=0;
@@ -6537,7 +6541,7 @@ void WheelCameraLocked(const Transport::Tracking& live){
     view.tracking=view.presentationTracking=live;
     view.world=CameraMath::HeadWorld(current.controllerBase,reference,live.head,current.scale);
     if(device&&deviceRender.shopConversation)
-        DeviceSurface::anchorShop(device,view.world,view.scale);
+        DeviceSurface::anchorShop(device,view.world,view.scale,deviceRender.shopDistance);
     if(device&&DeviceSurface::enabled)
         DeviceSurface::track(DeviceSurface::controller(device,live,view.world,view.scale));
     view.view=CameraMath::InverseRigid(view.world);

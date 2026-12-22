@@ -75,6 +75,7 @@ int main(){
     auto strip=[](unsigned x,unsigned y,int eye){
         return x>=260&&x<380&&y>=360&&y<540?int((x-260)/30)^(eye?3:0):-1;
     };
+    unsigned openPixels{};
     for(auto projection:{usual,room})for(unsigned test=0;test<24;test++){
         bool swap=test&1;int mode=test/2;
         unsigned grips=mode==6?Transport::RightTracked:mode==7?Transport::LeftTracked:Transport::RightTracked|Transport::LeftTracked;
@@ -92,11 +93,11 @@ int main(){
                 const int probe=mode==11?strip(x,y,eye):-1;
                 if(probe>=0){
                     // Independent ray intersection in inches with the panel
-                    // centred 17 ahead, 10 down, tilted 18 degrees.
+                    // centred 19 ahead, 10 down, tilted 18 degrees.
                     const float down=(2.f*(y+.5f)/h-1.f)*std::tan(1.02f);
                     const float tilt=std::tan(18.f*3.14159265f/180.f);
                     constexpr float offset[]={-1.f,0.f,.125f,.5f};
-                    meters=.0254f*((17.f+10.f*tilt)/(1.f+down*tilt)+offset[probe]);
+                    meters=.0254f*((19.f+10.f*tilt)/(1.f+down*tilt)+offset[probe]);
                     front=true;
                 }
                 z[x+w*y]=unsigned(.98f*(projection.a+projection.b/(316*meters))*16777215.f+.5f);
@@ -169,7 +170,12 @@ int main(){
         }
         if(mode==11)for(auto count:probes)assert(count==2*30*180);
         ctx->Unmap(staging.Get(),0);r.finish();
-        assert(total>1000&&!covered&&(visible?changed>100000:!changed));
+        // At 19 inches the panel is smaller in projection. All four strips
+        // are inside it, clear of the hand silhouettes. Only three block it.
+        if(mode==3&&!swap)openPixels=changed;
+        assert(total>1000&&!covered);
+        if(visible)assert(openPixels>100000&&changed+(mode==11?3*2*30*180:0)==openPixels);
+        else assert(!changed);
         printf("PASS %s mode %d swap %d, protected foreground %u/%u, panel pixels %u, input %u\n",
             projection.a==room.a?"room":"first-person",mode,int(swap),total-covered,total,changed,int(released));
     }

@@ -12,7 +12,7 @@ using DeviceSurface::Sample;
 using CameraMath::Matrix;
 inline std::atomic<bool> enabled{},haptics{},hackEnabled{};
 inline std::atomic<bool> boardEnabled{},panelEnabled{},deviceHaptics{};
-inline std::atomic<bool> mailScroll{},boardDrag{},computerStop{};
+inline std::atomic<bool> mailScroll{},shopScroll{},boardDrag{},computerStop{};
 inline std::atomic<bool> shortLift{true};
 inline std::atomic<bool> earlyPoint{true};
 inline constexpr float inch=.0254f;
@@ -180,9 +180,12 @@ inline void pose(unsigned tag,uint64_t tick,unsigned tracked,float scale,Matrix*
     if(DeviceSurface::same(s,DeviceSurface::page))latest=frame;
 }
 
-// A wheel step in the inbox also selects a message. Start measuring only
+inline bool canSlide(const Source& s){
+    return (s.resource==9582&&mailScroll)||(s.resource==ShopPanel::movie&&shopScroll);
+}
+// A wheel step can change the selected row. Start measuring only
 // after the normal press, and require several samples of deliberate motion.
-struct MailSlide {
+struct VerticalSlide {
     Tip mark{};
     uint64_t tick{},lastMove{};
     float travel{};
@@ -222,10 +225,10 @@ struct State {
     Tip last[2]{};
     bool armed[2]{},yielded[2]{},tapped[2]{};
     int owner{-1};
-    enum Phase {Hover,Waiting,Release,MailNext,MailRelease,Scrolling,BoardHold} phase{};
-    MailSlide slide{};
+    enum Phase {Hover,Waiting,Release,SlideNext,SlideRelease,Scrolling,BoardHold} phase{};
+    VerticalSlide slide{};
     bool moved{};
-    bool holding()const{return phase==BoardHold||phase==Release||phase==MailRelease;}
+    bool holding()const{return phase==BoardHold||phase==Release||phase==SlideRelease;}
     Sample pinned{};
     uint64_t tick{},nearTick{};
     bool reserved()const{return nearTick!=0;}
@@ -289,11 +292,11 @@ struct State {
             if(phase==Release){
                 const Action up{pinned,owner,false};
                 phase=Hover;
-                // A quick repeat can cross the glass while the mail row is
+                // A quick repeat can cross the glass while the last tap is
                 // still owed button-up. Finish that release at its own point.
-                if(source.resource==9582&&mailScroll&&first==owner){
+                if(canSlide(source)&&first==owner){
                     pinned={source,hit,tick,true};
-                    phase=MailNext;
+                    phase=SlideNext;
                 }
                 return up;
             }
@@ -309,16 +312,16 @@ struct State {
                 pinned.tick=tick;
                 return {pinned,owner,true};
             }
-            if(phase==MailNext){
+            if(phase==SlideNext){
                 // The last native query belonged to the previous release,
                 // even if both taps shared a clock tick and coordinates.
                 delivered=false;
                 phase=Waiting;
             }
-            if(phase==MailRelease||phase==Scrolling){
-                // Keep the cursor on the original row or message. Never
+            if(phase==SlideRelease||phase==Scrolling){
+                // Keep the cursor at the original point of contact. Never
                 // turn the motion of a withdrawing finger into a wheel step.
-                if(!(tip.depth<=press)||!mailScroll||!(f.scale>0&&std::isfinite(f.scale))){
+                if(!(tip.depth<=press)||!canSlide(source)||!(f.scale>0&&std::isfinite(f.scale))){
                     phase=Hover;return {pinned,owner,false};
                 }
                 phase=Scrolling;
@@ -328,10 +331,10 @@ struct State {
             }
             if(delivered){
                 phase=source.kind==DeviceSurface::Kind::Board&&boardDrag&&!lifted?BoardHold:Release;
-                // Mail uses the same confirmed press and haptic as every other
-                // device. Only the motion after the click is special.
-                if(source.resource==9582&&mailScroll&&tip.depth<=press){
-                    phase=MailRelease;pinned.tick=tick;
+                // A swipe always starts with the normal confirmed tap and haptic.
+                // Only measure movement after that click.
+                if(canSlide(source)&&tip.depth<=press){
+                    phase=SlideRelease;pinned.tick=tick;
                     slide={tip,tick};
                 }
                 moved=false;

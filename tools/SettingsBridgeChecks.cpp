@@ -997,6 +997,34 @@ int wmain(int argc,wchar_t** argv) {
                 puts("PASS apartment rays default, invalid, independent, persisted and combined saves");
                 h.menu.requestedApartment={};
                 puts("PASS apartment settings validated, saved independently and reloaded without changing game scale");
+                auto saveShop=[&](unsigned id,ShopSettings::Values edit,ShopSettings::Values expected){
+                    h.menu.requestedShop=edit;request(id,30);
+                    for(int n=0;n<200&&h.menu.saved!=id;++n){Sleep(10);GamepadBridge::MenuTick(2);}
+                    assert(h.menu.saved==id&&h.menu.shop==expected&&ShopSettings::Read(path.c_str())==expected);
+                    assert(h.menu.pages==originalPages&&h.menu.wheel.inches==18);
+                };
+                assert(h.menu.shop.inches==19&&h.menu.shop.scroll==2);
+                for(unsigned distance:{13u,31u,255u}){
+                    h.menu.requestedShop={uint8_t(distance),0};request(19500+distance,30);
+                    assert(h.menu.result==2&&h.menu.shop.inches==19);
+                }
+                h.menu.requestedShop={19,3};request(19800,30);assert(h.menu.result==2);
+                saveShop(19801,{17,0},{17,2});
+                assert(GetPrivateProfileIntW(L"VR",ShopSettings::scrollKey,999,path.c_str())==999);
+                saveShop(19802,{0,1},{17,1});saveShop(19803,{30,0},{30,1});
+                saveShop(19804,{14,2},{14,2});saveShop(19805,{19,0},{19,2});
+                h.menu.requestedShop={};
+                for(auto value:{L"13",L"31",L"-1",L"65556",L"bad"}){
+                    assert(WritePrivateProfileStringW(L"VR",ShopSettings::distanceKey,value,path.c_str()));
+                    assert(ShopSettings::Read(path.c_str()).inches==19);
+                }
+                assert(WritePrivateProfileStringW(L"VR",L"DeviceShopTouch",L"0",path.c_str()));
+                assert(!ShopSettings::Read(path.c_str()).available());
+                ImagePresets::Options disabledEdit{};disabledEdit.shop={20,2};
+                assert(!ImagePresets::Save(path.c_str(),disabledEdit));
+                for(auto key:{L"DeviceShopTouch",ShopSettings::distanceKey,ShopSettings::scrollKey})
+                    assert(WritePrivateProfileStringW(L"VR",key,nullptr,path.c_str()));
+                puts("PASS shop default 19 inches, limits, invalid requests, independent saves, opt-out and reload");
                 auto saveWheel=[&](unsigned id,WheelSettings::Values edit){
                     h.menu.requestedWheel=edit;request(id,30);
                     for(int n=0;n<200&&h.menu.saved!=id;++n){Sleep(10);GamepadBridge::MenuTick(2);}

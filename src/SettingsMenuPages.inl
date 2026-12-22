@@ -52,7 +52,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         s.WheelChanged()||s.GesturesChanged()||s.draftLeftHanded!=s.originalLeftHanded||s.draftSwapSticks!=s.originalSwapSticks||s.draftBindings!=s.originalBindings||s.draftHold!=s.originalHold||s.draftReset||s.draftInteraction!=s.originalInteraction||s.draftThrowAim!=s.originalThrowAim||s.draftThrowMarker!=s.originalThrowMarker,
         s.draftHandHit!=s.originalHandHit||s.draftWeaponHit!=s.originalWeaponHit||s.draftHitSpeed!=s.originalHitSpeed,
         s.draftPages.value(PlayerPages::Avatar)!=s.originalPages.value(PlayerPages::Avatar)||
-        s.WristChanged()||s.ReadingChanged()||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
+        s.WristChanged()||s.ReadingChanged()||s.ShopChanged()||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll||s.draftHandHud!=s.originalHandHud||s.draftHudSize!=s.originalHudSize||s.draftQuickBar!=s.originalQuickBar||s.draftCrosshair!=s.originalCrosshair||s.draftHandPointers!=s.originalHandPointers||s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue,
         s.ImageChanged()||s.draftBrightness!=s.originalBrightness||s.draftContrast!=s.originalContrast
     };
     for(int i=0;i<Tabs;++i)if(changedTabs[i]){auto r=Tab(i);Fill(r.x+r.w-9,r.y+5,5,5,active==i?RGB(20,24,16):RGB(233,185,79));}
@@ -115,7 +115,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(1,L"HUD size",L"Size of the HUD in front of you. Wrist pieces, scope and in-game menus are unchanged.",s.draftHudSize!=s.originalHudSize);swprintf_s(value,L"%u%%",s.draftHudSize);number(HudSizeMinus,HudSizePlus,s.originalHudSize?value:L"UNAVAILABLE",s.originalHudSize!=0);
         row(2,L"Quickbar",L"Keep the game's quickbar visible or let it hide automatically.",s.draftQuickBar!=s.originalQuickBar);choice(QuickBarRow,s.originalQuickBar?(s.draftQuickBar==2?L"AUTO-HIDE":L"ALWAYS SHOWN"):L"UNAVAILABLE",s.originalQuickBar!=0);
         row(3,L"Crosshair",L"Choose when the cover / third-person aiming crosshair is shown.",s.draftCrosshair!=s.originalCrosshair);choice(CrosshairRow,s.originalCrosshair?CoverCrosshair::Label(s.draftCrosshair):L"UNAVAILABLE",s.originalCrosshair!=0);
-        row(4,L"Pointers & menus",L"Hand interaction markers, menu pointing and right-stick scrolling.",s.draftHandPointers!=s.originalHandPointers||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll);control(Pointers,L"CONFIGURE  >");
+        row(4,L"Pointers & menus",L"Hand markers, menu pointing, stick scrolling and shop controls.",s.ShopChanged()||s.draftHandPointers!=s.originalHandPointers||s.draftMenuPointer!=s.originalMenuPointer||s.draftMenuScroll!=s.originalMenuScroll);control(Pointers,L"CONFIGURE  >");
         row(5,L"Camera & scope",L"Scope style, zoom, steadying and shadow, cover camera and conversation camera.",s.draftScope!=s.originalScope||s.draftLens!=s.originalLens||s.draftSteady!=s.originalSteady||s.draftShadow!=s.originalShadow||s.draftZoom!=s.originalZoom||s.draftCoverFollow!=s.originalCoverFollow||s.draftDialogue!=s.originalDialogue);control(Camera,L"CONFIGURE  >");
         row(6,L"Reading",L"Choose how you hold and read books, newspapers and pocket secretaries.",s.ReadingChanged());
         control(ViewRow(6),L"CONFIGURE  >",s.draftPages.valid());
@@ -187,6 +187,16 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
         row(0,L"Hand pointers",L"Show where the selected hands' interaction lines land in the world.",s.draftHandPointers!=s.originalHandPointers);choice(HandPointerRow,s.originalHandPointers?HandPointer::Label(s.draftHandPointers):L"UNAVAILABLE",s.originalHandPointers!=0);
         row(1,L"Menu pointer",s.draftMenuPointer==3?L"The INI has different settings for menus and terminals. Choose On or Off to set both together.":L"Point and click in inventory, map, objectives, computers, keypads and hacking. Off keeps pointing in VR Settings, title, pause and game-over menus.",s.draftMenuPointer!=s.originalMenuPointer);choice(MenuPointerRow,State::MenuOptionLabel(s.draftMenuPointer),s.originalMenuPointer!=0);
         row(2,L"Right stick scrolls",s.draftMenuScroll==3?L"The INI has different scrolling settings. Choose On or Off to set menus and terminals together.":L"Right stick up/down scrolls notes and computers, and zooms maps and hacking. On also stops right-stick view movement at terminals. Off restores normal stick behavior.",s.draftMenuScroll!=s.originalMenuScroll);choice(MenuScrollRow,State::MenuOptionLabel(s.draftMenuScroll),s.originalMenuScroll!=0);
+        const auto shop=s.draftImage.shop;
+        if(shop.available()){
+            row(3,L"Shop distance",L"How far ahead the trading panel opens. Adjust from 14 to 30 inches. Default is 19 inches.",
+                shop.inches!=s.originalImage.shop.inches,L"NEXT SHOP VISIT");
+            swprintf_s(value,L"%u in",unsigned(shop.inches));
+            number(MainMinus(3),MainPlus(3),value,true);
+            row(4,L"Shop touch scrolling",L"Tap a list or description, then slide up or down to scroll. Turning this off keeps taps and their vibration.",
+                shop.scroll!=s.originalImage.shop.scroll,L"NEXT SHOP VISIT");
+            choice(MainRow(4),shop.scroll==ShopSettings::Values::on?L"ON":L"OFF");
+        }
     }else if(s.tab==TabCamera){
         row(0,L"Scope",L"Raise the gun to your eye to scope. Lens: the magnified picture sits in the scope on the gun. Full view: the scope fills the headset. Off: no raise-to-eye scope.",s.draftScope!=s.originalScope||s.draftLens!=s.originalLens);choice(ScopeRow,s.scopeAvailable?(!s.draftScope?L"OFF":s.LensDrafted()?L"LENS":L"FULL VIEW"):L"UNAVAILABLE",s.scopeAvailable);
         row(1,L"Scope zoom",s.draftScope?L"Magnification of the scope. The menu minimum avoids exposed screen edges in full view.":L"Inactive while Scope is Off.",s.draftZoom!=s.originalZoom);swprintf_s(value,L"%.6gx",double(s.draftZoom));number(ZoomMinus,ZoomPlus,game.scopeZoom>=1?value:L"UNAVAILABLE",s.draftScope&&game.scopeZoom>=1);
@@ -225,7 +235,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
 
     const wchar_t* status=L"Select a value to change it.";
     if(s.saving)status=L"Saving...";
-    else if(s.committed&&(s.ImageChanged()||s.WheelChanged()||s.draftPages!=s.originalPages)&&game.result==3)status=L"Save failed. Check settings and retry.";
+    else if(s.committed&&(s.ImageChanged()||s.ShopChanged()||s.WheelChanged()||s.draftPages!=s.originalPages)&&game.result==3)status=L"Save failed. Check settings and retry.";
     else if(s.committed)status=game.result==3?L"Applied; save failed. Retry Save, or Close to leave.":L"Change refused. Retry Save, or Close to leave.";
     else if(s.captureF8.Armed(FrameCapture::Sequence::Single))status=L"Single armed. Capture both eyes 3 seconds after you resume.";
     else if(s.captureF8.Armed(FrameCapture::Sequence::Burst)){
