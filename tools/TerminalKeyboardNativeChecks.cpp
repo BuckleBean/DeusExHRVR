@@ -10,6 +10,8 @@ using namespace TerminalKeyboard;
 using namespace TerminalKeyboard::Runtime;
 static bool validState=true,shown=true,stick=true,hit=true,setResult=true;
 static bool windowVisible{},legend{},ready{},mouseMode{},modeQuery=true;
+static bool boxVisible=true,boxCoords=true,canSelect{};
+static double boxX{},boxY{},boxOpacity=100;
 static double requested=0,current=0;
 static unsigned layouts{},selectable{};
 static bool keypadShown=true,keypadQuery=true;
@@ -23,7 +25,11 @@ static std::string hitPath,action;static Value argument{};
 static Value Bool(bool b){Value v{};v.type=2;*reinterpret_cast<unsigned char*>(&v.data)=b;return v;}
 static bool __fastcall FakeGet(void*,void*,Value* v,const char* path){
     const std::string p=path;*v={};
-    Check(p.find("password")==std::string::npos,"adapter never queries password");
+    if(p==std::string(login)+"passwordBox_mc._visible"){*v=Bool(boxVisible);return true;}
+    if(p==std::string(login)+"passwordBox_mc._alpha"){*v=Num(boxOpacity);return true;}
+    if(p==std::string(login)+"passwordBox_mc._xmouse"){*v=Num(boxX);return boxCoords;}
+    if(p==std::string(login)+"passwordBox_mc._ymouse"){*v=Num(boxY);return boxCoords;}
+    Check(p.find("password")==std::string::npos,"only box pose and visibility may be queried, never a password or field contents");
     if(p==inputMode){*v=Bool(mouseMode);return modeQuery;}
     if(p.ends_with("m_controllerReady_bln")){*v=Bool(ready);return true;}
     if(p.ends_with("m_authenticationState_num")){*v=Num(requested);return true;}
@@ -60,7 +66,8 @@ static bool __fastcall FakeSet(void* movie,void*,const char* path,const Value* v
     if(!strcmp(path,inputMode)&&setResult)mouseMode=bool(*reinterpret_cast<const unsigned char*>(&v->data));
     if(strstr(path,"password")){
         Check(!strcmp(path,"_root.MainAuthentication.loginWindow_mc.passwordBox_mc.password_txt.selectable")&&
-            mode==0&&v->type==2&&mouseMode,"only restore native mouse selection, never field contents");
+            mode==0&&v->type==2&&mouseMode,"only set mouse selection, never field contents");
+        canSelect=bool(*reinterpret_cast<const unsigned char*>(&v->data));
         ++selectable;
     }
     passedMovie=movie;passedPath=path;passed=*v;passedMode=mode;++sets;return setResult;
@@ -179,7 +186,40 @@ static void LoginChecks(void* movie,unsigned char* wrapper,Value mouse){
         Check(enters==n+1&&!mouseMode&&argument.data==key&&action==std::string(login)+"doKeyDown",
             "X and B send one controller action without validating a password");
     }
+    loginField=true;hitPath.clear();boxY=37;
+    for(bool finger:{false,true}){
+        cursorLease.ray=finger?0:GetTickCount64();
+        cursorLease.touch(finger?tag:0,GetTickCount64());
+        const auto before=enters;
+        Check(frame()&&!canSelect,"VR field click avoids duplicate PC focus");
+        boxX=140;EventHook(wrapper,nullptr,&move);advance();
+        Check(enters==before,"hover never opens the keyboard");
+        Check(EventHook(wrapper,nullptr,&down)==0x1234abcd,"pass native down through");
+        boxX=-25; // first available box-local coordinates after the movie moves
+        advance();
+        Check(enters==before+1&&action==std::string(login)+"doKeyDown"&&argument.data==65&&!mouseMode,
+              "field uses the same controller action as Access Keyboard");
+        state=0;shown=true;
+        Check(EventHook(wrapper,nullptr,&up)==0x1234abcd,"release across opening goes to the same movie");
+        advance();Check(enters==before+1&&!clicks.movie,"opening click never enters a key");
+        state=1;shown=false;
+    }
     const auto n=enters;
+    cursorLease.touch(0,0);cursorLease.ray=GetTickCount64();
+    frame();boxX=135;click();advance();boxX=94.65;click();advance();
+    boxX=0;boxVisible=false;click();advance();boxVisible=true;
+    boxOpacity=0;click();advance();boxOpacity=100;
+    boxCoords=false;click();advance();boxCoords=true;
+    click();requested=1;advance();requested=0;
+    click();EventHook(wrapper,nullptr,&move);advance();
+    click();modeQuery=false;advance();modeQuery=true;
+    Check(enters==n,"Enter, hidden or stale field, lockout and controller-mode failure do not open or submit");
+    cursorLease.ray=0;frame();click();advance();
+    Check(canSelect&&enters==n,"desktop mouse focus remains available away from VR controls");
+    cursorLease.ray=GetTickCount64();loginField=false;
+    frame();click();advance();
+    Check(canSelect&&enters==n,"field opt-out retains native typing and prompts");
+    puts("PASS password field: pointer, touch, X action, release across opening, Enter, focus, opt-out and no text access");
     hitPath.clear();frame();click();advance();
     Check(enters==n&&mouseMode,"native input area and unrelated hits untouched");
     hitPath=std::string(login)+"buttonA.hitTest";

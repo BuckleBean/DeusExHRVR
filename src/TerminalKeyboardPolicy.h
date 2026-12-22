@@ -19,6 +19,12 @@ inline bool Preserve(bool identified,bool validState,double state){
     // when that tween completes, too late to protect opening from a mode swap.
     return identified&&validState&&state==0;
 }
+// Both 9580 movies use the same passwordBox_mc artwork. The backing strip
+// extends under enter_btn. The text bounds also overlap it by 0.55 units.
+// Stop at the preceding whole unit to absorb rounding at x=94.65.
+inline bool LoginFieldFace(double x,double y){
+    return x>=-181.15&&x<94&&y>=8.5&&y<65.6;
+}
 // Movie 9580 KeyValidate bitmap: texture origin (-32.2,-0.7), face
 // x=36..220/y=70..125 plus x=165..220/y=4..125. Insets exclude
 // transparent margin and rounded corners; local mouse coordinates follow tween/scale.

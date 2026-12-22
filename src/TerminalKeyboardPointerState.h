@@ -4,6 +4,7 @@
 #include <cstdint>
 namespace TerminalKeyboard {
 inline std::atomic<bool> loginPrompts{};
+inline std::atomic<bool> loginField{};
 inline unsigned LoginTag(){
     if(!loginPrompts)return 0;
     const auto& s=DeviceScreen::session;
@@ -39,4 +40,7 @@ struct CursorLease {
     bool visible(uint64_t now)const{return active(now)&&Fresh(ray.load(),now)&&!hidden(now);}
 };
 inline CursorLease cursorLease;
+inline bool FieldPointer(uint64_t now){
+    return loginField&&(Fresh(cursorLease.ray.load(),now)||cursorLease.hidden(now));
+}
 }

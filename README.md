@@ -806,6 +806,12 @@ pointer clicks and fingertip taps. The on-screen keyboard keeps its existing
 controls. Set to 0 for the original login behavior on the next computer visit.
 Requires DeviceLiveView, DeviceSurface, TerminalPointer and TerminalKeyboardPointer.
 
+**Password field** (`[VR] DeviceLoginField=1`, default). Tap the entry strip
+with either fingertip or click it with the VR pointer to open the same keyboard
+as X. Enter beside the field still submits. Aim away and withdraw your hands
+for desktop mouse selection. Set to 0 for the previous field behavior on the
+next visit. Requires DeviceLoginPrompts. Finger taps also require DeviceComputerTouch.
+
 **Saved passwords and codes** (`[VR] DeviceFlatCode=1`, default). The card
 aligns with the computer monitor or sits beside the keypad or dedicated
 terminal. Set `DeviceFlatCode=0` for the game's original angle and layout.

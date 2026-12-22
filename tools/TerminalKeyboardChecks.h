@@ -5,6 +5,11 @@
 inline void CheckTerminalKeyboard(){
     using namespace TerminalKeyboard;
     Check(Preserve(true,true,0)&&!Preserve(true,true,1)&&!Preserve(false,true,0)&&!Preserve(true,false,0),"keyboard mode only for identified active login, including opening tween");
+    Check(LoginFieldFace(0,37)&&LoginFieldFace(-181.15,8.5)&&LoginFieldFace(93.95,65.55),"entry strip includes padding inside the box");
+    Check(!LoginFieldFace(94,37)&&!LoginFieldFace(94.65,37)&&!LoginFieldFace(95.2,37)&&!LoginFieldFace(144,37),"the field never borrows the Enter button");
+    Check(!LoginFieldFace(-181.2,37)&&!LoginFieldFace(0,8.45)&&!LoginFieldFace(0,65.6)&&
+        !LoginFieldFace(0,-30)&&!LoginFieldFace(NAN,37)&&!LoginFieldFace(0,INFINITY),"outside, username and invalid hits refused");
+    puts("PASS login field boundaries, submit exclusion and invalid coordinates");
     CursorLease lease;lease.keyboard=100;lease.ray=100;
     Check(!lease.visible(100),"disabled keyboard cannot acquire cursor");lease.enabled=true;
     Check(lease.visible(100)&&lease.visible(350)&&!lease.visible(351)&&!lease.visible(99),"cursor lease expires and rejects backwards time");
