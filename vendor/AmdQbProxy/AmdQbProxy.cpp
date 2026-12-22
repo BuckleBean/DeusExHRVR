@@ -759,6 +759,11 @@ static HRESULT STDMETHODCALLTYPE HookedPresent(IDXGISwapChain* sc, UINT sync, UI
 static HRESULT STDMETHODCALLTYPE HookedPresent1(IDXGISwapChain1* pSC1, UINT SyncInterval, UINT PresentFlags,
                                                  const DXGI_PRESENT_PARAMETERS* pPresentParameters)
 {
+    // Present1 can be hooked even when creating the ordinary Present hook failed.
+    // In that case leave the frame and all Present1 parameters untouched.
+    if (!g_pfnOrigPresent)
+        return g_pfnOrigPresent1 ? g_pfnOrigPresent1(pSC1, SyncInterval, PresentFlags, pPresentParameters) : E_FAIL;
+
     // Run the full compositor through HookedPresent (which calls g_pfnOrigPresent at the end).
     // Present and Present1 are functionally equivalent for our purposes — the extra
     // DXGI_PRESENT_PARAMETERS only affect dirty-rect optimisations.
