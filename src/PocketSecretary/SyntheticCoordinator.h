@@ -1,5 +1,6 @@
 #pragma once
 #include "NativeContext.h"
+#include "BlockedPageLog.h"
 #include "OwnerEvents.h"
 #include "ReadinessWatchdog.h"
 #include "../GamepadBridge.h"
@@ -83,7 +84,11 @@ public:
         thread_=thread;captured_=true;left_=left;ordinaryGeneration_=generation;descriptor_=descriptor;identity_=live;
         capturedMessage_=std::move(text);events_.emplace(owner_,thread);
         if(!lease_.acquire(0xcdde518e,thread,true)){state_=State::Done;return false;}
-        if(!lease_.settled(thread)){state_=State::Blocked;log("blocked: captured-page archive unexpectedly pending; retained");return false;}
+        if(!lease_.settled(thread)){
+            state_=State::Blocked;
+            BlockedPageLog::blocked(ordinaryGeneration_,"captured-page archive pending");
+            log("blocked: captured-page archive unexpectedly pending; retained");return false;
+        }
         state_=State::Retained;log("captured message and archive retained");return true;
     }
     void arm(uintptr_t ordinaryMovie,uint64_t generation,bool left,unsigned thread){
@@ -95,7 +100,8 @@ public:
         if(events_)events_->observe(n,entering,thread,context_.read);
     }
     bool omit(void* movie,unsigned thread)const{return events_&&events_->omit(movie,thread);}
-    void invalidate(const char* reason){
+    void invalidate(const char* reason,const char* detail=nullptr){
+        if(captured_&&state_!=State::Blocked)BlockedPageLog::blocked(ordinaryGeneration_,detail?detail:reason);
         owner_.invalidate();state_=State::Blocked;releaseInput();log(reason);
     }
     // ordinaryGone is passed only after matching native unregister AND resource
@@ -113,9 +119,12 @@ public:
         // Identity checks never call the engine. Losing the world/manager is not
         // permission to shut down through old pointers; keep native storage alive.
         NativeContext::Identity current;
-        if(!context_.identity(current)){if(state_!=State::Armed)invalidate("blocked: live identity unavailable");return;}
+        if(const auto issue=context_.identityIssue(current)){
+            if(state_!=State::Armed)invalidate("blocked: live identity unavailable",issue);
+            return;
+        }
         if(state_!=State::Armed&&!NativeContext::same(current,identity_)){
-            invalidate("blocked: player or manager changed");return;
+            invalidate("blocked: player or manager changed",NativeContext::changed(identity_,current));return;
         }
         const bool pending=input_&&services_.pendingCommand&&services_.pendingCommand(input_);
         const bool work=state_==State::Armed||
@@ -129,8 +138,9 @@ public:
             // A wait can cross an eligibility/identity transition. Revalidate
             // before issuing any engine call, even if the renderer is complete.
             NativeContext::Identity after;
-            if(!context_.identity(after)||!NativeContext::same(current,after)){
-                invalidate("blocked: identity changed during render wait");return;
+            const auto issue=context_.identityIssue(after);
+            if(issue||!NativeContext::same(current,after)){
+                invalidate("blocked: identity changed during render wait",issue?issue:NativeContext::changed(current,after));return;
             }
             if(!services_.eligible(allowReader()))
                 refuse("cancel: gameplay eligibility lost during render wait");
@@ -218,8 +228,9 @@ public:
             presentationReported_=true; // Native effects can reenter or change the world.
             services_.onPresented();
             NativeContext::Identity after;
-            if(!context_.identity(after)||!NativeContext::same(identity_,after)){
-                invalidate("blocked: world changed during secretary read effects");return;
+            const auto issue=context_.identityIssue(after);
+            if(issue||!NativeContext::same(identity_,after)){
+                invalidate("blocked: world changed during secretary read effects",issue?issue:NativeContext::changed(identity_,after));return;
             }
             if(state_!=State::Reading||!owner_.alive()||!services_.safe())return;
         }

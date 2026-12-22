@@ -1,5 +1,6 @@
 #pragma once
 #include "SecretaryCapture.h"
+#include "BlockedPageLog.h"
 #include <array>
 #include <optional>
 
@@ -23,7 +24,12 @@ private:
     Transaction* transaction(uint64_t token){for(auto& t:transactions_)if(token&&t.token==token)return &t;return nullptr;}
     void publish(Entry& e,Transaction& t){
         if(t.accepted&&!saturated_&&readySerial_!=UINT64_MAX){
-            for(auto& r:ready_)if(!r){r=Ready{epoch_,t.token,++readySerial_,t.left,std::move(e.message),t.lootSession};e={};return;}
+            for(auto& r:ready_)if(!r){
+                r=Ready{epoch_,t.token,++readySerial_,t.left,std::move(e.message),t.lootSession};
+                BlockedPageLog::ready(t.lootSession!=0,false);
+                e={};return;
+            }
+            BlockedPageLog::ready(t.lootSession!=0,true);
             saturated_=true;
         }
         e={};

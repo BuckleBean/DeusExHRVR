@@ -21,14 +21,25 @@ struct NativeContext {
         }return false;
     }
     struct Identity {uint32_t manager{},player{},actor{},inputIndex{};};
-    bool identity(Identity& out)const{
+    // Preserve the same short-circuit order and the original guarded reads.
+    const char* identityIssue(Identity& out)const{
         uint32_t table{},index{};Identity value;
-        if(!image||image>UINT32_MAX-0x1890b03u||!read(va(0x1c90b00),value.manager)||!value.manager||
-           !read(va(0x1a07b1c),table)||!field(table,8,index)||index!=0||
-           !field(table,0,value.player)||!field(value.player,4,value.actor)||!value.actor||
-           // +1C is an input index, not a pointer. Index zero is valid.
-           !field(value.player,0x1c,value.inputIndex)||value.inputIndex==UINT32_MAX)return false;
-        out=value;return true;
+        if(!image||image>UINT32_MAX-0x1890b03u)return "world image unavailable";
+        if(!read(va(0x1c90b00),value.manager)||!value.manager)return "manager unavailable";
+        if(!read(va(0x1a07b1c),table)||!field(table,8,index)||index!=0)return "player table or index unavailable";
+        if(!field(table,0,value.player)||!value.player)return "player unavailable";
+        if(!field(value.player,4,value.actor)||!value.actor)return "actor unavailable";
+        // +1C is an input index, not a pointer. Index zero is valid.
+        if(!field(value.player,0x1c,value.inputIndex)||value.inputIndex==UINT32_MAX)return "input index unavailable";
+        out=value;return nullptr;
+    }
+    bool identity(Identity& out)const{return !identityIssue(out);}
+    static const char* changed(const Identity& a,const Identity& b){
+        if(a.manager!=b.manager)return "manager changed";
+        if(a.player!=b.player)return "player changed";
+        if(a.actor!=b.actor)return "actor changed";
+        if(a.inputIndex!=b.inputIndex)return "input index changed";
+        return nullptr;
     }
     static bool same(const Identity& a,const Identity& b){
         return a.manager==b.manager&&a.player==b.player&&a.actor==b.actor&&a.inputIndex==b.inputIndex;

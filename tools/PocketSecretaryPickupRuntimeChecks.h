@@ -77,6 +77,48 @@ inline void Run(){
     Ready(42,true);memory[0x4004]=100;R::Frame(threadId,300);
     Check(!R::waiting&&!R::pages->active()&&marked==2,"world change discards pending secretary without read effects");
     Check(R::artwork->release(true)&&!R::database&&retains==releases,"test releases final artwork reference explicitly");
+    R::artwork.reset();
+    // The two completed pages and the reset with no owner must stay quiet.
+    Check(!FailureLog::issued,"R-2 normal pages and reset stayed silent");
+    NativeContext::Identity sample{};
+    auto verifyLost=[&](uintptr_t address,const char* expected){
+        const auto saved=memory.at(address);memory.erase(address);
+        const auto why=R::context.identityIssue(sample);
+        Check(why&&!strcmp(why,expected)&&!R::context.identity(sample),"R-2 identity failure reason");
+        memory[address]=saved;
+    };
+    verifyLost(0x1c90b00,"manager unavailable");verifyLost(0x3000,"player unavailable");
+    verifyLost(0x4004,"actor unavailable");verifyLost(0x401c,"input index unavailable");
+    Check(!strcmp(NativeContext::changed(R::world,{1,0,0,0}),"manager changed")&&
+        !strcmp(NativeContext::changed(R::world,{0x2000,1,0,0}),"player changed")&&
+        !strcmp(NativeContext::changed(R::world,{0x2000,0x4000,1,0}),"actor changed"),"R-2 first changed identity");
+    command=PageInputCommand::None;memory[0x4004]=99;R::Frame(threadId,310);
+    memory[0xc004]=2;Ready(42,true);R::Frame(threadId,311);
+    Check(R::pages->active()!=nullptr,"R-2 captured page submitted");
+    current=&R::pages->active()->coordinator;
+    R::Frame(threadId,312);R::Frame(threadId,313);
+    auto priorEnds=inputEnds,priorShutdowns=shutdowns;
+    memory[0x401c]=1;R::Frame(threadId,314);
+    Check(current->state()==SyntheticCoordinator::State::Blocked&&!R::pages->available()&&
+          inputEnds==priorEnds+1&&shutdowns==priorShutdowns,"R-2 identity loss retains page and releases input");
+    memory[0x401c]=0;R::Frame(threadId,315);
+    for(unsigned i=0;i<100;++i)R::Frame(threadId,316+i);
+    Check(!R::pages->available()&&marked==2,"R-2 a later world and idle frames cannot free or read a blocked page");
+    PickupCaptureLedger<2> ledger;
+    Sleep(32);ledger.changeWorld(5);
+    for(unsigned i=0;i<3;++i){
+        const auto token=ledger.begin(5,true,true,i==1?17:0);
+        SecretaryCapture::Message msg{};msg.id=42;msg.text={"Private subject","secret body"};
+        Check(token&&ledger.append({5,1,1},i,42,token)&&ledger.journal({5,1,1},i,42,1,true,std::move(msg))&&
+              ledger.settle(token,1,true)&&ledger.retire(token),"R-2 later confirmed capture");
+    }
+    Check(ledger.saturated(),"R-2 unchanged captured queue limit");
+    DiagnosticOptions::runtime=false;
+    ledger.changeWorld(6);
+    const auto next=ledger.begin(6,true,true);
+    SecretaryCapture::Message msg{};msg.id=1;
+    Check(ledger.append({6,1,1},0,1,next)&&ledger.journal({6,1,1},0,1,1,true,std::move(msg))&&
+        ledger.settle(next,1,true),"R-2 off remains functional");
     R::effects.reset();R::waiting.reset();R::pages.reset();R::pipeline.reset();R::artwork.reset();R::database.reset();
     B::draining=false;CloseHandle(complete);Check(VirtualFree(image,0,MEM_RELEASE)!=FALSE,"release private renderer fixture");
     current=nullptr;

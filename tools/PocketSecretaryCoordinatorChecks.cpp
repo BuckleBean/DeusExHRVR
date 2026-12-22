@@ -2,6 +2,8 @@
 #include "../src/PocketSecretary/SyntheticCoordinator.h"
 #include "../src/PocketSecretary/CapturedPages.h"
 #include "../src/PocketSecretary/PickupRuntime.h"
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <cstdio>
 #include <cstdlib>
@@ -89,8 +91,26 @@ struct Fixture {
     void open(){frame(100);frame(200,true,true);frame(300,true,true);Check(coordinator.state()==SyntheticCoordinator::State::Reading,"synthetic reader opened");}
 };
 #include "PocketSecretaryPickupRuntimeChecks.h"
-int main(){
+int wmain(int argc,wchar_t** argv){
+    if(argc!=2)return 2;
+    const auto logFile=std::filesystem::absolute(argv[1])/L"blocked-page.log";
+    {std::ofstream clear(logFile);}
+    DiagnosticOptions::runtime=true;
+    FailureLog::prepare(logFile.c_str());
+    Check(FailureLog::worker.load()!=nullptr,"R-2 worker prepared");
     PickupRuntimeChecks::Run();
+    WaitForThreadpoolWorkCallbacks(FailureLog::worker.load(),FALSE);
+    std::ifstream stream(logFile);
+    std::string rows((std::istreambuf_iterator<char>(stream)),{});
+    Check(rows.find("page Blocked until restart reason=input index changed")!=std::string::npos,
+          "R-2 first blocked identity reason missing");
+    Check(FailureLog::written==4&&FailureLog::events[1].elapsed>0&&
+        rows.find("Blocked world pickup item=3 count=1")!=std::string::npos&&
+        rows.find("Blocked loot pickup item=3 count=2")!=std::string::npos&&
+        rows.find("Blocked and ready queue full item=3 count=3")!=std::string::npos&&
+        rows.find("Private")==std::string::npos&&rows.find("secret body")==std::string::npos,
+        "R-2 record each confirmed refusal once and count without text");
+    puts("PASS R-2 first Blocked cause, 100 frames quiet, world/loot/full counts 1/2/3, no text, off silent, ownership retained");
     {Fixture f(false);
      Check(f.coordinator.beginCaptured(0x5000,{"Secretary","Body"},true,7,1),"read-effects presentation test starts captured page");
      f.frame(100);f.frame(200);f.frame(201);

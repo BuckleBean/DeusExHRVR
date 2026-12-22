@@ -72,13 +72,14 @@ inline void Log(const char* event){
             static_cast<unsigned long long>(epoch),event);std::fflush(BoundaryRuntime::report);
     }
 }
-inline void ChangeWorld(const NativeContext::Identity& next){
+inline void ChangeWorld(const NativeContext::Identity& next,const char* why=nullptr){
     if(epoch==UINT64_MAX){pipeline->disable("world epoch exhausted");return;}
     if(waiting)WaitNote(8,"world-reset");
     lastTransaction=0;lastWait=0;
+    if(!why&&DiagnosticOptions::runtime&&pages&&pages->active())why=NativeContext::changed(world,next);
     ++epoch;world=next;inventory=0;diagnosticQueue=0;waiting.reset();pipeline->changeWorld(epoch);
     failedReported=false;
-    if(pages&&pages->active())pages->active()->coordinator.invalidate("blocked: secretary world lifetime changed");
+    if(pages&&pages->active())pages->active()->coordinator.invalidate("blocked: secretary world lifetime changed",why);
     Log("world lifetime changed; old pickup tickets discarded");
 }
 inline bool Current(const NativeReadData::Identity& id){
@@ -158,7 +159,7 @@ inline void Observe(const PickupNativeHooks::Notice& n,bool entering) noexcept {
         if(entering){
             ++seen[unsigned(n.kind)];
             if((n.kind==K::InventoryDestroy||n.kind==K::InventoryCancel)&&
-               inventory.load()&&uintptr_t(n.self)==inventory.load())ChangeWorld({});
+               inventory.load()&&uintptr_t(n.self)==inventory.load())ChangeWorld({},n.kind==K::InventoryDestroy?"tracked inventory destroyed":"tracked inventory cancelled");
         }else if(n.kind==K::InventoryLookup&&n.completed&&n.count==1&&n.args[0]==world.actor&&n.result){
             uint32_t actor{},container{};
             if(data.reader.field(n.result,8,4,actor)&&actor==world.actor&&
@@ -219,10 +220,10 @@ inline void Installed(bool success){
 inline void Frame(unsigned thread,uint64_t now) {
     if(!pipeline||!pages)return;
     if(BoundaryRuntime::report&&foreignLoot.load())LootNote("other-thread",0,foreignLoot.exchange(0));
-    if(foreignMutation.exchange(false)){ChangeWorld({});pipeline->disable("off-thread inventory cancellation or destruction");Log("capture disabled: foreign-thread inventory destruction");}
+    if(foreignMutation.exchange(false)){ChangeWorld({},"off-thread tracked inventory change");pipeline->disable("off-thread inventory cancellation or destruction");Log("capture disabled: foreign-thread inventory destruction");}
     NativeContext::Identity live;
-    if(!context.identity(live)){
-        if(world.player)ChangeWorld({});
+    if(const auto issue=context.identityIssue(live)){
+        if(world.player)ChangeWorld({},issue);
     }else if(!world.player||!NativeContext::same(world,live))ChangeWorld(live);
     if(effects)effects->cleanup(thread);
     pages->frame(thread,now);
@@ -301,6 +302,7 @@ inline bool Prepare(uintptr_t base,SyntheticCoordinator::Services supplied,bool 
     services=supplied;services.onPresented=Presented;
     lootEnabledAtStartup=lootEnabled;
     pipeline.emplace(data.reader,GamepadBridge::LastPickupInputDelivery,GamepadBridge::LastInteractWasLeft,lootEnabled);
+    BlockedPageLog::requested=[](bool loot){return showPickups.load()&&(!loot||showLoot.load());};
     pages.emplace(context,NativeCalls::Lease(),NativeCalls::Page(),services);
     enabled=true;return true;
 }
