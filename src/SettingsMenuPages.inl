@@ -252,11 +252,11 @@ void Developer(const SettingsMenu::State& s,const Transport::MenuState& game){
     Accent(DevTab(s.devTab),s.devTab==0?L"DIAGNOSTICS":L"SOUND TUNING");
     Fill(1080,216,300,490,RGB(25,29,22));wchar_t value[160];
     if(s.devTab==0){
-        for(int row=0;row<DevRows;++row){unsigned i=unsigned(s.devPage*DevRows+row);if(i>=DeveloperSettings::Count)break;
+        for(int row=0;row<DevRows;++row){unsigned i=DeveloperSettings::MenuIndex(s.devPage*DevRows+row);if(i>=DeveloperSettings::Count)break;
             Text(DeveloperSettings::Diagnostics[i].label,240,MainRowY(row),400,52,false,true);
             const auto bit=1u<<i;swprintf_s(value,L"%ls%ls",s.devDraft&bit?L"ON":L"OFF",(s.devDraft^s.devOriginal)&bit?L"  *":L"");Flat(MainRow(row),value,s.helpRow==row||hover(MainRow(row)),!s.devSaving);
         }
-        unsigned selected=unsigned(s.devPage*DevRows+s.helpRow);
+        unsigned selected=DeveloperSettings::MenuIndex(s.devPage*DevRows+s.helpRow);
         if(selected<DeveloperSettings::Count){const auto& entry=DeveloperSettings::Diagnostics[selected];uint32_t bit=1u<<selected;
             Paragraph(entry.key,240,625,800,42,RGB(170,166,145));
             Paragraph(entry.label,1100,236,260,85,RGB(233,185,79));

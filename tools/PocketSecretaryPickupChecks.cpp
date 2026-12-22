@@ -72,11 +72,12 @@ int wmain(int argc,wchar_t** argv){
     if(argc!=2)return 2;
     const auto logFile=std::filesystem::absolute(argv[1])/L"pickup-failures.log";
     {std::ofstream clear(logFile);}
+    DiagnosticOptions::failures=false;
     FailureLog::prepare(logFile.c_str());
     PickupPipeline<> quiet({},nullptr);
     quiet.disable("pickup observer exception");quiet.changeWorld(1);
     Check(!FailureLog::worker.load()&&!FailureLog::issued,"R-1 off does not start worker");
-    DiagnosticOptions::runtime=true;
+    DiagnosticOptions::failures=true;DiagnosticOptions::runtime=true;
     FailureLog::prepare(logFile.c_str());
     Check(FailureLog::worker.load()!=nullptr,"R-1 worker");
     PickupPipeline<> faults({},nullptr);

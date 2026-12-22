@@ -72,17 +72,19 @@ int wmain(int argc,wchar_t** argv) {
     {
         const auto hostIni=std::filesystem::absolute(out/L"host-exit-test.ini");
         const auto hostLog=std::filesystem::absolute(out/L"host-exit-test.log");
-        {std::ofstream config(hostIni);config<<"[VR]\nRuntimeDiagnosticLog=0\n";}
+        {std::ofstream config(hostIni);config<<"[VR]\n";}
         {std::ofstream blank(hostLog);}
         HostFailureLog::Reporter testExit{456,hostIni.c_str(),hostLog.c_str()};
         testExit.record(1,HostFailureLog::Adapter);
-        assert(std::filesystem::file_size(hostLog)==0);
-        assert(WritePrivateProfileStringW(L"VR",L"RuntimeDiagnosticLog",L"1",hostIni.c_str()));
+        assert(std::filesystem::file_size(hostLog)>0);
+        {std::ofstream seed(hostLog,std::ios::binary);seed<<std::string(FailureFile::Limit-1,'x');}
+        assert(WritePrivateProfileStringW(L"VR",L"FeatureFailureLog",L"1",hostIni.c_str()));
         const char* cases[]={HostFailureLog::Adapter,HostFailureLog::Device,HostFailureLog::Shared,
             HostFailureLog::Mutex,HostFailureLog::Layout,HostFailureLog::Texture,HostFailureLog::Acquire,HostFailureLog::Release};
         for(auto why:cases)testExit.record(12,why,E_FAIL);
         const auto sizeBeforeOff=std::filesystem::file_size(hostLog);
-        assert(WritePrivateProfileStringW(L"VR",L"RuntimeDiagnosticLog",L"0",hostIni.c_str()));
+        assert(WritePrivateProfileStringW(L"VR",L"FeatureFailureLog",L"0",hostIni.c_str()));
+        assert(WritePrivateProfileStringW(L"VR",L"RuntimeDiagnosticLog",L"1",hostIni.c_str()));
         testExit.record(13,HostFailureLog::Release,E_FAIL);
         assert(std::filesystem::file_size(hostLog)==sizeBeforeOff);
         std::ifstream messages(hostLog);
@@ -93,7 +95,7 @@ int wmain(int argc,wchar_t** argv) {
                 line.find("status=0x80004005")!=std::string::npos);
         }
         assert(!std::getline(messages,line));
-        puts("PASS T-2 companion exit log: seven branches, distinct resource and mutex failures, PIDs, status, switch off/on/off");
+        puts("PASS T-2 companion exit log: eight causes, PIDs, status, default on, cap, explicit off even with detail");
     }
     {
         const auto fixture=std::filesystem::absolute(out/L"tilde.ini");
@@ -1105,6 +1107,9 @@ int wmain(int argc,wchar_t** argv) {
         auto preview=s;auto live=game;live.devEnabled=1;live.devConfigured=live.devStartup=0;live.hitSound=20;live.objectSound=10;
         preview.developer=true;preview.DevLoad(live);preview.devDraft=1u<<10;preview.devPage=1;preview.helpRow=4;preview.pointer=false;
         assert(draw.Save((out/L"menu-developer-diagnostics.bmp").c_str(),preview,live));
+        live.devReady=1;live.devConfigured=live.devActive=DeveloperSettings::FailureBit;
+        preview.DevLoad(live);preview.devPage=2;preview.helpRow=5;
+        assert(draw.Save((out/L"menu-feature-failures.bmp").c_str(),preview,live));
         preview.devTab=1;preview.helpRow=1;assert(draw.Save((out/L"menu-developer-sound.bmp").c_str(),preview,live));
         preview.developer=false;preview.tab=SettingsMenu::TabControls;preview.leftHandedAvailable=preview.swapSticksAvailable=true;preview.helpRow=0;
         preview.draftPages=preview.originalPages=live.pages={0xfff,30,42};

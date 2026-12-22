@@ -1,5 +1,6 @@
 #pragma once
 #include "DiagnosticOptions.h"
+#include "FailureFile.h"
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -25,26 +26,24 @@ inline void CALLBACK drain(PTP_CALLBACK_INSTANCE,void*,PTP_WORK) noexcept {
     AcquireSRWLockExclusive(&drainLock);
     while(written<Limit&&events[written].ready.load()){
         const auto& e=events[written++];
-        FILE* file{};
-        if(!_wfopen_s(&file,path,L"a")){
-            std::fprintf(file,"[%llu] game pid=%lu %s reason=%s item=%llu count=%llu elapsedMs=%llu\n",
-                e.tick,GetCurrentProcessId(),e.feature,e.reason,e.item,e.count,e.elapsed);
-            if(written==Limit)std::fputs("Game failure log limit reached for this process\n",file);
-            std::fclose(file);
-        }
+        FailureFile::append(path,"[%llu] game pid=%lu %s reason=%s item=%llu count=%llu elapsedMs=%llu\r\n%s",
+            e.tick,GetCurrentProcessId(),e.feature,e.reason,e.item,e.count,e.elapsed,
+            written==Limit?"Game failure log limit reached for this process\r\n":"");
     }
     ReleaseSRWLockExclusive(&drainLock);
 }
 // Called from initial configuration or a live developer save, before events.
 // The worker and its storage live as long as the game hooks.
 inline void prepare(const wchar_t* name=L"DeusExHRVR-failures.log") noexcept {
-    if(!DiagnosticOptions::runtime||worker.load())return;
+    if((!DiagnosticOptions::failures&&!DiagnosticOptions::runtime)||worker.load())return;
     const auto n=GetFullPathNameW(name,MAX_PATH,path,nullptr);
     if(n&&n<MAX_PATH)worker=CreateThreadpoolWork(drain,nullptr,nullptr);
 }
+enum class Kind { Failure, Detail };
 inline void record(const char* feature,const char* reason,uint64_t item,uint64_t count,
-                   uint64_t now,uint64_t since) noexcept {
-    if(!DiagnosticOptions::runtime)return;
+                   uint64_t now,uint64_t since,Kind kind=Kind::Failure) noexcept {
+    const bool enabled=kind==Kind::Detail ? DiagnosticOptions::runtime.load() : DiagnosticOptions::failures.load();
+    if(!enabled)return;
     const auto job=worker.load();
     if(!job||issued.load()>=Limit)return;
     const unsigned i=issued.fetch_add(1);

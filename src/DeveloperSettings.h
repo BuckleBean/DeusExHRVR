@@ -29,7 +29,7 @@ inline constexpr Diagnostic Diagnostics[]={
  {L"SprintDirectionLog",L"Sprint direction",L"Records sprint direction decisions.\nUp to 1,500 lines."},
  {L"FirstPersonTakedownsLog",L"First-person takedowns",L"Requires experimental first-person takedowns.\nDoes not enable that experiment."},
  {L"BobTrace",L"Camera motion trace",L"Per-frame camera measurements.\nCan affect frame time; leave off for play."},
- {L"RuntimeDiagnosticLog",L"Runtime / controllers",L"Runtime and controller observations.\nGame and VR companion."},
+ {L"RuntimeDiagnosticLog",L"Runtime / controllers",L"Log runtime and\ncontroller details,\nfailed searches and\nrefusal counts."},
  {L"DisplayFollowLog",L"Display recovery",L"Records display replacement after focus loss.\nWaits for display changes."},
  {L"SoundTraceLog",L"Native sound trace",L"Records native sound events.\nAt most 20,000 lines; leave off for play."},
  {L"BodyDirectionArrow",L"Body direction arrow",L"Shows Jensen's facing.\nUp means aligned.\nNo logging required."},
@@ -43,16 +43,27 @@ inline constexpr Diagnostic Diagnostics[]={
  {L"WaterCleanupTrial",L"Water cleanup trial",L"Ask one old splash to finish under pressure.\nOne attempt per arm, this session only."},
  {L"ImpactCleanupTrial",L"Impact cleanup trial",L"Observe natural expiry, then stop one visual.\nOne attempt per arm, this session only."},
  {L"FullBodyLog",L"Full arms / body",L"Record joints, stretch and per-eye draws.\nUp to 2,400 samples. No visual changes."},
- {L"FrameTimingLog",L"Frame timing",L"Track camera and headset timing. No images.\nUp to 300,000 rows per process."}
+ {L"FrameTimingLog",L"Frame timing",L"Track camera and headset timing. No images.\nUp to 300,000 rows per process."},
+ {L"FeatureFailureLog",L"Feature failures",L"Log feature stops,\nblocked pages and\npicture failures.\nOn by default."}
 };
 inline constexpr unsigned Count=sizeof(Diagnostics)/sizeof(Diagnostics[0]);
 inline constexpr unsigned FullBodyLog=29;
 inline constexpr unsigned FrameTimingLog=30;
-static_assert(FullBodyLog==WaterEffects::Impact+1 && FrameTimingLog==FullBodyLog+1 && Count==FrameTimingLog+1 && Count<32);
+// Bit 31 in devHostAck is a timing error. This setting uses only the separate
+// configuration, request and active masks. The host reads the INI at exit.
+inline constexpr unsigned FeatureFailureLog=31;
+inline constexpr uint32_t FailureBit=1u<<FeatureFailureLog;
+static_assert(FullBodyLog==WaterEffects::Impact+1 && FrameTimingLog==FullBodyLog+1 &&
+              FeatureFailureLog==FrameTimingLog+1 && Count==FeatureFailureLog+1 && Count<=32);
+// Place Feature failures next to Runtime without changing any existing wire bit.
+inline constexpr unsigned MenuIndex(unsigned row){
+    if(row==17)return FeatureFailureLog;
+    return row>17&&row<=FeatureFailureLog?row-1:row;
+}
 inline constexpr unsigned AugLog=26;
 inline constexpr uint32_t AugLogBit=1u<<AugLog;
 inline constexpr uint32_t ArrowBit=1u<<19; // BodyDirectionArrow in Diagnostics
-inline constexpr uint32_t Mask=(1u<<Count)-1;
+inline constexpr uint32_t Mask=UINT32_MAX>>(32-Count);
 template<class Menu> const wchar_t* Status(const Menu& m,uint32_t bit){
     if(!m.devReady)return L"Connecting";
     if(m.devErrors&bit)return L"Error";
@@ -70,14 +81,14 @@ template<class Menu> const wchar_t* Status(const Menu& m,uint32_t bit){
     }
     if(m.devFull&bit)return L"Full";
     if(bit==1u<<21&&!(m.devConfigured&bit))return L"Via roomscale";
-    if(bit==1u<<16||bit==1u<<24)return L"Enabled";
+    if(bit==1u<<16||bit==1u<<24||bit==FailureBit)return L"Enabled";
     return m.devRecorded&bit?L"Recording":L"Armed";
 }
 inline std::mutex& FileMutex(){static std::mutex value;return value;}
 inline uint32_t Read(const wchar_t* path){
     uint32_t bits=0;
     for(unsigned i=0;i<Count;++i){
-        const bool fallback=i==WaterEffects::Guard&&WaterEffects::GuardDefault;
+        const bool fallback=i==FeatureFailureLog||(i==WaterEffects::Guard&&WaterEffects::GuardDefault);
         if(GetPrivateProfileIntW(L"VR",Diagnostics[i].key,fallback,path))bits|=1u<<i;
     }
     return bits;

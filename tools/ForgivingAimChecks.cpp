@@ -324,11 +324,13 @@ int wmain(int argc,wchar_t** argv) {
     if(argc!=2)return 2;
     {
         const auto path=std::filesystem::absolute(argv[1])/L"contact-failures.log";
-        {std::ofstream fresh(path);}
+        {std::ofstream fresh(path,std::ios::binary);fresh<<std::string(FailureFile::Limit+1,'x');}
+        DiagnosticOptions::failures=false;
+        FailureLog::prepare(path.c_str());
         unsigned faults=0;bool enabled=true;
         for(int i=0;i<3;++i)InteractionFailureLog::failed("silent",faults,enabled);
         Check(!enabled&&faults==3&&!FailureLog::issued,"E-5 off stays quiet without changing the shutdown");
-        DiagnosticOptions::runtime=true;FailureLog::prepare(path.c_str());
+        DiagnosticOptions::failures=true;DiagnosticOptions::runtime=true;FailureLog::prepare(path.c_str());
         if(!FailureLog::worker.load())return 1;
         faults=0;enabled=true;
         InteractionFailureLog::failed("world unavailable",faults,enabled);
@@ -339,6 +341,7 @@ int wmain(int argc,wchar_t** argv) {
         InteractionFailureLog::failed("query exception",faults,enabled);
         WaitForThreadpoolWorkCallbacks(FailureLog::worker.load(),FALSE);
         std::ifstream stream(path);std::string rows((std::istreambuf_iterator<char>(stream)),{});
+        Check(rows.starts_with("[")&&rows.size()<FailureFile::Limit,"oversize game log starts fresh");
         Check(!enabled&&faults==3&&FailureLog::written==4&&
             rows.find("world unavailable item=0 count=1")!=std::string::npos&&
             rows.find("shape allocation failed item=0 count=2")!=std::string::npos&&

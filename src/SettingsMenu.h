@@ -497,7 +497,7 @@ struct State {
                     else if(devTab==0){
                         if(DevPrevious.Has(x,y)){devPage=std::max(0,devPage-1);helpRow=0;}
                         else if(DevNext.Has(x,y)){devPage=std::min(int((DeveloperSettings::Count-1)/DevRows),devPage+1);helpRow=0;}
-                        else for(int i=0;i<DevRows;++i){int index=devPage*DevRows+i;if(index<int(DeveloperSettings::Count)&&MainRow(i).Has(x,y))devDraft^=1u<<index;}
+                        else for(int i=0;i<DevRows;++i){int index=devPage*DevRows+i;if(index<int(DeveloperSettings::Count)&&MainRow(i).Has(x,y))devDraft^=1u<<DeveloperSettings::MenuIndex(index);}
                     }else{
                         if(devHitOriginal&&(HitSoundMinus.Has(x,y)||HitSoundPlus.Has(x,y)))devHit=HitSoundPlus.Has(x,y)?HandHitSound::WireUp(devHit):HandHitSound::WireDown(devHit);
                         if(devObjectOriginal&&(ObjectSoundMinus.Has(x,y)||ObjectSoundPlus.Has(x,y)))devObject=ObjectSoundPlus.Has(x,y)?ObjectHitSound::WireUp(devObject):ObjectHitSound::WireDown(devObject);

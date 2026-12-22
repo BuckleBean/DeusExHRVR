@@ -3898,7 +3898,7 @@ void ForgivingBegin(void* self) {
             surfaceTrace.live.scale=scale;
         }
         unsigned count{};
-        const char* why;
+        const char* why="unknown";
         if(!ForgivingSearch(why,self,frame,havePalm[i]?palms[i]:nullptr,lists[i],count,
             tryCounter?&counters[i]:nullptr)) {
             forgivingSelector.Reset();
@@ -11186,6 +11186,7 @@ void Install() {
     }
     DiagnosticOptions::hands=GetPrivateProfileIntW(L"VR",L"HandDiagnosticLog",0,config)!=0;
     DiagnosticOptions::runtime=GetPrivateProfileIntW(L"VR",L"RuntimeDiagnosticLog",0,config)!=0;
+    DiagnosticOptions::failures=GetPrivateProfileIntW(L"VR",L"FeatureFailureLog",1,config)!=0;
     FailureLog::prepare();
     static_assert(DeveloperSettings::FrameTimingLog==FrameTiming::Index);
     FrameTiming::configure(GetPrivateProfileIntW(L"VR",L"FrameTimingLog",0,config)!=0);
@@ -12036,7 +12037,8 @@ void ApplyDiagnostics(unsigned changed,unsigned saved){
         if(!bobTrace&&bobFile){if(fclose(bobFile))LogState::error(15);bobFile=nullptr;}
     }
     set(16,DiagnosticOptions::runtime);
-    if(changed&(1u<<16))FailureLog::prepare();
+    set(DeveloperSettings::FeatureFailureLog,DiagnosticOptions::failures);
+    if(changed&((1u<<16)|DeveloperSettings::FailureBit))FailureLog::prepare();
     if(changed&(1u<<17))LogState::displayOverride=(saved&(1u<<17))!=0;
     set(18,SoundTraceRuntime::on,SoundTraceRuntime::ready);
     constexpr unsigned room=1u<<20,ladder=1u<<21;
@@ -12066,7 +12068,8 @@ unsigned ActiveDiagnostics(){
     unsigned mask=0;
     for(unsigned i=0;i<sizeof(enabled)/sizeof(enabled[0]);++i)if(enabled[i])mask|=1u<<i;
     return mask|SaveNotices::active()|WaterEffects::active()|(FullBodyTrace::enabled?FullBodyTrace::Bit:0u)|
-        (FrameTiming::requested.load()?FrameTiming::Bit:0u);
+        (FrameTiming::requested.load()?FrameTiming::Bit:0u)|
+        (DiagnosticOptions::failures&&FailureLog::worker.load()?DeveloperSettings::FailureBit:0u);
 }
 void SetBodyDirectionArrow(bool enabled) { bodyDirectionArrow=enabled; }
 void SetQuickBar(bool autoHide) {

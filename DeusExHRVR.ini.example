@@ -956,14 +956,12 @@ HandWeaponMotionLog=0
 TwoHandedWeaponsLog=0
 ; Native hit/takedown diagnostics for the active experimental path. Restart to apply.
 HandTakedownLog=0
-; Periodic controller status and native-pair transition observations.
-; Also log pickup capture shutdowns and world resets to DeusExHRVR-failures.log.
-; After a late opt-in, the next world reset can still explain a disabled pickup reader.
-; Include blocked pocket secretary reasons, even on the next pickup after enabling.
-; Count refused openings individually through 64 and then at each doubling.
-; Record each failed interaction search and the third failure disabling targeting.
-; Fatal companion transfer errors go to DeusExHRVR-host-exit.log with both process IDs.
-; Off by default. Save Runtime / controllers in Developer Tools to change live.
+; Rare shutdowns, blocked pages and picture failure/recovery go to DeusExHRVR-failures.log.
+; Fatal graphics exits go to DeusExHRVR-host-exit.log. Each file starts fresh at 256 KiB.
+; On by default. Save Feature failures in Developer Tools to change live.
+FeatureFailureLog=1
+; Periodic runtime/controller status, failed searches, pickup resets and refusal counts.
+; Off by default. Save Runtime / controllers to change live. Both switches are independent.
 RuntimeDiagnosticLog=0
 ; Developer-only live polling of hand INI settings. Normally read at startup.
 ; Does not affect live changes made through the VR settings menu.

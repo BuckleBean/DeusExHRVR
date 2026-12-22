@@ -29,7 +29,7 @@ public:
         if(disabled_&&firstReason_&&DiagnosticOptions::runtime){
             ++resets_;
             if(resets_<=8||(resets_&(resets_-1))==0)
-                FailureLog::record("pickup still disabled after world reset",firstReason_,epoch,resets_,GetTickCount64(),disabledAt_);
+                FailureLog::record("pickup still disabled after world reset",firstReason_,epoch,resets_,GetTickCount64(),disabledAt_,FailureLog::Kind::Detail);
         }
     }
     void disable(const char* reason){
@@ -38,7 +38,6 @@ public:
             // Retain only the static cause and time. A later opt-in can explain
             // an ongoing failure on the next reset without logging while off.
             firstReason_=reason;disabledAt_=GetTickCount64();
-            if(!DiagnosticOptions::runtime)return;
             FailureLog::record("pickup disabled until restart",reason,0,1,disabledAt_,disabledAt_);
         }
     }

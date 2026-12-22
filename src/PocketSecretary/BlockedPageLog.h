@@ -15,21 +15,22 @@ inline void blocked(uint64_t generation,const char* reason) noexcept {
     if(page)return;
     page=generation;since=GetTickCount64();
     for(size_t i=0;i+1<sizeof(firstCause)&&reason[i];++i)firstCause[i]=reason[i];
-    if(DiagnosticOptions::runtime){
+    if(DiagnosticOptions::failures){
         FailureLog::record("page Blocked until restart",firstCause,page,1,since,since);
         announced=true;
     }
 }
 inline void ready(bool loot,bool full) noexcept {
-    if(!DiagnosticOptions::runtime||!page||(requested&&!requested(loot)))return;
-    if(!announced){
+    if(!page||(requested&&!requested(loot)))return;
+    if(!announced&&DiagnosticOptions::failures){
         FailureLog::record("page still Blocked",firstCause,page,1,GetTickCount64(),since);
         announced=true;
     }
+    if(!DiagnosticOptions::runtime)return;
     // Leave room for other failure records even over many world resets.
     ++refused;
     if(refused>64&&(refused&(refused-1))!=0)return;
     FailureLog::record(refused>64?"page refusal total":"page opening refused",full?"Blocked and ready queue full":
-        loot?"Blocked loot pickup":"Blocked world pickup",page,refused,GetTickCount64(),since);
+        loot?"Blocked loot pickup":"Blocked world pickup",page,refused,GetTickCount64(),since,FailureLog::Kind::Detail);
 }
 }

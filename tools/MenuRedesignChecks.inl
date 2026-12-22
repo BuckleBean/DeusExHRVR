@@ -195,9 +195,15 @@
         click(Back);assert(ui.devExitConfirm);click(Back);assert(!ui.devExitConfirm&&ui.DevDirty());
         click(Discard);assert(!ui.DevDirty()&&ui.Dirty());click(Back);assert(!ui.developer&&ui.Dirty());
         click(Save);assert(ui.request==1&&ui.requestedResponse==draft&&!ui.requestedHitSound&&!ui.requestedObjectSound);
-        // All diagnostic pages, including the final single-row page, are reachable.
+        // All diagnostic pages, including the final two-row page, are reachable.
         gm.devAcknowledged=gm.devSaved=0;gm.devConfigured=0;open();click(DeveloperEntry);
-        for(unsigned i=0;i<DeveloperSettings::Count;++i){if(i&&i%DevRows==0)click(DevNext);click(MainRow(int(i%DevRows)));}
+        for(unsigned i=0;i<DeveloperSettings::Count;++i){
+            if(i&&i%DevRows==0)click(DevNext);
+            const auto before=ui.devDraft;click(MainRow(int(i%DevRows)));
+            if(i==16)assert((before^ui.devDraft)==(1u<<16));
+            if(i==17)assert((before^ui.devDraft)==DeveloperSettings::FailureBit);
+            if(i==18)assert((before^ui.devDraft)==(1u<<17));
+        }
         assert(ui.devDraft==DeveloperSettings::Mask);click(Save);assert(ui.devMask==DeveloperSettings::Mask);
         // Clamps, disabled features and inherited values below a menu's floor.
         gm.devEnabled=0;open();click(Tab(TabHands));click(HandHitRow);
@@ -217,6 +223,8 @@
         constexpr auto reserve=WaterEffects::GuardBit;
         constexpr auto trial=WaterEffects::TrialBits;
         static_assert(!(trial&(reserve|WaterEffects::TraceBit|DeveloperSettings::AugLogBit)));
+        assert(DeveloperSettings::Read(file.c_str())==(reserve|DeveloperSettings::FailureBit));
+        assert(DeveloperSettings::Save(file.wstring(),DeveloperSettings::FailureBit,0));
         assert(DeveloperSettings::Save(file.wstring(),trial,trial));
         assert(DeveloperSettings::Read(file.c_str())==(reserve|trial));
         assert(DeveloperSettings::Save(file.wstring(),trial,0));
@@ -229,7 +237,7 @@
         assert(DeveloperSettings::Save(file.wstring(),reserve,0));
         assert(GetPrivateProfileIntW(L"VR",L"WaterEffectReserve",99,file.c_str())==0);
         assert(DeveloperSettings::Read(file.c_str())==0);
-        printf("PASS absent keys enable only water reserve, traces toggle independently, explicit opt-out persists\n");
+        printf("PASS absent keys enable water reserve and failure records, traces independent, explicit opt-out persists\n");
         assert(DeveloperSettings::Save(file.wstring(),1u<<10,1u<<10,25,15));
         assert(DeveloperSettings::Read(file.c_str())==(1u<<10));
         constexpr uint32_t arrow=DeveloperSettings::ArrowBit;
@@ -258,7 +266,7 @@
         assert(GetPrivateProfileIntW(L"VR",L"HandHitSoundVolume",0,file.c_str())==250);
         std::ifstream f(file,std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(f)),{});
         assert(bytes.starts_with("; preserve comment")&&bytes.find("UnknownSetting=preserve")!=std::string::npos&&bytes.find("RightA=X")!=std::string::npos);
-        assert(!DeveloperSettings::Save(file.wstring(),1u<<31,0));
+        assert(!DeveloperSettings::Save(file.wstring(),0,0,0,101));
         assert(!DeveloperSettings::Save(file.wstring(),0,0,2));
         assert(!DeveloperSettings::Save((out/L"no-such-parent"/L"developer.ini").wstring(),1,1));
         printf("PASS developer persistence: allow-list, separate sound keys, unrelated configuration retained, invalid values and failed writes rejected\n");

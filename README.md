@@ -37,7 +37,7 @@ The VR settings panel has five tabs: **Movement**, **Controls**, **Combat**, **V
 - **Physical crouching** is optional (`PhysicalCrouch=0` by default). Start upright. Lower your headset about 35 cm to crouch, then rise to within 18 cm of your starting height to stand when there is room. Your view follows your headset throughout the movement. The ceiling guard still applies in low passages. While physically crouched, Sprint and extra crouch presses are ignored. Release those controls before using them again after standing. If you crouch with the button first, deeper bends move your view less to keep it above the floor. Physical walking can stay off.
 - If a feature was disabled at startup, the menu marks options that need **Restart Game** to enable them. Inactive options keep their saved values.
 
-**Developer tools (hidden by default):** set `DeveloperMenu=1` under `[VR]` and restart to reveal **DEV** in VR Settings. The separate panel has 22 switches including the facing arrow, Roomscale and Ladder interactions. Save applies changes during play. Select a row to see its current status, saved preference and draft. Armed waits for data, Recording indicates activity, Full means the session limit was reached, and Unavailable means the required feature or underlying observer is missing. Roomscale also requests the ladder stream. To stop both, switch both off. Each keeps a current log and a rotated .previous.log for long sessions. Save both before starting another game. Sound tuning uses the existing live setters after a successful save. Developer saves do not apply unfinished player edits, and hiding the panel does not reset sound tuning or logs. Set `DeveloperMenu=0` to hide it again; this is not a master logging switch. Optional visual styling: `MenuTranslucency=1` enables a restrained translucent shell, keeping controls, text and confirmations opaque. It defaults to `0` pending headset checks for native-cursor overlap, motion and readability. `NativeMenuCursor=1` (default) uses the game's own menu arrow. If `DeusExHRVR-menu.cursor` is not beside the game INI, the companion reads the arrow from the player's own installed game files (`BIGFILE.000`) at startup and saves it there; nothing is downloaded and the mod bundles no game artwork. `NativeMenuCursorExtract=0` turns that automatic step off (an existing cursor file is still used). If extraction fails, the log says why and the built-in arrow is used; an invalid cursor file also falls back to the built-in arrow (delete it and restart the companion to make a new one). `NativeMenuCursor=0` always uses the built-in arrow. `MenuCursorSuppression=1` opts into the native cursor override (default `0`; restart game and companion). It preserves the game's visibility requests while the focused VR Settings panel is open, and releases the override on close, focus loss or stale companion input. With `MenuCursorSuppression=1`, translucency also requires a matching acknowledgment for the displayed game frame, otherwise the panel stays opaque; with it off, `MenuTranslucency=1` alone makes the panel translucent and the game's own cursor may show through. The moving opaque pointer patch has been removed. This native integration is not yet headset tested. Cursor-artwork and translucency settings require a companion restart. From a source checkout (the `tools` folder is not in the release package), the same file can be made by hand with `python tools/extract_menu_cursor.py GAME_DIRECTORY GAME_DIRECTORY/DeusExHRVR-menu.cursor`; the tool only reads the installed game and writes the named new file. Cursor scale and tip alignment still need headset validation.
+**Developer tools (hidden by default):** set `DeveloperMenu=1` under `[VR]` and restart to reveal **DEV** in VR Settings. The separate panel has 32 switches including the facing arrow, Roomscale and Ladder interactions. Save applies changes during play. Select a row to see its current status, saved preference and draft. Armed waits for data, Recording indicates activity, Full means the session limit was reached, and Unavailable means the required feature or underlying observer is missing. Roomscale also requests the ladder stream. To stop both, switch both off. Each keeps a current log and a rotated .previous.log for long sessions. Save both before starting another game. Sound tuning uses the existing live setters after a successful save. Developer saves do not apply unfinished player edits, and hiding the panel does not reset sound tuning or logs. Set `DeveloperMenu=0` to hide it again; this is not a master logging switch. Optional visual styling: `MenuTranslucency=1` enables a restrained translucent shell, keeping controls, text and confirmations opaque. It defaults to `0` pending headset checks for native-cursor overlap, motion and readability. `NativeMenuCursor=1` (default) uses the game's own menu arrow. If `DeusExHRVR-menu.cursor` is not beside the game INI, the companion reads the arrow from the player's own installed game files (`BIGFILE.000`) at startup and saves it there; nothing is downloaded and the mod bundles no game artwork. `NativeMenuCursorExtract=0` turns that automatic step off (an existing cursor file is still used). If extraction fails, the log says why and the built-in arrow is used; an invalid cursor file also falls back to the built-in arrow (delete it and restart the companion to make a new one). `NativeMenuCursor=0` always uses the built-in arrow. `MenuCursorSuppression=1` opts into the native cursor override (default `0`; restart game and companion). It preserves the game's visibility requests while the focused VR Settings panel is open, and releases the override on close, focus loss or stale companion input. With `MenuCursorSuppression=1`, translucency also requires a matching acknowledgment for the displayed game frame, otherwise the panel stays opaque; with it off, `MenuTranslucency=1` alone makes the panel translucent and the game's own cursor may show through. The moving opaque pointer patch has been removed. This native integration is not yet headset tested. Cursor-artwork and translucency settings require a companion restart. From a source checkout (the `tools` folder is not in the release package), the same file can be made by hand with `python tools/extract_menu_cursor.py GAME_DIRECTORY GAME_DIRECTORY/DeusExHRVR-menu.cursor`; the tool only reads the installed game and writes the named new file. Cursor scale and tip alignment still need headset validation.
 
 
 Version 0.6.0 turns snap turning with the game's own look angle instead of injected mouse movement, which is what made it feel unlike smooth turning; adds a **Gentler** walking response beside Normal and Gentle; and offers the **conversation camera** in the settings panel, which holds the view at Jensen's own eyes during a conversation — experimental, off by default, and its camera behaviour is unverified. Jensen's fingers now close gently while Interact is held with an empty hand, and the installed configuration enables that. Version 0.5.1 built out that panel. It adds a **Recenter** action with a three-second countdown you can cancel, **world scale** you can change while playing — *Save & Back* applies it when tracked gameplay resumes, with a reset button — a **Gentle** walking response that softens partial stick deflection without touching direction or full-speed input, a choice of what **interaction aiming** follows, and a one-press return to the **default gameplay bindings**. The panel itself is now centered, with a shared layout and native-styled presentation across its pages. Version 0.5.0 added an **in-game VR settings panel**, opened from a VR Settings button beside Options on the title and pause screens — no controller chord to learn. From it you can set the turn style and snap angle, choose whether walking follows your head or either hand, and remap the controller buttons, all without editing a file or restarting. **`MovementDirection=LeftController` walks where your left hand points**, which leaves your weapon hand free to aim. The panel also brings mouse-style pointing to the game's own menus. Version 0.4.0 drew Jensen's hands at your controllers, with no calibration required, and added three options that take the VR view from your aiming input rather than the game's animated camera — the motion that made this game hard to play in VR — plus Carnuntum's fix for guns vanishing when equipped during a level load, the HRDCfix stutter fix, and an optional fixed conversation camera, shipped off. Version 0.3.0 added per-weapon grip calibration, the SteamVR OpenXR sRGB compatibility fix, controller menu chords, and the immersive sniper scope, now on by default. The imported Luma lighting/color work remains experimental and disabled by default; its compiled shaders are not in the release package. XeGTAO is disabled following headset flicker and performance regressions. Walking around your play space moves your view and hands; whether Jensen's in-game position and collision follow it has not been established.
@@ -597,7 +597,7 @@ Normal play does not collect the retired walking-response diagnostics or run the
 hand-settings polling worker. Hand settings in the INI are read at startup;
 changes through the VR settings menu still apply live.
 
-For a specific investigation, enable the relevant `[VR]` key and restart:
+For a specific investigation, set the relevant `[VR]` key before launch.
 `InteractionDiagnosticLog=1` for targeting probes, `HandDiagnosticLog=1` for hand
 mesh/draw/muzzle observations and wheel frame counts, `RuntimeDiagnosticLog=1` for periodic runtime and
 controller status, or `HandConfigLiveReload=1` to poll hand INI settings while
@@ -605,31 +605,33 @@ running. Each defaults to 0. `HandWeaponMotionLog` remains separately opt-in.
 `MovementResponseLog` is retired and has no effect. Rendering, hand validation,
 calibration, startup/error messages and explicitly requested captures remain.
 
-**Failure diagnostics** use `[VR] RuntimeDiagnosticLog=1`. The default is `0` (off).
-In Developer Tools, change **Runtime / controllers** and save to switch recording
-on or off during play. This also controls the periodic status messages above.
-If pickup capture shuts down, `DeusExHRVR-failures.log` records the first reason,
-the game process and the time in milliseconds since Windows started. World resets
-that leave it off include elapsed time since shutdown and a running count.
-If you turn logging on later, the next world reset can still report the cause.
-While logging is off, the game keeps that label and time in memory only.
-A blocked pocket secretary records which identity or lifetime check failed.
-If logging starts after the block, the next confirmed pickup that cannot
-open reports the original reason. While enabled, the log shows the page number,
-elapsed time and running count for the first 64 refusals, then at 128, 256
-and each doubling. This leaves room for other failures.
-Once the pickup queue fills, further openings may never reach that check.
-The same log records the reason for each failed interaction search and when
-the third failure turns contact targeting off until restart. An empty search
-is normal. This replaces the single shutdown line in the camera log.
-The game writes these records in the background, up to 256 per launch. No message
-text is included. A log cannot restore a disabled feature.
+**Feature failures** is on by default. To stop these records, set
+`FeatureFailureLog=0` under `[VR]` or turn off **Feature failures** in
+**Developer Tools > Diagnostics** and save. It sits below **Runtime / controllers**.
+Both switches apply on Save. They work independently.
 
-With `RuntimeDiagnosticLog=1`, a graphics failure that ends the companion's
-transfer loop adds a line to `DeusExHRVR-host-exit.log`. It identifies the
-companion and game processes, texture generation, failed step and any error
-code. The companion reads the saved switch at the failure, even before VR
-starts. A normal game exit or a wait for the next frame adds no line.
+- `DeusExHRVR-failures.log` records the first reason pickup capture stops, a pocket
+  secretary gets blocked, or a third failed interaction search disables contact
+  targeting. An empty search is normal. If you enable this setting after a page
+  was blocked, the next confirmed pickup that cannot open can report the cause.
+  The log also records the first failure to share a picture and when the game
+  next delivers a pair of frames. That line alone cannot confirm what the headset
+  displayed.
+- `DeusExHRVR-host-exit.log` records a graphics error that ends the companion's
+  transfer loop. It includes both process IDs, the texture generation, the failed
+  step and any error code. The companion reads the saved switch at the failure,
+  even before VR starts. A normal exit or a wait for a new frame adds no line.
+
+**Runtime / controllers** (`RuntimeDiagnosticLog=0` by default) adds individual
+failed searches, world resets while pickup capture remains disabled, and counts
+of refused pages to the game log. A reset can explain an earlier shutdown even
+if you enabled detailed logging later. Refusals are counted individually through
+64 and then at each doubling. A full pickup queue can prevent later attempts
+from reaching this check. Set both switches to `0` to stop both kinds of records.
+
+Each file starts fresh before a new entry would take it past 256 KiB. The game
+writes in the background, up to 256 events per launch. Neither file includes
+message text. Recording a failure does not restore a disabled feature.
 
 **Hand poses / rendering** in the developer settings also controls `HandDiagnosticLog` on Save.
 While enabled, the companion summarizes frames before and during each weapon wheel hold in

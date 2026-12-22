@@ -6,7 +6,7 @@
 #include <iostream>
 #include <limits>
 namespace B=FullBodyTrace;
-static_assert(sizeof(void*)==4 && B::Index==29 && DeveloperSettings::FrameTimingLog==30 && DeveloperSettings::Count==31);
+static_assert(sizeof(void*)==4 && B::Index==29 && DeveloperSettings::FrameTimingLog==30 && DeveloperSettings::FeatureFailureLog==31 && DeveloperSettings::Count==32);
 static uint32_t ptr(const void* p){return uint32_t(uintptr_t(p));}
 struct Fixture {
     unsigned char raw[223][64]{};

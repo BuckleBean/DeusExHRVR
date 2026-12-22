@@ -31,7 +31,7 @@
         assert(EngineCamera::hitSound==25&&EngineCamera::objectSound==15&&GamepadBridge::snapDegrees==before);
         assert(GetPrivateProfileIntW(L"VR",L"ScopeGestureLog",0,path.c_str())==1);
         EngineCamera::hitSound=30;dev(2);assert(EngineCamera::hitSound==30); // no duplicate application
-        m.devMask=1u<<31;dev(3);assert(m.devResult==2&&m.devSaved==2);
+        m.devObjectSound=101;dev(3);assert(m.devResult==2&&m.devSaved==2);m.devObjectSound=0;
         m.devMask=1;m.devValues=0;m.devHitSound=2;dev(4);assert(m.devResult==2);
         m.devHitSound=0;m.devObjectSound=0;dev(5,0);assert(m.devResult==2);
         m.devRequest=6;m.hostTick=1;GamepadBridge::MenuTick(2);assert(m.devAcknowledged==5);
@@ -46,6 +46,20 @@
         m.devValues=0;dev(10);waitDev();
         assert(m.devSaved==10&&!(m.devConfigured&augLog)&&!(m.devActive&augLog));
         assert(GetPrivateProfileIntW(L"VR",L"AugGestureLog",1,path.c_str())==0);
+        constexpr auto failures=DeveloperSettings::FailureBit;
+        assert(m.devConfigured&failures);
+        m.devMask=failures;m.devValues=0;dev(11);waitDev();
+        assert(m.devSaved==11&&!(m.devConfigured&failures)&&!(m.devActive&failures));
+        assert(GetPrivateProfileIntW(L"VR",L"FeatureFailureLog",99,path.c_str())==0);
+        m.devValues=failures;dev(12);waitDev();
+        assert(m.devSaved==12&&(m.devConfigured&failures)&&(m.devActive&failures)&&!(m.devActive&runtime));
+        assert(GetPrivateProfileIntW(L"VR",L"FeatureFailureLog",99,path.c_str())==1);
+        std::ifstream savedIni(path,std::ios::binary);std::string first;std::getline(savedIni,first);
+        assert(first.starts_with("[VR]"));
+        live=m;live.devHostAck=1u<<31;live.devActive|=1u<<DeveloperSettings::FrameTimingLog;
+        assert(!wcscmp(DeveloperSettings::Status(live,failures),L"Enabled"));
+        assert(!wcscmp(DeveloperSettings::Status(live,1u<<DeveloperSettings::FrameTimingLog),L"Host stopped"));
+        puts("PASS Feature failures defaults on, saves off/on live, independent of runtime and timing, BOM-free [VR]");
         printf("PASS Aug gesture logging defaults off and switches on and off on Save\n");
         printf("PASS developer bridge: opt-in gate, independent mailbox, async save/retry, stale/refused requests, sound applied only after persistence\n");
     }

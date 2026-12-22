@@ -1,5 +1,5 @@
 #pragma once
-#include <windows.h>
+#include "FailureFile.h"
 #include <cstdio>
 
 namespace HostFailureLog {
@@ -21,14 +21,11 @@ struct Reporter {
         // Read only at a fatal exit, including changes saved during play.
         wchar_t path[MAX_PATH]{};
         const auto n=GetFullPathNameW(ini,MAX_PATH,path,nullptr);
-        if(!n||n>=MAX_PATH||!GetPrivateProfileIntW(L"VR",L"RuntimeDiagnosticLog",0,path))return;
-        FILE* file{};
-        if(_wfopen_s(&file,log,L"a"))return;
+        if(!n||n>=MAX_PATH||!GetPrivateProfileIntW(L"VR",L"FeatureFailureLog",1,path))return;
         char code[40]{};
         if(status!=S_OK)std::snprintf(code,sizeof(code)," status=0x%08lX",static_cast<unsigned long>(status));
-        std::fprintf(file,"[%llu] companion exit pid=%lu gamePid=%lu generation=%ld reason=%s%s\n",
+        FailureFile::append(log,"[%llu] companion exit pid=%lu gamePid=%lu generation=%ld reason=%s%s\r\n",
             GetTickCount64(),GetCurrentProcessId(),gamePid,generation,reason,code);
-        std::fclose(file);
     }
 };
 }
