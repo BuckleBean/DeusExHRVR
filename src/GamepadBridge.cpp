@@ -860,7 +860,6 @@ DWORD WINAPI SetHook(DWORD index,XINPUT_VIBRATION* vibration) {
     DWORD result=originalSet(index,vibration);
     if(index || !vibration || result==ERROR_SUCCESS)return result;
     std::lock_guard lock(guard);
-    pendingSaveTicket=0;imageSequence=0;imagePending={};
     return connected && enabled && channel?ERROR_SUCCESS:result; // Native rumble has no haptic mapping yet.
 }
 void Install() {
@@ -928,6 +927,8 @@ DeveloperSettings::Writer& DeveloperWriter(){static auto* w=new DeveloperSetting
 }
 void SetChannel(Transport::Header* header) {
     std::lock_guard lock(guard);
+    // Only a mapping change detaches this menu from its pending writer job.
+    if(channel!=header){pendingSaveTicket=0;imageSequence=0;imagePending={};}
     NativeMenuPointer::Update({},false,GetTickCount64());
     DeviceSurface::engage({},false);
     KeypadTouch::gesture={};

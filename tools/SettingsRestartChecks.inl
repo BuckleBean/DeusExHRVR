@@ -1,12 +1,13 @@
 // A fresh mapping may reuse a UI sequence while the same game-side writer
 // still holds the previous host's completion, or even its in-flight write.
+static DWORD WINAPI MissingVibrationPad(DWORD,XINPUT_VIBRATION*){return ERROR_DEVICE_NOT_CONNECTED;}
 static bool CheckSettingsRestart(const std::filesystem::path& dir){
     const auto path=std::filesystem::absolute(dir/L"restart-test.ini");
     {std::ofstream f(path);f<<"[VR]\nSnapTurn=1\nSnapTurnDegrees=30\nSnapTurnMouseCounts=300\n";}
     const auto missing=path.parent_path()/L"restart-missing"/L"absent.ini";
     Transport::Header host{};
     auto& m=host.menu;
-    auto begin=[&](unsigned id,float angle,bool writable){
+    auto begin=[&](unsigned id,float angle,bool writable,bool editPages=false){
         GamepadBridge::SetChannel(nullptr);
         host.menu={};
         GamepadBridge::SetChannel(&host);
@@ -16,6 +17,7 @@ static bool CheckSettingsRestart(const std::filesystem::path& dir){
         m.blocked=1;m.hostTick=GetTickCount64();m.request=id;
         m.requestedDegrees=angle;m.requestedSnap=1;m.requestedWorldScale=300;
         m.requestedInteraction=m.interaction;m.requestedMovement=m.movement;
+        if(editPages){m.requestedPages=m.pages;m.requestedPages.flags^=PlayerPages::bit(PlayerPages::InHand);}
         GamepadBridge::MenuTick(2);
         return m.acknowledged==id&&m.result==1&&m.saved!=id;
     };
@@ -63,5 +65,27 @@ static bool CheckSettingsRestart(const std::filesystem::path& dir){
     for(unsigned i=0;i<400&&disk()!=30;++i)Sleep(10);
     const bool exitSafe=detached&&m.saved!=3&&disk()==30;
     printf("%s SI-03 detached at 80ms pending=%d no early saved report=%d\n",exitSafe?"PASS":"FAIL",last,detached);
-    return success&&failure&&flight&&exitSafe;
+    // A missing physical controller is normal in VR. A failed vibration
+    // passthrough must not detach a live menu or discard pending page edits.
+    const auto original=GamepadBridge::originalSet;
+    GamepadBridge::originalSet=MissingVibrationPad;
+    bool vibration=true;
+    for(bool writable:{true,false}){
+        GamepadBridge::playerPages=PlayerPages::Read(path.c_str());
+        const auto pagesBefore=GamepadBridge::playerPages;
+        const bool accepted=begin(7,45,writable,true);
+        XINPUT_VIBRATION motors{100,200};
+        GamepadBridge::SetHook(0,&motors);
+        const int result=wait();
+        const bool published=GamepadBridge::playerPages==m.requestedPages;
+        const bool ok=accepted&&result==(writable?0:3)&&(m.saved==7)==writable&&published==writable&&
+            (writable?disk()==45&&PlayerPages::Read(path.c_str())==m.requestedPages:
+                GamepadBridge::playerPages==pagesBefore);
+        printf("%s SI-03 rumble disconnected writable=%d result=%d saved=%u pageApplied=%d\n",
+            ok?"PASS":"FAIL",writable,result,m.saved,published);
+        vibration&=ok;
+    }
+    GamepadBridge::originalSet=original;
+    GamepadBridge::SetChannel(nullptr);
+    return success&&failure&&flight&&exitSafe&&vibration;
 }
