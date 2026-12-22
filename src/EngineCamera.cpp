@@ -107,6 +107,7 @@
 #include "BodyRender.h"
 #include "InteractionCurl.h"
 #include "KeypadTouch.h"
+#include "ShopPanel.h"
 #include "GamepadBridge.h"
 #include "MuzzleQueryDiagnostic.h"
 #include "HandWeaponMotionDiagnostic.h"
@@ -6358,6 +6359,7 @@ void EndDeviceViewLocked(){
     KeypadTouch::enabled=false;
     KeypadTouch::hackEnabled=false;
     KeypadTouch::boardEnabled=KeypadTouch::panelEnabled=DeviceSurface::computerTouch=false;
+    KeypadTouch::mailScroll=KeypadTouch::boardDrag=KeypadTouch::computerStop=false;
     if(DeviceTrace::live())DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1]);
     if(DiagnosticOptions::hands){
         FILE* f{};
@@ -6408,6 +6410,9 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             KeypadTouch::boardEnabled=touch&&GetPrivateProfileIntW(L"VR",L"DeviceBoardTouch",1,path);
             DeviceSurface::computerTouch=touch&&GetPrivateProfileIntW(L"VR",L"DeviceComputerTouch",1,path);
             KeypadTouch::panelEnabled=touch&&GetPrivateProfileIntW(L"VR",L"DevicePanelTouch",1,path);
+            KeypadTouch::mailScroll=DeviceSurface::computerTouch&&GetPrivateProfileIntW(L"VR",L"DeviceMailScroll",1,path);
+            KeypadTouch::boardDrag=KeypadTouch::boardEnabled&&GetPrivateProfileIntW(L"VR",L"DeviceBoardDrag",1,path);
+            KeypadTouch::computerStop=DeviceSurface::computerTouch&&GetPrivateProfileIntW(L"VR",L"DeviceComputerGlass",1,path);
             KeypadTouch::deviceHaptics=touch&&GetPrivateProfileIntW(L"VR",L"DeviceTouchHaptics",1,path);
             KeypadTouch::shortLift=GetPrivateProfileIntW(L"VR",L"DeviceShortLift",1,path)!=0;
             KeypadTouch::earlyPoint=GetPrivateProfileIntW(L"VR",L"DeviceEarlyPoint",1,path)!=0;
@@ -10586,7 +10591,19 @@ void* screenOriginals[screenHookCount]{};
 void __cdecl NoteScreen(int index,void* self) {
     bool open=index%2==0;
     if(index>=8){
-        DeviceScreen::session.movie(DeviceScreen::Page((index-8)/2),open,self);
+        const auto page=DeviceScreen::Page((index-8)/2);
+        if(page==DeviceScreen::Page::Shop&&open&&self){
+            wchar_t path[MAX_PATH]{};
+            const auto size=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,path,nullptr);
+            ShopPanel::enabled=false;
+            if(deviceHooksReady&&size&&size<MAX_PATH){
+                ShopPanel::early=GetPrivateProfileIntW(L"VR",L"DeviceEarlyPoint",1,path)!=0;
+                ShopPanel::shortLift=GetPrivateProfileIntW(L"VR",L"DeviceShortLift",1,path)!=0;
+                ShopPanel::haptics=GetPrivateProfileIntW(L"VR",L"DeviceTouchHaptics",1,path)!=0;
+                ShopPanel::enabled=GetPrivateProfileIntW(L"VR",L"DeviceShopTouch",1,path)!=0;
+            }
+        }
+        DeviceScreen::session.movie(page,open,self);
         DeviceStatus::event(DeviceStatus::Page,unsigned(frameId.load()),0,unsigned((index-8)/2),open);
         if(DeviceTrace::live())DeviceTrace::page(DeviceScreen::session.serial.load(),(index-8)/2,open,self,DeviceTrace::owners());
         return;
@@ -11426,6 +11443,7 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     if(effectsCapture){SaveEffects(frame);effectCount=0;shaderTrace.End();}effectsCapture=capture;
     if(capture)shaderTrace.Begin(frame+1);
     auto completed=pairInfo;pairInfo={};
+    completed.coverState|=ShopPanel::stamp(screenReasons,completed,gameMenuOpen||wheelOpen||readerOpen||titleMenuActive);
     completed.coverState|=Transport::ApartmentPicture(titleMenuActive,screenReasons,completed.mode,
         completed.eyeMask,gameMenuOpen||wheelOpen||readerOpen);
     if(SlowFrame::live())SlowFrame::sourceCamera=completed.mode==1&&completed.eyeMask==3?SlowFrame::pairCamera:0;

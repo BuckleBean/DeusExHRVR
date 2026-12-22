@@ -12,6 +12,7 @@ using DeviceSurface::Sample;
 using CameraMath::Matrix;
 inline std::atomic<bool> enabled{},haptics{},hackEnabled{};
 inline std::atomic<bool> boardEnabled{},panelEnabled{},deviceHaptics{};
+inline std::atomic<bool> mailScroll{},boardDrag{},computerStop{};
 inline std::atomic<bool> shortLift{true};
 inline std::atomic<bool> earlyPoint{true};
 inline constexpr float inch=.0254f;
@@ -93,7 +94,7 @@ struct Tip {
         return hit.valid()&&(full||(hit.x>=.06f&&hit.x<=.94f&&hit.y>=.20f));
     }
 };
-struct Frame {Source source{};uint64_t tick{};Tip tips[2]{};};
+struct Frame {Source source{};uint64_t tick{};Tip tips[2]{};float scale{316.f};};
 inline Frame latest; // guarded with DeviceSurface::guard
 
 // Work in world coordinates after the handedness mirror, like the skin.
@@ -143,6 +144,20 @@ inline Tip point(const Source& s,Matrix* palette,unsigned count,const Interactio
     }
     return tip;
 }
+// Take up shallow overshoot as a rigid motion, never a stretched finger.
+// Keep raw tracking for taps, drag and lift. Fade out on deep pass-through.
+inline void stopAtGlass(const Source& s,const Tip& tip,Matrix* palette,unsigned palm,float scale){
+    if(!computerStop||!DeviceSurface::computer(s.resource)||!tip.hit.valid()||
+       !(tip.depth<0&&tip.depth>-.065f&&scale>0&&std::isfinite(scale)))return;
+    const auto u=s.axes+4,v=s.axes+8;
+    const float normal[]={u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};
+    const auto length=std::sqrt(DeviceSurface::dot(normal,normal));
+    if(!(length>0&&std::isfinite(length)))return;
+    const float edge=std::min({tip.hit.x,1-tip.hit.x,tip.hit.y,1-tip.hit.y});
+    const float lift=std::min({-tip.depth,.018f,.065f+tip.depth,.45f*edge})*scale/length;
+    for(unsigned bone=palm-1;bone<=palm+15;++bone)
+        for(int j=0;j<3;++j)palette[bone].m[12+j]+=lift*normal[j];
+}
 inline void pose(unsigned tag,uint64_t tick,unsigned tracked,float scale,Matrix* palette,unsigned count,
                  const InteractionCurl::Definition& right,const InteractionCurl::Definition& left){
     const auto now=GetTickCount64();
@@ -153,22 +168,27 @@ inline void pose(unsigned tag,uint64_t tick,unsigned tracked,float scale,Matrix*
         std::lock_guard lock(DeviceSurface::guard);
         if(card.live(s,now))target=card.target;
     }
-    Frame frame{s,tick};
+    Frame frame{s,tick};frame.scale=scale;
     if(tracked&Transport::HeadTracked){
         if(tracked&Transport::RightTracked)frame.tips[0]=point(s,palette,count,right,false,scale,target);
         if(tracked&Transport::LeftTracked)frame.tips[1]=point(s,palette,count,left,true,scale,target);
+        stopAtGlass(s,frame.tips[0],palette,right.palm,scale);
+        stopAtGlass(s,frame.tips[1],palette,left.palm,scale);
     }
     std::lock_guard lock(DeviceSurface::guard);
     if(DeviceSurface::same(s,DeviceSurface::page))latest=frame;
 }
 
-struct Action {Sample sample{};int hand{-1};bool down{},clearHack{};};
+struct Action {Sample sample{};int hand{-1};bool down{},clearHack{};int wheel{};};
 struct State {
     Source source{};
     Tip last[2]{};
     bool armed[2]{},yielded[2]{},tapped[2]{};
     int owner{-1};
-    enum Phase {Hover,Waiting,Release} phase{};
+    enum Phase {Hover,Waiting,Release,Mail,Scrolling,BoardHold} phase{};
+    float scrollY{};
+    bool moved{};
+    bool holding()const{return phase==BoardHold||phase==Release;}
     Sample pinned{};
     uint64_t tick{},nearTick{};
     bool reserved()const{return nearTick!=0;}
@@ -220,15 +240,59 @@ struct State {
         }
         if(!allow||!reserved()){phase=Hover;owner=-1;return {};}
         if(phase!=Hover){
-            // Hold the crossing position through button-up. A click can only
-            // follow an actual native query at these exact coordinates.
+            // Retain the start point until the game has sampled it. Only the
+            // board's native held-drag handler follows subsequent positions.
             if(!DeviceSurface::recent(pinned.tick,now)||!f.tips[owner].hit.valid()||
                pinned.hack!=f.tips[owner].hack){
                 phase=Hover;owner=-1;return {};
             }
             if(phase==Release){phase=Hover;return {pinned,owner,false};}
+            const auto& tip=f.tips[owner];
+            const auto& hit=tip.hit;
+            const bool lifted=tip.depth>=std::min(.005f,repeat);
+            if(phase==BoardHold){
+                // The game's 1580 x 870 canvas interprets a release within
+                // ten pixels of the press as Select. Filter tremor before pan.
+                const float dx=(hit.x-pinned.hit.x)*1580,dy=(hit.y-pinned.hit.y)*870;
+                if(lifted||!boardDrag||std::abs(dx)>240||std::abs(dy)>240){
+                    phase=Hover;return {pinned,owner,false};
+                }
+                if(std::max(std::abs(dx),std::abs(dy))>13)moved=true;
+                if(moved)pinned.hit=hit;
+                pinned.tick=tick;
+                return {pinned,owner,true};
+            }
+            if(phase==Waiting&&delivered&&source.resource==9582&&mailScroll){
+                phase=Mail;scrollY=pinned.hit.y;
+            }
+            if(phase==Mail||phase==Scrolling){
+                if(!mailScroll||!(f.scale>0&&std::isfinite(f.scale))){phase=Hover;return {};}
+                // Keep wheel events over the original list or reading pane.
+                // A swipe must never select the row underneath on release.
+                const float dx=(hit.x-pinned.hit.x)*2*source.axes[7]/f.scale;
+                const float dy=(hit.y-scrollY)*2*source.axes[11]/f.scale;
+                constexpr float stride=.5f*inch;
+                if(phase==Mail&&std::abs(dx)>stride&&std::abs(dx)>std::abs(dy)){
+                    phase=Hover;return {};
+                }
+                if(!delivered)return {pinned,owner,false};
+                pinned.tick=tick;
+                if(phase==Mail&&std::abs(dy)>=stride)phase=Scrolling;
+                if(phase==Scrolling){
+                    int wheel=0;
+                    if(lifted){phase=Hover;tapped[owner]=true;if(tip.depth>=repeat)armed[owner]=true;}
+                    else if(std::abs(dy)>=stride){
+                        // Moving the paper up reveals lower lines (wheel down).
+                        wheel=dy>0?1:-1;
+                        scrollY+=wheel*stride*f.scale/(2*source.axes[11]);
+                    }
+                    return {pinned,owner,false,false,wheel};
+                }
+                if(!lifted)return {pinned,owner,false};
+            }
             if(delivered){
-                phase=Release;
+                phase=source.kind==DeviceSurface::Kind::Board&&boardDrag&&!lifted?BoardHold:Release;
+                moved=false;
                 // The hand can already be lifting when the query arrives.
                 if(f.tips[owner].keys(full)&&f.tips[owner].depth<=.08f){
                     tapped[owner]=true;

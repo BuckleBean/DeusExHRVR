@@ -3,6 +3,9 @@
 ; you install, and it is the configuration the mod is tested with. If you
 ; already had a DeusExHRVR.ini, the installer leaves it exactly as it is and
 ; never touches it again.
+; Apartment rendering on first install. Existing profiles keep their settings.
+MainMenuApartmentResolution=100
+MainMenuApartmentMSAA=2
 WaterEffectReserve=1
 WaterCleanupLog=0
 QuickSaveCleanup=1

@@ -21,6 +21,7 @@
 #include "DeviceScreen.h"
 #include "DeviceSurface.h"
 #include "KeypadTouch.h"
+#include "ShopPanel.h"
 #include "DeviceTrace.h"
 #include "ThrowAim.h"
 #include "HandHitSound.h"
@@ -960,12 +961,14 @@ void SetChannel(Transport::Header* header) {
     channel=header;latest={};connected=false;menuBlocked=false;menuGate={};menuABTick=0;handoff={};
     augDelivery={};augBlocked=nullptr;
 }
+static ShopPanel::Tap shopTap;
 void MenuTick(unsigned screenReasons) {
     std::lock_guard lock(guard);
     if(screenReasons)augDelivery.block();
     if(!Transport::LockMenu(channel)){
         DeviceSurface::engage({},false);
         KeypadTouch::gesture={};
+        shopTap={};
         NativeMenuPointer::Update({},false,GetTickCount64());return;
     }
     auto& m=channel->menu;auto now=GetTickCount64();
@@ -976,6 +979,7 @@ void MenuTick(unsigned screenReasons) {
         unsigned(now-m.hostTick),screenReasons);
     const auto previousDevice=DeviceScreen::route(m.pointerEligible);
     const auto ready=m.pointerEligible&DeviceScreen::TouchReady;
+    const auto shop=terminalPointer&&NativeMenuPointer::cursorMode?ShopPanel::visit(screenReasons):0u;
     const auto device=terminalPointer&&screenReasons==1u?DeviceScreen::session.pointer():0u;
     DeviceSurface::Sample sample{};
     const auto surface=DeviceSurface::request(device,now,sample);
@@ -989,7 +993,7 @@ void MenuTick(unsigned screenReasons) {
     else if(NativeMenuPointer::cursorState.engaged)boardPad=false;
     m.pointerEligible=(SettingsMenu::PointerEligible(screenReasons)&&(terminalPointer||!(screenReasons&1u))?GameMenuPointer::FlatScreen:0u)|
         (gameMenuPointer&&GameMenuPointer::Eligible(screenReasons)?GameMenuPointer::InGameMenu:0u)|device|surface|
-        (boardPad?DeviceScreen::Pad:0u);
+        (boardPad?DeviceScreen::Pad:0u)|shop;
     if(DeviceScreen::route(m.pointerEligible)==previousDevice)m.pointerEligible|=ready;
     if(DeviceScreen::route(m.pointerEligible)!=previousDevice||(surface&&!DeviceScreen::contact(surface)))
         m.pointerActive=m.pointerDown=0;
@@ -1159,7 +1163,7 @@ void MenuTick(unsigned screenReasons) {
         }
     }
     const bool holdAB=MenuABHeld(now);
-    const bool releasing=KeypadTouch::gesture.phase==KeypadTouch::State::Release;
+    const bool releasing=KeypadTouch::gesture.holding();
     const auto& cursor=NativeMenuPointer::cursorState;
     const bool touchReady=(m.pointerEligible&DeviceScreen::TouchReady)&&!m.blocked&&
         !m.pointerDown&&DeviceSurface::recent(m.hostTick,now)&&NativeMenuPointer::cursorMode;
@@ -1174,6 +1178,11 @@ void MenuTick(unsigned screenReasons) {
     }
     auto pointer=m;
     Transport::UnlockMenu(channel);
+    const bool contact=pointer.pointerActive>1;
+    const bool shopFinger=shopTap.step(pointer,shop,
+        shop&&!holdAB&&!pointer.blocked&&GameInForeground()&&(!cursor.down||shopTap.release)&&
+        NativeMenuPointer::padInputTick.load()==NativeMenuPointer::padSeen,now,ShopPanel::shortLift);
+    if(contact&&!shopFinger)pointer.pointerActive=pointer.pointerDown=0;
     const bool finger=touch.hand>=0;
     if(finger){
         sample=touch.sample;
@@ -1193,9 +1202,15 @@ void MenuTick(unsigned screenReasons) {
         if(device!=DeviceScreen::session.pointer())pointer.pointerActive=pointer.pointerDown=0;
     }
     if(!pointer.pointerEligible)menuABTick=0;
-    NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now,holdAB,finger,touchTag);
+    const bool wasDown=cursor.down;
+    if(shop&&shop!=ShopPanel::visit(screenReasons))pointer.pointerActive=pointer.pointerDown=0;
+    NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now,holdAB,finger||shopFinger,touchTag);
+    if(shopFinger&&pointer.pointerDown&&cursor.down&&!wasDown&&ShopPanel::haptics)
+        KeypadTouch::pulses.fetch_or(1u<<shopTap.hand,std::memory_order_relaxed);
+    if(finger&&touch.wheel&&cursor.engaged&&!cursor.down&&pointer.pointerActive&&
+       device==DeviceScreen::session.pointer()&&GameInForeground())SendWheel(touch.wheel);
     if(finger&&!cursor.engaged)KeypadTouch::gesture={};
-    if(finger&&touch.down&&cursor.down&&(KeypadTouch::keypad(sample.source)?KeypadTouch::haptics:KeypadTouch::deviceHaptics))
+    if(finger&&touch.down&&cursor.down&&!wasDown&&(KeypadTouch::keypad(sample.source)?KeypadTouch::haptics:KeypadTouch::deviceHaptics))
         KeypadTouch::pulses.fetch_or(1u<<touch.hand,std::memory_order_relaxed);
     if(DeviceSurface::enabled)DeviceSurface::engage(sample,!touch.clearHack&&pointer.pointerActive&&
         (NativeMenuPointer::cursorMode?NativeMenuPointer::cursorState.engaged:NativeMenuPointer::state.positioned));

@@ -234,7 +234,7 @@ The game's stereo separation/convergence sliders do not calibrate tracked VR: th
 In **VR Settings → Image**, use **Apartment resolution** and **Apartment MSAA** to tune the enhanced room. Choose **Save & Back** to apply them at the main menu. The scenery can briefly fade back in. The TV text, pointer, Pause and gameplay keep their own resolution.
 
 - `MainMenuApartmentResolution=100` sets each eye to the headset’s recommended dimensions, within runtime limits. Choose 50–100% in steps of 5.
-- `MainMenuApartmentMSAA=4` smooths edges. Choose 2× to reduce GPU work or Off (`0`) for a single sample.
+- `MainMenuApartmentMSAA=2` smooths edges on fresh installs. Choose 4× for more smoothing or Off (`0`) for a single sample. Existing settings stay in place. Older files without this entry still use 4×.
 - **Apartment god rays** (`MainMenuApartmentGodRays=1`) adds golden shafts of light through the windows. Switch it off in **VR Settings → Image** and choose **Save & Back** to reduce GPU work while keeping the darker lighting. Changing just this option leaves the room in place.
 - `MainMenuApartmentDim=1` reduces the light on the walls, ceiling and furniture. Set it to `0` under `[VR]` for the brighter room. Set both lighting options to `0` to restore the previous enhanced lighting. The title checks them twice a second.
 - `MainMenuApartmentOptimize=1` (default) skips hidden surfaces during shading, reuses vertices, checks nearby lights and skips empty sections of the window beams. Reflections still update separately for each eye. Set it to `0` under `[VR]` to reload the previous enhanced renderer at the same resolution, MSAA and lighting settings. The title checks this setting twice a second.
@@ -717,8 +717,8 @@ those three screens apart).
 **Live view at devices** (`[VR] DeviceLiveView=1`, default). When you use a keypad or
 computer from first person, you can look around the room and move your hands.
 The game still handles code entry, passwords and hacking timers. The trigger, buttons,
-email scrolling and hacking zoom keep their existing controls. Shops and dialogue
-retain their usual view.
+email scrolling and hacking zoom keep their existing controls. Shops use a
+separate panel during trading. Dialogue keeps its usual view.
 
 **Tracked hands at devices** (`[VR] DeviceHands=1`, default). Matching
 player views share one tracked pose per frame, including the arms and body
@@ -770,6 +770,22 @@ pointing. Use the pointer for distant targets and held clicks.
 Stick navigation, scrolling and trigger zoom stay available. The game
 still controls which actions are available. The tabbed menu is unchanged.
 
+**Email.** Touch a row and lift to open it. Slide a finger up to read further
+down, or down to go back. Each half inch scrolls one wheel step. The swipe
+stays in the list or message where it began. On a computer, shallow presses
+visually stop at the glass without changing the lift needed for the next tap.
+
+**Hacking.** Touch open space on the grid, slide your finger while keeping
+contact and lift to let go. This moves the game's canvas inside the board.
+A short stationary press and release still selects a node or action.
+
+**Shops.** Trading opens a 26-inch-wide panel about 19½ inches ahead and
+5 inches below eye level. It stays in place while you look around. The shop
+uses a cyan marker for your right index finger and amber for your left. Tap
+the normal buttons and prompts. All purchases and confirmations follow the
+game's rules. The pointer and buttons still work. Touch needs the terminal
+pointer and cursor mode. Set `DeviceShopTouch=0` for the original shop view.
+
 Each option below defaults to 1 in `[VR]`. Set it to 0 before the next
 device visit to turn off just that part.
 
@@ -778,7 +794,11 @@ device visit to turn off just that part.
 | `DeviceBoardTouch` | Hacking boards, including boards opened from a panel |
 | `DeviceComputerTouch` | Computer login, desktop, email and security screens |
 | `DevicePanelTouch` | Alarm panels and dedicated laser terminals |
-| `DeviceTouchHaptics` | Tap vibration on these three groups |
+| `DeviceMailScroll` | Inbox and message swipes with computer touch |
+| `DeviceComputerGlass` | Visual hand stop on computer screens with computer touch |
+| `DeviceBoardDrag` | Dragging the hacking grid with board touch |
+| `DeviceShopTouch` | Reachable shop panel with fingertip markers |
+| `DeviceTouchHaptics` | Tap vibration on devices and shops, separate from keypads |
 | `DeviceShortLift` | Shorter lift between taps on all devices, including keypads and Hack buttons. Set to 0 for the original 5/8 inch lift. |
 | `DeviceEarlyPoint` | Earlier pointing and cursor handoff on all touch-enabled devices. Set to 0 for the previous distances. |
 

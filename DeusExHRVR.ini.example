@@ -263,7 +263,15 @@ DeviceLoginPrompts=1
 DeviceLoginField=1
 ; Alarm panels and dedicated laser terminals.
 DevicePanelTouch=1
-; Vibration for the three touch options above. Keypads have their own switch.
+; Swipe the computer inbox or open message. Requires DeviceComputerTouch.
+DeviceMailScroll=1
+; Drag the hacking grid with a fingertip. Requires DeviceBoardTouch.
+DeviceBoardDrag=1
+; Ease shallow fingertip penetration on monitors. Requires DeviceComputerTouch.
+DeviceComputerGlass=1
+; Reachable shop panel and tracked fingertip markers. 0 restores the normal shop view.
+DeviceShopTouch=1
+; Device and shop tap vibration. Keypads have their own switch.
 DeviceTouchHaptics=1
 ; Lift to about 5/16 inch between taps on any device, including repeated keypad digits.
 ; 0 restores the original 5/8 inch lift everywhere on the next device visit.
@@ -713,7 +721,7 @@ MainMenuApartmentOptimize=1
 ; Save to apply at the title. TV text and gameplay resolution stay unchanged.
 MainMenuApartmentResolution=100
 ; Edge smoothing, 0 (off), 2 or 4 samples.
-MainMenuApartmentMSAA=4
+MainMenuApartmentMSAA=2
 ; Darker ambient and reflected light. 0 restores the brighter enhanced room.
 MainMenuApartmentDim=1
 ; VR Settings > Image > Apartment god rays. 0 turns off only the sunbeams.

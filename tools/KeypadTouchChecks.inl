@@ -174,6 +174,88 @@ static void CheckKeypadTouch(){
             f.source=background;assert(send(0,.9f).hand<0&&!input.reserved());
         }
     }
+    // Computer email panes, board gestures and physical glass are independent.
+    const auto oldMail=mailScroll.exchange(true),oldDrag=boardDrag.exchange(true);
+    const auto oldStop=computerStop.exchange(true);
+    auto mail=s;mail.resource=9582;mail.meshPose=DeviceSurface::computerAxes(matrix.m,mail.axes);
+    auto canvas=s;canvas.resource=9581;canvas.kind=DeviceSurface::Kind::Board;
+    canvas.axes[7]=209.35f;canvas.axes[11]=115.275f;
+    for(int hand:{0,1})for(float scale:{240.f,316.f,420.f}){
+        State input;
+        Frame f{mail,3000};f.scale=scale;
+        auto send=[&](float z,float x=.4f,float y=.4f,bool ack=true,bool allow=true){
+            f.tick+=10;
+            f.tips[hand]={{x,y,15},z};
+            return input.step(f,f.tick,ack,allow);
+        };
+        assert(send(.024f).hand==hand&&!send(0).down);
+        for(int i=0;i<40;++i){auto a=send(0);assert(!a.down&&!a.wheel);}
+        const float stride=.5f*inch*scale/(2*mail.axes[11]);
+        auto scroll=send(0,.4f,.4f-stride*1.1f);
+        assert(!scroll.down&&scroll.wheel==-1&&scroll.sample.hit.y==.4f);
+        assert(!send(0,.4f,.4f-stride).wheel);
+        assert(send(0,.4f,.4f+stride*.1f).wheel==1);
+        assert(!send(.009f).down&&!send(0).down&&send(.009f).down);
+        assert(!send(.01f).down&&!send(0).down&&!send(.02f,.4f,.4f,true,false).down);
+        input={};send(.03f);send(0);
+        assert(!send(0,.4f,.2f,false).wheel);
+        f.source=canvas;assert(!send(0).down);
+        send(.025f);send(0);assert(send(0).down);
+        assert(send(0,.405f).sample.hit.x==.4f);
+        auto drag=send(0,.45f,.37f);
+        assert(drag.down&&drag.sample.hit.x==.45f&&drag.sample.hit.y==.37f);
+        assert(!send(.009f,.45f,.37f).down);
+        send(0,.45f,.37f);assert(send(0,.45f,.37f).down);
+        assert(!send(0,.45f,.37f,true,false).down&&!send(0).down);
+        std::array<Matrix,223> palette{};palette.fill(matrix);
+        auto palm=hand?101u:130u;
+        Tip t{{.5f,.5f,10},-.01f};
+        stopAtGlass(mail,t,palette.data(),palm,scale);
+        auto displacement=[&](unsigned bone){
+            return std::hypot(palette[bone].m[13],palette[bone].m[14])/scale;
+        };
+        for(unsigned i=palm-1;i<=palm+15;++i)assert(std::abs(displacement(i)-.01f)<1e-5f);
+        assert(!displacement(palm-2)&&!displacement(palm+16)&&t.depth==-.01f);
+        stopAtGlass(canvas,t,palette.data(),palm,scale);
+        assert(std::abs(displacement(palm)-.01f)<1e-5f);
+    }
+    mailScroll=oldMail;boardDrag=oldDrag;computerStop=oldStop;
+    puts("PASS email pane swipes and taps, board pan, interrupted presses, computer glass, both hands and three scales");
+    {
+        ShopPanel::Panel panel;
+        Transport::RenderInfo frame{};
+        frame.coverState=ShopPanel::picture|256u;
+        Transport::Tracking tracking{};tracking.valid=1;tracking.reserved=Transport::HeadTracked;
+        tracking.head.orientation.w=1;
+        panel.prepare(frame,tracking,false);assert(panel.active());
+        tracking.head.position.x=1;panel.prepare(frame,tracking,false);
+        assert(panel.pose.position.x==0);
+        for(int hand:{0,1}){
+            ShopPanel::Tap input;
+            Transport::MenuState m{};m.hostTick=3000;
+            auto& grip=hand?tracking.leftGrip:tracking.rightGrip;
+            tracking.reserved=Transport::HeadTracked|(hand?Transport::LeftTracked:Transport::RightTracked);
+            grip.valid=1;
+            grip.pose.orientation={.70710678f,0,0,.70710678f};
+            auto tick=[&](float z,bool allow=true,unsigned id=256){
+                auto offset=ShopPanel::joint({grip.pose.orientation,{}},316,hand!=0,true);
+                const auto goal=ShopPanel::add(panel.pose.position,SettingsMenu::Rotate(panel.pose.orientation,{.04f,.02f,z}));
+                grip.pose.position={goal.x-offset.x,goal.y-offset.y,goal.z-offset.z};
+                panel.sample(tracking,316,true,true);assert(panel.hand==hand);
+                m.hostTick+=10;panel.write(m);
+                assert(std::abs(m.pointerX-(.5f+.04f/ShopPanel::width))<.0001f);
+                const bool live=input.step(m,id,allow,m.hostTick,true);
+                return live&&m.pointerDown;
+            };
+            assert(!tick(0)&&!tick(.025f)&&tick(.001f)&&!tick(.001f));
+            assert(!tick(.008f)&&tick(0)&&!tick(0)&&!tick(.025f)&&!tick(0,false));
+            assert(!tick(.02f)&&!tick(0,true,512));
+            panel.sample(tracking,316,false,true);assert(panel.hand<0);
+        }
+        panel.prepare(frame,tracking,true);assert(panel.pose.position.x==1);
+        frame.mode=1;panel.prepare(frame,tracking,false);assert(!panel.active());
+        puts("PASS world-locked shop, both tracked tips, short lift, owner change, focus, recenter and teardown");
+    }
     shortLift=priorLift;
     DeviceSurface::confirmedBoard=priorBoard;
     earlyPoint=false; // previous pose and cursor distances remain available
