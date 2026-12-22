@@ -38,7 +38,18 @@ function Publish-File($temp,$target) {
 }
 
 function Write-CompleteText($path,$text) {
-    Set-Content -LiteralPath $path -Value $text -Encoding UTF8
+    $temp=Get-TemporaryPath $path
+    try {
+        $bytes=[Text.UTF8Encoding]::new($false).GetBytes($text)
+        $stream=[IO.File]::Open($temp,'CreateNew','Write','None')
+        try {$stream.Write($bytes,0,$bytes.Length); $stream.Flush($true)} finally {$stream.Dispose()}
+        $readback=[IO.File]::ReadAllBytes($temp)
+        if(![Linq.Enumerable]::SequenceEqual($bytes,$readback)){throw "Incomplete write to $path"}
+        [Text.Encoding]::UTF8.GetString($readback) | ConvertFrom-Json | Out-Null
+        Publish-File $temp $path
+    } finally {
+        if([IO.File]::Exists($temp)){Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue}
+    }
 }
 
 function Copy-VerifiedFile($source,$target,$expected) {
@@ -261,12 +272,18 @@ function Invoke-FileChange {
             [IO.Directory]::Move($pending,$backupRoot)
             $newBackup=$true
         } elseif(!$Uninstall){
+            # Keep the first snapshot across continuous upgrades. Upgrade a legacy
+            # record once, otherwise publish only when a new payload name appears.
+            $changed=$record.version -eq 1
             foreach($item in $plan){
                 if($item.path -in @($record.files.path)){continue}
                 $record.files+=Save-Original $item.path $backupRoot
+                $changed=$true
             }
-            $record.version=2
-            Write-CompleteText $manifestPath ($record | ConvertTo-Json -Depth 5)
+            if($changed){
+                $record.version=2
+                Write-CompleteText $manifestPath ($record | ConvertTo-Json -Depth 5)
+            }
         }
         foreach($item in $plan){
             if(!(Test-OriginalFile $before[$item.path])){throw "File changed during backup: $($item.path)"}

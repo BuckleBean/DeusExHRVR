@@ -43,10 +43,34 @@ function New-FixturePackage($folder,$old){
         # Even a missing mock cannot route fixture settings to the Windows registry.
         $source=$source.Replace($regLiteral,$fakeKey.Replace("'","''")).Replace($dummyHash,(Get-FixtureHash $ctx.exe))
         if($source -match 'HKCU:|HKEY_CURRENT_USER'){throw 'Fixture registry isolation failed'}
+        if($script -eq 'install.ps1'){
+            # Simulate a short write at the actual destination. The old writer throws
+            # after truncation. The staged writer must itself detect the short write.
+            if($old){
+                $source=$source.Replace('| Set-Content -LiteralPath $manifestPath -Encoding utf8','| Write-FixtureManifest')
+            }else{
+                $source=$source.Replace('$stream.Write($bytes,0,$bytes.Length)', '$stream.Write($bytes,0,(Get-FixtureLength $path $bytes.Length))')
+            }
+        }
         Write-Fixture (Join-Path $folder $script) $source
     }
     foreach($f in $files){Write-Fixture (Join-Path "$folder\dist" $f) "VR $f"}
     Copy-Item -LiteralPath (Join-Path $root 'DeusExHRVR.ini.comfort') -Destination $folder
+}
+function Get-FixtureLength($target,$length){
+    if([IO.Path]::GetFileName($target) -eq $ctx.short){
+        $ctx.injected=$true
+        if($ctx.half){return [int]($length/2)}
+        return 0
+    }
+    return $length
+}
+function Write-FixtureManifest {
+    process {
+        $take=Get-FixtureLength $manifestPath $_.Length
+        Set-Content -LiteralPath $manifestPath -Encoding UTF8 -Value $_.Substring(0,$take)
+        if($take -lt $_.Length){throw 'Injected interruption in install.json'}
+    }
 }
 function Reset-Fixture {
     $ctx.Clear()
@@ -246,6 +270,69 @@ try {
         Invoke-Fixture
         Assert-Installed
         'PASS invalid final setting refused before changes and interrupted upgrade recovered'
+    }
+    foreach($half in $false,$true){
+        foreach($first in $true,$false){
+            Reset-Fixture
+            $table=Join-Path $package 'dist\DeusExHRVR\shaders\dxhr\table.csv'
+            $shader=Join-Path $package 'dist\DeusExHRVR\shaders\dxhr\compiled\demo.cso'
+            if(!$first){
+                Invoke-Fixture
+                Write-Fixture $table 'shader table'
+                Write-Fixture $shader 'compiled'
+            }
+            $was=Get-Snapshot
+            $ctx.short='install.json'
+            $ctx.half=$half
+            Assert-Refused {Invoke-Fixture} 'interruption|Incomplete write'
+            $unchanged=(Get-Snapshot) -ceq $was
+            Assert-True ($ctx.injected -and $unchanged -ne $Before.IsPresent) 'SI-23 interruption'
+            $ctx.short=$null
+            if($Before){
+                $readable=$false
+                try {$parsed=Get-Content -LiteralPath $ctx.manifest -Raw | ConvertFrom-Json; $readable=[bool]$parsed.gameRoot} catch {}
+                Assert-True (!$readable) 'Old record unexpectedly readable'
+                Assert-Refused {Invoke-Fixture} 'JSON|backup|game directory|Invalid object|Unterminated|expected|Invalid array|string passed|Unrecognized'
+                Assert-Refused {Invoke-Fixture -Remove} 'JSON|backup|game directory|Invalid object|Unterminated|expected|Invalid array|string passed|Unrecognized'
+            }else{
+                if(!$first){
+                    Invoke-Fixture -Remove
+                    Assert-True (![IO.File]::Exists((Join-Path $ctx.game $files[0]))) 'Previous manifest unusable'
+                }else{Assert-Refused {Invoke-Fixture -Remove} 'No active'}
+                Invoke-Fixture
+                Assert-Installed
+                Invoke-Fixture -Remove
+            }
+            "SI-23 first=$first half=$half originalRecordOrAbsencePreserved=$unchanged retryAndRestore=$(!$Before)"
+            if(!$first){[IO.File]::Delete($shader);[IO.File]::Delete($table)}
+        }
+    }
+    if(!$Before){
+        Reset-Fixture
+        Invoke-Fixture
+        $h=[IO.File]::Open($ctx.manifest,'Open','Read','Read')
+        try {
+            Invoke-Fixture
+            $was=Get-Snapshot
+            Write-Fixture $table 'table'
+            Write-Fixture $shader 'blob'
+            Assert-Refused {Invoke-Fixture} 'before this run'
+            Assert-Same $was
+        }finally {$h.Dispose()}
+        Invoke-Fixture
+        Assert-True ([IO.File]::Exists((Join-Path $ctx.game 'DeusExHRVR\shaders\dxhr\compiled\demo.cso'))) 'Shader extension'
+        Invoke-Fixture -Remove
+        [IO.File]::Delete($shader);[IO.File]::Delete($table)
+        foreach($invalid in '','{"version":'){
+            Reset-Fixture
+            Invoke-Fixture
+            Write-Fixture $ctx.manifest $invalid
+            $was=Get-Snapshot
+            Assert-Refused {Invoke-Fixture} 'Cannot read install.json'
+            Assert-Refused {Invoke-Fixture -Remove} 'Cannot read install.json'
+            Assert-Same $was
+        }
+        'PASS no rewrite on unchanged upgrade, locked extension, shader retry, empty/truncated record refused'
     }
 } finally {
     if([IO.Directory]::Exists($lab)){
