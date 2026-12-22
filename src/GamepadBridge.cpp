@@ -1180,6 +1180,11 @@ void MenuTick(unsigned screenReasons) {
     }
     if(surface){
         pointer.pointerX=sample.hit.x;pointer.pointerY=KeypadTouch::cursorY(sample);
+        if(touch.clearHack){
+            // Leave the card on withdrawal even while the ray is paused.
+            pointer.pointerActive=1;pointer.pointerDown=0;
+            pointer.pointerX=.5f;pointer.pointerY=.25f;
+        }
         if(device!=DeviceScreen::session.pointer())pointer.pointerActive=pointer.pointerDown=0;
     }
     if(!pointer.pointerEligible)menuABTick=0;
@@ -1187,7 +1192,7 @@ void MenuTick(unsigned screenReasons) {
     if(finger&&!cursor.engaged)KeypadTouch::gesture={};
     if(finger&&touch.down&&cursor.down&&KeypadTouch::haptics)
         KeypadTouch::pulses.fetch_or(1u<<touch.hand,std::memory_order_relaxed);
-    if(DeviceSurface::enabled)DeviceSurface::engage(sample,pointer.pointerActive&&
+    if(DeviceSurface::enabled)DeviceSurface::engage(sample,!touch.clearHack&&pointer.pointerActive&&
         (NativeMenuPointer::cursorMode?NativeMenuPointer::cursorState.engaged:NativeMenuPointer::state.positioned));
 }
 void OnPresent(bool capture) {

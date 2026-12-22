@@ -6349,6 +6349,7 @@ void EndDeviceViewLocked(){
 #endif
     DeviceSurface::reset(false,deviceRender.hideOutgoing,GetTickCount64());
     KeypadTouch::enabled=false;
+    KeypadTouch::hackEnabled=false;
     if(DeviceTrace::live())DeviceTrace::end(screenReasons,cameraModeIndex.load(),menuBorderDraws[0],menuBorderDraws[1]);
     if(DiagnosticOptions::hands){
         FILE* f{};
@@ -6400,6 +6401,8 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             deviceRender.hideOutgoing=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceHideOutgoingBoard",1,path)!=0;
             deviceRender.panelDepth=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DevicePanelDepth",1,path)!=0;
             DeviceCard::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceFlatCode",1,path);
+            KeypadTouch::hackEnabled=KeypadTouch::enabled&&DeviceCard::enabled&&
+                GetPrivateProfileIntW(L"VR",L"DeviceKeypadHackTouch",1,path);
             DeviceStatus::begin(status,unsigned(frameId.load()),hooks,deviceRender.hands);
             DevicePass::begin(DeviceStatus::live());
             if(base&&trace){

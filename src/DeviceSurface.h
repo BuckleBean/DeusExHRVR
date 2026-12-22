@@ -168,7 +168,7 @@ inline constexpr float codeShift=18000.f,codeUnits=codeShift*20;
 inline bool codeRow(float y){return std::abs(y-codeUnits)<30000.f;}
 // The keypad code box is about 395 x 148 on a separate 1280 x 720
 // stage. Preserve its aspect, level with the keypad, clear of all keys.
-inline Matrix beside(const Matrix& clip,bool keypad){
+inline Matrix codePlacement(bool keypad){
     Matrix m{};
     m.m[0]=1280.f/512.f;m.m[5]=720.f/512.f;
     m.m[10]=m.m[15]=1;
@@ -176,7 +176,10 @@ inline Matrix beside(const Matrix& clip,bool keypad){
     // Terminal codes use the same clip at (350,100) instead of (1135,440).
     m.m[12]=1.12f-((keypad?767.f:-18.f)-640.f)/256.f;
     m.m[13]=((keypad?511.f:171.f)-360.f)/256.f;
-    return CameraMath::Multiply(m,clip);
+    return m;
+}
+inline Matrix beside(const Matrix& clip,bool keypad){
+    return CameraMath::Multiply(codePlacement(keypad),clip);
 }
 inline constexpr float noticeUnits=20.f*noticeShift;
 inline bool noticeRow(float y){return std::abs(y-noticeUnits)<30000.f;}
@@ -222,7 +225,17 @@ inline Contact board(const float* axes,const Ray& r){
     return hit.valid()?hit:Contact{};
 }
 
-struct Sample {Source source{};Contact hit{};uint64_t tick{};bool finger{},delivered{};};
+struct Sample {
+    Source source{};
+    Contact hit{}; // Wall coordinates, or the HUD button centre for Hack.
+    uint64_t tick{};
+    bool finger{},delivered{},hack{};
+    Contact wallHit()const{
+        // Hack uses the code card's mouse handler. Keep the wall movie
+        // on its non-interactive display above the keys for the whole tap.
+        return hack?Contact{.5f,.125f,hit.distance}:hit;
+    }
+};
 inline std::atomic<bool> enabled{};
 inline std::mutex guard;
 inline Source page,alarmBackdrop;
@@ -315,7 +328,7 @@ inline Contact publish(const Source& s,const Aim& a,Contact hit,uint64_t now){
     if(driven.finger){
         if(s.resource!=9622||!same(driven.source,s)||!recent(driven.tick,now))return {};
         driven.delivered=true;
-        return driven.hit;
+        return driven.wallHit();
     }
     if(!tracked||!hit.valid()){driven={};return {};}
     return same(driven.source,s)&&recent(driven.tick,now)?driven.hit:Contact{};

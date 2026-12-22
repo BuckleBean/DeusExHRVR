@@ -719,7 +719,13 @@ pointer hides when a fingertip comes within about 7 cm of the keys. While
 touching, the trigger cannot click a different key. The usual controller
 buttons and stick still work. Once both hands are about 11 cm clear, the
 pointer returns. Press RT again to click. The game handles the code,
-Backspace and Close. Terminals, alarms and hacking are unchanged.
+Backspace and Close.
+
+You can also tap **Hack** on the panel beside the keypad. Hover with either
+index finger, then press straight in. Lift before moving between the keys
+and Hack. The game decides whether hacking is available. Use the usual
+controls on the hacking board. Set `DeviceKeypadHackTouch=0` to disable
+only this button on the next device visit. Default 1, requires DeviceFlatCode.
 
 Set `DeviceKeypadTouch=0` to turn touch off or `DeviceKeypadHaptics=0` to
 disable just the brief tap vibration. Both apply on the next device visit.

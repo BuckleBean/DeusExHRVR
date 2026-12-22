@@ -244,8 +244,11 @@ DeviceSurface=1
 ; 0 restores their floating panel on the next visit. Requires DeviceSurface.
 DeviceKeypadSurface=1
 ; Either controller hand can tap a wall keypad. 0 keeps pointing and buttons only.
-; Both options apply the next time you open a device.
+; Keypad touch options apply the next time you open a device.
 DeviceKeypadTouch=1
+; Tap Hack on the saved-code panel with either fingertip. Requires DeviceKeypadTouch and DeviceFlatCode.
+; 0 keeps the keypad keys touchable without enabling touch on Hack.
+DeviceKeypadHackTouch=1
 ; Set to 0 to disable controller vibration on keypad taps.
 DeviceKeypadHaptics=1
 ; Keep alarm controls on the wall and hand input to the board during hacking.

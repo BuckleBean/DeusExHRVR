@@ -9,7 +9,7 @@ using DeviceSurface::Contact;
 using DeviceSurface::Source;
 using DeviceSurface::Sample;
 using CameraMath::Matrix;
-inline std::atomic<bool> enabled{},haptics{};
+inline std::atomic<bool> enabled{},haptics{},hackEnabled{};
 inline std::atomic<unsigned> pulses{};
 inline bool keypad(const Source& s){
     return s.tag&&s.wrapper&&s.resource==9622&&s.kind==DeviceSurface::Kind::Monitor&&
@@ -20,13 +20,43 @@ inline bool keypad(const Source& s){
 // Keep that cursor moving above the card for the whole tap, including hover.
 inline float cursorY(const Sample& sample){
     const auto& hit=sample.hit;
-    return sample.finger&&keypad(sample.source)&&hit.valid()?.25f+.25f*hit.y:hit.y;
+    return sample.finger&&!sample.hack&&keypad(sample.source)&&hit.valid()?.25f+.25f*hit.y:hit.y;
+}
+// The code card is coplanar with the keypad, beyond its right edge.
+// Convert the visible button rectangle using the same transform as drawing.
+struct HackButton {
+    float x{},y{},halfX{},halfY{},cursorX{},cursorY{};
+    bool contains(const Contact& p,float margin=0)const{
+        return halfX>0&&std::abs(p.x-x)<=halfX+margin&&std::abs(p.y-y)<=halfY+margin;
+    }
+};
+inline HackButton button(float left,float top,float width,float height){
+    if(!(left>=767&&left+width<=1170&&top>=437&&top+height<=590&&width>0&&height>0))return {};
+    const auto transform=DeviceSurface::codePlacement(true);
+    const float u=(left+width*.5f)/1280.f,v=(top+height*.5f)/720.f;
+    return {.5f+.5f*((2*u-1)*transform.m[0]+transform.m[12]),
+            .5f-.5f*((1-2*v)*transform.m[5]+transform.m[13]),
+            width/1024.f,height/1024.f,u,v};
+}
+struct Card {
+    unsigned tag{},wrapper{};
+    uint64_t tick{};
+    HackButton target{};
+    bool live(const Source& s,uint64_t now)const{
+        return hackEnabled&&s.tag==tag&&s.wrapper==wrapper&&target.halfX>0&&DeviceSurface::recent(tick,now);
+    }
+};
+inline Card card; // guarded with DeviceSurface::guard, no retained movie pointer
+inline void observeCard(const Source& s,HackButton target){
+    std::lock_guard lock(DeviceSurface::guard);
+    if(DeviceSurface::same(s,DeviceSurface::page))card={s.tag,s.wrapper,GetTickCount64(),target};
 }
 struct Tip {
     Contact hit{};
     float depth{}; // metres in front of the glass
+    bool hack{};
     bool keys()const{
-        return hit.valid()&&hit.x>=.16f&&hit.x<=.84f&&hit.y>=.33f&&hit.y<=.975f;
+        return hit.valid()&&(hack||(hit.x>=.16f&&hit.x<=.84f&&hit.y>=.33f&&hit.y<=.975f));
     }
     // Reserve the whole keypad while crossing the gaps between buttons.
     // A larger exit distance lets the user lift for another tap.
@@ -49,14 +79,14 @@ inline Tip project(const Source& s,const Matrix& skin,const ModelHandAlignment::
     return {{.5f+.5f*dot(delta,u)/uu,.5f-.5f*dot(delta,v)/vv,0},dot(delta,n)/(len*scale)};
 }
 inline Tip point(const Source& s,Matrix* palette,unsigned count,const InteractionCurl::Definition& grip,
-                 bool left,float scale){
+                 bool left,float scale,HackButton target={}){
     if(!palette||!grip.valid||grip.palm!=(left?101u:130u)||(count!=162&&count!=223))return {};
     const auto& palm=palette[grip.palm];
     // Distal index vertex, shared by the 162 and 223 bone meshes.
     const ModelHandAlignment::V vertex{left?251.29735:-251.29735,-41.08890,370.69217};
     const auto rest=project(s,palm,vertex,scale);
-    if(!(rest.depth>-.065f&&rest.depth<.12f&&rest.hit.x>-.15f&&rest.hit.x<1.15f&&
-         rest.hit.y>.1f&&rest.hit.y<1.15f))return {};
+    const bool wall=rest.hit.x>-.15f&&rest.hit.x<1.15f&&rest.hit.y>.1f&&rest.hit.y<1.15f;
+    if(!(rest.depth>-.065f&&rest.depth<.12f&&(wall||target.contains(rest.hit,.1f))))return {};
     // Reject a hand approaching backwards or edge-on. Use the knuckle's
     // actual distance from the glass for the native contact query.
     const float distance=project(s,palm,grip.pivots[10],scale).depth*scale;
@@ -69,6 +99,10 @@ inline Tip point(const Source& s,Matrix* palette,unsigned count,const Interactio
     // estimate. Never use a partially extended finger to issue a click.
     auto tip=amount<1.f?rest:project(s,palette[grip.palm+12],vertex,scale);
     tip.hit.distance=distance;
+    if(target.contains(tip.hit)){
+        tip.hack=true;
+        tip.hit={target.cursorX,target.cursorY,distance};
+    }
     return tip;
 }
 inline void pose(unsigned tag,uint64_t tick,unsigned tracked,float scale,Matrix* palette,unsigned count,
@@ -76,16 +110,21 @@ inline void pose(unsigned tag,uint64_t tick,unsigned tracked,float scale,Matrix*
     const auto now=GetTickCount64();
     const auto s=DeviceSurface::current(tag,now);
     if(!keypad(s)||!DeviceSurface::recent(tick,now))return;
+    HackButton target{};
+    if(hackEnabled){
+        std::lock_guard lock(DeviceSurface::guard);
+        if(card.live(s,now))target=card.target;
+    }
     Frame frame{s,tick};
     if(tracked&Transport::HeadTracked){
-        if(tracked&Transport::RightTracked)frame.tips[0]=point(s,palette,count,right,false,scale);
-        if(tracked&Transport::LeftTracked)frame.tips[1]=point(s,palette,count,left,true,scale);
+        if(tracked&Transport::RightTracked)frame.tips[0]=point(s,palette,count,right,false,scale,target);
+        if(tracked&Transport::LeftTracked)frame.tips[1]=point(s,palette,count,left,true,scale,target);
     }
     std::lock_guard lock(DeviceSurface::guard);
     if(DeviceSurface::same(s,DeviceSurface::page))latest=frame;
 }
 
-struct Action {Sample sample{};int hand{-1};bool down{};};
+struct Action {Sample sample{};int hand{-1};bool down{},clearHack{};};
 struct State {
     Source source{};
     Tip last[2]{};
@@ -113,6 +152,9 @@ struct State {
             if(!t.keys()||t.depth>hover)yielded[i]=false;
             else if(!allow)yielded[i]=true;
             if(!allow||!reserved()||!t.keys()||t.depth>.08f||yielded[i]){armed[i]=false;last[i]={};continue;}
+            // A 9 and a Hack sample can have almost identical cursor
+            // coordinates. Never carry an approach across the two surfaces.
+            if(t.hack!=last[i].hack)armed[i]=false;
             if(t.depth>=rearm)armed[i]=true;
             if(t.depth<=press){
                 if(armed[i]&&last[i].depth>press&&last[i].depth-t.depth<.065f&&
@@ -128,7 +170,8 @@ struct State {
         if(phase!=Hover){
             // Hold the crossing position through button-up. A click can only
             // follow an actual native query at these exact coordinates.
-            if(!DeviceSurface::recent(pinned.tick,now)||!f.tips[owner].hit.valid()){
+            if(!DeviceSurface::recent(pinned.tick,now)||!f.tips[owner].hit.valid()||
+               pinned.hack!=f.tips[owner].hack){
                 phase=Hover;owner=-1;return {};
             }
             if(phase==Release){phase=Hover;return {pinned,owner,false};}
@@ -138,6 +181,7 @@ struct State {
         owner=first>=0?first:nearest;
         if(owner<0)return {};
         Sample sample{source,f.tips[owner].hit,f.tick,true};
+        sample.hack=f.tips[owner].hack;
         if(first>=0){pinned=sample;phase=Waiting;}
         return {sample,owner,false};
     }
@@ -150,7 +194,13 @@ inline Action read(unsigned tag,uint64_t now,bool allow){
     const auto& driven=DeviceSurface::driven;
     if(tag!=page.tag||tag!=DeviceScreen::session.pointer()||!DeviceSurface::recent(page.tick,now)||
        !DeviceSurface::same(page,latest.source)){gesture={};return {};}
-    return gesture.step(latest,now,driven.finger&&driven.delivered&&driven.tick==gesture.pinned.tick&&
-        driven.hit.x==gesture.pinned.hit.x&&driven.hit.y==gesture.pinned.hit.y,allow);
+    auto frame=latest;
+    if(!card.live(page,now)){
+        for(auto& tip:frame.tips)if(tip.hack)tip={};
+    }
+    auto action=gesture.step(frame,now,driven.finger&&driven.delivered&&driven.tick==gesture.pinned.tick&&
+        driven.hack==gesture.pinned.hack&&driven.hit.x==gesture.pinned.hit.x&&driven.hit.y==gesture.pinned.hit.y,allow);
+    action.clearHack=allow&&driven.hack&&action.hand<0&&gesture.reserved();
+    return action;
 }
 }

@@ -26,6 +26,39 @@ static void CheckKeypadTouch(){
     assert(nine.hit.x*1280>927&&nine.hit.x*1280<1060&&nine.hit.y*720>501&&nine.hit.y*720<554);
     assert(cursorY(nine)<.5f&&nine.hit.x==382.f/512&&nine.hit.y==374.f/512);
     auto ray=nine;ray.finger=false;assert(cursorY(ray)==ray.hit.y);
+    // The stage button is to the right of the keypad. Its cursor and
+    // wall coordinates must never be routed to the same target.
+    const auto hack=KeypadTouch::button(926.95f,500.95f,133.1f,53.4f);
+    assert(std::abs(hack.x-(1.06f+(993.5f-767)/512))<1e-6f);
+    assert(std::abs(hack.y-(.5f+(527.65f-511)/512))<1e-6f);
+    assert(hack.contains({hack.x,hack.y,20})&&!hack.contains(nine.hit));
+    assert(!hack.contains({hack.x+hack.halfX+.001f,hack.y,20}));
+    assert(!hack.contains({hack.x,hack.y-hack.halfY-.001f,20}));
+    assert(!KeypadTouch::button(927,501,0,53).halfX&&!KeypadTouch::button(0,501,133,53).halfX);
+    for(int hand:{0,1}){
+        State gestureTest;
+        Frame input{s,1000};
+        auto tap=[&](bool onButton,float depth,bool delivered=true){
+            input.tick+=10;
+            input.tips[hand]={onButton?Contact{hack.cursorX,hack.cursorY,20}:nine.hit,depth,onButton};
+            return gestureTest.step(input,input.tick,delivered);
+        };
+        assert(tap(true,0).hand<0);
+        const auto hover=tap(true,.03f);
+        assert(hover.hand==hand&&!hover.down&&hover.sample.hack&&cursorY(hover.sample)==hack.cursorY);
+        assert(hover.sample.wallHit().y<.2f&&nine.wallHit().y==nine.hit.y);
+        assert(!tap(true,.001f).down&&!tap(true,0,false).down);
+        const auto pressed=tap(true,0);
+        assert(pressed.down&&pressed.sample.hack&&pressed.sample.wallHit().y<.2f);
+        assert(!tap(true,0).down&&!tap(true,0).down);
+        // Neither a crossing nor a pending press can be handed to 9, or vice versa.
+        for(bool from:{false,true}){
+            tap(from,.025f);
+            assert(!tap(!from,0).down&&!tap(!from,0).down);
+            tap(from,.025f);
+            assert(!tap(from,0).down&&!tap(!from,0).down&&!tap(!from,0).down);
+        }
+    }
     // Start with a pointer already on Hack. A failed placement must
     // cancel the fingertip hover and press, but still allow button-up.
     for(int phase:{0,1,2}){
@@ -104,6 +137,7 @@ static void CheckKeypadTouch(){
     trigger.Update(true,true,0,true,false);
     trigger.Update(true,true,.85f,true,false);assert(trigger.down);
     printf("PASS %zu-bit keypad touch: separate Hack and wall coordinates, pointer preserved, failed placement cancels touch\n",sizeof(void*)*8);
+    printf("PASS %zu-bit Hack button: card placement, either hand, hover, tap, neutral wall hit and no transfer to or from 9\n",sizeof(void*)*8);
     printf("PASS %zu-bit keypad priority: approach and withdrawal, dropout, reserved RT, fresh pull, focus and page handoff\n",sizeof(void*)*8);
     printf("PASS %zu-bit keypad touch: both hands, rollover before click, pinned release, repeat, slide, overlap, controls, stale pose, page and tracking loss\n",sizeof(void*)*8);
 }
