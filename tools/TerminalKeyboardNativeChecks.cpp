@@ -1,5 +1,6 @@
 #include "TerminalKeyboardRuntime.h"
 #include <cstdlib>
+#include <thread>
 #include <vector>
 static unsigned checks{};
 void Check(bool b,const char* s){++checks;if(!b){fprintf(stderr,"FAIL %s\n",s);exit(1);}}
@@ -83,6 +84,48 @@ __declspec(naked) unsigned RunVisibility(){
     __asm pop ebx
     __asm ret
 }
+static void CursorThreadChecks(void* movie,void* wrapper,Value& mouse,const char* mode){
+    cursorForeground=&TestForeground;
+    cursorLease.enabled=true;
+    cursorLease.keyboard=cursorLease.keypad=cursorLease.ray=0;
+    DeviceScreen::session.begin();
+    const auto tag=DeviceScreen::session.pointer();
+    unsigned calls{};
+    auto update=[&]{
+        UpdateCursor([&]{
+            ++calls;
+            UpdateCursor([]{Check(false,"no recursive cursor refresh");});
+            RunVisibility();
+        });
+    };
+    for(auto caller:{0x732066u,0x72f906u})SetImpl(movie,wrapper,caller,mode,&mouse,2);
+    SetImpl(movie,wrapper,0x7305de,"other",&mouse,2);
+    cursorLease.touch(tag,GetTickCount64());update();
+    Check(!movieThread&&!calls,"construction, notifications and unrelated writes cannot authorize a cursor refresh");
+    SetImpl(movie,wrapper,0x7305de,mode,&mouse,2);
+    std::thread render([&]{
+        cursorLease.touch(tag,GetTickCount64());
+        update();
+    });
+    render.join();
+    Check(!calls&&movieThread,"rendering only publishes the pending touch");
+    update();update();
+    Check(calls==1&&appliedDecision==2,"one game update hides for a board touch");
+    cursorLease.touch(0,0);cursorLease.touch(tag,GetTickCount64());update();
+    Check(calls==1,"no replay of transient pointer changes");
+    DeviceScreen::session.advance();update();
+    Check(calls==2&&!appliedDecision,"page change restores native cursor");
+    cursorLease.touch(DeviceScreen::session.pointer(),GetTickCount64());RunVisibility();
+    cursorLease.touch(0,0);update();
+    Check(calls==3&&!appliedDecision,"native refresh during a brief touch still gets restored");
+    cursorLease.keypad=cursorLease.ray=GetTickCount64();update();
+    Check(calls==4&&appliedDecision==1,"pointer visible on return to keypad");
+    cursorForeground=&TestBackground;update();update();
+    Check(calls==5&&!appliedDecision,"focus loss restores native cursor exactly once");
+    cursorForeground=&TestForeground;cursorLease.enabled=false;update();
+    Check(calls==5,"disabled cursor lease stays inert");
+    cursorLease.keypad=cursorLease.ray=0;DeviceScreen::session.reset();cursorForeground=&Foreground;
+}
 static void NativeChecks(){
     originalVisibility=(void*)&VisibilityEnd;visibleContinuation=(void*)&VisibilityEnd;
     cursorForeground=&TestForeground;
@@ -110,8 +153,10 @@ static void NativeChecks(){
     image=0x400000;getValue=reinterpret_cast<GetFn>(FakeGet);invokeValue=reinterpret_cast<InvokeFn>(FakeInvoke);dropValue=reinterpret_cast<DropFn>(FakeDrop);
     originalSet=reinterpret_cast<Set>(FakeSet);originalEvent=reinterpret_cast<Event>(FakeEvent);originalAdvance=reinterpret_cast<Advance>(FakeAdvance);
     alignas(4) unsigned char wrapper[0x50]{},descriptor[0x98]{};void* movie=reinterpret_cast<void*>(0x12345000);
-    *reinterpret_cast<void**>(wrapper+8)=descriptor;*reinterpret_cast<unsigned*>(descriptor+0x94)=9580;*reinterpret_cast<void**>(wrapper+0x4c)=movie;
+    *reinterpret_cast<void**>(wrapper+8)=descriptor;*reinterpret_cast<unsigned*>(descriptor+0x94)=9581;*reinterpret_cast<void**>(wrapper+0x4c)=movie;
     Value mouse=Bool(true);const char* mode="_global.isPCMouseKeyboard";
+    CursorThreadChecks(movie,wrapper,mouse,mode);
+    *reinterpret_cast<unsigned*>(descriptor+0x94)=9580;
     for(uintptr_t caller:{0x7305deu,0x72f906u,0x732066u}){
         Check(SetImpl(movie,wrapper,caller,mode,&mouse,2),"mode setter returns original result");
         Check(passed.type==2&&passed.data==0&&passedMode==2&&passedMovie==movie&&passedPath==mode,"authenticated active keyboard receives controller mode only");

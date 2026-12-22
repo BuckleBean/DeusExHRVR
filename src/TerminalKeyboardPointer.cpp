@@ -1,9 +1,9 @@
 #include "TerminalKeyboardPointer.h"
 #include "TerminalKeyboardRuntime.h"
 namespace TerminalKeyboard {
-void TickCursor(){
+void UpdateCursorOnGameThread(){
 #if defined(_M_IX86)
-    Runtime::TickCursor();
+    Runtime::UpdateCursor([]{Runtime::At<void(__cdecl*)()>(0x81a130)();});
 #endif
 }
 bool Install(uintptr_t base,const wchar_t* config){

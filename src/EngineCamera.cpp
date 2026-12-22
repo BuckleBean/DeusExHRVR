@@ -8390,6 +8390,8 @@ void __fastcall UpdateHook(void* self,void*) {
     originalTime.end();
     insideUpdate=false;
     const auto timingOriginal=timingStart?FrameTiming::clockTicks():0;
+    // Refresh the UI here, outside the camera lock and native movie callbacks.
+    TerminalKeyboard::UpdateCursorOnGameThread();
     WaterEffects::sample();
     if((movementDirection!=DirectionConfig::Source::Mouse || movementResponse.load()) && (!walkAction.load() || !strafeAction.load())) {
         using FindAction=void*(__cdecl*)(const char*);

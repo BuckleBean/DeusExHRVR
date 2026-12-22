@@ -29,6 +29,9 @@ inline GetFn getValue{};inline InvokeFn invokeValue{};inline DropFn dropValue{};
 inline thread_local ClickQueue clicks;
 inline thread_local uintptr_t swallowedPress{};
 inline thread_local uintptr_t preservedMovie{}; // comparison only; never dereferenced
+// Only the thread running the regular movie frame setter may request a
+// cursor refresh. Construction and controller notifications don't qualify.
+inline thread_local bool movieThread{};
 inline const char* login="_root.MainAuthentication.loginWindow_mc.";
 inline void Drop(Value& v){
     if((v.type&0x40)&&v.owner){void* p{};memcpy(&p,&v.data,4);
@@ -95,6 +98,8 @@ struct MovieApi {
 // can repurpose it. Other callers, paths, movies and values pass through.
 inline bool __stdcall SetImpl(void* movie,void* wrapper,uintptr_t caller,const char* path,const Value* value,unsigned mode){
     const auto va=caller-image+0x400000;
+    if(!movieThread&&va==0x7305de&&path&&value&&value->type==2&&!strcmp(path,"_global.isPCMouseKeyboard"))
+        movieThread=true;
     // Keypads already handle native clicks and Xbox actions. Observe only their
     // visibility, forwarding the original mode/value and every event unchanged.
     if(keypadEnabled&&(va==0x7305de||va==0x72f906||va==0x732066)&&path&&value&&value->type==2&&
@@ -181,10 +186,16 @@ inline unsigned __cdecl CursorDecision(){
     const auto mode=cursorLease.hidden(now)?2u:cursorLease.visible(now)?1u:0u;
     return mode&&cursorForeground()?mode:0u;
 }
+// A native mode switch can refresh between camera updates. Remember what
+// the visibility hook actually applied, even for a short-lived touch.
+inline thread_local unsigned appliedDecision{};
+inline unsigned __cdecl ApplyCursorDecision(){
+    return appliedDecision=CursorDecision();
+}
 __declspec(naked) inline void VisibilityHook(){
     __asm pushfd
     __asm pushad
-    __asm call CursorDecision
+    __asm call ApplyCursorDecision
     __asm test al,al
     __asm jz native
     __asm cmp al,2
@@ -203,11 +214,14 @@ __declspec(naked) inline void VisibilityHook(){
     __asm popfd
     __asm jmp dword ptr [originalVisibility]
 }
-inline unsigned lastDecision{};
-inline void TickCursor(){
-    if(!cursorLease.enabled.load())return;
-    const auto decision=CursorDecision();
-    if(decision!=lastDecision){lastDecision=decision;At<void(__cdecl*)()>(0x81a130)();}
+// The software cursor calls into Scaleform (Cursor_setCursorType). Present
+// may only publish the atomic lease. Never invoke the movie from rendering.
+inline thread_local bool refreshing{};
+template<class Refresh> inline void UpdateCursor(Refresh refresh){
+    if(!movieThread||!cursorLease.enabled||refreshing||CursorDecision()==appliedDecision)return;
+    refreshing=true;
+    refresh();
+    refreshing=false;
 }
 inline bool Install(uintptr_t base,const wchar_t* config){
     keyboardEnabled=GetPrivateProfileIntW(L"VR",L"TerminalKeyboardPointer",1,config)!=0;

@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
 namespace TerminalKeyboard {
-void TickCursor();
+void UpdateCursorOnGameThread();
 bool Install(uintptr_t base,const wchar_t* config);
 }
