@@ -539,7 +539,7 @@ Close the game and run `uninstall.ps1` with the same game path:
 powershell -ExecutionPolicy Bypass -File .\uninstall.ps1 -GameDirectory "E:\SteamLibrary\steamapps\common\Deus Ex Human Revolution Director's Cut"
 ```
 
-The backup restores original files and graphics settings. Close the VR companion too; the uninstaller stops, changing nothing, if it is still running. It leaves your own files in the game folder: `DeusExHRVR.ini`, any `DeusExHRVR*.cal` calibration files, the menu arrow `DeusExHRVR-menu.cursor`, logs, captures and the `DeusExHRVR-backup` folder. Delete them by hand if you want them gone.
+Close the VR companion too. The uninstaller stops without making changes if it is still running. It restores the original files and graphics settings and leaves `DeusExHRVR.ini`, any `DeusExHRVR*.cal` calibration files, the menu arrow `DeusExHRVR-menu.cursor`, logs, captures and `DeusExHRVR-backup` in the game folder. Upgrading or removing an older installation can also leave `DeusExHRVR-previous-<id>` with copies of the files it replaced. Reinstalling can keep earlier backups in `DeusExHRVR-backup-restored-<id>` or `DeusExHRVR-backup-incomplete-<id>`. Check these folders for files you want to keep before deleting them.
 
 ## How it works
 
