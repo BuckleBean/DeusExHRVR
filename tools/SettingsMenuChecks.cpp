@@ -6,6 +6,7 @@
 #include "CameraMath.h"
 #include "InteractionDiagnostics.h"
 #include "SettingsPersistence.h"
+#include "QuickBarPersistence.h"
 #include "NativeMenuPointer.h"
 #include "GameMenuPointer.h"
 #include "DeviceSurface.h"
@@ -67,6 +68,36 @@ int wmain(int argc,wchar_t** argv) {
     assert(scale.Configured()==200&&scale.BeginCamera()==200);
     scale.Request(300);assert(scale.BeginCamera()==300); // reversible without restarting
     assert(argc==2);std::filesystem::path out=argv[1];std::filesystem::create_directories(out);
+    {
+        const auto fixture=std::filesystem::absolute(out/L"tilde.ini");
+        {std::ofstream f(fixture);f<<"[VR]\nQuickBarAutoHide=0\nOther=89\n";}
+        QuickBarRule::Tilde tilde;
+        std::atomic<int> remembered{0};
+        unsigned attempts=0;
+        auto toggle=[&](int live,ULONGLONG tick){
+            tilde.update(remembered,remembered.load(),live,tick,[&](bool hide){
+                ++attempts;return QuickBarRule::Save(fixture.c_str(),hide);
+            });
+        };
+        auto disk=[&]{return GetPrivateProfileIntW(L"VR",L"QuickBarAutoHide",9,fixture.c_str());};
+        auto locked=CreateFileW(fixture.c_str(),GENERIC_READ,0,nullptr,OPEN_EXISTING,0,nullptr);
+        assert(locked!=INVALID_HANDLE_VALUE);
+        toggle(1,100);toggle(1,1099);
+        assert(remembered==0&&tilde.visible(0)==1&&attempts==1);
+        CloseHandle(locked);
+        toggle(1,1100);toggle(1,2200);
+        assert(remembered==1&&disk()==1&&attempts==2);
+        {std::ofstream f(fixture);f<<"[invalid]\n";}
+        toggle(0,2300);assert(remembered==1&&tilde.visible(1)==0);
+        {std::ofstream f(fixture);f<<"[VR]\nQuickBarAutoHide=1\nOther=89\n";}
+        toggle(1,2400);toggle(1,4400);
+        assert(remembered==1&&disk()==1&&attempts==4&&tilde.pending<0);
+        toggle(0,4500);assert(remembered==0&&disk()==0&&attempts==5);
+        remembered=-1;toggle(1,6500);
+        std::ifstream iniCheck(fixture,std::ios::binary);char start[4]{};iniCheck.read(start,4);
+        assert(!memcmp(start,"[VR]",4)&&GetPrivateProfileIntW(L"VR",L"Other",0,fixture.c_str())==89&&attempts==5);
+        puts("PASS HS-16 tilde locked, throttled, retried, invalid prefix, new choice supersedes retry, absent preference, BOM-free");
+    }
     // Exercise the exact Win32 reader called by EngineCamera::Install, using
     // scratch INIs only. Existing valid choices must survive a default change.
     const auto config=std::filesystem::absolute(out/L"world-scale-default-test.ini");

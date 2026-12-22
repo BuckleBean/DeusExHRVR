@@ -21,6 +21,7 @@
 #include "TakedownView.h"
 #include "TakedownRide.h"
 #include "QuickBarRule.h"
+#include "QuickBarPersistence.h"
 #include "ForgivingAim.h"
 #include "CounterAim.h"
 #include "InteractionSurfaceTrace.h"
@@ -11706,6 +11707,7 @@ int QuickBarAutoHide(bool set) {
 bool quickBarHooks{};
 std::atomic<int> quickBarPreference{-1};
 std::atomic<bool> quickBarRefresh{};
+QuickBarRule::Tilde quickBarTilde;
 bool QuickBarWrite(bool on) {
     if(QuickBarAutoHide(false)<0)return false;
     __try {
@@ -11713,13 +11715,6 @@ bool QuickBarWrite(bool on) {
         reinterpret_cast<void(__thiscall*)(void*,const bool*)>(VA(0x5ad290))(reinterpret_cast<void*>(VA(0x01c7bb60)),&value);
         return true;
     } __except(EXCEPTION_EXECUTE_HANDLER) {return false;}
-}
-// The tilde key changed a quickbar choice the player had saved: keep the file in step.
-bool QuickBarSaveFile(const wchar_t* path,bool autoHide) {
-    FILE* f{};if(_wfopen_s(&f,path,L"rb")||!f)return false;
-    unsigned char start[4]{};const auto n=fread(start,1,4,f);fclose(f);
-    if(n!=4||memcmp(start,"[VR]",4))return false;
-    return WritePrivateProfileStringW(L"VR",L"QuickBarAutoHide",autoHide?L"1":L"0",path)!=0;
 }
 unsigned char QuickBarInputByte(){return *reinterpret_cast<const unsigned char*>(VA(0x00b23e54));} // 0 = controller
 struct QuickBarValue {void* object;uint32_t type;uint32_t data;uint32_t padding;};
@@ -11739,12 +11734,12 @@ using QuickBarFrame=void(__thiscall*)(void*,float);
 QuickBarStart originalQuickBarStart{};
 QuickBarFrame originalQuickBarFrame{};
 void __fastcall QuickBarStartHook(void* self,void*) {
-    const int preference=quickBarPreference.load();
+    const int preference=quickBarTilde.visible(quickBarPreference.load());
     if(preference>=0)QuickBarWrite(preference!=0);
     originalQuickBarStart(self);
     // The game just applied its controller rule; a saved choice replaces it.
     quickBarRefresh=false;
-    const int chosen=quickBarPreference.load();
+    const int chosen=quickBarTilde.visible(quickBarPreference.load());
     if(chosen>=0)QuickBarNotifyRaw(self,chosen!=0);
 }
 void __fastcall QuickBarFrameHook(void* self,void*,float dt) {
@@ -11755,12 +11750,14 @@ void __fastcall QuickBarFrameHook(void* self,void*,float dt) {
     const bool inputChanged=lastInput>=0&&input!=lastInput;
     lastInput=input;
     if(refresh||(preference>=0&&inputChanged)) {
-        if(preference>=0)QuickBarNotifyRaw(self,preference!=0);
-    } else if(preference>=0&&live>=0&&live!=preference) {
-        // The tilde key changed it: follow the player, and remember it.
-        quickBarPreference=live;
-        wchar_t config[MAX_PATH]{};GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
-        QuickBarSaveFile(config,live!=0);
+        if(refresh)quickBarTilde.cancel();
+        if(preference>=0)QuickBarNotifyRaw(self,quickBarTilde.visible(preference)!=0);
+    } else if(preference>=0&&live>=0&&(live!=preference||quickBarTilde.pending>=0)) {
+        quickBarTilde.update(quickBarPreference,preference,live,GetTickCount64(),[](bool hide){
+            wchar_t config[MAX_PATH]{};
+            const auto n=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,config,nullptr);
+            return n&&n<MAX_PATH&&QuickBarRule::Save(config,hide);
+        });
     }
     originalQuickBarFrame(self,dt);
 }
@@ -11816,7 +11813,7 @@ void InstallQuickBarHooks() {
 unsigned QuickBarSetting() {
     if(!quickBarHooks)return 0;
     const int value=QuickBarAutoHide(false);
-    return value<0?0u:QuickBarRule::MenuValue(quickBarPreference.load(),value!=0,QuickBarInputByte());
+    return value<0?0u:QuickBarRule::MenuValue(quickBarTilde.visible(quickBarPreference.load()),value!=0,QuickBarInputByte());
 }
 // Called on Present only after the writer verified the requested INI values.
 // No hook installation/removal while the player is in the menu.
@@ -11893,7 +11890,7 @@ void SetQuickBar(bool autoHide) {
     if(!quickBarHooks)return;
     // The choice is stored first so the frame hook cannot mistake this for the tilde key.
     const int previous=quickBarPreference.exchange(autoHide?1:0);
-    if(QuickBarWrite(autoHide))quickBarRefresh=true;
+    if(QuickBarWrite(autoHide)){quickBarTilde.cancel();quickBarRefresh=true;}
     else quickBarPreference=previous;
 }
 
