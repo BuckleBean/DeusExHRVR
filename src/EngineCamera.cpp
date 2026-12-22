@@ -4012,6 +4012,7 @@ const char* const pushRejectName[RejCount]={"noPair","noOther","noBody","duplica
 const char* const pushForceName[HandPush::ForceWhyCount]={"ok","input","notToward","receding","magnitude"};
 const char* const pushStepName[HandPush::StepWhyCount]={"ok","invalid","sameSample","noHistory","tooSoon","jump","tooFast","tooSlow"};
 struct PushStats {
+    InteractionFailureLog::ContactFaults faults{};
     unsigned queries{},raw{},pairs{},withBody{},eligible{},pushed{},forceAdded{},forceNotAdded{},centreFallback{},shoves{};
     float lastShoveCmS{NAN};
     unsigned reject[RejCount]{},force[HandPush::ForceWhyCount]{},kind1{},kind2{},kindOther{};
@@ -4100,7 +4101,7 @@ int HandPushRaw(void* player,const float* palm,const float* from,const float* ve
             for(int j=0;j<3;j++){toward[j]/=travelled;position[j]=(from[j]+palm[j])*.5f;}
             length=travelled;start=from;
             __try{reinterpret_cast<void*(__thiscall*)(float*,const float*,const float*)>(VA(0x4cf900))(rotation,axis,toward);}
-            __except(EXCEPTION_EXECUTE_HANDLER){return -1;}
+            __except(EXCEPTION_EXECUTE_HANDLER){st.faults.search=true;return -1;}
         }
     }
     alignas(16) uintptr_t ignore[4]{reinterpret_cast<uintptr_t>(player),0,0,0};
@@ -4195,11 +4196,11 @@ int HandPushRaw(void* player,const float* palm,const float* from,const float* ve
                 for(int j=0;j<3;j++)t.centre[j]=centre[j];
             }
         }
-    } __except(EXCEPTION_EXECUTE_HANDLER) {result=-1;}
+    } __except(EXCEPTION_EXECUTE_HANDLER) {st.faults.search=true;result=-1;}
     __try {
         if(filterSet)reinterpret_cast<void(__thiscall*)(uintptr_t,void*)>(VA(0x4c7680))(world,reinterpret_cast<void*>(savedFilter));
         if(shape)reinterpret_cast<void(__thiscall*)(uintptr_t,void*)>(VA(0x50ef00))(world+0x10,shape);
-    } __except(EXCEPTION_EXECUTE_HANDLER) {result=-1;}
+    } __except(EXCEPTION_EXECUTE_HANDLER) {st.faults.cleanup=true;result=-1;}
     return result;
 }
 // Gates in the order they are checked; the log names the first one that failed.
@@ -4373,6 +4374,7 @@ void UpdateHandPush(float dt) {
         const int result=HandPushRaw(player,points[hand],moving?motion[hand].pathStart:nullptr,pushVelocity,moving,scale,dt,pushed,count,st,nullptr,hand);
         if(result<0){
             handPushReady=false;for(auto& m:motion)m.Reset();
+            st.faults.pushDisabled(false,hand);
             if(handPushLog)HandPushLine("fault: hand pushing turned off for this launch");
             continue;
         }
@@ -4400,6 +4402,7 @@ void UpdateHandPush(float dt) {
         float pushVelocity[3]{};HandPush::PushVelocity(velocity,scale,pushVelocity);
         if(HandPushRaw(player,gunPoints[i],gunMotion[i].pathStart,pushVelocity,true,scale,dt,pushed,count,st,gunPose.instance,GunHapticHand())<0) {
             handPushReady=false;
+            st.faults.pushDisabled(true,i);
             if(handPushLog)HandPushLine("fault: hand pushing turned off for this launch");
             break;
         }

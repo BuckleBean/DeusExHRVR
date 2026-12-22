@@ -348,7 +348,31 @@ int wmain(int argc,wchar_t** argv) {
             rows.find("query exception item=0 count=3")!=std::string::npos&&
             rows.find("contact targeting disabled until restart")!=std::string::npos&&
             FailureLog::events[2].tick==FailureLog::events[3].tick,"E-5 three reasons and exact shutdown time");
+        stream.close();
+
+        using InteractionFailureLog::ContactFaults;
+        DiagnosticOptions::failures=false;
+        ContactFaults{true,true}.reportCarry();
+        ContactFaults{true,false}.pushDisabled(false,0);
+        Check(FailureLog::issued==4,"runtime detail alone does not log push or carry failures");
         DiagnosticOptions::runtime=false;
+        DiagnosticOptions::failures=true;
+        ContactFaults{}.reportCarry();
+        Check(FailureLog::issued==4,"ordinary carry contact adds no fault");
+        for(int i=0;i<300;++i)ContactFaults{true,false}.reportCarry();
+        for(int i=0;i<300;++i)ContactFaults{true,true}.reportCarry();
+        ContactFaults{false,true}.pushDisabled(false,1);
+        ContactFaults{true,false}.pushDisabled(true,2);
+        WaitForThreadpoolWorkCallbacks(FailureLog::worker.load(),FALSE);
+        std::ifstream updated(path);
+        rows.assign(std::istreambuf_iterator<char>(updated),{});
+        Check(FailureLog::written==8&&
+            rows.find("carry contact reason=search exception")!=std::string::npos&&
+            rows.find("carry contact reason=cleanup exception, shape may not have been returned")!=std::string::npos,
+            "carry reports each fault kind once across pickups after enabling");
+        Check(rows.find("pushing disabled until restart (hand) reason=cleanup exception, shape may not have been returned item=1")!=std::string::npos&&
+            rows.find("pushing disabled until restart (weapon point) reason=search exception item=2")!=std::string::npos,
+            "push shutdown identifies the hand or weapon point and failed step");
     }
     Counters();
     ContactOptionChecks();

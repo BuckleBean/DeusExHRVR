@@ -614,6 +614,11 @@ Both switches apply on Save. They work independently.
   secretary gets blocked, or a third failed interaction search disables contact
   targeting. An empty search is normal. If you enable this setting after a page
   was blocked, the next confirmed pickup that cannot open can report the cause.
+  If pushing stops until restart, the log identifies the hand or weapon point
+  involved and whether the search, cleanup or both failed. For carried objects,
+  it records the first contact search fault and the first cleanup fault per
+  launch while logging is on. A cleanup fault means the temporary collision
+  shape may not have been returned to the game.
   The log also records the first failure to share a picture and when the game
   next delivers a pair of frames. That line alone cannot confirm what the headset
   displayed.

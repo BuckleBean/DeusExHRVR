@@ -40,6 +40,7 @@ bool AttachmentBoxRaw(const unsigned char* shape,CarriedBoxGrip::Shape& box){
 // Read actual contact on the selected physics body, not the pickup proxy's centre.
 bool AttachmentContactRaw(void* player,uintptr_t selected,const float* palm,float scale,float* point,CarriedBoxGrip::Shape* box) {
     uintptr_t world{},saved{};void* shape{};bool changed{},foundPoint{};
+    InteractionFailureLog::ContactFaults faults{};
     alignas(16) unsigned char hits[32*0x80]{};
     alignas(16) float p[4]{palm[0],palm[1],palm[2],1},q[4]{0,0,0,1};
     alignas(16) uintptr_t ignore[4]{reinterpret_cast<uintptr_t>(player)};
@@ -69,11 +70,12 @@ bool AttachmentContactRaw(void* player,uintptr_t selected,const float* palm,floa
         }
         if(box&&foundPoint&&!multiple&&count<32)
             box->box=AttachmentBoxRaw(static_cast<const unsigned char*>(matched),*box);
-    } __except(EXCEPTION_EXECUTE_HANDLER){foundPoint=false;}
+    } __except(EXCEPTION_EXECUTE_HANDLER){faults.search=true;foundPoint=false;}
     __try {
         if(changed)reinterpret_cast<void(__thiscall*)(uintptr_t,void*)>(VA(0x4c7680))(world,reinterpret_cast<void*>(saved));
         if(shape)reinterpret_cast<void(__thiscall*)(uintptr_t,void*)>(VA(0x50ef00))(world+0x10,shape);
-    } __except(EXCEPTION_EXECUTE_HANDLER){foundPoint=false;}
+    } __except(EXCEPTION_EXECUTE_HANDLER){faults.cleanup=true;foundPoint=false;}
+    faults.reportCarry();
     return foundPoint;
 }
 
