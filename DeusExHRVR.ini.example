@@ -255,6 +255,9 @@ DeviceKeypadHaptics=1
 ; Each setting applies on the next visit. Set any to 0 to keep only the existing controls there.
 DeviceBoardTouch=1
 DeviceComputerTouch=1
+; Keep the login box and X/B prompts when the pointer moves. Requires TerminalKeyboardPointer.
+; Set to 0 for the original input mode changes on the next computer visit.
+DeviceLoginPrompts=1
 ; Alarm panels and dedicated laser terminals.
 DevicePanelTouch=1
 ; Vibration for the three touch options above. Keypads have their own switch.

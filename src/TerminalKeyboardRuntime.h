@@ -42,7 +42,11 @@ inline bool Get(void* movie,const char* path,Value& v){
     return getValue(movie,&v,path);
 }
 inline bool Number(void* m,const char* p,double& n){Value v{};bool ok=Get(m,p,v)&&v.type==3&&std::isfinite(v.data);if(ok)n=v.data;Drop(v);return ok;}
-inline bool Boolean(void* m,const char* p){Value v{};bool ok=Get(m,p,v)&&v.type==2&&*reinterpret_cast<unsigned char*>(&v.data)!=0;Drop(v);return ok;}
+inline bool Boolean(void* m,const char* p,bool expected=true){
+    Value v{};
+    const bool ok=Get(m,p,v)&&v.type==2&&bool(*reinterpret_cast<unsigned char*>(&v.data))==expected;
+    Drop(v);return ok;
+}
 inline bool Invoke(void* m,const char* p,const Value* args,unsigned count,Value& out){
     return invokeValue(m,p,&out,args,count);
 }
@@ -67,7 +71,65 @@ inline bool Shown(void* wrapper){
 inline bool InKeyboard(void* movie){double state{};
     const bool got=Number(movie,"_root.MainAuthentication.loginWindow_mc.m_iCurrentState",state);
     return Preserve(true,got,state);}
+// Movie 9580 uses separate authentication and keyboard states. Only the
+// ordinary sign-in panel may borrow the controller footer. Never show a
+// window, change authentication state or read the contents of any field.
+inline bool LoginRequested(void* movie){
+    double requested{};
+    return Number(movie,"_root.MainAuthentication.m_authenticationState_num",requested)&&requested==0&&
+        Boolean(movie,"_root.MainAuthentication.m_controllerReady_bln");
+}
+inline bool LoginVisible(void* movie){
+    double current{};
+    return Number(movie,"_root.MainAuthentication.m_currentAuthenticationState_num",current)&&current==0&&
+        Boolean(movie,"_root.MainAuthentication.loginWindow_mc._visible");
+}
+inline constexpr char inputMode[]="_global.isPCMouseKeyboard";
+inline constexpr Value controllerMode{nullptr,2,0};
+inline thread_local unsigned selectableTag{};
+inline thread_local uintptr_t selectableMovie{};
+inline bool LoginMode(void* movie,void* wrapper,unsigned tag,bool notification,const Value* value,unsigned mode){
+    const bool mouse=*reinterpret_cast<const unsigned char*>(&value->data)!=0;
+    const bool visible=LoginVisible(movie);
+    // The mouse notification calls hideKeyboard even before typing. It
+    // cancels the scale and opacity tween on the box and restores only X.
+    // Give the notification and first layout controller mode locally.
+    if(notification||!visible){
+        selectableTag=0;
+        const bool applied=originalSet(movie,inputMode,&controllerMode,mode);
+        if(!visible||!applied||!Identify(wrapper,movie))cursorLease.loginTag=0;
+        return applied;
+    }
+    // The movie can open before the camera. Repair a PC-only footer
+    // using the game's layout code, leaving the box and its tween alone.
+    if(Boolean(movie,"_root.MainAuthentication.footerNav_mc.pc_disconnect_btn._visible")){
+        cursorLease.loginTag=0;
+        if(!originalSet(movie,inputMode,&controllerMode,mode))return false;
+        if(!Identify(wrapper,movie)||!Shown(wrapper)||tag!=LoginTag())return true;
+        Call(movie,"_root.MainAuthentication.loginWindow_mc.UpdateLayout",nullptr,0);
+        if(!Identify(wrapper,movie)||!Shown(wrapper)||tag!=LoginTag())return true;
+    }
+    // Keep native mouse handling for field focus, submit and PC typing.
+    // The controller notification disabled selection, so mirror only its
+    // selectable flag on return to mouse mode. No text read or write.
+    const bool result=originalSet(movie,inputMode,value,mode);
+    if(!result||!Identify(wrapper,movie)||!Shown(wrapper)||tag!=LoginTag()){
+        cursorLease.loginTag=0;
+        return result;
+    }
+    if(!mouse)selectableTag=0;
+    else if(selectableTag!=tag||selectableMovie!=uintptr_t(movie)){
+        if(originalSet(movie,"_root.MainAuthentication.loginWindow_mc.passwordBox_mc.password_txt.selectable",value,0)){
+            selectableTag=tag;selectableMovie=uintptr_t(movie);
+        }
+        if(!Identify(wrapper,movie)||!Shown(wrapper)||tag!=LoginTag()){cursorLease.loginTag=0;return result;}
+    }
+    cursorLease.loginTick=GetTickCount64();
+    cursorLease.loginTag=tag;
+    return result;
+}
 inline bool Foreground(){DWORD pid{};GetWindowThreadProcessId(GetForegroundWindow(),&pid);return pid==GetCurrentProcessId();}
+inline bool (*cursorForeground)()=&Foreground;
 struct MovieApi {
     void* movie;
     bool ready(){return InKeyboard(movie)&&Boolean(movie,"_root.MainAuthentication.loginWindow_mc.m_isKeyboardShown_bln")&&
@@ -113,21 +175,29 @@ inline bool __stdcall SetImpl(void* movie,void* wrapper,uintptr_t caller,const c
     }
     if(keyboardEnabled&&(va==0x7305de||va==0x72f906||va==0x732066)&&path&&value&&value->type==2&&
         !strcmp(path,"_global.isPCMouseKeyboard")&&Identify(wrapper,movie)){
-        if(InKeyboard(movie)){
-            const Value controller{nullptr,2,0};
-            const bool result=originalSet(movie,path,&controller,mode);
+        double state{};
+        const bool known=Number(movie,"_root.MainAuthentication.loginWindow_mc.m_iCurrentState",state);
+        if(Preserve(true,known,state)){
+            cursorLease.loginTag=0;
+            selectableTag=0;
+            const bool result=originalSet(movie,path,&controllerMode,mode);
             if(result){preservedMovie=reinterpret_cast<uintptr_t>(movie);cursorLease.keyboard=GetTickCount64();}
             return result;
         }
         cursorLease.keyboard=0;
         const bool restore=preservedMovie==reinterpret_cast<uintptr_t>(movie);
         if(restore)preservedMovie=0;
+        if(known&&state==1&&va!=0x732066){
+            const auto tag=LoginTag();
+            if(tag&&Shown(wrapper)&&LoginRequested(movie))return LoginMode(movie,wrapper,tag,va==0x72f906,value,mode);
+        }
+        cursorLease.loginTag=0;
         const bool result=originalSet(movie,path,value,mode);
         // The engine may still be in mouse mode when B closes the keyboard,
         // so it would not emit another status-change notification. Refresh the
         // login layout once on that frame write. The status iterator already
         // delivers its own notification; never duplicate that one.
-        if(result&&restore&&va==0x7305de&&*reinterpret_cast<const unsigned char*>(&value->data))
+        if(result&&restore&&va==0x7305de&&*reinterpret_cast<const unsigned char*>(&value->data)&&Identify(wrapper,movie))
             Call(movie,"_root.MainAuthentication.loginWindow_mc.onControllerStatusChanged",nullptr,0);
         return result;
     }
@@ -145,40 +215,76 @@ __declspec(naked) inline void SetHook(){
     __asm ret 12
 }
 struct MouseEvent {unsigned type;float x,y,scroll;unsigned button,index;};
+// Unlike the PC Disconnect button, the controller legend has no mouse
+// handlers. Observe a press without consuming the native input. Verify the
+// same page both before and after Advance, which sets the real movie mouse.
+inline thread_local ClickQueue legendClicks;
+inline thread_local unsigned legendTag{};
+inline bool LoginFooter(void* movie,unsigned tag){
+    double state{};
+    return tag&&tag==LoginTag()&&LoginRequested(movie)&&LoginVisible(movie)&&
+        Number(movie,"_root.MainAuthentication.loginWindow_mc.m_iCurrentState",state)&&state==1&&
+        Boolean(movie,"_root.MainAuthentication.loginWindow_mc.m_isKeyboardShown_bln",false)&&
+        Boolean(movie,"_root.MainAuthentication.footerNav_mc.legend_mc._visible");
+}
+inline bool PressFooter(void* movie,unsigned tag){
+    if(!LoginFooter(movie,tag))return false;
+    MovieApi api{movie};
+    double x{},y{};
+    if(!api.mouse(x,y)||!std::isfinite(x)||!std::isfinite(y))return false;
+    const bool access=api.hit("buttonA",x,y),disconnect=api.hit("buttonB",x,y);
+    if(access==disconnect||tag!=LoginTag())return false;
+    // The authored X prompt calls the movie's logical A (65). In mouse
+    // mode that same action would submit. Refuse unless controller mode
+    // was actually applied. Next frame supplies the new screen's mode.
+    if(!originalSet(movie,inputMode,&controllerMode,0))return false;
+    return Boolean(movie,inputMode,false)&&tag==LoginTag()&&api.button(access?65:66);
+}
 inline unsigned __fastcall EventHook(void* wrapper,void*,const MouseEvent* e){
     void* movie=*reinterpret_cast<void**>(static_cast<unsigned char*>(wrapper)+0x4c);
     if(e&&e->type>=1&&e->type<=3){
         if(DeviceTrace::live()&&!Identify(wrapper,movie))DeviceTrace::mouse(wrapper,e->type,e->x,e->y);
         // Move is emitted once before each frame's buttons. It also cancels an
         // undelivered previous-frame click, without touching any saved pointer.
-        if(e->type==1)clicks.move();
+        if(e->type==1){clicks.move();legendClicks.move();}
         if(e->type==3&&e->button==0&&swallowedPress==reinterpret_cast<uintptr_t>(movie)){
             swallowedPress=0;return 1;
         }
-        if(keyboardEnabled&&e->type!=1&&e->button==0&&Identify(wrapper,movie)&&InKeyboard(movie)){
-            if(e->type==2&&Foreground()){
-                clicks.press(reinterpret_cast<uintptr_t>(movie),GetTickCount64());
-                swallowedPress=reinterpret_cast<uintptr_t>(movie);
+        if(keyboardEnabled&&e->type!=1&&e->button==0&&Identify(wrapper,movie)){
+            if(InKeyboard(movie)){
+                if(e->type==2&&cursorForeground()){
+                    clicks.press(reinterpret_cast<uintptr_t>(movie),GetTickCount64());
+                    swallowedPress=reinterpret_cast<uintptr_t>(movie);
+                }
+                return 1; // Never click the password field behind the keys.
             }
-            return 1; // Never feed an unmatched click to the password field behind the keys.
+            if(e->type==2){
+                const auto tag=LoginTag();
+                if(tag&&Shown(wrapper)&&cursorForeground()&&LoginFooter(movie,tag)){
+                    legendTag=tag;
+                    legendClicks.press(uintptr_t(movie),GetTickCount64());
+                }
+            }
         }
     }
     return originalEvent(wrapper,e);
 }
 inline float __fastcall AdvanceHook(void* movie,void*,float delta,unsigned flags){
-    const bool click=clicks.take(reinterpret_cast<uintptr_t>(movie),GetTickCount64());
+    const auto now=GetTickCount64();
+    const bool click=clicks.take(uintptr_t(movie),now);
+    const auto footer=legendClicks.take(uintptr_t(movie),now)?legendTag:0u;
     const float result=originalAdvance(movie,delta,flags);
     // Advance consumes the game's mouse movement and applies the movie's own
     // viewport transform. Hit tests now use current stage coordinates, not a
     // guessed 1280x720 mapping or the preceding frame's cursor position.
-    if(click&&Foreground()){MovieApi api{movie};Click(api);}
+    if(click&&cursorForeground()){MovieApi api{movie};Click(api);}
+    else if(footer&&cursorForeground())PressFooter(movie,footer);
     return result;
 }
 // Override only the refresh function's local visibility decision. Never write
 // engine mouse/controller mode or requested-cursor flag. The original function
 // still checks cursor resources and handles software/hardware visibility itself.
 inline void* originalVisibility{};inline void* visibleContinuation{};
-inline bool (*cursorForeground)()=&Foreground;
 // Native decision, force visible for pointing, or hide only the cursor
 // during device touch. Native hit testing and button rollover keep running.
 inline unsigned __cdecl CursorDecision(){

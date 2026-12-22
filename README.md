@@ -799,6 +799,13 @@ menu opens at device exit. It requires `DeviceSurface=1` and a live tabbed
 menu. Set to `0` to restore the previous transition. Both settings are
 read at the next device interaction and work with capture off.
 
+**Computer login** (`[VR] DeviceLoginPrompts=1`, default). Keep the login
+box opening smoothly and the controller prompts visible when you point.
+Use X for Access Keyboard or B for Disconnect. Both prompts also accept
+pointer clicks and fingertip taps. The on-screen keyboard keeps its existing
+controls. Set to 0 for the original login behavior on the next computer visit.
+Requires DeviceLiveView, DeviceSurface, TerminalPointer and TerminalKeyboardPointer.
+
 **Saved passwords and codes** (`[VR] DeviceFlatCode=1`, default). The card
 aligns with the computer monitor or sits beside the keypad or dedicated
 terminal. Set `DeviceFlatCode=0` for the game's original angle and layout.
@@ -882,14 +889,15 @@ screen is a click and is kept from the game.
 The password keyboard keeps the VR pointer visible while aimed at the active keyboard,
 including after letter clicks and Xbox backspace/navigation. Enter uses its L-shaped
 visible key area; transparent artwork over nearby letters cannot submit a password.
-Leaving the keyboard, losing the ray/focus or stale input restores native cursor behavior.
+The pointer stays available when you return to the login prompts. Losing the ray
+or focus, leaving login or a stale update releases the cursor override.
 
 **Terminal password keyboard** (`TerminalKeyboardPointer=1`, default 1; `0` restores native input
 switching; restart required; requires `TerminalPointer=1`). While the virtual keyboard is open,
 moving the pointer keeps it open. Click its characters or Enter, or continue using Xbox navigation
-and buttons. The keyboard's footer actions also support clicks. Outside the open login keyboard,
-ordinary terminal mouse/controller behavior is preserved. This uses the game's existing key actions;
-the mod does not read, store or log the password. No new diagnostic log is enabled.
+and buttons. The keyboard's footer actions also support clicks. The initial
+login prompts have their own DeviceLoginPrompts switch. The mod uses the
+game's existing key actions and does not read, store or log the password.
 
 **Keypad pointer safeguard** (`KeypadPointerGuard=1` in `[VR]`). After the game updates the keypad, the pointer checks that the same keypad is still attached before reading its visibility. Set to `0` and restart to disable just this extra check.
 

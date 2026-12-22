@@ -91,6 +91,7 @@
 #include "ScopeState.h"
 #include "NativeMenuPointer.h"
 #include "TerminalKeyboardPointer.h"
+#include "TerminalKeyboardPointerState.h"
 #include "MenuTurnGuard.h"
 #include "WeaponCalibration.h"
 #include "HandMeshDiagnostic.h"
@@ -6390,6 +6391,7 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             DeviceScreen::session.begin(alarms);
 #if defined(_M_IX86)
             DeviceSurface::reset(surfaces&&hooks==1);
+            TerminalKeyboard::loginPrompts=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceLoginPrompts",1,path);
             DeviceSurface::keypadEnabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceKeypadSurface",1,path);
             DeviceLogger::enabled=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceNotifications",1,path);
             deviceRender.hands=base&&GetPrivateProfileIntW(L"VR",L"DeviceHands",1,path)&&DeviceHands::install();

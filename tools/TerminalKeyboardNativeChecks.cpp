@@ -9,6 +9,9 @@ void Check(bool b,const char* s){++checks;if(!b){fprintf(stderr,"FAIL %s\n",s);e
 using namespace TerminalKeyboard;
 using namespace TerminalKeyboard::Runtime;
 static bool validState=true,shown=true,stick=true,hit=true,setResult=true;
+static bool windowVisible{},legend{},ready{},mouseMode{},modeQuery=true;
+static double requested=0,current=0;
+static unsigned layouts{},selectable{};
 static bool keypadShown=true,keypadQuery=true;
 static unsigned keypadReads{};
 static void** detachOnSet{};
@@ -21,6 +24,13 @@ static Value Bool(bool b){Value v{};v.type=2;*reinterpret_cast<unsigned char*>(&
 static bool __fastcall FakeGet(void*,void*,Value* v,const char* path){
     const std::string p=path;*v={};
     Check(p.find("password")==std::string::npos,"adapter never queries password");
+    if(p==inputMode){*v=Bool(mouseMode);return modeQuery;}
+    if(p.ends_with("m_controllerReady_bln")){*v=Bool(ready);return true;}
+    if(p.ends_with("m_authenticationState_num")){*v=Num(requested);return true;}
+    if(p.ends_with("m_currentAuthenticationState_num")){*v=Num(current);return true;}
+    if(p.ends_with("loginWindow_mc._visible")){*v=Bool(windowVisible);return true;}
+    if(p.ends_with("legend_mc._visible")){*v=Bool(legend);return true;}
+    if(p.ends_with("pc_disconnect_btn._visible")){*v=Bool(!legend);return true;}
     if(p=="_root.MainKeypad_mc._visible"){++keypadReads;*v=Bool(keypadShown);return keypadQuery;}
     if(p.ends_with("m_iCurrentState")){*v=Num(state);return validState;}
     if(p.ends_with("m_isKeyboardShown_bln")){*v=Bool(shown);return true;}
@@ -36,6 +46,10 @@ static bool __fastcall FakeGet(void*,void*,Value* v,const char* path){
 static void __fastcall FakeDrop(void*,void*,Value*,void*){++drops;}
 static bool __fastcall FakeInvoke(void*,void*,const char* p,Value* out,const Value* args,unsigned count){
     *out={};const std::string path=p;
+    if(path.ends_with(".UpdateLayout")){
+        Check(!count&&!mouseMode,"repair uses the game's controller layout");
+        ++layouts;legend=true;return true;
+    }
     if(path.ends_with(".onControllerStatusChanged")){Check(count==0,"layout refresh has no arguments");++refreshes;return true;}
     if(path.ends_with(".hitTest")){Check(count==2&&args[0].data==543.25&&args[1].data==278.75,"hitTest receives movie's current stage coordinates");*out=Bool(hit&&path==hitPath);return true;}
     Check(count==1,"key action takes one argument");action=p;argument=*args;++enters;return true;
@@ -43,6 +57,12 @@ static bool __fastcall FakeInvoke(void*,void*,const char* p,Value* out,const Val
 static bool __fastcall FakeSet(void* movie,void*,const char* path,const Value* v,unsigned mode){
     if(detachOnSet)*detachOnSet=nullptr;
     if(changeDescriptor)*changeDescriptor=9581;
+    if(!strcmp(path,inputMode)&&setResult)mouseMode=bool(*reinterpret_cast<const unsigned char*>(&v->data));
+    if(strstr(path,"password")){
+        Check(!strcmp(path,"_root.MainAuthentication.loginWindow_mc.passwordBox_mc.password_txt.selectable")&&
+            mode==0&&v->type==2&&mouseMode,"only restore native mouse selection, never field contents");
+        ++selectable;
+    }
     passedMovie=movie;passedPath=path;passed=*v;passedMode=mode;++sets;return setResult;
 }
 static unsigned __fastcall FakeEvent(void*,void*,const void*){++events;return 0x1234abcd;}
@@ -125,6 +145,70 @@ static void CursorThreadChecks(void* movie,void* wrapper,Value& mouse,const char
     cursorForeground=&TestForeground;cursorLease.enabled=false;update();
     Check(calls==5,"disabled cursor lease stays inert");
     cursorLease.keypad=cursorLease.ray=0;DeviceScreen::session.reset();cursorForeground=&Foreground;
+}
+static void LoginChecks(void* movie,unsigned char* wrapper,Value mouse){
+    auto& s=DeviceScreen::session;
+    s.begin();s.movie(DeviceScreen::Page::Login,true,wrapper);
+    loginPrompts=true;cursorLease.enabled=true;cursorForeground=&TestForeground;
+    const auto tag=LoginTag();
+    state=1;ready=true;windowVisible=false;current=-1;shown=false;
+    auto frame=[&]{return SetImpl(movie,wrapper,0x7305de,inputMode,&mouse,0);};
+    auto notify=[&]{return SetImpl(movie,wrapper,0x72f906,inputMode,&mouse,1);};
+    Check(tag&&frame()&&!mouseMode&&!cursorLease.loginTag,"first login layout uses the controller without a hidden cursor claim");
+    current=0;windowVisible=true;
+    Check(frame()&&legend&&layouts==1&&mouseMode&&selectable==1,"late camera repairs a PC-only footer with mouse selection retained");
+    Check(frame()&&layouts==1&&selectable==1,"no repeated layout or selection writes");
+    Check(notify()&&!mouseMode,"pointer wake cannot cancel the password box tween");
+    Check(frame()&&mouseMode&&selectable==2&&layouts==1,"native field handling resumes on the next frame");
+    auto now=GetTickCount64();
+    cursorLease.ray=now;
+    Check(cursorLease.visible(now),"login cursor remains usable at a distance");
+    cursorLease.touch(tag,now);
+    Check(cursorLease.hidden(now)&&!cursorLease.visible(now),"fingertip takes priority over login cursor");
+    cursorLease.touch(0,0);
+    MouseEvent move{1},down{2},up{3};
+    auto click=[&]{
+        Check(EventHook(wrapper,nullptr,&move)==0x1234abcd&&EventHook(wrapper,nullptr,&down)==0x1234abcd&&
+            EventHook(wrapper,nullptr,&up)==0x1234abcd,"login forwards all native mouse events");
+    };
+    auto advance=[&]{AdvanceHook(movie,nullptr,.125f,17);};
+    for(auto key:{65u,66u}){
+        hitPath=std::string(login)+(key==65?"buttonA.hitTest":"buttonB.hitTest");
+        unsigned n=enters;
+        frame();click();advance();advance();
+        Check(enters==n+1&&!mouseMode&&argument.data==key&&action==std::string(login)+"doKeyDown",
+            "X and B send one controller action without validating a password");
+    }
+    const auto n=enters;
+    hitPath.clear();frame();click();advance();
+    Check(enters==n&&mouseMode,"native input area and unrelated hits untouched");
+    hitPath=std::string(login)+"buttonA.hitTest";
+    click();modeQuery=false;advance();modeQuery=true;
+    click();setResult=false;advance();setResult=true;
+    click();cursorForeground=&TestBackground;advance();cursorForeground=&TestForeground;
+    click();state=0;advance();state=1;
+    click();shown=true;advance();click();shown=false;advance();
+    Check(enters==n,"closing keyboard cannot turn a click into a key or prompt");
+    click();requested=1;advance();
+    Check(enters==n&&notify()&&mouseMode&&!cursorLease.loginTag,"failures, focus changes, keyboard opening and lockout reject a queued prompt");
+    requested=0;state=0;
+    Check(frame()&&!mouseMode&&cursorLease.keyboard,"active keyboard retains original pointer protection");
+    state=1;const auto prior=refreshes;
+    Check(frame()&&mouseMode&&refreshes==prior&&cursorLease.loginTag==tag,"back from typing keeps the legend without a mouse notification");
+    click();s.movie(DeviceScreen::Page::Hacking,true,movie);advance();
+    Check(enters==n&&!LoginTag()&&!cursorLease.active(GetTickCount64())&&notify()&&mouseMode,"page overlap cancels pending button and pointer immediately");
+    s.movie(DeviceScreen::Page::Hacking,false,movie);
+    loginPrompts=false;
+    Check(notify()&&mouseMode&&!LoginTag(),"login switch restores the original mode");
+    loginPrompts=true;
+    wrapper[0x39]=0;
+    Check(notify()&&mouseMode,"hidden wrapper passes native input");
+    wrapper[0x39]=1;
+    detachOnSet=reinterpret_cast<void**>(wrapper+0x4c);legend=false;
+    Check(frame()&&layouts==1&&!cursorLease.loginTag,"a detached movie never receives a layout call");
+    *detachOnSet=movie;detachOnSet=nullptr;
+    loginPrompts=false;s.reset();cursorLease.enabled=false;cursorForeground=&Foreground;
+    puts("PASS login prompts: animation, late entry, field focus, X/B clicks, touch, keyboard, lockout, handoff and opt-out");
 }
 static void NativeChecks(){
     originalVisibility=(void*)&VisibilityEnd;visibleContinuation=(void*)&VisibilityEnd;
@@ -243,6 +327,7 @@ static void NativeChecks(){
     Check(EventHook(wrapper,nullptr,&e)==0x1234abcd&&clicks.movie==0,"movement forwarded and stale queue cleared");
     e.type=5;Check(EventHook(wrapper,nullptr,&e)==0x1234abcd,"controller/key events forwarded unmodified");
     Check(AdvanceHook(movie,nullptr,.125f,17)==.75f,"advance ABI forwards float return");
+    LoginChecks(movie,wrapper,mouse);
 }
 #endif
 int main(){CheckTerminalKeyboard();
