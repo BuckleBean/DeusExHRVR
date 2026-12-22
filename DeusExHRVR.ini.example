@@ -942,6 +942,7 @@ TwoHandedWeaponsLog=0
 HandTakedownLog=0
 ; Periodic controller status and native-pair transition observations.
 ; Also log pickup capture shutdowns and world resets to DeusExHRVR-failures.log.
+; After a late opt-in, the next world reset can still explain a disabled pickup reader.
 ; Include blocked pocket secretary reasons and subsequent refused pickup counts.
 ; Record each failed interaction search and the third failure disabling targeting.
 ; Fatal companion transfer errors go to DeusExHRVR-host-exit.log with both process IDs.

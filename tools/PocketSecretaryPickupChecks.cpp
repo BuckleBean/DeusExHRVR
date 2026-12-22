@@ -74,7 +74,7 @@ int wmain(int argc,wchar_t** argv){
     {std::ofstream clear(logFile);}
     FailureLog::prepare(logFile.c_str());
     PickupPipeline<> quiet({},nullptr);
-    quiet.disable("switch off");quiet.changeWorld(1);
+    quiet.disable("pickup observer exception");quiet.changeWorld(1);
     Check(!FailureLog::worker.load()&&!FailureLog::issued,"R-1 off does not start worker");
     DiagnosticOptions::runtime=true;
     FailureLog::prepare(logFile.c_str());
@@ -91,6 +91,7 @@ int wmain(int argc,wchar_t** argv){
     bad.disableLoad(true,true,true,100,0);
     other.disable("off-thread inventory cancellation or destruction");
     caught.disable("real-page runtime exception");
+    quiet.changeWorld(4);
     DiagnosticOptions::runtime=false;
     faults.changeWorld(3);
     WaitForThreadpoolWorkCallbacks(FailureLog::worker.load(),FALSE);
@@ -102,7 +103,10 @@ int wmain(int argc,wchar_t** argv){
     for(auto reason:{"database request failed","asset timeout over 15000ms","invalid artwork descriptor",
                      "off-thread inventory cancellation or destruction","real-page runtime exception"})
         Check(rows.find(reason)!=std::string::npos,"R-1 reason missing");
-    Check(FailureLog::written==7&&FailureLog::issued==7,"R-1 silent after live switch off");
+    Check(rows.find("still disabled after world reset reason=pickup observer exception item=4 count=1")!=std::string::npos&&
+        FailureLog::events[7].elapsed>0,"R-1 missing reason when logging enabled after shutdown");
+    Check(FailureLog::written==8&&FailureLog::issued==8,"R-1 silent after live switch off");
+    puts("PASS R-1 late enable records first reason and elapsed time at the next reset");
     puts("PASS R-1 first reason, artwork, database, timeout, descriptor, off-thread, exception, elapsed after reset, normal and off silent");
     PickupLootChecks::Run();
     PickupReadChecks::Run();

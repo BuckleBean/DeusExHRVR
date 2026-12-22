@@ -34,8 +34,11 @@ public:
     }
     void disable(const char* reason){
         const bool first=!disabled_;disabled_=true;
-        if(first&&DiagnosticOptions::runtime){
+        if(first){
+            // Retain only the static cause and time. A later opt-in can explain
+            // an ongoing failure on the next reset without logging while off.
             firstReason_=reason;disabledAt_=GetTickCount64();
+            if(!DiagnosticOptions::runtime)return;
             FailureLog::record("pickup disabled until restart",reason,0,1,disabledAt_,disabledAt_);
         }
     }

@@ -606,6 +606,8 @@ on or off during play. This also controls the periodic status messages above.
 If pickup capture shuts down, `DeusExHRVR-failures.log` records the first reason,
 the game process and the time in milliseconds since Windows started. World resets
 that leave it off include elapsed time since shutdown and a running count.
+If you turn logging on later, the next world reset can still report the cause.
+While logging is off, the game keeps that label and time in memory only.
 A blocked pocket secretary records which identity or lifetime check failed.
 Each later confirmed pickup that cannot open in the occupied slot contributes
 one record with the blocked page number, elapsed time and running count.
