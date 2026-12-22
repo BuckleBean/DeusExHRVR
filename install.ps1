@@ -203,7 +203,7 @@ function Set-GameFile($entry,$from) {
 }
 
 function Remove-ScratchFolder($path) {
-    if([IO.Path]::GetDirectoryName($path) -ne $gameRoot.TrimEnd('\') -or
+    if([IO.Path]::GetDirectoryName($path).TrimEnd('\') -ne $gameRoot.TrimEnd('\') -or
        [IO.Path]::GetFileName($path) -notmatch '^DeusExHRVR-(previous|pending)-[0-9a-f]{32}$'){throw 'Unexpected temporary folder.'}
     if([IO.Directory]::Exists($path)){Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue}
 }
