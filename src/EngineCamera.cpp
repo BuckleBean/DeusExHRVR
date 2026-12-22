@@ -8175,6 +8175,10 @@ void __fastcall RenderStateHook(void* self,void*) {
     }
     float* instance{};CameraMath::Matrix saved;
     auto shader=effectShaders.Identify(*reinterpret_cast<uintptr_t*>(state+0x198));
+    auto* const passSample=SlowFrame::World::active;
+    const unsigned passEye=passSample?(state[0x5ea]?1u:2u):0u;
+    const unsigned passPart=passSample?passSample->before(shader,passEye,
+        !drawing.active||uiDrawing||handDrawing||scopeLensPass||uiReaderDraw||uiLensMarkings):0u;
     // Luma port: identify the bound pixel shader in ReShade's hash space so
     // the swap table can report (and later replace) Luma-targeted passes.
     // NoteBound returns the hash (0 if unreadable/not in table) for Phase 2's
@@ -8290,6 +8294,7 @@ void __fastcall RenderStateHook(void* self,void*) {
     if(instance){memcpy(instance,saved.m,64);state[0x5c8]=1;state[0x1c]=1;}
     if(skyConstants){memcpy(skyConstants,savedSky.m,64);state[0x5c4]=1;state[0x1c]=1;}
     if(SlowFrame::Prep::active)SlowFrame::Prep::stateEnd();
+    if(passPart&&passSample==SlowFrame::World::active)passSample->after(passPart,passEye);
 }
 void __fastcall UniformsHook(void* self,void*) {
     originalUniforms(self);
@@ -9815,6 +9820,7 @@ void ExportThrowMarker(Transport::RenderInfo& info,const Snapshot& frame) {
     }
 }
 void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
+    if(auto* nested=SlowFrame::World::active)nested->status|=SlowFrame::World::Nested;
     FullBodyTrace::SceneScope traceScene;
     auto previous=drawing;auto previousEyes=drawnEyes;
     {
@@ -9861,6 +9867,8 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     SlowFrame::Span drawTime(SlowFrame::SceneDraw,0,drawing.slowSequence,drawing.active&&!scopeLensPass);
     if(drawTime.token)drawTime.frame=frameId.load()+1;
     const bool gpuDraw=drawTime.token&&SlowFrame::gpu.beginDraw(drawTime.frame-1,drawTime.seq,scopeLensProbe);
+    if(gpuDraw&&SlowFrame::World::active&&(drawing.immersiveScoped||drawing.menuAnchored||effectsCapture))
+        SlowFrame::World::active->status|=SlowFrame::World::Special;
     SlowFrame::Detail::Scene costScene(scopeLensPass);
     SlowFrame::Prep::startScene(drawing.active,scopeLensPass);
 #if defined(_M_IX86)

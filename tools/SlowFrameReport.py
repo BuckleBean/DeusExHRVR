@@ -18,7 +18,8 @@ NAMES = ("_ Camera Original CameraLock Actor Skeleton PoseLock Hand Body SceneCr
          "GpuCopy GpuMissing Trigger Seal Begin Stop CameraTail SceneLock GpuReady BodyBuffer PlayerEntry "
          "DrawWork DrawTime BufferWork BufferGroup DrawSummary GpuEye DrawPaths "
          "PrepCounts PrepModel PrepUpload PrepSummary ScenePhase SceneGap "
-         "LoopPhase LoopGap ResourceCost ResourceEye ResourceBuild EyeStage EyeBatch EyeSummary").split()
+         "LoopPhase LoopGap ResourceCost ResourceEye ResourceBuild EyeStage EyeBatch EyeSummary "
+         "PassRun PassSummary").split()
 MISSING = "_ unsupported pending disjoint invalid overflow noScene scopeProbe wrongThread".split()
 
 
@@ -509,7 +510,8 @@ def describe(name, rows, hz):
         elif r.kind == "GpuMissing":
             missing[MISSING[r.flags] if r.flags < len(MISSING) else "unknown"] += 1
         elif r.kind in DETAIL or r.kind in PREP or r.kind in ("ScenePhase", "SceneGap",
-                "LoopPhase", "LoopGap", "ResourceCost", "ResourceEye", "ResourceBuild"):
+                "LoopPhase", "LoopGap", "ResourceCost", "ResourceEye", "ResourceBuild",
+                "PassRun", "PassSummary", "EyeStage", "EyeBatch", "EyeSummary"):
             continue
         elif r.kind == "GpuEye":
             if r.b and r.sequence and r.flags in (1, 2):
@@ -541,6 +543,7 @@ def main():
     p.add_argument("--scene-csv", type=Path, help="camera-to-scene breakdown from RenderPrepLog=2")
     p.add_argument("--loop-csv", type=Path, help="game loop and per-eye resources from RenderPrepLog=3")
     p.add_argument("--eye-csv", type=Path, help="paired main draws and grouped rendering from RenderPrepLog=4")
+    p.add_argument("--pass-csv", type=Path, help="matched native pass timings and controls from RenderPrepLog=5")
     args = p.parse_args()
     meta, banks = read(args.file)
     print(meta)
@@ -549,6 +552,8 @@ def main():
     loop_report(banks, meta["hz"], args.loop_csv)
     from EyeStageReport import eye_report
     eye_report(banks, meta["hz"], args.eye_csv)
+    from WorldPassReport import pass_report
+    pass_report(banks, meta["hz"], args.pass_csv)
     for name, rows in banks.items():
         describe(name, rows, meta["hz"])
         describe_detail(rows, meta["hz"])

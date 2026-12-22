@@ -1,5 +1,6 @@
 #pragma once
 #include "SlowFrame.h"
+#include "WorldPassTiming.h"
 #include <d3d11.h>
 
 namespace SlowFrame {
@@ -11,6 +12,7 @@ struct Gpu {
     static constexpr unsigned Slots=8, Draws=24;
     enum Missing : DWORD { Unsupported=1, Busy, Disjoint, Invalid, Overflow, NoScene, Probe, WrongThread };
     struct Slot {
+        World::Sample passes;
         ID3D11Query* disjoint{};
         ID3D11Query* stamps[2*Draws+2]{};
         U frame{},seq{},start{},end{};
@@ -18,6 +20,7 @@ struct Gpu {
         unsigned masks[Draws]{};
         bool copy{},pending{},overflow{};
         void clear(){
+            passes.clear();
             if(disjoint)disjoint->Release();
             for(auto q:stamps)if(q)q->Release();
             *this={};
@@ -53,6 +56,7 @@ struct Gpu {
             for(unsigned i=0;i<count;++i)ticks+=values[i*2+1]-values[i*2];
             if(count&&!overflow){
                 result(GpuScene,(count<<8)|eyes,ticks,d.Frequency);
+                passes.publish(frame,seq,start,end,d.Frequency,values,count);
                 unsigned seen=0;
                 for(unsigned i=0;i<count;++i){
                     const auto eye=masks[i];
@@ -72,6 +76,7 @@ struct Gpu {
     unsigned next{};
     bool inside{},failed{},skip{};
     void close(){
+        if(open&&inside){open->passes.status|=World::Interrupted;open->passes.leave(0);}
         if(open){ctx->End(open->disjoint);open->end=now();open->pending=true;open=nullptr;}
         inside=false;
     }
@@ -105,7 +110,9 @@ struct Gpu {
                 mark(GpuMissing,token,previous+1,camera,failed?Unsupported:Busy,s.frame);return false;
             }
             open=&s;s.frame=previous+1;s.seq=camera;s.token=token;
-            s.count=s.eyes=0;s.copy=s.overflow=false;s.start=now();
+            s.count=s.eyes=0;s.copy=s.overflow=false;
+            s.passes.reset(device,ctx,token,s.frame);
+            s.start=now();
             ctx->Begin(s.disjoint);
         }
         if(open->seq!=camera)open->seq=0;
@@ -114,10 +121,12 @@ struct Gpu {
             mark(GpuMissing,token,previous+1,camera,Overflow);skip=true;return false;
         }
         inside=true;
+        open->passes.enter(open->count);
         ctx->End(open->stamps[open->count*2]);return true;
     }
     void endDraw(unsigned mask){
         if(!open||!inside)return;
+        open->passes.leave(mask);
         ctx->End(open->stamps[open->count*2+1]);
         open->masks[open->count]=mask&3;
         ++open->count;open->eyes|=mask&3;inside=false;

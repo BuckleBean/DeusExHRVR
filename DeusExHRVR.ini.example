@@ -78,6 +78,8 @@ EarlyModelFilter=1
 ; 3 times the game loop before the next camera and graphics resource work for each eye.
 ; 4 adds automatic grouped rendering for both eyes during ordinary play. One pair in
 ; four skips fine timers. Use tools/SlowFrameReport.py FILE.bin --eye-csv NEW.csv.
+; 5 adds sampled native world pass timings and pixel counts for both eyes to mode 4.
+; Use tools/SlowFrameReport.py FILE.bin --pass-csv NEW.csv. Shading stays unchanged.
 ; All use the bounded slow file. Use tools/SlowFrameReport.py --scene-csv (2) or --loop-csv (3).
 ; Takes priority over SlowFrameLog. Set to 0 after testing. Both switches apply live.
 RenderPrepLog=0

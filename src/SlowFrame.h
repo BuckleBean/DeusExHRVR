@@ -16,7 +16,7 @@ enum Kind : DWORD { Camera=1,Original,CameraLock,Actor,Skeleton,PoseLock,Hand,Bo
     GpuReady,BodyBuffer,PlayerEntry,DrawWork,DrawTime,BufferWork,BufferGroup,DrawSummary,GpuEye,DrawPaths,
     PrepCounts,PrepModel,PrepUpload,PrepSummary,ScenePhase,SceneGap,
     LoopPhase,LoopGap,ResourceCost,ResourceEye,ResourceBuild,
-    EyeStage,EyeBatch,EyeSummary };
+    EyeStage,EyeBatch,EyeSummary,PassRun,PassSummary };
 struct Row {
     LONG serial;
     DWORD kind,thread,flags;
@@ -87,6 +87,8 @@ inline std::atomic<unsigned> prepEpoch{};
 inline std::atomic<unsigned> sceneEpoch{};
 inline std::atomic<unsigned> loopEpoch{};
 inline std::atomic<unsigned> eyeEpoch{};
+inline std::atomic<unsigned> passEpoch{};
+inline bool passMode(unsigned token){return token&&token==passEpoch.load(std::memory_order_relaxed);}
 inline bool eyeMode(unsigned token){return token&&token==eyeEpoch.load(std::memory_order_relaxed);}
 inline bool loopMode(unsigned token){return token&&token==loopEpoch.load(std::memory_order_relaxed);}
 inline bool sceneMode(unsigned token){return token&&token==sceneEpoch.load(std::memory_order_relaxed);}
@@ -210,32 +212,35 @@ inline bool create(){
 }
 // Only the camera thread changes the switch after startup. The mapping remains
 // valid for in-flight events until process exit. No loader-lock teardown.
-inline void configure(bool on,bool prep=false,bool scene=false,bool loop=false,bool eyes=false){
-    if(on==bool(live())&&targeted(live())==prep&&sceneMode(live())==scene&&loopMode(live())==loop&&eyeMode(live())==eyes)return;
+inline void configure(bool on,bool prep=false,bool scene=false,bool loop=false,bool eyes=false,bool passes=false){
+    if(on==bool(live())&&targeted(live())==prep&&sceneMode(live())==scene&&loopMode(live())==loop&&
+       eyeMode(live())==eyes&&passMode(live())==passes)return;
     if(!on){mark(Stop,live());generation.store(0);return;}
     if(!file&&!create())return;
     if(gate.test_and_set(std::memory_order_acquire))return;
     detector.reset();detector.cool=0;
     ++epoch;
+    passEpoch.store(passes?epoch:0,std::memory_order_relaxed);
     eyeEpoch.store(eyes?epoch:0,std::memory_order_relaxed);
     sceneEpoch.store(scene?epoch:0,std::memory_order_relaxed);
     loopEpoch.store(loop?epoch:0,std::memory_order_relaxed);
     prepEpoch.store(prep?epoch:0,std::memory_order_relaxed);
     generation.store(epoch,std::memory_order_release);
     gate.clear(std::memory_order_release);
-    mark(Begin,epoch,0,0,eyes?4u:loop?3u:scene?2u:unsigned(prep));
+    mark(Begin,epoch,0,0,passes?5u:eyes?4u:loop?3u:scene?2u:unsigned(prep));
 }
 inline wchar_t path[MAX_PATH]{};
 inline std::atomic<bool> ready{};
 inline bool settings(){
     ModelFilter::enabled=GetPrivateProfileIntW(L"VR",L"EarlyModelFilter",1,path)!=0;
     const auto mode=GetPrivateProfileIntW(L"VR",L"RenderPrepLog",0,path);
-    const bool prep=mode>=1&&mode<=4;
+    const bool prep=mode>=1&&mode<=5;
     const bool on=prep||GetPrivateProfileIntW(L"VR",L"SlowFrameLog",0,path)==1;
-    const bool loop=mode==3||mode==4;
-    configure(on,prep,mode==2,loop,mode==4);
+    const bool eyes=mode==4||mode==5;
+    const bool loop=mode==3||eyes;
+    configure(on,prep,mode==2,loop,eyes,mode==5);
     return on==bool(live())&&targeted(live())==prep&&sceneMode(live())==(mode==2)&&
-        loopMode(live())==loop&&eyeMode(live())==(mode==4);
+        loopMode(live())==loop&&eyeMode(live())==eyes&&passMode(live())==(mode==5);
 }
 inline void init(const wchar_t* ini){
     wcscpy_s(path,ini);
