@@ -809,6 +809,41 @@ int wmain(int argc,wchar_t** argv) {
     wchar_t target[32];GetPrivateProfileStringW(L"Buttons",L"LeftX",L"",target,32,ini.c_str());assert(!wcscmp(target,L"A"));
     assert(GetPrivateProfileIntW(L"VR",L"SnapTurnMouseCounts",0,ini.c_str())==601);
     SettingsMenuDraw draw;s={};s.visible=true;s.draftMovement=s.originalMovement=1;s.draftSnap=s.originalSnap=true;s.draft=s.original=30;game={};game.snapEnabled=1;game.degrees=30;
+    int exitFailures=0;
+    // Save from the confirmation, release the trigger and deliver a result.
+    // Both error codes must expose the editor's existing status immediately.
+    for(bool dev:{false,true})for(unsigned code:{2u,3u}){
+        SettingsMenu::State exitPanel{};
+        Transport::MenuState feedback{};
+        exitPanel.visible=exitPanel.open=exitPanel.armed=true;exitPanel.draftSnap=exitPanel.originalSnap=true;
+        exitPanel.draft=45;exitPanel.original=30;exitPanel.draftMovement=exitPanel.originalMovement=1;
+        exitPanel.developer=dev;exitPanel.devDraft=dev?1u:0u;
+        GamepadMapping::Input controls{};controls.active=true;
+        auto press=[&](float px,float trigger){
+            controls.rightTrigger=trigger;exitPanel.Update(true,true,true,px,820,controls,feedback);
+        };
+        press(300,.8f);press(300,0);
+        if(!(dev?exitPanel.devExitConfirm:exitPanel.exitConfirm))return 1;
+        press(1100,.8f);press(1100,0);
+        if(!(dev?exitPanel.devSaving:exitPanel.saving))return 1;
+        if(dev){feedback.devAcknowledged=exitPanel.devRequest;feedback.devResult=uint8_t(code);}
+        else{feedback.acknowledged=exitPanel.request;feedback.result=uint8_t(code);}
+        press(1100,0);
+        const bool shown=exitPanel.open&&exitPanel.developer==dev&&!exitPanel.devExitConfirm&&!exitPanel.exitConfirm&&
+            !exitPanel.devSaving&&!exitPanel.saving&&exitPanel.draft==45&&(dev?exitPanel.DevDirty():exitPanel.committed);
+        const auto bmp=dev?(code==3?L"menu-dev-save-error.bmp":L"menu-dev-refused.bmp"):
+            (code==3?L"menu-save-error.bmp":L"menu-refused.bmp");
+        if(!draw.Save((out/bmp).c_str(),exitPanel,feedback))return 1;
+        press(1100,.8f);press(1100,0);
+        const bool retry=dev?exitPanel.devSaving&&exitPanel.devRequest==2:exitPanel.saving&&exitPanel.request==2;
+        if(dev){feedback.devAcknowledged=feedback.devSaved=2;feedback.devResult=0;}
+        else{feedback.acknowledged=feedback.saved=2;feedback.result=0;}
+        press(1100,0);
+        const bool ok=shown&&retry&&(dev?exitPanel.developer&&!exitPanel.devSaving:!exitPanel.open);
+        printf("%s SI-16 %s result=%u editor visible=%d retry=%d\n",ok?"PASS":"FAIL",dev?"developer":"player",code,shown,retry);
+        if(!ok)exitFailures++;
+    }
+    if(exitFailures)return 1;
     assert(draw.Save((out/L"menu-entry.bmp").c_str(),s,game));
     auto entryPixels=static_cast<const uint32_t*>(draw.Draw(s,game));
     assert(entryPixels[(SettingsMenu::Entry.y+SettingsMenu::Entry.h-2)*SettingsMenu::Width+SettingsMenu::Entry.x+2]==0);

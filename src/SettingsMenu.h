@@ -413,7 +413,11 @@ struct State {
         recenterPulse=false;
         if(devSaving&&game.devAcknowledged==devRequest){
             if(game.devSaved==devRequest&&game.devResult==0){devSaving=false;DevLoad(game);if(devLeaveAfterSave)developer=false;devLeaveAfterSave=false;}
-            else if(game.devResult==2||game.devResult==3)devSaving=false;
+            else if(game.devResult==2||game.devResult==3){
+                devSaving=false;
+                // Reveal the status on the editor without losing the draft.
+                if(devExitConfirm){devExitConfirm=false;devLeaveAfterSave=false;armed=false;}
+            }
         }
         if(!eligible||!focused){developer=false;devExitConfirm=exitConfirm=false;}
 
@@ -431,7 +435,10 @@ struct State {
         if(stickNavigation&&!open)pointer=false;
         if(saving&&game.acknowledged==request){
             if(game.saved==request&&game.result==0){saving=false;open=false;armed=false;}
-            else if(game.result==2||game.result==3)saving=false;
+            else if(game.result==2||game.result==3){
+                saving=false;
+                if(exitConfirm){exitConfirm=false;armed=false;}
+            }
         }
         if(!visible){ResetTabDrafts();draftHandHud=originalHandHud;draftZoom=originalZoom;draftDialogue=originalDialogue;scalePage=false;draftScale=originalScale;open=false;remapping=false;listening=confirming=captureReady=resetConfirm=false;candidate=pressedSlot=-1;draftInteraction=originalInteraction;draftReset=false;draftResponse=originalResponse;draft=original;draftSnap=originalSnap;draftMovement=originalMovement;draftBindings=originalBindings;armed=false;nativeCapture=false;}
         if(visible&&in.rightTrigger<.05f)armed=true;
