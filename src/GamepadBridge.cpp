@@ -149,6 +149,9 @@ wchar_t configPath[MAX_PATH]{};
 PlayerPages::Values playerPages{};
 ImagePresets::Options imageNext{},imagePending{};
 uint32_t imageSequence{};
+// Host request numbers restart with each mapping. Writer tickets belong to
+// the game process and outlive both a detached channel and an in-flight job.
+uint64_t nextSaveTicket{},pendingSaveTicket{};
 int imageBrightness{},imageContrast{}; // [VR] Brightness and Contrast
 
 void InputLog(const char* format,...) {
@@ -857,6 +860,7 @@ DWORD WINAPI SetHook(DWORD index,XINPUT_VIBRATION* vibration) {
     DWORD result=originalSet(index,vibration);
     if(index || !vibration || result==ERROR_SUCCESS)return result;
     std::lock_guard lock(guard);
+    pendingSaveTicket=0;imageSequence=0;imagePending={};
     return connected && enabled && channel?ERROR_SUCCESS:result; // Native rumble has no haptic mapping yet.
 }
 void Install() {
@@ -1110,7 +1114,10 @@ void MenuTick(unsigned screenReasons) {
                 quickSaveWanted=false;SyncQuickSave();
             }
             m.degrees=snapDegrees;m.result=1;
-            SettingsWriter().Queue(configPath,snapCounts,m.request,snapDegrees,int(snapEnabled),int(m.movement),m.bindings,m.bindingMask,int(m.response),int(m.interaction),m.resetBindings!=0,m.worldScale,int(m.dialogue),m.requestedScopeZoom!=0?m.scopeZoom:-1.f,m.requestedHandHud?int(m.requestedHandHud==2):-1,
+            if(!++nextSaveTicket)++nextSaveTicket; // zero is a calibration-only write
+            pendingSaveTicket=nextSaveTicket;
+            if(m.saved==m.request)m.saved=0;
+            SettingsWriter().Queue(configPath,snapCounts,pendingSaveTicket,snapDegrees,int(snapEnabled),int(m.movement),m.bindings,m.bindingMask,int(m.response),int(m.interaction),m.resetBindings!=0,m.worldScale,int(m.dialogue),m.requestedScopeZoom!=0?m.scopeZoom:-1.f,m.requestedHandHud?int(m.requestedHandHud==2):-1,
                 m.requestedThrowAim?int(m.requestedThrowAim)-1:-1,m.requestedThrowMarker?int(m.requestedThrowMarker==2):-1,
                 m.requestedCoverFollow?int(m.requestedCoverFollow==2):-1,m.requestedImmersiveScope?int(m.requestedImmersiveScope==2):-1,m.requestedCrosshair?int(m.requestedCrosshair):-1,m.requestedQuickBar?int(m.requestedQuickBar==2):-1,m.requestedBrightness,m.requestedContrast,m.requestedHandPointers?int(m.requestedHandPointers):-1,
                 m.requestedLeftHanded?int(m.requestedLeftHanded==2):-1,m.requestedSwapSticks?int(m.requestedSwapSticks==2):-1,
@@ -1122,8 +1129,9 @@ void MenuTick(unsigned screenReasons) {
         } else m.result=2;
     }
     auto& writer=SettingsWriter();
-    if(m.acknowledged&&writer.completed.load()==m.acknowledged&&m.result!=2){
-        if(writer.failed.load()==m.acknowledged)m.result=3;
+    if(m.result==1&&pendingSaveTicket&&imageSequence==m.acknowledged&&writer.completed.load()==pendingSaveTicket){
+        const auto completed=pendingSaveTicket;pendingSaveTicket=0;
+        if(writer.failed.load()==completed)m.result=3;
         else {
             m.saved=m.acknowledged;m.result=0;
             if(imageSequence==m.saved) {
