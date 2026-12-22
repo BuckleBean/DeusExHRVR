@@ -909,6 +909,29 @@ int wmain(int argc,wchar_t** argv) {
         const auto bmp=dev?(code==3?L"menu-dev-save-error.bmp":L"menu-dev-refused.bmp"):
             (code==3?L"menu-save-error.bmp":L"menu-refused.bmp");
         if(!draw.Save((out/bmp).c_str(),exitPanel,feedback))return 1;
+        if(!dev){
+            // On the five top-level tabs Back and Discard both used to close.
+            // On child tabs Back still goes up and the middle button still closes.
+            const auto failed=exitPanel;
+            bool footer=true;
+            for(int tab=0;tab<=SettingsMenu::TabWheel;++tab){
+                const bool child=tab>=SettingsMenu::Tabs;
+                exitPanel=failed;exitPanel.tab=tab;
+                const auto pixels=static_cast<const uint32_t*>(draw.Draw(exitPanel,feedback));
+                if(!pixels)return 1;
+                auto pixel=[&](int px){return pixels[820*SettingsMenu::Width+px];};
+                footer&=pixel(230)!=pixel(480)&&(pixel(500)!=pixel(480))==child;
+                press(700,.8f);press(700,0);
+                footer&=exitPanel.open==!child&&exitPanel.request==failed.request;
+                exitPanel=failed;exitPanel.tab=tab;
+                press(300,.8f);press(300,0);
+                footer&=exitPanel.open==child&&!exitPanel.exitConfirm&&exitPanel.request==failed.request;
+                if(child)footer&=exitPanel.tab<SettingsMenu::Tabs;
+            }
+            exitPanel=failed;
+            printf("%s player result=%u single Close on 5 main tabs, Back and Close on 7 child tabs, no hidden action\n",footer?"PASS":"FAIL",code);
+            if(!footer)exitFailures++;
+        }
         press(1100,.8f);press(1100,0);
         const bool retry=dev?exitPanel.devSaving&&exitPanel.devRequest==2:exitPanel.saving&&exitPanel.request==2;
         if(dev){feedback.devAcknowledged=feedback.devSaved=2;feedback.devResult=0;}

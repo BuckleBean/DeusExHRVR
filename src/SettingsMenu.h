@@ -394,6 +394,9 @@ struct State {
     }
     ButtonBindings::Layout draftBindings{},originalBindings{},requestedBindings{};
     uint32_t requestedBindingMask{};
+    // After a failed save the main tabs already have Close on the left.
+    // Child tabs use that button to return to their parent instead.
+    bool ShowPlayerDiscard() const {return !committed||saving||tab>=Tabs;}
     bool Dirty() const {return TabDirty()||draftHandHud!=originalHandHud||draftZoom!=originalZoom||draftDialogue!=originalDialogue||draftScale!=originalScale|| draftReset||draftInteraction!=originalInteraction|| draftResponse!=originalResponse||draft!=original||draftSnap!=originalSnap||draftMovement!=originalMovement||draftBindings!=originalBindings||committed;}
     void ResetDraft(){const bool wasHold=holdPage;ResetTabDrafts();holdPage=wasHold;draftHandHud=originalHandHud;draftZoom=originalZoom;draftDialogue=originalDialogue;draftScale=originalScale;draftReset=false;draftInteraction=originalInteraction;draftResponse=originalResponse;draft=original;draftSnap=originalSnap;draftMovement=originalMovement;draftBindings=originalBindings;requestedBindingMask=0;committed=false;}
     int Changes()const{
@@ -551,7 +554,7 @@ struct State {
                 else if(Dirty()&&!committed)exitConfirm=true;
                 else {open=false;armed=false;}
             }
-            else if(!saving&&Discard.Has(x,y)){if(committed){open=false;armed=false;}else ResetDraft();}
+            else if(!saving&&ShowPlayerDiscard()&&Discard.Has(x,y)){if(committed){open=false;armed=false;}else ResetDraft();}
             else if(!saving&&game.devEnabled&&DeveloperEntry.Has(x,y)){developer=true;devPage=0;DevLoad(game);}
             else if(!saving&&tab==TabControls&&draftImage.wheel.available()&&MainRow(7).Has(x,y)){tab=TabWheel;helpRow=0;}
             else if(!saving&&tab==TabWheel&&draftImage.wheel.available()&&MainRow(0).Has(x,y)){

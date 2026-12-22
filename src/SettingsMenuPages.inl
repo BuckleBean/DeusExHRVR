@@ -241,7 +241,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     Text(status,240,StatusY,1120,40,false,true);
     const wchar_t* backLabel=s.tab==TabRoom?L"MOVEMENT":(s.tab==TabGrenades||s.tab==TabGestures||s.tab==TabWheel)?L"CONTROLS":(s.tab==TabCamera||s.tab==TabPointers||s.tab==TabReading)?L"VIEW & HUD":L"CLOSE";
     Flat(Back,backLabel,hover(Back)&&!s.saving,!s.saving);
-    Flat(Discard,s.committed?L"CLOSE":L"DISCARD CHANGES",hover(Discard)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);
+    if(s.ShowPlayerDiscard())Flat(Discard,s.committed?L"CLOSE":L"DISCARD CHANGES",hover(Discard)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);
     Flat(SettingsMenu::Save,s.saving?L"SAVING...":L"SAVE & BACK",hover(SettingsMenu::Save)&&s.Dirty()&&!s.saving,s.Dirty()&&!s.saving);
     if(s.Dirty()&&!s.saving)Accent(SettingsMenu::Save,L"SAVE & BACK");
 }
