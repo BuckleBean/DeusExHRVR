@@ -378,16 +378,52 @@ int main() {
     {auto s=RenderScale::Apply(5000,5000,4096,4096,2.f);Check(s.width==5000&&s.height==5000,"scale: never shrinks the recommended size");}
     {
         using namespace FrameCapture;
-        AfterResume arm;arm.Toggle(1);
-        Check(!arm.Poll(5000,false)&&arm.expires,"menu F8 waits while paused");
-        for(unsigned tick=5100;tick<5900;tick+=100)Check(!arm.Poll(tick,true),"F8 settling");
-        Check(!arm.Poll(5900,false)&&!arm.Poll(6200,true)&&!arm.Poll(8200,true),"F8 resets on menu or stall");
-        for(unsigned tick=8300;tick<9200;tick+=100)Check(!arm.Poll(tick,true),"F8 waits after interruption");
-        Check(arm.Poll(9200,true)&&!arm.Poll(9300,true)&&!arm.expires,"F8 one second then one shot");
-        arm.Toggle(1);arm.Toggle(2);Check(!arm.expires,"F8 can cancel");
-        arm.Toggle(1);Check(!arm.Poll(90001,true)&&!arm.expires,"F8 arm expires");
+        AfterResume arm;
+        auto quiet=[&](unsigned begin,unsigned end){
+            for(unsigned t=begin;t<end;t+=100)if(arm.Poll(t,true))return false;
+            return !arm.Poll(end-1,true);
+        };
+        arm.Toggle(1,Sequence::Single);
+        Check(!arm.Poll(5000,false)&&arm.remaining==1,"menu F8 waits while paused");
+        Check(quiet(5100,8000)&&!arm.Poll(8000,false)&&quiet(8200,10100),"F8 resets on menu");
+        Check(quiet(10500,13500)&&arm.Poll(13500,true)&&quiet(13600,20000)&&!arm.remaining,
+              "Single waits three seconds after a stall and fires exactly once");
+        arm.Toggle(1,Sequence::Burst);
+        Check(quiet(100,3100)&&arm.Poll(3100,true)&&arm.remaining==2&&arm.Armed(Sequence::Burst),
+              "Burst takes first shot after three seconds");
+        Check(quiet(3200,5000)&&!arm.Poll(5000,false)&&quiet(6800,8800)&&arm.Poll(8800,true)&&arm.remaining==1,
+              "Burst resumes with a fresh two-second wait and no repeat of the first shot");
+        Check(quiet(9300,11300)&&arm.Poll(11300,true)&&!arm.remaining&&quiet(11400,18000),
+              "Burst stall delays the last shot without catch-up or extra shots");
+        arm.Toggle(1,Sequence::Burst);
+        Check(quiet(100,3100)&&arm.Poll(3100,true),"Burst starts before cancellation");
+        arm.Toggle(3200,Sequence::Burst);
+        Check(!arm.remaining&&quiet(3300,10300),"Burst cancellation clears remaining shots");
+        arm.Toggle(1,Sequence::Burst);
+        Check(!arm.Poll(90001,true)&&!arm.remaining,"Unused F8 arm expires");
+        arm.Toggle(1,Sequence::Burst);
+        Check(quiet(86000,89000)&&arm.Poll(89000,true)&&quiet(89100,91000)&&arm.Poll(91000,true),
+              "Late resume gives remaining burst shots time to finish");
+        Check(!arm.Poll(181000,false)&&!arm.remaining,"Paused burst also expires");
         Check(!Recent(0,5)&&!Recent(1,1001)&&Recent(0xfffffff0u,7),"F8 mailbox age and tick wrap");
         for(bool linked:{false,true}){
+            for(auto sequence:{Sequence::Single,Sequence::Burst}){
+                AfterResume timer;timer.Toggle(10,sequence);
+                Request producer;Receiver companion;
+                bool ok=true;unsigned shots=0;
+                for(unsigned ms=0;ms<=9000;ms+=13){
+                    const bool shot=timer.Poll(100+ms,true);
+                    if(shot){
+                        const unsigned expected=3000+2000*shots++;
+                        if(ms<expected||ms>=expected+13)ok=false;
+                    }
+                    if(producer.Poll(false,linked,100+ms,shot)!=shot)ok=false;
+                    companion.mode=producer.Next(linked);producer.pending=false;
+                    if(companion.Take(false,true)!=shot||companion.Take(false,true))ok=false;
+                }
+                Check(ok&&shots==unsigned(sequence)&&!timer.remaining&&producer.Next(linked)==(linked?Linked:Independent),
+                      "Menu schedule links each shot at 3 or 3/5/7 seconds and restores keyboard mode");
+            }
             Request q;Receiver r;
             Check(q.Poll(false,linked,50,true)&&!q.Poll(false,linked,60)&&q.Next(linked)==Requested,"menu F8 survives dropped pair");
             r.mode=q.Next(linked);q.pending=false;

@@ -43,7 +43,7 @@ inline constexpr Rect ViewPlus(int i){return {970,ViewRowY(i),70,52};}
 inline constexpr unsigned readingRows[]={PlayerPages::InHand,PlayerPages::Secretary,PlayerPages::Loot,PlayerPages::Gold,
     PlayerPages::Device,PlayerPages::News,PlayerPages::HideGun,PlayerPages::HideCrosshair};
 inline constexpr int StatusY=740;
-inline constexpr Rect CaptureF8{744,68,246,42};
+inline constexpr Rect CaptureSingle{550,68,210,42},CaptureBurst{780,68,210,42};
 inline constexpr Rect DeveloperEntry{1240,68,130,42},Recenter{1010,68,210,42};
 inline constexpr Rect DevTab(int i){return {240+i*570,128,550,56};}
 inline constexpr Rect DevPrevious{650,680,160,45},DevNext{880,680,160,45};
@@ -587,9 +587,10 @@ struct State {
                 tab=tab==TabMovement?TabRoom:tab==TabControls?TabGestures:TabReading;helpRow=0;
             }
             else if(!saving&&(tab==TabRoom||tab==TabReading||tab==TabGestures)&&!Recenter.Has(x,y))ClickPage();
-            // Movement tab.
-            else if(!saving&&tab<Tabs&&CaptureF8.Has(x,y))captureF8.Toggle(now);
+            else if(!saving&&tab<Tabs&&CaptureSingle.Has(x,y))captureF8.Toggle(now,FrameCapture::Sequence::Single);
+            else if(!saving&&tab<Tabs&&CaptureBurst.Has(x,y))captureF8.Toggle(now,FrameCapture::Sequence::Burst);
             else if(!saving&&Recenter.Has(x,y)){recenterAt=now+3000;recenterSeconds=3;}
+            // Movement tab.
             else if(!saving&&tab==TabMovement&&MainRow(7).Has(x,y)&&draftPages.valid())
                 draftPages.flags^=PlayerPages::bit(PlayerPages::Independent);
             else if(!saving&&tab==TabMovement&&WorldScale.Has(x,y))scalePage=true;

@@ -201,13 +201,28 @@ int wmain(int argc,wchar_t** argv) {
     {
         SettingsMenu::State rc;Transport::MenuState gm{};GamepadMapping::Input input{};input.active=true;
         rc.open=true;rc.draft=45;rc.original=30;
-        auto point=[&](int ms,int down){input.rightTrigger=float(down);rc.Update(true,true,true,820,RY,input,gm,ms);};
-        point(100,0);point(200,1);point(300,1);
-        assert(rc.captureF8.expires==90200&&rc.draft==45&&rc.open&&!rc.request&&!rc.recenterAt);
-        point(400,0);point(500,1);assert(!rc.captureF8.expires);
-        point(600,0);point(700,1);rc.Update(false,true,false,0,0,input,gm,800);
-        assert(rc.captureF8.expires&&!rc.open);
-        puts("PASS F8 arm, hold, cancel and resume preserve drafts and recenter");
+        using FrameCapture::Sequence;
+        const auto single=SettingsMenu::CaptureSingle,burst=SettingsMenu::CaptureBurst;
+        auto point=[&](int ms,int down,SettingsMenu::Rect r){
+            input.rightTrigger=float(down);rc.Update(true,true,true,r.x+r.w*.5f,r.y+r.h*.5f,input,gm,ms);
+        };
+        point(100,0,single);point(200,1,single);point(300,1,burst);
+        assert(rc.captureF8.Armed(Sequence::Single)&&rc.captureF8.expires==90200&&rc.captureF8.remaining==1);
+        point(400,0,single);point(500,1,single);assert(!rc.captureF8.remaining);
+        point(600,0,burst);point(700,1,burst);assert(rc.captureF8.Armed(Sequence::Burst)&&rc.captureF8.remaining==3);
+        point(800,0,single);point(900,1,single);assert(rc.captureF8.Armed(Sequence::Single)&&rc.captureF8.remaining==1);
+        point(1000,0,burst);point(1100,1,burst);assert(rc.captureF8.Armed(Sequence::Burst));
+        point(1200,0,burst);point(1300,1,burst);assert(!rc.captureF8.remaining);
+        assert(rc.draft==45&&rc.open&&!rc.request&&!rc.recenterAt);
+        puts("PASS F8 Single and Burst arm, hold, replace and cancel without changing drafts or recenter");
+        rc.tab=SettingsMenu::TabCamera;
+        point(1400,0,single);point(1500,1,single);assert(!rc.captureF8.remaining);
+        rc.tab=SettingsMenu::TabView;rc.saving=true;rc.request=1;
+        point(1600,0,burst);point(1700,1,burst);assert(!rc.captureF8.remaining);
+        rc.saving=false;
+        point(1800,0,burst);point(1900,1,burst);rc.Update(false,true,false,0,0,input,gm,2000);
+        assert(rc.captureF8.Armed(Sequence::Burst)&&!rc.open);
+        puts("PASS F8 ignores hidden controls and saving, keeps the burst through menu exit");
     }
     // Countdown preserves drafts, fires once, and cancels on focus/screen loss.
     for(int cancel=0;cancel<4;++cancel){
@@ -1117,8 +1132,13 @@ int wmain(int argc,wchar_t** argv) {
         live.apartment={100,2,ApartmentSettings::raysOn};preview.LoadTabDrafts(live);preview.helpRow=6;
         assert(draw.Save((out/L"menu-apartment.bmp").c_str(),preview,live));
     }
-    s.tab=SettingsMenu::TabView;s.captureF8.Toggle(123);
-    assert(draw.Save((out/L"menu-f8.bmp").c_str(),s,game));s.captureF8={};
+    s.tab=SettingsMenu::TabView;s.captureF8.Toggle(123,FrameCapture::Sequence::Single);
+    assert(draw.Save((out/L"menu-f8.bmp").c_str(),s,game));
+    s.captureF8.Toggle(456,FrameCapture::Sequence::Burst);
+    assert(draw.Save((out/L"menu-f8-burst.bmp").c_str(),s,game));
+    for(unsigned ms=500;ms<=3500;ms+=100)s.captureF8.Poll(ms,true);
+    assert(s.captureF8.remaining==2&&draw.Save((out/L"menu-f8-paused.bmp").c_str(),s,game));
+    s.captureF8={};
     s.recenterAt=3000;s.recenterSeconds=3;
     assert(draw.Save((out/L"menu-recenter.bmp").c_str(),s,game));s.recenterAt=0;
     s.remapping=true;s.selected=0;s.draftBindings=game.bindings;s.draftBindings[0]=XINPUT_GAMEPAD_RIGHT_SHOULDER;

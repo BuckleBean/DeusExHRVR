@@ -33,7 +33,15 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     std::wstring weaponHelp;
     const wchar_t* heading=L"SELECTED SETTING";const wchar_t* timing=L"APPLIES AFTER SAVE";
     Text(s.tab==TabWheel?L"CONTROLS / WEAPON WHEEL":s.tab==TabGestures?L"CONTROLS / AUG GESTURES":s.tab==TabReading?L"VIEW & HUD / READING":s.tab==TabRoom?L"MOVEMENT / ROOMSCALE":s.tab==TabPointers?L"VIEW & HUD / POINTERS & MENUS":s.tab==TabGrenades?L"CONTROLS / GRENADES":s.tab==TabCamera?L"VIEW & HUD / CAMERA & SCOPE":L"VR SETTINGS",240,60,760,55,true,true);
-    if(s.tab<Tabs)Flat(CaptureF8,s.captureF8.expires?L"CANCEL F8":L"F8 CAPTURE",hover(CaptureF8)&&!s.saving,!s.saving);
+    if(s.tab<Tabs){
+        auto capture=[&](Rect r,FrameCapture::Sequence mode,const wchar_t* label){
+            if(!s.captureF8.Armed(mode))control(r,label);
+            else if(s.saving)control(r,L"CANCEL F8");
+            else Accent(r,L"CANCEL F8");
+        };
+        capture(CaptureSingle,FrameCapture::Sequence::Single,L"F8 SINGLE");
+        capture(CaptureBurst,FrameCapture::Sequence::Burst,L"F8 BURST");
+    }
     Flat(Recenter,L"RECENTER",hover(Recenter)&&!s.saving,!s.saving);
     if(game.devEnabled)Flat(DeveloperEntry,L"DEV >",hover(DeveloperEntry)&&!s.saving,!s.saving);
     const wchar_t* names[]={L"MOVEMENT",L"CONTROLS",L"COMBAT",L"VIEW & HUD",L"IMAGE"};
@@ -219,7 +227,14 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
     if(s.saving)status=L"Saving...";
     else if(s.committed&&(s.ImageChanged()||s.WheelChanged()||s.draftPages!=s.originalPages)&&game.result==3)status=L"Save failed. Check settings and retry.";
     else if(s.committed)status=game.result==3?L"Applied; save failed. Retry Save, or Close to leave.":L"Change refused. Retry Save, or Close to leave.";
-    else if(s.captureF8.expires)status=L"F8 armed. Resume gameplay to capture both eyes after 1 second.";
+    else if(s.captureF8.Armed(FrameCapture::Sequence::Single))status=L"Single armed. Capture both eyes 3 seconds after you resume.";
+    else if(s.captureF8.Armed(FrameCapture::Sequence::Burst)){
+        if(s.captureF8.remaining==3)status=L"Burst armed. Capture both eyes at 3, 5 and 7 seconds after you resume.";
+        else if(s.captureF8.remaining==2)status=L"Burst paused. Two captures left at 2 and 4 seconds after you resume.";
+        else status=L"Burst paused. One capture left 2 seconds after you resume.";
+    }
+    else if(s.tab<Tabs&&hover(CaptureSingle))status=L"Save one capture of both eyes 3 seconds after you resume.";
+    else if(s.tab<Tabs&&hover(CaptureBurst))status=L"Save three captures of both eyes at 3, 5 and 7 seconds after you resume.";
     else if(s.Dirty()){const int n=s.Changes();swprintf_s(value,L"%d unsaved change%s across all player tabs",n,n==1?L"":L"s");status=value;}
     else if(game.worldScale!=game.activeWorldScale)status=L"World scale saved. Resume to apply it.";
     else if(game.handHud&&game.activeHandHud&&game.handHud!=game.activeHandHud)status=L"HUD saved; not active. Restart the game to retry.";

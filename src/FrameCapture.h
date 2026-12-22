@@ -3,18 +3,29 @@
 namespace FrameCapture {
 // Carried under the pair mutex in a formerly reserved word. Zero keeps legacy F8.
 enum Mode : uint32_t { Independent=0, Linked=1, Requested=2 };
-// The companion waits for gameplay before asking the producer for one pair.
+// The sequence stays in the companion. Each shot uses the existing one-pair request.
+enum class Sequence : unsigned { Single=1, Burst=3 };
 struct AfterResume {
-    uint64_t expires{},since{},last{};
-    void Toggle(uint64_t now){expires=expires?0:now+90000;since=last=0;}
+    Sequence sequence{Sequence::Single};
+    unsigned remaining{};
+    uint64_t expires{},due{},last{};
+    bool Armed(Sequence choice) const {return remaining&&sequence==choice;}
+    void Toggle(uint64_t now,Sequence choice){
+        if(Armed(choice)){*this={};return;}
+        *this={choice,unsigned(choice),now+90000};
+    }
     bool Poll(uint64_t now,bool gameplay){
-        if(!expires)return false;
+        if(!remaining)return false;
         if(now>=expires){*this={};return false;}
-        if(!gameplay){since=last=0;return false;}
-        if(!since||now-last>250)since=now;
+        if(!gameplay){due=last=0;return false;}
+        // After a menu or a stall wait for stable play again. Never catch up
+        // missed shots or restart a partially completed burst from shot one.
+        if(!due||now-last>250)due=now+(remaining==unsigned(sequence)?3000:2000);
         last=now;
-        if(now-since<1000)return false;
-        *this={};return true;
+        if(now<due)return false;
+        if(--remaining){due+=2000;expires=now+90000;}
+        else *this={};
+        return true;
     }
 };
 inline bool Recent(uint32_t stamp,uint32_t now){return stamp&&uint32_t(now-stamp)<1000;}
