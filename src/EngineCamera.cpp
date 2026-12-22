@@ -23,6 +23,7 @@
 #include "QuickBarRule.h"
 #include "QuickBarPersistence.h"
 #include "FailureLog.h"
+#include "InteractionFailureLog.h"
 #include "ForgivingAim.h"
 #include "CounterAim.h"
 #include "InteractionSurfaceTrace.h"
@@ -3635,7 +3636,7 @@ uintptr_t VA(uintptr_t preferred);
 // here, so a fault inside a game call is caught and reported.
 // Adds to `out`. contactShell > 0 searches a small sphere of that radius at the hand,
 // because the game returns at most 32 hits and the wide search can fill them.
-bool ForgivingQueryRaw(void* self,const float* origin,const float* dir,float minRadius,const float* hand,float contactReach,ForgivingAim::Candidate* out,unsigned& count,float contactShell=0,bool* mayHoldMore=nullptr,CounterAim::List* counters=nullptr) {
+bool ForgivingQueryRaw(const char*& why,void* self,const float* origin,const float* dir,float minRadius,const float* hand,float contactReach,ForgivingAim::Candidate* out,unsigned& count,float contactShell=0,bool* mayHoldMore=nullptr,CounterAim::List* counters=nullptr) {
     const bool contactOnly=contactShell>0;
     using Alloc=void*(__thiscall*)(uintptr_t);
     using Release=void(__thiscall*)(uintptr_t,void*);
@@ -3654,7 +3655,7 @@ bool ForgivingQueryRaw(void* self,const float* origin,const float* dir,float min
     const float radius=contactOnly?contactShell:(wide>minRadius?wide:minRadius);
     alignas(16) unsigned char hits[0x80*32];
     alignas(16) float position[4]{origin[0]+dir[0]*length*.5f,origin[1]+dir[1]*length*.5f,origin[2]+dir[2]*length*.5f,1.f};
-    if(contactOnly){if(!hand)return false;position[0]=hand[0];position[1]=hand[1];position[2]=hand[2];}
+    if(contactOnly){if(!hand){why="hand unavailable";return false;}position[0]=hand[0];position[1]=hand[1];position[2]=hand[2];}
     alignas(16) const float identity[4]{0,0,0,1.f};
     alignas(16) const float axis[4]{0,0,1.f,0};
     alignas(16) const float toward[4]{dir[0],dir[1],dir[2],0};
@@ -3664,11 +3665,11 @@ bool ForgivingQueryRaw(void* self,const float* origin,const float* dir,float min
     __try {
         world=*reinterpret_cast<uintptr_t*>(VA(0x01c7bf64));
         const uintptr_t player=*reinterpret_cast<uintptr_t*>(static_cast<unsigned char*>(self)+8);
-        if(!world||!player)return false;
+        if(!world||!player){why=!world?"world unavailable":"player unavailable";return false;}
         const uintptr_t ownerValue=*reinterpret_cast<uintptr_t*>(*reinterpret_cast<uintptr_t*>(player+8)+0x5c);
         reinterpret_cast<FromTo>(VA(0x4cf900))(rotation,axis,toward);
         shape=reinterpret_cast<Alloc>(VA(0x50f020))(world+0x10);
-        if(!shape)return false;
+        if(!shape){why="shape allocation failed";return false;}
         reinterpret_cast<SetByte>(VA(0x4fb620))(shape,0x0c);
         savedFilter=*reinterpret_cast<uintptr_t*>(world+0x2330);
         reinterpret_cast<SetFilter>(VA(0x4c7680))(world,reinterpret_cast<void*>(VA(0x688fe0)));
@@ -3742,12 +3743,12 @@ bool ForgivingQueryRaw(void* self,const float* origin,const float* dir,float min
             ForgivingAim::MergeCandidate(out,count,c,contactReach);
         }
         ok=true;
-    } __except(EXCEPTION_EXECUTE_HANDLER) {ok=false;}
+    } __except(EXCEPTION_EXECUTE_HANDLER) {why="query exception";ok=false;}
     __try {
         if(ownerSet)*ownerSlot=0;
         if(filterSet)reinterpret_cast<SetFilter>(VA(0x4c7680))(world,reinterpret_cast<void*>(savedFilter));
         if(shape)reinterpret_cast<Release>(VA(0x50ef00))(world+0x10,shape);
-    } __except(EXCEPTION_EXECUTE_HANDLER) {ok=false;}
+    } __except(EXCEPTION_EXECUTE_HANDLER) {if(ok)why="cleanup exception";ok=false;}
     return ok;
 }
 // [VR] ForgivingAimLog=1: DeusExHRVR-interaction-path.log, replaced each launch, at
@@ -3786,15 +3787,15 @@ void PathResult(const ForgivingAim::Plan& plan,uintptr_t selected,uint64_t now) 
         reinterpret_cast<void*>(kind==2?pathHitOwner:0),reinterpret_cast<void*>(selected),plan.touch&&kind==2?"yes":"no");
 }
 // The items at the hand first, so a crowded room cannot push them out of the list.
-bool ForgivingSearch(void* self,const ForgivingAim::Frame& f,const float* hand,ForgivingAim::Candidate* out,unsigned& count,CounterAim::List* counters) {
+bool ForgivingSearch(const char*& why,void* self,const ForgivingAim::Frame& f,const float* hand,ForgivingAim::Candidate* out,unsigned& count,CounterAim::List* counters) {
     count=0;
     if(handContactExact&&hand&&f.contactReach>0) {
         const bool shells=ForgivingAim::SearchShells([&](float share,bool& mayHoldMore) {
-            return ForgivingQueryRaw(self,f.origin,f.dir,f.minRadius,hand,f.contactReach,out,count,f.contactReach*share,&mayHoldMore);
+            return ForgivingQueryRaw(why,self,f.origin,f.dir,f.minRadius,hand,f.contactReach,out,count,f.contactReach*share,&mayHoldMore);
         });
         if(!shells)return false;
     }
-    return ForgivingQueryRaw(self,f.origin,f.dir,f.minRadius,hand,f.contactReach,out,count,0,nullptr,counters);
+    return ForgivingQueryRaw(why,self,f.origin,f.dir,f.minRadius,hand,f.contactReach,out,count,0,nullptr,counters);
 }
 bool PunchIsDown(void* actor);
 bool PunchTag(void* actor,int tag);
@@ -3879,13 +3880,11 @@ void ForgivingBegin(void* self) {
             surfaceTrace.live.scale=scale;
         }
         unsigned count{};
-        if(!ForgivingSearch(self,frame,havePalm[i]?palms[i]:nullptr,lists[i],count,
+        const char* why;
+        if(!ForgivingSearch(why,self,frame,havePalm[i]?palms[i]:nullptr,lists[i],count,
             tryCounter?&counters[i]:nullptr)) {
             forgivingSelector.Reset();
-            if(++forgivingFaults>=3) {
-                forgivingAimEnabled=false;
-                FILE* f{};if(!fopen_s(&f,"DeusExHRVR-camera.log","a")){fprintf(f,"forgiving aim turned off after %u failed searches\n",forgivingFaults);fclose(f);}
-            }
+            InteractionFailureLog::failed(why,forgivingFaults,forgivingAimEnabled);
             return;
         }
         hands[i].list=lists[i];hands[i].count=count;hands[i].valid=true;

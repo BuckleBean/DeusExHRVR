@@ -610,6 +610,9 @@ A blocked pocket secretary records which identity or lifetime check failed.
 Each later confirmed pickup that cannot open in the occupied slot contributes
 one record with the blocked page number, elapsed time and running count.
 Once the pickup queue fills, further openings may never reach that check.
+The same log records the reason for each failed interaction search and when
+the third failure turns contact targeting off until restart. An empty search
+is normal. This replaces the single shutdown line in the camera log.
 The game writes these records in the background, up to 256 per launch. No message
 text is included. A log cannot restore a disabled feature.
 

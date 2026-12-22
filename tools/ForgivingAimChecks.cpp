@@ -2,6 +2,9 @@
 #include <cstdio>
 #include <cmath>
 #include "ForgivingAim.h"
+#include "InteractionFailureLog.h"
+#include <filesystem>
+#include <fstream>
 #include "CounterAim.h"
 #include "InteractionTiming.h"
 #include "CarriedThrowAim.h"
@@ -317,7 +320,33 @@ static void Counters(){
     moved=Aim(0);moved.origin[2]=-50;list.entries[0].reach=330;
     Check(!CounterAim::Choose(list,0,moved,View(),read,clear).aimed,"hand range enforced");
 }
-int main() {
+int wmain(int argc,wchar_t** argv) {
+    if(argc!=2)return 2;
+    {
+        const auto path=std::filesystem::absolute(argv[1])/L"contact-failures.log";
+        {std::ofstream fresh(path);}
+        unsigned faults=0;bool enabled=true;
+        for(int i=0;i<3;++i)InteractionFailureLog::failed("silent",faults,enabled);
+        Check(!enabled&&faults==3&&!FailureLog::issued,"E-5 off stays quiet without changing the shutdown");
+        DiagnosticOptions::runtime=true;FailureLog::prepare(path.c_str());
+        if(!FailureLog::worker.load())return 1;
+        faults=0;enabled=true;
+        InteractionFailureLog::failed("world unavailable",faults,enabled);
+        const bool empty=SearchShells([](float,bool&){return true;});
+        Check(empty&&enabled&&faults==1&&FailureLog::issued==1,"E-5 normal empty search adds no fault");
+        InteractionFailureLog::failed("shape allocation failed",faults,enabled);
+        Check(enabled&&faults==2,"E-5 still enabled after two failed searches");
+        InteractionFailureLog::failed("query exception",faults,enabled);
+        WaitForThreadpoolWorkCallbacks(FailureLog::worker.load(),FALSE);
+        std::ifstream stream(path);std::string rows((std::istreambuf_iterator<char>(stream)),{});
+        Check(!enabled&&faults==3&&FailureLog::written==4&&
+            rows.find("world unavailable item=0 count=1")!=std::string::npos&&
+            rows.find("shape allocation failed item=0 count=2")!=std::string::npos&&
+            rows.find("query exception item=0 count=3")!=std::string::npos&&
+            rows.find("contact targeting disabled until restart")!=std::string::npos&&
+            FailureLog::events[2].tick==FailureLog::events[3].tick,"E-5 three reasons and exact shutdown time");
+        DiagnosticOptions::runtime=false;
+    }
     Counters();
     ContactOptionChecks();
     RegressionChecks();
