@@ -45,6 +45,7 @@ void PublishInteraction(bool down,uint64_t now,bool visual=true){
     if(interactionVisualEnabled.load(std::memory_order_relaxed))interactionVisualPress.store(down&&visual?now:0,std::memory_order_relaxed);
 }
 bool carryGripDrop=true;
+std::atomic<bool> carriedBoxGrip{true};
 LeftCarry::TriggerSwap carryTriggers;
 std::atomic<bool> lastInteractLeft{};bool interactPrevious{};
 std::atomic<bool> pickupInputObservation{};
@@ -301,11 +302,12 @@ uint32_t ParseTarget(const wchar_t* key,uint32_t fallback,const wchar_t* section
     InputLog("[%ls] %ls=%ls not recognized; keeping default",section,key,value);
     return fallback;
 }
-void LoadCarryGripDrop(){
+void LoadCarrySettings(){
     carryGripDrop=GetPrivateProfileIntW(L"VR",L"CarryGripDrop",1,configPath)!=0;
+    carriedBoxGrip=GetPrivateProfileIntW(L"VR",L"CarriedBoxGrip",1,configPath)!=0;
 }
 void LoadButtons() {
-    LoadCarryGripDrop();
+    LoadCarrySettings();
     readerCloseWaitsForRelease=GetPrivateProfileIntW(L"VR",L"ReaderCloseWaitsForRelease",1,configPath)!=0;
     menuWaitForRelease=GetPrivateProfileIntW(L"VR",L"MenuWaitForRelease",1,configPath)!=0;
     InputLog("reader close waits for release=%d",int(readerCloseWaitsForRelease));
@@ -913,6 +915,7 @@ PageInputCommand TakeIndependentPageCommand(uint64_t token){
     return PageInputCommand::None;
 }
 bool LastInteractWasLeft(){return lastInteractLeft.load();}
+bool CarriedBoxGripEnabled(){return carriedBoxGrip.load();}
 MovementAxes MovementStick(const Transport::Gamepad& pad){
     return swapSticks.load()?MovementAxes{pad.rightX,pad.rightY}:MovementAxes{pad.leftX,pad.leftY};
 }
@@ -1136,7 +1139,7 @@ void MenuTick(unsigned screenReasons) {
         else {
             m.saved=m.acknowledged;m.result=0;
             if(imageSequence==m.saved) {
-                LoadCarryGripDrop();
+                LoadCarrySettings();
                 if(imagePending.scale)m.renderPercent=imageNext.scale=imagePending.scale;
                 imageNext.apartment.apply(imagePending.apartment);
                 m.apartment=imageNext.apartment;

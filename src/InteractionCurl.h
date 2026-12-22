@@ -145,7 +145,7 @@ inline float GripTarget(float grip,bool pressed) {
 // Follows the target quickly, without jumping if a reading steps.
 struct GripEnvelope {
     uint64_t tick{},frame{};uintptr_t identity{};float value{};bool initialized{};
-    float Update(uint64_t now,uint64_t scene,uintptr_t owner,bool eligible,float target) {
+    float Update(uint64_t now,uint64_t scene,uintptr_t owner,bool eligible,float target,bool openingForFit=false) {
         if(!eligible||!owner){*this={};return 0;}
         if(!initialized||owner!=identity||now<tick||now-tick>250){*this={now,scene,owner,0,true};return 0;}
         if(scene==frame)return value;
@@ -153,7 +153,7 @@ struct GripEnvelope {
         if(!std::isfinite(target))target=0;
         target=target<0?0:target>1?1:target;
         if(target>value){value+=dt/130.f;if(value>target)value=target;}
-        else {value-=dt/190.f;if(value<target)value=target;}
+        else {value-=dt/(openingForFit?135.f:190.f);if(value<target)value=target;}
         return value;
     }
 };

@@ -8,6 +8,7 @@ bool InteractionVisualHeld(uint64_t now);
 bool InteractionHeld(uint64_t now);
 // The most recent Interact press came from the left grip.
 bool LastInteractWasLeft();
+bool CarriedBoxGripEnabled();
 struct MovementAxes {
     int x,y;
     bool neutral()const{return x>-6000&&x<6000&&y>-6000&&y<6000;}

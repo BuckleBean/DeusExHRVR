@@ -3,6 +3,15 @@ bool carriedAttachment{},carriedOpaque{},carriedAttachmentReady{};
 CarryAttachment::Attachment carryAttachment;
 uintptr_t attachmentManager{},attachmentBody{},attachmentOwner{};
 bool attachmentLeft{};
+CarriedBoxGrip::Fit attachmentFit{};
+CarriedBoxGrip::Display boxDisplay;
+std::atomic<uint64_t> boxModelSeen[2]{}; // (tick << 1) | human, by physical hand
+bool BoxModelReady(bool left,bool& human) {
+    const auto seen=boxModelSeen[left].load();
+    const auto tick=seen>>1,now=GetTickCount64();
+    human=(seen&1)!=0;
+    return tick&&now>=tick&&now-tick<250;
+}
 thread_local uintptr_t attachmentUpdate{};
 thread_local bool attachmentTargetApplied{};
 using AttachmentGrab=uintptr_t(__thiscall*)(void*);
@@ -14,8 +23,22 @@ AttachmentUpdate originalAttachmentUpdate{};
 AttachmentProduct originalAttachmentProduct{};
 AttachmentFade originalAttachmentFade{};
 
+// 4FCC40 constructs type 0 boxes with full side lengths. 4FC2F0
+// publishes the world centre and quaternion at +10 and +40. Read only
+// the paired shape while it is live. Failure never loses the pickup point.
+bool AttachmentBoxRaw(const unsigned char* shape,CarriedBoxGrip::Shape& box){
+    __try {
+        if(!shape||shape[0x9c]!=0)return false;
+        for(int j=0;j<3;j++){
+            box.centre[j]=reinterpret_cast<const float*>(shape+0x10)[j];
+            box.size[j]=reinterpret_cast<const float*>(shape+0x50)[j];
+        }
+        memcpy(&box.rotation,shape+0x40,sizeof(box.rotation));
+        return true;
+    } __except(EXCEPTION_EXECUTE_HANDLER){return false;}
+}
 // Read actual contact on the selected physics body, not the pickup proxy's centre.
-bool AttachmentContactRaw(void* player,uintptr_t selected,const float* palm,float scale,float* point) {
+bool AttachmentContactRaw(void* player,uintptr_t selected,const float* palm,float scale,float* point,CarriedBoxGrip::Shape* box) {
     uintptr_t world{},saved{};void* shape{};bool changed{},foundPoint{};
     alignas(16) unsigned char hits[32*0x80]{};
     alignas(16) float p[4]{palm[0],palm[1],palm[2],1},q[4]{0,0,0,1};
@@ -33,14 +56,19 @@ bool AttachmentContactRaw(void* player,uintptr_t selected,const float* palm,floa
         saved=*reinterpret_cast<uintptr_t*>(world+0x2330);changed=true;
         reinterpret_cast<void(__thiscall*)(uintptr_t,void*)>(VA(0x4c7680))(world,nullptr);
         const int count=reinterpret_cast<int(__thiscall*)(uintptr_t,void*,int,void*,int)>(VA(0x50f1c0))(world+0x10,hits,32,shape,1);
+        void* matched{};bool multiple=false;
         for(int i=0;i<count&&i<32;i++) {
             auto* h=hits+i*0x80;void* a=*reinterpret_cast<void**>(h+0x58);void* b=*reinterpret_cast<void**>(h+0x5c);
             void* other=a==shape?b:b==shape?a:nullptr;if(!other)continue;
             if(reinterpret_cast<uintptr_t(__thiscall*)(void*)>(VA(0x5b2900))(other)!=selected)continue;
+            if(matched&&other!=matched)multiple=true;
+            matched=other;
             auto* hit=reinterpret_cast<float*>(h);float d2=0;
             for(int j=0;j<3;j++){float d=hit[j]-palm[j];d2+=d*d;}
             if(std::isfinite(d2)&&d2<best){best=d2;memcpy(point,hit,12);foundPoint=true;}
         }
+        if(box&&foundPoint&&!multiple&&count<32)
+            box->box=AttachmentBoxRaw(static_cast<const unsigned char*>(matched),*box);
     } __except(EXCEPTION_EXECUTE_HANDLER){foundPoint=false;}
     __try {
         if(changed)reinterpret_cast<void(__thiscall*)(uintptr_t,void*)>(VA(0x4c7680))(world,reinterpret_cast<void*>(saved));
@@ -59,7 +87,10 @@ bool AttachmentHand(bool left,CameraMath::Matrix& hand,float& scale) {
     hand=CameraMath::HeadWorld(frame,reference,grip.pose,current.scale);scale=current.scale;
     return CarryAttachment::Rigid(hand)&&std::isfinite(scale)&&scale>0;
 }
-void AttachmentClear(){carryAttachment.Reset();attachmentManager=attachmentBody=attachmentOwner=0;}
+void AttachmentClear(){
+    carryAttachment.Reset();attachmentManager=attachmentBody=attachmentOwner=0;
+    attachmentFit={};boxDisplay.publish({},0,0);
+}
 bool AttachmentObjectRaw(uintptr_t manager,bool beforeGrab,uintptr_t& owner,uintptr_t& body,CameraMath::Matrix& object) {
     __try {
         const auto playerHandle=*reinterpret_cast<uint32_t*>(manager+0x10);
@@ -109,25 +140,44 @@ uintptr_t __fastcall AttachmentGrabHook(void* self,void*) {
     if(localObject) {
         AttachmentClear();attachmentLeft=GamepadBridge::LastInteractWasLeft();
         float surface[3]{};bool contact=false;
+        bool human{};CarriedBoxGrip::Shape box{};
+        const bool fitting=GamepadBridge::CarriedBoxGripEnabled()&&BoxModelReady(attachmentLeft,human);
         if(AttachmentHand(attachmentLeft,hand,scale)) {
-            contact=AttachmentContactRaw(reinterpret_cast<void*>(forgivingPlayer.load()),body,hand.m+12,scale,surface);
+            contact=AttachmentContactRaw(reinterpret_cast<void*>(forgivingPlayer.load()),body,hand.m+12,scale,surface,fitting?&box:nullptr);
+            if(!contact)box.box=false;
             if(!contact&&owner==carrySurfaceOwner&&CarriedHand::Fresh(GetTickCount64(),carrySurfaceTick)) {
                 memcpy(surface,carrySurfacePoint,12);contact=true;
             }
         }
         if(contact&&carryAttachment.Capture(hand,object,surface,scale)) {
             attachmentManager=manager;attachmentOwner=owner;attachmentBody=body;
-            if(interactionTimingLog)TimingLine("attachment captured before native pickup");
+            if(box.box)attachmentFit=CarriedBoxGrip::Choose(box,hand,surface,attachmentLeft,human);
+            if(interactionTimingLog){
+                TimingLine("attachment captured before native pickup");
+                if(fitting){
+                    char text[192]{};
+                    sprintf_s(text,"box grip left=%d human=%d box=%d sides=%.1f,%.1f,%.1f offset=%.2f",
+                        int(attachmentLeft),int(human),int(box.box),box.size[0],box.size[1],box.size[2],attachmentFit.offset);
+                    TimingLine(text);
+                }
+            }
         } else if(interactionTimingLog)TimingLine("attachment capture unavailable; existing hold retained");
     }
     const auto result=originalAttachmentGrab(self);
     if(localObject&&!AttachmentStillRaw(manager))AttachmentClear();
     return result;
 }
-bool AttachmentPose(uintptr_t manager,CameraMath::Matrix& target,float* q) {
+// Publish only after the same fitted placement passed the native guards.
+bool AttachmentPose(uintptr_t manager,CameraMath::Matrix& target,float* q,bool& fitted) {
     if(!AttachmentStillRaw(manager))return false;
     CameraMath::Matrix hand{};float scale{};
-    return AttachmentHand(attachmentLeft,hand,scale)&&carryAttachment.Target(hand,target)&&CarryAttachment::Quat(target,q);
+    if(!AttachmentHand(attachmentLeft,hand,scale)||!carryAttachment.Target(hand,target)||!CarryAttachment::Quat(target,q))return false;
+    bool human{};
+    fitted=attachmentFit.valid()&&GamepadBridge::CarriedBoxGripEnabled()&&
+        grabActive.load()&&grabLeft.load()==attachmentLeft&&
+        BoxModelReady(attachmentLeft,human)&&human==attachmentFit.human;
+    if(fitted)CarriedBoxGrip::Place(attachmentFit,hand,target);
+    return true;
 }
 bool AttachmentWriteRaw(uintptr_t manager,float* position,float* rotation,const CameraMath::Matrix& target,const float* q) {
     __try {
@@ -146,8 +196,11 @@ float* __cdecl AttachmentProductHook(float* out,const float* a,const float* b) {
     auto* result=originalAttachmentProduct(out,a,b);
     if(carriedAttachmentReady&&attachmentUpdate&&caller==0x6604e6&&result) {
         CameraMath::Matrix target{};alignas(16) float q[4]{};
-        if(AttachmentPose(attachmentUpdate,target,q))
+        bool fitted{};
+        if(AttachmentPose(attachmentUpdate,target,q,fitted)){
             attachmentTargetApplied=AttachmentWriteRaw(attachmentUpdate,reinterpret_cast<float*>(callerReturn+0x70),result,target,q);
+            if(attachmentTargetApplied&&fitted)boxDisplay.publish(attachmentFit,GetTickCount64(),grabStart.load());
+        }
     }
     return result;
 }

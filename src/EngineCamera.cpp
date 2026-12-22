@@ -59,6 +59,7 @@
 #include "CarriedThrowAim.h"
 #include "CarriedHand.h"
 #include "CarryAttachment.h"
+#include "CarriedBoxGrip.h"
 #include "CarryAttachmentNative.h"
 #include "InteractionTiming.h"
 #include "ProjectileAim.h"
@@ -3271,7 +3272,11 @@ bool CarriedGeometryRaw(uintptr_t manager,uintptr_t caller,const float* native,f
 bool CarriedHandTarget(uintptr_t manager,int state,uintptr_t caller,bool left,const float* native,float* out) {
     if(carriedAttachmentReady&&CarriedHand::BoxState(state)&&caller==CarriedHand::PullReturn) {
         CameraMath::Matrix target{};alignas(16) float q[4]{};
-        if(AttachmentPose(manager,target,q)&&AttachmentPullRaw(manager,target,q,native,out))return true;
+        bool fitted{};
+        if(AttachmentPose(manager,target,q,fitted)&&AttachmentPullRaw(manager,target,q,native,out)){
+            if(fitted)boxDisplay.publish(attachmentFit,GetTickCount64(),grabStart.load());
+            return true;
+        }
     }
     float palm[3]{},direction[3]{},scale{};
     if(!HandPosition(left,palm))return false;
@@ -6983,16 +6988,41 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         const auto& leftPose=supportHandReads&&pinching&&leftPinch.valid?leftPinch:leftCurl;
         if(handGripClose) {
             static thread_local InteractionCurl::GripEnvelope rightGrip,leftGrip;
-            const float right=rightGrip.Update(now,frameId.load(),rightOwner,rightFree||(gunHandReads&&readingGunHand),gunHandReads?1.f:
-                // Left-handed mode: the model's right hand ends up as the visual left hand.
-                InteractionCurl::GripTarget(leftHanded?Transport::LeftGrip(gripBits):Transport::RightGrip(gripBits),!wheel&&!leftHanded&&GamepadBridge::InteractionVisualHeld(now)));
-            if(right>0)InteractionCurl::Apply(palette,n,rightPose,right);
+            static thread_local CarriedBoxGrip::Transition rightBox,leftBox;
+            // Rig selection is physical. Apply to the model hand before the
+            // existing left-handed mirror, and never borrow a weapon or reader pose.
+            const bool boxMode=GamepadBridge::CarriedBoxGripEnabled()&&!wheel&&!readingFist;
+            const bool holding=grabActive.load(),ownerLeft=grabLeft.load();
+            const bool modelRightOwns=ownerLeft==leftHanded;
             bool leftReady=leftMoved&&leftPose.valid;
             for(unsigned i=101;leftReady&&i<=116;i++)leftReady=plan->leftBones[i];
-            const float left=leftGrip.Update(now,frameId.load(),uintptr_t(model),leftReady,supportHandReads?1.f:
-                InteractionCurl::GripTarget(leftHanded?Transport::RightGrip(gripBits):Transport::LeftGrip(gripBits),false));
+            const bool freeRight=boxMode&&rightFree&&curl.valid;
+            const bool freeLeft=boxMode&&leftReady&&onWeapon==0;
+            const auto seen=(now<<1)|uint64_t(plan->human);
+            if(freeRight)boxModelSeen[leftHanded].store(seen);
+            if(freeLeft)boxModelSeen[!leftHanded].store(seen);
+            CarriedBoxGrip::Fit box{};
+            if(boxMode&&holding)box=boxDisplay.read(now,grabStart.load(),ownerLeft,plan->human);
+            const auto scene=frameId.load();
+            const bool hookRight=box.valid()&&modelRightOwns&&freeRight;
+            const bool hookLeft=box.valid()&&!modelRightOwns&&freeLeft;
+            const float rightAmount=rightBox.step(now,scene,box,freeRight&&(!holding||hookRight),leftHanded,plan->human);
+            const float leftAmount=leftBox.step(now,scene,box,freeLeft&&(!holding||hookLeft),!leftHanded,plan->human);
+            // Open an existing fist a little earlier under the incoming pose.
+            // Keep the normal control envelope on every other hand and mode.
+            const float right=rightGrip.Update(now,scene,rightOwner,rightFree||(gunHandReads&&readingGunHand),gunHandReads?1.f:
+                hookRight?0.f:
+                // Left-handed mode: the model's right hand ends up as the visual left hand.
+                InteractionCurl::GripTarget(leftHanded?Transport::LeftGrip(gripBits):Transport::RightGrip(gripBits),!wheel&&!leftHanded&&GamepadBridge::InteractionVisualHeld(now)),
+                hookRight);
+            if(right>0)InteractionCurl::Apply(palette,n,rightPose,right);
+            if(rightAmount>0)InteractionCurl::Apply(palette,n,CarriedBoxGrip::Definition(rightBox.last,frame,curl,rightAmount),rightAmount);
+            const float left=leftGrip.Update(now,scene,uintptr_t(model),leftReady,supportHandReads?1.f:
+                hookLeft?0.f:
+                InteractionCurl::GripTarget(leftHanded?Transport::RightGrip(gripBits):Transport::LeftGrip(gripBits),false),hookLeft);
             // On the weapon the fingers are the game's own grip.
             if(left>0&&onWeapon<1)InteractionCurl::Apply(palette,n,leftPose,left*(1-onWeapon));
+            if(leftAmount>0)InteractionCurl::Apply(palette,n,CarriedBoxGrip::Definition(leftBox.last,leftFrame,leftCurl,leftAmount),leftAmount);
         } else {
             static thread_local InteractionCurl::Envelope envelope;
             float amount=envelope.Update(now,frameId.load(),rightOwner,rightFree||(gunHandReads&&readingGunHand),gunHandReads||(!wheel&&GamepadBridge::InteractionVisualHeld(now)));

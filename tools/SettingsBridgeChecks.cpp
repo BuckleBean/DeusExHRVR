@@ -137,11 +137,13 @@ int wmain(int argc,wchar_t** argv) {
         h.menu.hostTick=GetTickCount64();h.menu.blocked=1;h.menu.request=id;h.menu.requestedDegrees=angle;h.menu.requestedSnap=1;GamepadBridge::MenuTick(reasons);
     };
     assert(WritePrivateProfileStringW(L"VR",L"CarryGripDrop",L"0",path.c_str()));
+    assert(WritePrivateProfileStringW(L"VR",L"CarriedBoxGrip",L"0",path.c_str()));
     request(1,45);assert(h.menu.acknowledged==1&&h.menu.degrees==45&&GamepadBridge::snapCounts==450);
     request(1,90);assert(h.menu.degrees==45); // duplicate request cannot reapply
     for(int n=0;n<200&&h.menu.saved!=1;++n){Sleep(10);GamepadBridge::MenuTick(2);}
     assert(h.menu.saved==1&&h.menu.result==0);
-    assert(!GamepadBridge::carryGripDrop);
+    assert(!GamepadBridge::carryGripDrop&&!GamepadBridge::CarriedBoxGripEnabled());
+    assert(WritePrivateProfileStringW(L"VR",L"CarriedBoxGrip",nullptr,path.c_str()));
     assert(WritePrivateProfileStringW(L"VR",L"CarryGripDrop",nullptr,path.c_str()));
     assert(GetPrivateProfileIntW(L"VR",L"SnapTurnDegrees",0,path.c_str())==45);
     request(2,181);assert(h.menu.result==2&&h.menu.degrees==45);
@@ -175,7 +177,7 @@ int wmain(int argc,wchar_t** argv) {
     assert(!EngineCamera::directPending&&!EngineCamera::directEnabled&&!GamepadBridge::snapArmed);
     for(int n=0;n<200&&h.menu.saved!=6;++n){Sleep(10);GamepadBridge::MenuTick(2);}
     assert(h.menu.saved==6&&GetPrivateProfileIntW(L"VR",L"SnapTurn",2,path.c_str())==0);
-    assert(GamepadBridge::carryGripDrop);
+    assert(GamepadBridge::carryGripDrop&&GamepadBridge::CarriedBoxGripEnabled());
     GamepadBridge::LoadSnap();assert(!GamepadBridge::snapEnabled&&GamepadBridge::snapDegrees==oldAngle);
     request(7,oldAngle);assert(h.menu.snapEnabled&&GamepadBridge::snapCounts==oldCounts);
     for(int n=0;n<200&&h.menu.saved!=7;++n){Sleep(10);GamepadBridge::MenuTick(2);}

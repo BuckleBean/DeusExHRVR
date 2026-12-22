@@ -666,6 +666,9 @@ CarriedItemAtHand=1
 ; 1 (default) holds a carried object where the hand grabbed it, turning with the wrist;
 ; 0 keeps the older placement.
 CarriedAttachment=1
+; Shape the carrying hand around a verified box face or rim. Uses CarriedAttachment
+; and tracked model hands. Set to 0 for the original hold. Save in VR Settings to reload.
+CarriedBoxGrip=1
 ; Suppress the native held-object fade only in attachment mode; 0 keeps it.
 CarriedOpaque=1
 CarriedItemHandCm=3
