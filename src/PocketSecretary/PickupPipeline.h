@@ -1,6 +1,7 @@
 #pragma once
 #include "PickupActionAdapter.h"
 #include "LootSessionAdapter.h"
+#include "../FailureLog.h"
 namespace SecretaryExperiment {
 #if defined(_M_IX86)
 // Serialized main-thread observer. Native hook callback catches exceptions and
@@ -11,6 +12,8 @@ template<size_t Capacity=8> class PickupPipeline {
     PickupCaptureAdapter<Capacity> capture_;
     LootSessionAdapter loot_;
     bool disabled_{};
+    uint64_t disabledAt_{},resets_{};
+    const char* firstReason_{}; // static labels from the disable sites
     static typename PickupCaptureAdapter<Capacity>::Admission Admit(void* self,uint32_t component,uint32_t actor,uint32_t target){
         return static_cast<PickupPipeline*>(self)->actions_.claimWorld(component,actor,target);
     }
@@ -21,8 +24,26 @@ public:
     PickupPipeline(SecretaryCapture reader,PickupInputAdapter::Query query,LootSessionAdapter::Hand hand=nullptr,bool lootEnabled=false)
         :input_(reader,query),actions_(reader,input_),capture_(reader,Admit,this),loot_(reader,hand,lootEnabled){capture_.lootAdmission(AdmitLoot);}
     PickupPipeline(const PickupPipeline&)=delete;
-    void changeWorld(uint64_t epoch){input_.changeWorld(epoch);actions_.changeWorld(epoch);capture_.changeWorld(epoch);loot_.changeWorld(epoch);}
-    void disable(){disabled_=true;}
+    void changeWorld(uint64_t epoch){
+        input_.changeWorld(epoch);actions_.changeWorld(epoch);capture_.changeWorld(epoch);loot_.changeWorld(epoch);
+        if(disabled_&&firstReason_&&DiagnosticOptions::runtime){
+            ++resets_;
+            if(resets_<=8||(resets_&(resets_-1))==0)
+                FailureLog::record("pickup still disabled after world reset",firstReason_,epoch,resets_,GetTickCount64(),disabledAt_);
+        }
+    }
+    void disable(const char* reason){
+        const bool first=!disabled_;disabled_=true;
+        if(first&&DiagnosticOptions::runtime){
+            firstReason_=reason;disabledAt_=GetTickCount64();
+            FailureLog::record("pickup disabled until restart",reason,0,1,disabledAt_,disabledAt_);
+        }
+    }
+    // Called only after the existing failed poll and stop condition.
+    void disableLoad(bool artworkFailed,bool hasArtwork,bool hasDatabase,uint64_t now,uint64_t started){
+        disable(artworkFailed?(hasArtwork?"invalid artwork descriptor":"artwork request failed"):
+            !hasDatabase?"database request failed":now<started?"load clock reversed":"asset timeout over 15000ms");
+    }
     bool failed()const{return disabled_||input_.failed()||actions_.failed()||capture_.failed();}
     const auto& inputCounts()const{return input_.counts();}
     const auto& captureCounts()const{return capture_.counts();}

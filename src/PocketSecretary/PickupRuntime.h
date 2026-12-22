@@ -73,7 +73,7 @@ inline void Log(const char* event){
     }
 }
 inline void ChangeWorld(const NativeContext::Identity& next){
-    if(epoch==UINT64_MAX){pipeline->disable();return;}
+    if(epoch==UINT64_MAX){pipeline->disable("world epoch exhausted");return;}
     if(waiting)WaitNote(8,"world-reset");
     lastTransaction=0;lastWait=0;
     ++epoch;world=next;inventory=0;diagnosticQueue=0;waiting.reset();pipeline->changeWorld(epoch);
@@ -192,7 +192,7 @@ inline void Observe(const PickupNativeHooks::Notice& n,bool entering) noexcept {
                 static_cast<unsigned long long>(sample.sequence),sample.sources,int(sample.physicalInteract),unsigned(sample.buttons),
                 seen[unsigned(K::Producer)],seen[unsigned(K::RingWrite)]);Log(line);
         }
-    }catch(...){pipeline->disable();Log("capture disabled: observer exception; normal interaction retained");}
+    }catch(...){pipeline->disable("pickup observer exception");Log("capture disabled: observer exception; normal interaction retained");}
 }
 inline bool CachedReady(uint32_t handle){return artworkApi.settled&&artworkApi.settled(reinterpret_cast<void*>(handle));}
 inline bool CompleteCached(void* self) noexcept {
@@ -203,7 +203,7 @@ inline bool CompleteCached(void* self) noexcept {
         if(!pipeline->claimCachedCompletion(uint32_t(uintptr_t(self)),CachedReady))return false;
         Log("cached pickup completion: early callback deferred until loader published");
         return true;
-    }catch(...){pipeline->disable();Log("cached completion refused: observer exception");return false;}
+    }catch(...){pipeline->disable("cached completion exception");Log("cached completion refused: observer exception");return false;}
 }
 inline void Installed(bool success){
     if(pipeline&&BoundaryRuntime::report){
@@ -219,7 +219,7 @@ inline void Installed(bool success){
 inline void Frame(unsigned thread,uint64_t now) {
     if(!pipeline||!pages)return;
     if(BoundaryRuntime::report&&foreignLoot.load())LootNote("other-thread",0,foreignLoot.exchange(0));
-    if(foreignMutation.exchange(false)){ChangeWorld({});pipeline->disable();Log("capture disabled: foreign-thread inventory destruction");}
+    if(foreignMutation.exchange(false)){ChangeWorld({});pipeline->disable("off-thread inventory cancellation or destruction");Log("capture disabled: foreign-thread inventory destruction");}
     NativeContext::Identity live;
     if(!context.identity(live)){
         if(world.player)ChangeWorld({});
@@ -271,7 +271,8 @@ inline void Frame(unsigned thread,uint64_t now) {
     if(!artwork->poll(true)||!database->poll(true)){
         if(artwork->state()==ReaderArtwork::State::Failed||!database->owns()||now<loadStarted||now-loadStarted>15000){
             Log("capture disabled: cold assets failed or exceeded 15 seconds; any pending native references retained");
-            waiting.reset();pipeline->disable();
+            waiting.reset();
+            pipeline->disableLoad(artwork->state()==ReaderArtwork::State::Failed,artwork->owns(),database->owns(),now,loadStarted);
         }
         return;
     }

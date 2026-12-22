@@ -40,7 +40,7 @@ inline void Frame(unsigned thread,uint64_t now,bool closed,bool gone,bool valid)
     if(PickupRuntime::enabled){
         try{PickupRuntime::Frame(thread,now);}
         catch(...){
-            PickupRuntime::pipeline->disable();
+            PickupRuntime::pipeline->disable("real-page runtime exception");
             if(PickupRuntime::pages->active())PickupRuntime::pages->active()->coordinator.invalidate("blocked: real-page runtime exception");
             PickupRuntime::Log("real-page runtime exception; native ownership retained");
         }

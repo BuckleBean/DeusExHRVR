@@ -600,6 +600,15 @@ running. Each defaults to 0. `HandWeaponMotionLog` remains separately opt-in.
 `MovementResponseLog` is retired and has no effect. Rendering, hand validation,
 calibration, startup/error messages and explicitly requested captures remain.
 
+**Failure diagnostics** use `[VR] RuntimeDiagnosticLog=1`. The default is `0` (off).
+In Developer Tools, change **Runtime / controllers** and save to switch recording
+on or off during play. This also controls the periodic status messages above.
+If pickup capture shuts down, `DeusExHRVR-failures.log` records the first reason,
+the game process and the time in milliseconds since Windows started. World resets
+that leave it off include elapsed time since shutdown and a running count.
+The game writes these records in the background, up to 256 per launch. No message
+text is included. A log cannot restore a disabled feature.
+
 **Hand poses / rendering** in the developer settings also controls `HandDiagnosticLog` on Save.
 While enabled, the companion summarizes frames before and during each weapon wheel hold in
 `DeusExHRVR.log` on close. Counts cover reused images, gaps in game frame numbers, incomplete

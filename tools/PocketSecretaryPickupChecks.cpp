@@ -4,6 +4,9 @@
 #include "../src/PocketSecretary/ReaderArtwork.h"
 #include "../src/PocketSecretary/EmailDatabaseLease.h"
 #include "../src/PocketSecretary/NativeSecretaryQueue.h"
+#include "DiagnosticOptions.h"
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <cstdio>
 #include <cstdlib>
@@ -65,7 +68,42 @@ void ArtworkMemory(){
 #include "PocketSecretaryPickupInputChecks.h"
 #include "PocketSecretaryPickupReadChecks.h"
 #include "PocketSecretaryPickupLootChecks.h"
-int main(){
+int wmain(int argc,wchar_t** argv){
+    if(argc!=2)return 2;
+    const auto logFile=std::filesystem::absolute(argv[1])/L"pickup-failures.log";
+    {std::ofstream clear(logFile);}
+    FailureLog::prepare(logFile.c_str());
+    PickupPipeline<> quiet({},nullptr);
+    quiet.disable("switch off");quiet.changeWorld(1);
+    Check(!FailureLog::worker.load()&&!FailureLog::issued,"R-1 off does not start worker");
+    DiagnosticOptions::runtime=true;
+    FailureLog::prepare(logFile.c_str());
+    Check(FailureLog::worker.load()!=nullptr,"R-1 worker");
+    PickupPipeline<> faults({},nullptr);
+    faults.changeWorld(1);
+    Check(!FailureLog::issued,"R-1 normal world change silent");
+    faults.disableLoad(true,false,true,100,0);
+    faults.disable("duplicate reason");Sleep(32);faults.changeWorld(2);
+    Check(faults.failed(),"world reset retained the disabled pickup pipeline");
+    PickupPipeline<> db({},nullptr),slow({},nullptr),bad({},nullptr),other({},nullptr),caught({},nullptr);
+    db.disableLoad(false,true,false,100,0);
+    slow.disableLoad(false,true,true,16001,1000);
+    bad.disableLoad(true,true,true,100,0);
+    other.disable("off-thread inventory cancellation or destruction");
+    caught.disable("real-page runtime exception");
+    DiagnosticOptions::runtime=false;
+    faults.changeWorld(3);
+    WaitForThreadpoolWorkCallbacks(FailureLog::worker.load(),FALSE);
+    std::ifstream stream(logFile);
+    std::string rows((std::istreambuf_iterator<char>(stream)),{});
+    Check(rows.find("pickup disabled until restart reason=artwork request failed")!=std::string::npos&&
+        rows.find("still disabled after world reset reason=artwork request failed item=2 count=1")!=std::string::npos&&
+        rows.find("duplicate")==std::string::npos&&FailureLog::events[1].elapsed>0,"R-1 first reason and elapsed time");
+    for(auto reason:{"database request failed","asset timeout over 15000ms","invalid artwork descriptor",
+                     "off-thread inventory cancellation or destruction","real-page runtime exception"})
+        Check(rows.find(reason)!=std::string::npos,"R-1 reason missing");
+    Check(FailureLog::written==7&&FailureLog::issued==7,"R-1 silent after live switch off");
+    puts("PASS R-1 first reason, artwork, database, timeout, descriptor, off-thread, exception, elapsed after reset, normal and off silent");
     PickupLootChecks::Run();
     PickupReadChecks::Run();
     PickupInputChecks::Run();

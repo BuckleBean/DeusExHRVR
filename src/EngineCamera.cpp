@@ -22,6 +22,7 @@
 #include "TakedownRide.h"
 #include "QuickBarRule.h"
 #include "QuickBarPersistence.h"
+#include "FailureLog.h"
 #include "ForgivingAim.h"
 #include "CounterAim.h"
 #include "InteractionSurfaceTrace.h"
@@ -11016,6 +11017,7 @@ void Install() {
     }
     DiagnosticOptions::hands=GetPrivateProfileIntW(L"VR",L"HandDiagnosticLog",0,config)!=0;
     DiagnosticOptions::runtime=GetPrivateProfileIntW(L"VR",L"RuntimeDiagnosticLog",0,config)!=0;
+    FailureLog::prepare();
     static_assert(DeveloperSettings::FrameTimingLog==FrameTiming::Index);
     FrameTiming::configure(GetPrivateProfileIntW(L"VR",L"FrameTimingLog",0,config)!=0);
     SlowFrame::init(config);
@@ -11854,6 +11856,7 @@ void ApplyDiagnostics(unsigned changed,unsigned saved){
         if(!bobTrace&&bobFile){if(fclose(bobFile))LogState::error(15);bobFile=nullptr;}
     }
     set(16,DiagnosticOptions::runtime);
+    if(changed&(1u<<16))FailureLog::prepare();
     if(changed&(1u<<17))LogState::displayOverride=(saved&(1u<<17))!=0;
     set(18,SoundTraceRuntime::on,SoundTraceRuntime::ready);
     constexpr unsigned room=1u<<20,ladder=1u<<21;

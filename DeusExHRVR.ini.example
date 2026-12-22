@@ -941,6 +941,8 @@ TwoHandedWeaponsLog=0
 ; Native hit/takedown diagnostics for the active experimental path. Restart to apply.
 HandTakedownLog=0
 ; Periodic controller status and native-pair transition observations.
+; Also log pickup capture shutdowns and world resets to DeusExHRVR-failures.log.
+; Off by default. Save Runtime / controllers in Developer Tools to change live.
 RuntimeDiagnosticLog=0
 ; Developer-only live polling of hand INI settings. Normally read at startup.
 ; Does not affect live changes made through the VR settings menu.
