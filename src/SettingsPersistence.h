@@ -104,8 +104,13 @@ public:
         if(angle&&snap>=0&&!WritePrivateProfileStringW(L"VR",L"SnapTurn",snap?L"1":L"0",path.c_str()))return false;
         if(angle&&response>=0&&!WritePrivateProfileStringW(L"VR",L"MovementResponse",response==2?L"2":response==1?L"1":L"0",path.c_str()))return false;
         if(angle&&interaction>=0&&!DirectionConfig::Interaction::WriteMethod(path.c_str(),unsigned(interaction)))return false;
-        if(angle&&reset)for(size_t i=0;i<8;++i){wchar_t key[48];swprintf_s(key,L"%lsHoldMs",ButtonBindings::Keys[i]);if(!WritePrivateProfileStringW(L"Buttons",key,L"0",path.c_str()))return false;}
-        if(angle)for(size_t i=0;i<8;++i)if(holdMask&(1u<<i)){wchar_t key[48],value[16];swprintf_s(key,L"%lsHoldMs",ButtonBindings::Keys[i]);swprintf_s(value,L"%u",holds[i]);if(!WritePrivateProfileStringW(L"Buttons",key,value,path.c_str()))return false;}
+        // A reset supplies the default only where the player didn't override it.
+        const auto holdValue=[&](size_t i){return (holdMask&(1u<<i))?holds[i]:0u;};
+        if(angle)for(size_t i=0;i<8;++i)if(reset||(holdMask&(1u<<i))){
+            wchar_t key[48],value[16];swprintf_s(key,L"%lsHoldMs",ButtonBindings::Keys[i]);
+            swprintf_s(value,L"%u",holdValue(i));
+            if(!WritePrivateProfileStringW(L"Buttons",key,value,path.c_str()))return false;
+        }
         if(angle&&leftHanded>=0&&!WritePrivateProfileStringW(L"VR",L"LeftHanded",leftHanded?L"1":L"0",path.c_str()))return false;
         if(angle&&swapSticks>=0&&!WritePrivateProfileStringW(L"VR",L"SwapSticks",swapSticks?L"1":L"0",path.c_str()))return false;
         if(angle&&movement>=0&&!WritePrivateProfileStringW(L"VR",L"MovementDirection",DirectionConfig::Value(unsigned(movement)),path.c_str()))return false;
@@ -120,8 +125,10 @@ public:
         if(angle&&worldScale>=0){GetPrivateProfileStringW(L"VR",L"WorldUnitsPerMetre",L"",text,40,path.c_str());if(std::abs(_wtof(text)-worldScale)>.001)return false;}
         if(angle&&scopeZoom>=0){GetPrivateProfileStringW(L"VR",L"ScopeMagnification",L"",text,40,path.c_str());if(std::abs(_wtof(text)-scopeZoom)>.001)return false;}
         if(angle&&interaction>=0&&DirectionConfig::Interaction::ReadMethod(path.c_str())!=unsigned(interaction))return false;
-        if(angle&&reset)for(size_t i=0;i<8;++i){wchar_t key[48];swprintf_s(key,L"%lsHoldMs",ButtonBindings::Keys[i]);if(GetPrivateProfileIntW(L"Buttons",key,1,path.c_str())!=0)return false;}
-        if(angle)for(size_t i=0;i<8;++i)if(holdMask&(1u<<i)){wchar_t key[48];swprintf_s(key,L"%lsHoldMs",ButtonBindings::Keys[i]);if(GetPrivateProfileIntW(L"Buttons",key,9999,path.c_str())!=holds[i])return false;}
+        if(angle)for(size_t i=0;i<8;++i)if(reset||(holdMask&(1u<<i))){
+            wchar_t key[48];swprintf_s(key,L"%lsHoldMs",ButtonBindings::Keys[i]);
+            if(GetPrivateProfileIntW(L"Buttons",key,9999,path.c_str())!=holdValue(i))return false;
+        }
         if(angle&&leftHanded>=0&&GetPrivateProfileIntW(L"VR",L"LeftHanded",2,path.c_str())!=unsigned(leftHanded))return false;
         if(angle&&swapSticks>=0&&GetPrivateProfileIntW(L"VR",L"SwapSticks",2,path.c_str())!=unsigned(swapSticks))return false;
         if(angle&&response>=0&&GetPrivateProfileIntW(L"VR",L"MovementResponse",3,path.c_str())!=unsigned(response))return false;

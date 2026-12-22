@@ -328,16 +328,63 @@ struct State {
     int candidate{-1},pressedSlot{-1};uint64_t pressAt{};
     Rect Area() const {return open?(remapping||holdPage?ListPanel:Panel):Entry;}
     void Submit(){
-        requestedPages=draftPages==originalPages?PlayerPages::Values{}:draftPages;
+        // A failed attempt may already have applied live or written some keys.
+        // Retry the union of this panel's edits, including changes now undone.
+        // Never resend untouched custom values or a previous panel's edits.
+        auto send=[this](bool changed,auto previous){return changed||(committed&&previous!=0);};
+        requestedPages=send(draftPages!=originalPages,requestedPages.present())?draftPages:PlayerPages::Values{};
+        const auto prior=requestedImage;
         requestedImage=draftImage;
-        if(!WristChanged())requestedImage.wrist=0;
-        if(draftImage.scale==originalImage.scale)requestedImage.scale=0;
-        if(draftImage.apartment.percent==originalImage.apartment.percent)requestedImage.apartment.percent=0;
-        if(draftImage.apartment.samples==originalImage.apartment.samples)requestedImage.apartment.samples=0;
-        if(draftImage.apartment.rays==originalImage.apartment.rays)requestedImage.apartment.rays=0;
-        if(draftImage.wheel.mode==originalImage.wheel.mode)requestedImage.wheel.mode=0;
-        if(draftImage.wheel.inches==originalImage.wheel.inches)requestedImage.wheel.inches=0;
-        requestedMenuPointer=originalMenuPointer&&draftMenuPointer!=originalMenuPointer?draftMenuPointer:0u;requestedMenuScroll=originalMenuScroll&&draftMenuScroll!=originalMenuScroll?draftMenuScroll:0u;requestedObjectSound=0;requestedHitSound=0;requestedHandHit=originalHandHit&&draftHandHit!=originalHandHit?draftHandHit:0u;requestedWeaponHit=originalWeaponHit&&draftWeaponHit!=originalWeaponHit?draftWeaponHit:0u;requestedHitSpeed=originalHitSpeed&&draftHitSpeed!=originalHitSpeed?draftHitSpeed:0u;requestedSprint=originalSprint&&draftSprint!=originalSprint?draftSprint:0u;requestedHudSize=originalHudSize&&draftHudSize!=originalHudSize?draftHudSize:0u;requestedLeftHanded=leftHandedAvailable&&draftLeftHanded!=originalLeftHanded?(draftLeftHanded?2u:1u):0u;requestedSwapSticks=swapSticksAvailable&&draftSwapSticks!=originalSwapSticks?(draftSwapSticks?2u:1u):0u;{const auto base=HoldBase();requestedHoldMask=0;for(size_t i=0;i<8;++i)if(draftHold[i]!=base[i])requestedHoldMask|=1u<<i;requestedHold=draftHold;}requestedBrightness=imageAvailable&&draftBrightness!=originalBrightness?ImageAdjust::Encode(draftBrightness):0u;requestedContrast=imageAvailable&&draftContrast!=originalContrast?ImageAdjust::Encode(draftContrast):0u;requestedQuickBar=originalQuickBar&&draftQuickBar!=originalQuickBar?draftQuickBar:0u;requestedCrosshair=originalCrosshair&&draftCrosshair!=originalCrosshair?draftCrosshair:0u;requestedHandPointers=originalHandPointers&&draftHandPointers!=originalHandPointers?draftHandPointers:0u;requestedThrowAim=originalThrowAim&&draftThrowAim!=originalThrowAim?draftThrowAim:0u;requestedThrowMarker=throwMarkerAvailable&&draftThrowMarker!=originalThrowMarker?(draftThrowMarker?2u:1u):0u;requestedCoverFollow=coverFollowAvailable&&draftCoverFollow!=originalCoverFollow?(draftCoverFollow?2u:1u):0u;requestedImmersiveScope=scopeAvailable&&draftScope!=originalScope?(draftScope?2u:1u):0u;requestedScopeStyle=lensAvailable&&draftLens!=originalLens?(draftLens?2u:1u):0u;requestedSteady=steadyAvailable&&draftSteady!=originalSteady?draftSteady/5u+1u:0u;requestedShadow=shadowAvailable&&draftShadow!=originalShadow?draftShadow+1u:0u;requestedHandHud=handHudAvailable&&draftHandHud!=originalHandHud?(draftHandHud?2u:1u):0u;requestedZoom=draftZoom!=originalZoom?draftZoom:0.f;requestedDialogue=draftDialogue;requestedScale=draftScale;requestedInteraction=draftInteraction;requestedReset=draftReset;requestedResponse=draftResponse;requested=draft;requestedSnap=draftSnap;requestedMovement=draftMovement;requestedBindings=draftBindings;if(draftReset)requestedBindingMask=(1u<<ButtonBindings::Count)-1;requestedBindingMask|=ButtonBindings::Changes(draftBindings,originalBindings);++request;saving=true;committed=true;}
+        if(!send(WristChanged(),prior.wrist))requestedImage.wrist=0;
+        if(!send(draftImage.scale!=originalImage.scale,prior.scale))requestedImage.scale=0;
+        if(!send(draftImage.apartment.percent!=originalImage.apartment.percent,prior.apartment.percent))requestedImage.apartment.percent=0;
+        if(!send(draftImage.apartment.samples!=originalImage.apartment.samples,prior.apartment.samples))requestedImage.apartment.samples=0;
+        if(!send(draftImage.apartment.rays!=originalImage.apartment.rays,prior.apartment.rays))requestedImage.apartment.rays=0;
+        if(!send(draftImage.wheel.mode!=originalImage.wheel.mode,prior.wheel.mode))requestedImage.wheel.mode=0;
+        if(!send(draftImage.wheel.inches!=originalImage.wheel.inches,prior.wheel.inches))requestedImage.wheel.inches=0;
+        requestedObjectSound=0;requestedHitSound=0;
+        requestedMenuPointer=originalMenuPointer&&send(draftMenuPointer!=originalMenuPointer,requestedMenuPointer)?draftMenuPointer:0u;
+        requestedMenuScroll=originalMenuScroll&&send(draftMenuScroll!=originalMenuScroll,requestedMenuScroll)?draftMenuScroll:0u;
+        requestedHandHit=originalHandHit&&send(draftHandHit!=originalHandHit,requestedHandHit)?draftHandHit:0u;
+        requestedWeaponHit=originalWeaponHit&&send(draftWeaponHit!=originalWeaponHit,requestedWeaponHit)?draftWeaponHit:0u;
+        requestedHitSpeed=originalHitSpeed&&send(draftHitSpeed!=originalHitSpeed,requestedHitSpeed)?draftHitSpeed:0u;
+        requestedSprint=originalSprint&&send(draftSprint!=originalSprint,requestedSprint)?draftSprint:0u;
+        requestedHudSize=originalHudSize&&send(draftHudSize!=originalHudSize,requestedHudSize)?draftHudSize:0u;
+        requestedLeftHanded=leftHandedAvailable&&send(draftLeftHanded!=originalLeftHanded,requestedLeftHanded)?(draftLeftHanded?2u:1u):0u;
+        requestedSwapSticks=swapSticksAvailable&&send(draftSwapSticks!=originalSwapSticks,requestedSwapSticks)?(draftSwapSticks?2u:1u):0u;
+        requestedBrightness=imageAvailable&&send(draftBrightness!=originalBrightness,requestedBrightness)?ImageAdjust::Encode(draftBrightness):0u;
+        requestedContrast=imageAvailable&&send(draftContrast!=originalContrast,requestedContrast)?ImageAdjust::Encode(draftContrast):0u;
+        requestedQuickBar=originalQuickBar&&send(draftQuickBar!=originalQuickBar,requestedQuickBar)?draftQuickBar:0u;
+        requestedCrosshair=originalCrosshair&&send(draftCrosshair!=originalCrosshair,requestedCrosshair)?draftCrosshair:0u;
+        requestedHandPointers=originalHandPointers&&send(draftHandPointers!=originalHandPointers,requestedHandPointers)?draftHandPointers:0u;
+        requestedThrowAim=originalThrowAim&&send(draftThrowAim!=originalThrowAim,requestedThrowAim)?draftThrowAim:0u;
+        requestedThrowMarker=throwMarkerAvailable&&send(draftThrowMarker!=originalThrowMarker,requestedThrowMarker)?(draftThrowMarker?2u:1u):0u;
+        requestedCoverFollow=coverFollowAvailable&&send(draftCoverFollow!=originalCoverFollow,requestedCoverFollow)?(draftCoverFollow?2u:1u):0u;
+        requestedImmersiveScope=scopeAvailable&&send(draftScope!=originalScope,requestedImmersiveScope)?(draftScope?2u:1u):0u;
+        requestedScopeStyle=lensAvailable&&send(draftLens!=originalLens,requestedScopeStyle)?(draftLens?2u:1u):0u;
+        requestedSteady=steadyAvailable&&send(draftSteady!=originalSteady,requestedSteady)?draftSteady/5u+1u:0u;
+        requestedShadow=shadowAvailable&&send(draftShadow!=originalShadow,requestedShadow)?draftShadow+1u:0u;
+        requestedHandHud=handHudAvailable&&send(draftHandHud!=originalHandHud,requestedHandHud)?(draftHandHud?2u:1u):0u;
+        requestedZoom=send(draftZoom!=originalZoom,requestedZoom)?draftZoom:0.f;
+        const auto base=HoldBase();
+        if(!committed)requestedHoldMask=0;
+        for(size_t i=0;i<8;++i)if(draftHold[i]!=base[i])requestedHoldMask|=1u<<i;
+        requestedHold=draftHold;
+        requestedDialogue=draftDialogue;
+        requestedScale=draftScale;
+        requestedInteraction=draftInteraction;
+        requestedReset=draftReset;
+        requestedResponse=draftResponse;
+        requested=draft;
+        requestedSnap=draftSnap;
+        requestedMovement=draftMovement;
+        requestedBindings=draftBindings;
+        if(draftReset)requestedBindingMask=(1u<<ButtonBindings::Count)-1;
+        requestedBindingMask|=ButtonBindings::Changes(draftBindings,originalBindings);
+        ++request;
+        saving=true;
+        committed=true;
+    }
     void Assign(){
         const auto target=ButtonBindings::Targets[selected].value;
         for(auto& value:draftBindings)if(value==target)value=0;

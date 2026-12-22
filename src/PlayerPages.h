@@ -104,13 +104,22 @@ inline Values Read(const wchar_t* path){
 }
 struct Edit {
     Values before{},after{};
+    // Local to the disk writer. A previous attempt may have written a subset
+    // even though live pages are published only after complete success.
+    uint32_t retryMask{};
+    void includePrior(const Edit& prior){
+        if(!after.present()||!prior.after.present()||before!=prior.before)return;
+        retryMask=prior.retryMask;
+        for(unsigned i=0;i<Count;++i)
+            if(prior.before.value(i)!=prior.after.value(i))retryMask|=1u<<i;
+    }
     bool valid()const{return !after.present()||(before.valid()&&after.valid()&&
         (before.eyeCm==after.eyeCm||!StandingEye::legacy(after.eyeCm)));}
     bool save(const wchar_t* path)const{
         if(!valid())return false;
         if(!after.present())return true;
         for(unsigned i=0;i<Count;++i){
-            if(before.value(i)==after.value(i))continue;
+            if(before.value(i)==after.value(i)&&!(retryMask&(1u<<i)))continue;
             wchar_t text[12]{};
             if(i==EyeHeight){
                 if(StandingEye::legacy(after.eyeCm))return false;

@@ -1,10 +1,19 @@
 #include "LiveWorldScale.h"
 // Exercise the actual game-side consumer and final XInput merge, without a game.
 #include <windows.h>
+#include <atomic>
+// Simulate a late write failure after other keys have reached the test INI.
+static std::atomic<bool> failSwap{};
+static BOOL WINAPI TestProfileWrite(LPCWSTR section,LPCWSTR key,LPCWSTR value,LPCWSTR file){
+    if(failSwap&&key&&!wcscmp(key,L"SwapSticks"))return FALSE;
+    return WritePrivateProfileStringW(section,key,value,file);
+}
+#define WritePrivateProfileStringW TestProfileWrite
 // Controller checks must never inject desktop keyboard or mouse input.
 UINT WINAPI TestSendInput(UINT count,LPINPUT,int){return count;}
 #define SendInput TestSendInput
 #include "../src/GamepadBridge.cpp"
+#undef WritePrivateProfileStringW
 #undef SendInput
 #include <cassert>
 #include <filesystem>
@@ -95,7 +104,9 @@ XINPUT_GAMEPAD physical{};
 DWORD WINAPI RealGet(DWORD,XINPUT_STATE* s){*s={};s->Gamepad=physical;return ERROR_SUCCESS;}
 bool ReadVR(XINPUT_GAMEPAD& pad){XINPUT_GAMEPAD physicalSample{};return GamepadBridge::Read(pad,physicalSample,false);}
 #include "KeypadTouchChecks.inl"
+#include "SettingsRetryChecks.inl"
 int wmain(int argc,wchar_t** argv) {
+    if(argc==3&&!wcscmp(argv[2],L"retry"))return CheckSettingsRetry(argv[1])?0:1;
     CheckKeypadTouch();
     EngineCamera::scale.Request(300);EngineCamera::scale.BeginCamera();
     assert(argc==2);std::filesystem::path dir=argv[1];std::filesystem::create_directories(dir);
@@ -1120,5 +1131,6 @@ int wmain(int argc,wchar_t** argv) {
     }
     #include "DeveloperBridgeChecks.inl"
     GamepadBridge::SetChannel(nullptr);
+    if(!CheckSettingsRetry(dir))return 1;
     printf("PASS %zu-bit actual bridge: request/ack/save/error, duplicate/stale/refused edits, calibration scaling, virtual/physical input and focus recovery\n",sizeof(void*)*8);
 }
