@@ -6401,6 +6401,7 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             KeypadTouch::panelEnabled=touch&&GetPrivateProfileIntW(L"VR",L"DevicePanelTouch",1,path);
             KeypadTouch::deviceHaptics=touch&&GetPrivateProfileIntW(L"VR",L"DeviceTouchHaptics",1,path);
             KeypadTouch::shortLift=GetPrivateProfileIntW(L"VR",L"DeviceShortLift",1,path)!=0;
+            KeypadTouch::earlyPoint=GetPrivateProfileIntW(L"VR",L"DeviceEarlyPoint",1,path)!=0;
             deviceRender.selective=GetPrivateProfileIntW(L"VR",L"DeviceSelectiveHands",1,path)!=0;
             deviceRender.boardDepth=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceBoardDepth",1,path)!=0;
             DeviceBoardDepth::keepRequested=deviceRender.boardDepth&&GetPrivateProfileIntW(L"VR",L"DeviceKeepBoardDepth",1,path)!=0;

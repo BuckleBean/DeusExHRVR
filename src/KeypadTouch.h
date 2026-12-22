@@ -1,6 +1,7 @@
 #pragma once
 #include "DeviceSurface.h"
 #include "InteractionCurl.h"
+#include <algorithm>
 
 // One foreground cursor for the controller ray and both fingertips.
 // The game owns hit testing, rollover and click handling on every surface.
@@ -12,6 +13,17 @@ using CameraMath::Matrix;
 inline std::atomic<bool> enabled{},haptics{},hackEnabled{};
 inline std::atomic<bool> boardEnabled{},panelEnabled{},deviceHaptics{};
 inline std::atomic<bool> shortLift{true};
+inline std::atomic<bool> earlyPoint{true};
+inline constexpr float inch=.0254f;
+struct Reach {
+    float start,extended,hide,release;
+    float amount(float depth)const{
+        return std::clamp((start-depth)/(start-extended),0.f,1.f);
+    }
+};
+inline constexpr Reach reach(bool early){
+    return early?Reach{7*inch,5*inch,7*inch,8*inch}:Reach{.12f,.08f,.070f,.105f};
+}
 inline std::atomic<unsigned> pulses{};
 inline bool anyEnabled(){return enabled||boardEnabled||panelEnabled||DeviceSurface::computerTouch;}
 inline bool keypad(const Source& s){
@@ -77,9 +89,8 @@ struct Tip {
         return hit.valid()&&(full||hack||(hit.x>=.16f&&hit.x<=.84f&&hit.y>=.33f&&hit.y<=.975f));
     }
     // Reserve the whole keypad while crossing the gaps between buttons.
-    // A larger exit distance lets the user lift for another tap.
-    bool close(bool retained,bool full=false)const{
-        return hit.valid()&&depth<=(retained?.105f:.070f)&&(full||(hit.x>=.06f&&hit.x<=.94f&&hit.y>=.20f));
+    bool overDevice(bool full)const{
+        return hit.valid()&&(full||(hit.x>=.06f&&hit.x<=.94f&&hit.y>=.20f));
     }
 };
 struct Frame {Source source{};uint64_t tick{};Tip tips[2]{};};
@@ -102,18 +113,27 @@ inline Tip point(const Source& s,Matrix* palette,unsigned count,const Interactio
     const auto& palm=palette[grip.palm];
     // Distal index vertex, shared by the 162 and 223 bone meshes.
     const ModelHandAlignment::V vertex{left?251.29735:-251.29735,-41.08890,370.69217};
-    const auto rest=project(s,palm,vertex,scale);
+    auto rest=project(s,palm,vertex,scale);
+    const bool early=earlyPoint;
+    const auto range=reach(early);
     const bool wall=rest.hit.x>-.15f&&rest.hit.x<1.15f&&rest.hit.y>(keypad(s)?.1f:-.15f)&&rest.hit.y<1.15f;
-    if(!(rest.depth>-.065f&&rest.depth<.12f&&(wall||target.contains(rest.hit,.1f))))return {};
+    if(!(rest.depth>-.065f&&(wall||target.contains(rest.hit,.1f))))return {};
+    if(!early&&rest.depth>=range.start)return {};
+    // A tracked withdrawal can release the ray immediately, even when
+    // the next pose skips over the entire return band.
+    if(early&&rest.depth>range.release)return {{},rest.depth};
     // Reject a hand approaching backwards or edge-on. Use the knuckle's
     // actual distance from the glass for the native contact query.
     const float distance=project(s,palm,grip.pivots[10],scale).depth*scale;
     if(!(distance-rest.depth*scale>5.f))return {};
+    rest.hit.distance=distance;
+    // Only start the earlier pose where the cursor can actually yield.
+    if(early&&!rest.overDevice(!keypad(s))&&!target.contains(rest.hit))return {};
     auto pointing=grip;
     for(int i=9;i<=11;i++)pointing.target[i]={0,0,0,1};
-    const float amount=std::min(1.f,(.12f-rest.depth)/.04f);
+    const float amount=range.amount(rest.depth);
     if(!InteractionCurl::Apply(palette,count,pointing,amount))return {};
-    // During the blend (8-12 cm) the extended tip is only a proximity
+    // During the blend the extended tip is only a proximity
     // estimate. Never use a partially extended finger to issue a click.
     auto tip=amount<1.f?rest:project(s,palette[grip.palm+12],vertex,scale);
     tip.hit.distance=distance;
@@ -164,9 +184,13 @@ struct State {
         // Separate pointer ownership from contact. Keep the ray out through
         // a lift, edge crossing or brief loss, without inventing a fingertip.
         const bool full=!keypad(source);
-        if(f.tips[0].close(reserved(),full)||f.tips[1].close(reserved(),full)){
+        const auto range=reach(earlyPoint);
+        const auto close=[&](const Tip& t){
+            return t.overDevice(full)&&t.depth<=(reserved()?range.release:range.hide);
+        };
+        if(close(f.tips[0])||close(f.tips[1])){
             if(allow||reserved())nearTick=tick;
-        }else if(tick-nearTick>=90||f.tips[0].depth>.105f||f.tips[1].depth>.105f)nearTick=0;
+        }else if(tick-nearTick>=90||f.tips[0].depth>range.release||f.tips[1].depth>range.release)nearTick=0;
         for(int i=0;i<2;i++){
             const auto& t=f.tips[i];
             if(!t.keys(full)||t.depth>hover)yielded[i]=false;

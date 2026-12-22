@@ -715,10 +715,10 @@ pointer on the next visit. Requires DeviceSurface and DeviceLiveView.
 **Keypad touch prototype** (`[VR] DeviceKeypadTouch=1`, default). Open a wall
 keypad as usual. Bring either controller close, point Jensen's index finger
 at a key to highlight it and tap the glass. For repeated digits, lift to
-8 mm from the glass and tap the same key again. No grip or trigger press is needed. The
-pointer hides when a fingertip comes within about 7 cm of the keys. While
+about 5/16 inch from the glass and tap the same key again. No grip or trigger
+press is needed. The pointer hides as the finger starts pointing at 7 inches. While
 touching, the trigger cannot click a different key. The usual controller
-buttons and stick still work. Once both hands are about 11 cm clear, the
+buttons and stick still work. Once both hands are about 8 inches clear, the
 pointer returns. Press RT again to click. The game handles the code,
 Backspace and Close.
 
@@ -735,10 +735,11 @@ DeviceKeypadSurface, DeviceHands, ControllerHandsInteractCurl, HandGripClose,
 TerminalPointer and MenuPointerCursor. Reach depends on your position.
 
 **Fingertip input on devices** (prototype). Bring either index finger near
-the visible control, then tap straight in. Lift to 8 mm from the surface
+the visible control, then tap straight in. Lift to about 5/16 inch from the surface
 between taps, whether you tap the same control or move to another one.
-The pointer pauses near the surface. Pull both hands about 11 cm clear to
-resume pointing. Use the pointer for distant targets and held clicks.
+The finger starts straightening and the cursor hides at 7 inches. The finger
+is fully extended at 5 inches. Pull both hands about 8 inches clear to resume
+pointing. Use the pointer for distant targets and held clicks.
 Stick navigation, scrolling and trigger zoom stay available. The game
 still controls which actions are available. The tabbed menu is unchanged.
 
@@ -751,7 +752,8 @@ device visit to turn off just that part.
 | `DeviceComputerTouch` | Computer login, desktop, email and security screens |
 | `DevicePanelTouch` | Alarm panels and dedicated laser terminals |
 | `DeviceTouchHaptics` | Tap vibration on these three groups |
-| `DeviceShortLift` | Shorter lift between taps on all devices, including keypads and Hack buttons. Set to 0 for the original 16 mm lift. |
+| `DeviceShortLift` | Shorter lift between taps on all devices, including keypads and Hack buttons. Set to 0 for the original 5/8 inch lift. |
+| `DeviceEarlyPoint` | Earlier pointing and cursor handoff on all touch-enabled devices. Set to 0 for the previous distances. |
 
 These use DeviceLiveView, DeviceSurface, DeviceHands, ControllerHandsInteractCurl,
 HandGripClose, TerminalPointer and MenuPointerCursor. Alarm panels require

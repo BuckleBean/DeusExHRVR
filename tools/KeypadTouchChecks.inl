@@ -87,6 +87,31 @@ static void CheckKeypadTouch(){
     // corners. A fresh mesh (or confirmed board) is required.
     const auto priorBoard=DeviceSurface::confirmedBoard.exchange(s.tag);
     const bool priorLift=shortLift;
+    const bool priorPoint=earlyPoint;
+    auto checkPoint=[&](const Source& page){
+        earlyPoint=true;
+        const auto range=KeypadTouch::reach(true);
+        assert(range.amount(7*inch)==0&&range.amount(5*inch)==1);
+        assert(std::abs(range.amount(6*inch)-.5f)<.00001f);
+        for(int hand:{0,1}){
+            State input;
+            Frame f{page,2000};
+            auto move=[&](float inches,bool hidden,bool hover=false){
+                f.tick+=10;
+                f.tips[hand]={{.5f,.5f,20},inches*inch};
+                auto a=input.step(f,f.tick,true);
+                assert(input.reserved()==hidden&&!a.down&&(a.hand==hand)==hover);
+            };
+            move(7.1f,false);move(7,true);move(6,true);move(5,true);
+            move(2.25f,true);move(2,true,true);
+            move(7.5f,true);move(8,true);move(8.1f,false);
+            move(7.5f,false);move(6,true);
+            f.tips[1-hand]={{.5f,.5f,20},6*inch};
+            move(9,true);
+            f.tips[1-hand]={};move(9,false);
+        }
+    };
+    checkPoint(s);
     // A repeat needs a new inward crossing, not a different button. Exercise
     // stationary repeated digits and moving between targets with the same lift.
     auto checkLift=[&](const Source& page,bool onCard=false){
@@ -131,7 +156,7 @@ static void CheckKeypadTouch(){
             page.meshPose=DeviceSurface::computerAxes(matrix.m,page.axes);
         }else page.meshPose=DeviceSurface::smallAxes(matrix.m,page.axes,id);
         assert(DeviceSurface::touchSurface(page));
-        checkLift(page);
+        checkPoint(page);checkLift(page);
         auto background=page;background.displayOnly=true;assert(!DeviceSurface::touchSurface(background));
         for(int hand:{0,1}){
             State input;
@@ -151,6 +176,7 @@ static void CheckKeypadTouch(){
     }
     shortLift=priorLift;
     DeviceSurface::confirmedBoard=priorBoard;
+    earlyPoint=false; // previous pose and cursor distances remain available
     auto unsupported=s;unsupported.resource=41780;assert(!DeviceSurface::touchSurface(unsupported));
     const auto laser=KeypadTouch::button(141.95f,160.95f,133.1f,53.4f,false);
     assert(laser.x>1&&std::abs(laser.x-hack.x)<1e-5f&&std::abs(laser.y-hack.y)<1e-5f);
@@ -193,6 +219,7 @@ static void CheckKeypadTouch(){
         assert(state.step(frame,frame.tick,true).hand<0&&state.reserved());
         frame.tick+=60;assert(state.step(frame,frame.tick,true).hand<0&&!state.reserved());
     }
+    earlyPoint=priorPoint;
     State state;
     Frame frame{s,2000};
     int clicks=0;
@@ -213,6 +240,7 @@ static void CheckKeypadTouch(){
     printf("PASS %zu-bit Hack button: card placement, either hand, hover, tap, neutral wall hit and no transfer to or from 9\n",sizeof(void*)*8);
     printf("PASS %zu-bit device touch: hacking, computer pages, laser and alarm panels, edges, display-only, large jumps, held contact and both hands\n",sizeof(void*)*8);
     printf("PASS %zu-bit keypad priority: approach and withdrawal, dropout, reserved RT, fresh pull, focus and page handoff\n",sizeof(void*)*8);
-    printf("PASS %zu-bit repeat taps: 1122, both hands, all devices, 8/16 mm lift, first approach, held contact and tracking loss\n",sizeof(void*)*8);
+    printf("PASS %zu-bit repeat taps: 1122, both hands, all devices, short and original lift, first approach, held contact and tracking loss\n",sizeof(void*)*8);
+    printf("PASS %zu-bit early pointing: 7 inch cursor handoff, 5 inch extension, unchanged hover, 8 inch release, either hand, all devices and opt-out\n",sizeof(void*)*8);
     printf("PASS %zu-bit keypad touch: both hands, rollover before click, pinned release, repeat, slide, overlap, controls, stale pose, page and tracking loss\n",sizeof(void*)*8);
 }

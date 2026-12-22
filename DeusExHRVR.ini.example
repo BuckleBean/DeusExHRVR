@@ -259,9 +259,12 @@ DeviceComputerTouch=1
 DevicePanelTouch=1
 ; Vibration for the three touch options above. Keypads have their own switch.
 DeviceTouchHaptics=1
-; Lift to 8 mm from the surface between taps on any device, including repeated keypad digits.
-; 0 restores the original 16 mm lift everywhere on the next device visit.
+; Lift to about 5/16 inch between taps on any device, including repeated keypad digits.
+; 0 restores the original 5/8 inch lift everywhere on the next device visit.
 DeviceShortLift=1
+; Point and hide the cursor at 7 inches, fully extend at 5, resume pointing with the ray at 8.
+; 0 restores the previous finger and cursor distances on the next device visit.
+DeviceEarlyPoint=1
 ; Keep alarm controls on the wall and hand input to the board during hacking.
 ; 0 restores the previous alarm view on the next visit. Requires DeviceSurface.
 DeviceAlarmSurface=1
