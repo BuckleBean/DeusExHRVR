@@ -1576,6 +1576,7 @@ ScreenMode screenMode;
 unsigned screenReasons{};
 bool titleMenuActive{};
 void RefreshScreenMode() {
+    if(!base){screenReasons=0;titleMenuActive=false;return;}
     unsigned reasons=(interactionScreen?1u:0u)|(ScreenMode::Menu(base,titleMenuActive)?2u:0u)|(screenMode.Video()?4u:0u)|
         (ScreenMode::GameOver(base)?8u:0u)|(scopeScreen?16u:0u);
     if(reasons!=screenReasons) {
@@ -10982,17 +10983,18 @@ bool InstallLaunchFrameHook() {
     return hooked;
 }
 void Install() {
-    base=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-    auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(base);
-    auto nt=reinterpret_cast<IMAGE_NT_HEADERS32*>(base+dos->e_lfanew);
+    const auto image=reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    if(!image)return;
+    auto candidate=[image](uintptr_t preferred){return reinterpret_cast<const void*>(image+preferred-0x400000);};
+    auto dos=reinterpret_cast<IMAGE_DOS_HEADER*>(image);
+    auto nt=reinterpret_cast<IMAGE_NT_HEADERS32*>(image+dos->e_lfanew);
     const unsigned char updateBytes[]={0x55,0x8b,0xec,0x83,0xe4,0xf0,0x83,0xec,0x34};
     const unsigned char sceneBytes[]={0x55,0x8b,0xec,0x83,0xe4,0xf0,0x83,0xec,0x64};
     bool supported=nt->FileHeader.TimeDateStamp==0x52840914 && nt->OptionalHeader.SizeOfImage==0x1c54000;
-    supported=supported&&!memcmp(reinterpret_cast<void*>(VA(0x6a15c0)),updateBytes,sizeof(updateBytes))&&
-        !memcmp(reinterpret_cast<void*>(VA(0x53a5b0)),sceneBytes,sizeof(sceneBytes));
+    supported=supported&&!memcmp(candidate(0x6a15c0),updateBytes,sizeof(updateBytes))&&
+        !memcmp(candidate(0x53a5b0),sceneBytes,sizeof(sceneBytes));
     if(!supported)return; // Probe and other executable versions are never patched.
     auto init=MH_Initialize();if(init!=MH_OK&&init!=MH_ERROR_ALREADY_INITIALIZED)return;
-    auto update=reinterpret_cast<void*>(VA(0x6a15c0)),scene=reinterpret_cast<void*>(VA(0x53a5b0));
     struct Hook {uintptr_t address;void* hook;void** original;const char* bytes;size_t length;};
     Hook hooks[]={
         {0x6a15c0,(void*)&UpdateHook,(void**)&originalUpdate,"\x55\x8b\xec\x83\xe4\xf0\x83\xec\x34",9},
@@ -11021,7 +11023,9 @@ void Install() {
         ,{0x69fc90,(void*)&PlayerWorldHook,(void**)&originalPlayerWorld,"\x8d\x41\x40\xc3",4}
         ,{0x4aeae0,(void*)&InputAxisHook,(void**)&originalInputAxis,"\x80\x7c\x24\x08\x00",5}
     };
-    for(auto& h:hooks)if(memcmp((void*)VA(h.address),h.bytes,h.length))return;
+    for(auto& h:hooks)if(memcmp(candidate(h.address),h.bytes,h.length))return;
+    // Present still runs after rejection. Publish the image only after all layout checks pass.
+    base=image;
     bool enabled=true;
     for(auto& h:hooks)if(MH_CreateHook((void*)VA(h.address),h.hook,h.original)!=MH_OK){enabled=false;break;}
     if(enabled) {
@@ -11577,6 +11581,7 @@ void DrawScopeLens(ID3D11DeviceContext* ctx,ID3D11Texture2D* target,unsigned eye
     static bool reported{};
     if(!reported&&lensDraw.Failure()){reported=true;FILE* l{};if(!fopen_s(&l,"DeusExHRVR-camera.log","a")){fprintf(l,"scope lens: not drawn (%s)\n",lensDraw.Failure());fclose(l);}}
 }
+bool GameLayoutAccepted(){return base!=0;}
 Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     static std::once_flag once;std::call_once(once,Install);
     frameId=frame;

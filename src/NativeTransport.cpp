@@ -186,7 +186,8 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
 #endif
         GamepadBridge::MenuTick(EngineCamera::CurrentScreenReasons());
     SessionTrace::heartbeat(p.frame,EngineCamera::CurrentScreenReasons());
-    NativeCursorVisibility::Tick(p.header,p.frame);
+    // Optional cursor setup also probes version-specific addresses.
+    if(EngineCamera::GameLayoutAccepted())NativeCursorVisibility::Tick(p.header,p.frame);
     if(p.process&&WaitForSingleObject(p.process,0)==WAIT_OBJECT_0){p.Reset();p.retry=GetTickCount64()+5000;}
 #if defined(_M_IX86)
     trade.transfer="retry-delay";

@@ -14,6 +14,8 @@ bool HandHudConfigured();
 bool HandHudActive();
 void SetHandHudConfigured(bool enabled);
 Transport::RenderInfo OnPresent(uint64_t frame, bool capture);
+// Query after OnPresent has run the one-time game layout checks.
+bool GameLayoutAccepted();
 // Lens scope ([VR] ScopeLens=1): draws the scope's lens into the headset's copy of the pair.
 void DrawScopeLens(ID3D11DeviceContext* ctx, ID3D11Texture2D* target, unsigned eyeHeight, bool swap);
 void SetChannel(Transport::Header* header);
