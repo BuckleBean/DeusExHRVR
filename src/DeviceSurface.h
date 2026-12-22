@@ -1,6 +1,7 @@
 #pragma once
 #include "CameraMath.h"
 #include "DeviceScreen.h"
+#include "ShopPanel.h"
 #include <atomic>
 #include <mutex>
 
@@ -17,7 +18,7 @@ struct Source {
     bool meshPose{},displayOnly{};
 };
 inline std::atomic<bool> keypadEnabled{};
-inline std::atomic<bool> computerTouch{};
+inline std::atomic<bool> computerTouch{},shopTouch{};
 inline constexpr unsigned alarmMovie=25226;
 inline bool computer(unsigned id){return id==9580||id==9582||id==9583||id==22558;}
 inline bool codeDisplay(unsigned id){return id==9622||id==9621;}
@@ -43,6 +44,8 @@ inline Kind identify(unsigned id,unsigned flags,unsigned caller,unsigned w,unsig
     }
     if(w!=1024||h!=1024)return Kind::Other;
     if(id==9581&&flags==25&&caller==0x72d79c&&DeviceScreen::session.boardPages(pages))return Kind::Board;
+    if(id==ShopPanel::movie&&DeviceScreen::session.shopVisit&&pages==DeviceScreen::shopMask&&
+       (flags==30||flags==14)&&caller==0x701fda)return Kind::Monitor;
     if(flags!=30||caller!=0x701fda)return Kind::Other;
     // The desktop can draw before the login page opens.
     if((id==9583&&(!pages||pages==(1u<<unsigned(Page::Terminal))))||
@@ -257,6 +260,20 @@ struct Sample {
 inline std::atomic<bool> enabled{};
 inline std::mutex guard;
 inline Source page,alarmBackdrop;
+inline float shopAxes[12]{};
+inline uint64_t shopShown{};
+inline void anchorShop(unsigned tag,const Matrix& head,float scale){
+    std::lock_guard lock(guard);
+    if(!enabled||!tag||tag!=DeviceScreen::session.shopVisit||shopAxes[3]||!rigid(head.m))return;
+    if(ShopPanel::place(head,scale,shopAxes)&&page.resource==ShopPanel::movie)
+        memcpy(page.axes,shopAxes,sizeof shopAxes);
+}
+inline void shown(const Source& s,uint64_t now){
+    std::lock_guard lock(guard);
+    if(enabled&&same(s,page)&&s.tag==DeviceScreen::session.pointer()&&s.resource==ShopPanel::movie&&shopAxes[3]){
+        shopShown=now;page.meshPose=true;
+    }
+}
 inline Aim aim;
 inline Sample latest,driven;
 // The game can keep issuing the old board for the entire tabbed menu.
@@ -269,11 +286,17 @@ struct Outgoing {
 };
 inline Outgoing outgoing;
 inline std::atomic<unsigned> confirmedBoard{},pendingBoard{};
+inline bool missingShop(uint64_t start,uint64_t now){
+    std::lock_guard lock(guard);
+    const auto last=shopShown?shopShown:start;
+    return now>last&&now-last>1500;
+}
 inline bool touchSurface(const Source& s){
     if(!s.tag||!s.wrapper||s.displayOnly)return false;
     if(s.kind==Kind::Board)return s.resource==9581&&confirmedBoard==s.tag&&
         s.axes[3]==1&&s.axes[7]>0&&s.axes[11]>0;
-    return s.kind==Kind::Monitor&&s.meshPose&&(smallDisplay(s.resource)||computer(s.resource));
+    return s.kind==Kind::Monitor&&s.meshPose&&(smallDisplay(s.resource)||computer(s.resource)||
+        (s.resource==ShopPanel::movie&&s.tag==DeviceScreen::session.shopVisit));
 }
 inline void forgetBoard(){
     std::lock_guard lock(guard);
@@ -290,6 +313,7 @@ inline void reset(bool on,bool retain=false,uint64_t now=0){
         memcpy(outgoing.rows,page.axes,sizeof outgoing.rows);
         pendingBoard=page.tag;
     }
+    shopAxes[3]=0;shopShown=0;shopTouch=false;
     page={};alarmBackdrop={};aim={};latest={};driven={};enabled=on;
 }
 inline bool hideOutgoing(const float* rows,uint64_t now){
@@ -311,8 +335,15 @@ inline void observe(const Source& s){
     if(s.resource==alarmMovie&&DeviceScreen::session.owners[unsigned(DeviceScreen::Page::Hacking)]){
         alarmBackdrop=s;return;
     }
-    if(!same(s,page)){latest={};driven={};confirmedBoard=0;}
-    else if(page.meshPose&&recent(page.tick,s.tick)){page.tick=s.tick;return;}
+    const bool continuing=same(s,page);
+    if(!continuing){latest={};driven={};confirmedBoard=0;shopShown=0;}
+    if(s.resource==ShopPanel::movie){
+        page=s;
+        memcpy(page.axes,shopAxes,sizeof shopAxes);
+        page.meshPose=shopAxes[3]&&recent(shopShown,s.tick);
+        return;
+    }
+    if(continuing&&page.meshPose&&recent(page.tick,s.tick)){page.tick=s.tick;return;}
     page=s;
 }
 inline void meshPlacement(const Source& s,const float* matrix){
@@ -365,6 +396,7 @@ inline unsigned request(unsigned tag,uint64_t now,Sample& sample){
     if(tag!=DeviceScreen::session.pointer())return 0;
     // During the gap between alarm and board, never fall back to a click
     // on the distant inventory plane. Wait for the new native hit.
+    if(DeviceScreen::session.shopVisit&&(!recent(shopShown,now)||page.resource!=ShopPanel::movie))return DeviceScreen::Surface;
     if(tag!=page.tag)return DeviceScreen::session.alarmVisit?DeviceScreen::Surface:0u;
     if(page.displayOnly)return DeviceScreen::Surface;
     // A miss stays on the native route, never arming the inventory plane.

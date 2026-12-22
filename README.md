@@ -787,12 +787,14 @@ the lift needed for the next tap.
 contact and lift to let go. This moves the game's canvas inside the board.
 A short stationary press and release still selects a node or action.
 
-**Shops.** Trading opens a 26-inch-wide panel about 19½ inches ahead and
-5 inches below eye level. It stays in place while you look around. The shop
-uses a cyan marker for your right index finger and amber for your left. Tap
-the normal buttons and prompts. All purchases and confirmations follow the
-game's rules. The pointer and buttons still work. Touch needs the terminal
-pointer and cursor mode. Set `DeviceShopTouch=0` for the original shop view.
+**Shops.** From a conversation held at player height, trading opens a
+32-inch-wide panel centered 17 inches ahead and 10 inches below eye level.
+It stays in place when you turn or lean. Use the same hands, pointer and
+buttons as at a computer. The existing body setting still applies. The
+game handles purchases and confirmations. Set `DeviceShopTouch=0` for the
+original shop view. That view also returns if the player camera or shop
+texture is unavailable. The in-world view needs `FixedDialogueCamera`,
+`DeviceLiveView` and `DeviceSurface`.
 
 Each option below defaults to 1 in `[VR]`. Set it to 0 before the next
 device visit to turn off just that part.
@@ -805,7 +807,7 @@ device visit to turn off just that part.
 | `DeviceMailScroll` | Inbox and message swipes with computer touch |
 | `DeviceComputerGlass` | Visual hand stop on computer screens with computer touch |
 | `DeviceBoardDrag` | Dragging the hacking grid with board touch |
-| `DeviceShopTouch` | Reachable shop panel with fingertip markers |
+| `DeviceShopTouch` | In-world trading with the same hand controls as computers |
 | `DeviceTouchHaptics` | Tap vibration on devices and shops, separate from keypads |
 | `DeviceShortLift` | Shorter lift between taps on all devices, including keypads and Hack buttons. Set to 0 for the original 5/8 inch lift. |
 | `DeviceEarlyPoint` | Earlier pointing and cursor handoff on all touch-enabled devices. Set to 0 for the previous distances. |

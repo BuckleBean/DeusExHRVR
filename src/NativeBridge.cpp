@@ -11,7 +11,6 @@
 #include "SettingsMenuDraw.h"
 #include "GameMenuPointer.h"
 #include "DeviceScreen.h"
-#include "ShopPanel.h"
 #include "MenuCursorPolicy.h"
 #include "MenuCursorExtract.h"
 #include "ThrowMarker.h"
@@ -120,17 +119,14 @@ struct Bridge {
     std::vector<XrSwapchainImageD3D11KHR> images;
     XrPosef anchor{{0,0,0,1},{0,0,-2}};
     Apartment::Room apartment;
-    ShopPanel::Panel storePanel;
     ApartmentTiming::Recorder titleTiming;
     bool idleShortcut{};
     Transport::Pose screenPose()const{
-        if(storePanel.active())return storePanel.pose;
         if(apartment.active)return apartment.visit.tv;
         Transport::Pose p{};
         memcpy(&p,&anchor,sizeof(p));return p;
     }
     XrExtent2Df screenSize()const{
-        if(storePanel.active())return {ShopPanel::width,ShopPanel::height};
         return apartment.active?XrExtent2Df{Apartment::width,Apartment::height}:XrExtent2Df{3.2f,1.8f};
     }
     uint64_t pairs=0, sourceFrame=0, nextRetry=0;
@@ -325,37 +321,22 @@ struct Bridge {
         Log("Settings menu resources ready=%d format=%d transport=%u",int(menuReady),int(menuFormat),Transport::Version);
         return menuReady;
     }
-    void MenuInput(Transport::Tracking& t,bool recenterPanel) {
+    void MenuInput(Transport::Tracking& t) {
         Transport::ReadMenu(trackingChannel,menuGame);
         ObserveStall(menuGame,t.tick,sourceFrame);
         bool eligible=Transport::Fresh(menuGame.gameTick,t.tick)&&(menuGame.pointerEligible&GameMenuPointer::FlatScreen)&&renderInfo.mode==0&&(anchorValid||apartment.active);
         if(!menuUI.request)menuUI.request=menuGame.acknowledged;
         if(!menuUI.devRequest)menuUI.devRequest=menuGame.devAcknowledged;
         if(!menuRecenterRequest)menuRecenterRequest=menuGame.recenterAck;
-        const bool store=storePanel.active();
-        const bool storeRoute=store&&DeviceScreen::matches(menuGame.pointerEligible,storePanel.tag)&&
-            !(menuGame.pointerEligible&DeviceScreen::Surface);
-        if(store&&DeviceScreen::tag(menuGame.pointerEligible)&&!storeRoute)eligible=false;
-        if(store&&recenterPanel)eligible=false;
-        const bool readyForTouch=eligible&&storeRoute&&state==XR_SESSION_STATE_FOCUSED&&
-            !menuUI.open&&!menuUI.nativeCapture&&!menuUI.releaseGate&&controller.raw.active;
-        const bool touching=storePanel.hand>=0;
-        storePanel.sample(t,menuGame.activeWorldScale,readyForTouch&&
-            (touching||controller.raw.rightTrigger<.05f),!(renderInfo.coverState&ShopPanel::latePoint));
         const auto screen=screenPose();const auto size=screenSize();
         // Game Over owns the whole TV, even if the menu mailbox still reports
         // a shortcut. Intersect its actual surface, including the top right.
         const bool death=Apartment::gameOver(renderInfo);
-        float x{},y{};const auto panel=death||store?screen:SettingsMenu::PanelPose(screen);
+        float x{},y{};const auto panel=death?screen:SettingsMenu::PanelPose(screen);
         bool ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,panel,x,y,size.width,size.height);
         if(apartment.active&&!death&&!menuUI.open&&!(ray&&SettingsMenu::Entry.Has(x,y)))
             ray=t.rightController.valid&&SettingsMenu::Hit(t.rightController.aim,screen,x,y,size.width,size.height);
-        if(storePanel.hand>=0){
-            ray=false;
-            // Pulling RT during a touch cannot turn into a purchase on withdrawal.
-            if(controller.raw.rightTrigger>=.05f)menuUI.releaseGate=true;
-        }
-        menuUI.Update(eligible&&(death||store||EnsureMenu()),state==XR_SESSION_STATE_FOCUSED,ray,x,y,
+        menuUI.Update(eligible&&(death||EnsureMenu()),state==XR_SESSION_STATE_FOCUSED,ray,x,y,
             controller.raw,menuGame,GetTickCount64(),death||!menuGame.eligible);
         if(menuUI.captureF8.Poll(t.tick,trackingChannel&&state==XR_SESSION_STATE_FOCUSED&&
             !menuUI.visible&&!menuUI.blocked&&Transport::Fresh(menuGame.gameTick,GetTickCount64())&&
@@ -454,7 +435,6 @@ struct Bridge {
             m.pointerX=menuUI.x/SettingsMenu::Width;m.pointerY=menuUI.y/SettingsMenu::Height;
             m.pointerActive=menuUI.nativePointer;m.pointerDown=menuUI.nativeDown;
             if(gameMenu){m.pointerX=gx/SettingsMenu::Width;m.pointerY=gy/SettingsMenu::Height;m.pointerActive=gamePointer.pointer;m.pointerDown=gamePointer.down;}
-            if(storeRoute&&storePanel.hand>=0&&!menuUI.blocked)storePanel.write(m);
             if(route!=DeviceScreen::route(m.pointerEligible)||
                ((route&DeviceScreen::Surface)&&(!gameMenu||!DeviceScreen::contact(m.pointerEligible))))
                 m.pointerActive=m.pointerDown=0;
@@ -494,7 +474,7 @@ struct Bridge {
         return true;
     }
     bool DrawMenu() {
-        if(storePanel.active()||!menuUI.visible||!menuReady||Apartment::gameOver(renderInfo)||(!anchorValid&&!apartment.active)){idleShortcut=false;return false;}
+        if(!menuUI.visible||!menuReady||Apartment::gameOver(renderInfo)||(!anchorValid&&!apartment.active)){idleShortcut=false;return false;}
         // Only the untouched title shortcut is invariant. OpenXR submits the last
         // released image again. Input, the two game images and pose still update.
         const bool idle=titleTiming.cache&&Apartment::title(renderInfo)&&menuUI.shortcutAvailable&&
@@ -584,7 +564,7 @@ struct Bridge {
         if(session) xrDestroySession(session);
         if(instance) xrDestroyInstance(instance);
         headSpace=space=XR_NULL_HANDLE; session=XR_NULL_HANDLE; instance=XR_NULL_HANDLE;
-        system=XR_NULL_SYSTEM_ID; running=anchorValid=false;storePanel={};
+        system=XR_NULL_SYSTEM_ID; running=anchorValid=false;
         context.Reset(); device.Reset(); owner=nullptr;
         state=XR_SESSION_STATE_UNKNOWN;
         display={};getRefresh=nullptr;lastPeriod=0;rateTick=ratePairs=0;
@@ -880,8 +860,7 @@ struct Bridge {
         if((head.locationFlags&headTracked)==headTracked)tracking.reserved|=Transport::HeadTracked;
         if(controller.rightGripTracked)tracking.reserved|=Transport::RightTracked;
         if(controller.leftGripTracked)tracking.reserved|=Transport::LeftTracked;
-        storePanel.prepare(renderInfo,tracking,recenter);
-        MenuInput(tracking,recenter);
+        MenuInput(tracking);
         if(menuUI.recenterPulse&&apartment.active&&tracking.valid)apartment.visit.enter(false,tracking,true);
         if(menuUI.recenterPulse){recenter=true;Log("Menu recenter countdown completed");}
         if(titleRow){
@@ -1117,24 +1096,6 @@ struct Bridge {
                     } else failed=true;
                 } else {Good(wait,"xrWaitSwapchainImage"); failed=true;}
             } else failed=true;
-        }
-        // Dialogue has no player hand mesh. Place the two existing index
-        // markers on the same plane used for shop drawing and hit testing.
-        if(fs.shouldRender&&layerCount==2&&storePanel.active()&&storePanel.hand>=0&&EnsureHandPointers()){
-            for(unsigned i=0;i<2;++i){
-                const auto& p=storePanel.tips[i];
-                if(!p.live)continue;
-                auto& q=pointerLayers[i];
-                q={XR_TYPE_COMPOSITION_LAYER_QUAD};
-                q.layerFlags=XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-                q.space=space;q.eyeVisibility=XR_EYE_VISIBILITY_BOTH;
-                memcpy(&q.pose,&p.marker,sizeof(q.pose));
-                const float diameter=p.depth<=.002f?.008f:.011f;
-                q.size={diameter,diameter};
-                q.subImage.swapchain=pointerChain;
-                q.subImage.imageRect={{int32_t(i*HandPointer::Cell),0},{int32_t(HandPointer::Cell),int32_t(HandPointer::Cell)}};
-                layers[layerCount++]=reinterpret_cast<XrCompositionLayerBaseHeader*>(&q);
-            }
         }
         const auto uiStart=titleRow?ApartmentTiming::now():0;
         if(fs.shouldRender&&layerCount&&DrawMenu())layers[layerCount++]=reinterpret_cast<XrCompositionLayerBaseHeader*>(&menuLayer);

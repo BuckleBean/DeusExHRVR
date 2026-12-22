@@ -318,39 +318,51 @@ static void CheckKeypadTouch(){
     puts("PASS deliberate email slides, separate panes, no scroll on press drift, rebound, stale poses or withdrawal");
     puts("PASS email pane swipes and taps, board pan, interrupted presses, computer glass, both hands and three scales");
     {
-        ShopPanel::Panel panel;
-        Transport::RenderInfo frame{};
-        frame.coverState=ShopPanel::picture|256u;
-        Transport::Tracking tracking{};tracking.valid=1;tracking.reserved=Transport::HeadTracked;
-        tracking.head.orientation.w=1;
-        panel.prepare(frame,tracking,false);assert(panel.active());
-        tracking.head.position.x=1;panel.prepare(frame,tracking,false);
-        assert(panel.pose.position.x==0);
-        for(int hand:{0,1}){
-            ShopPanel::Tap input;
-            Transport::MenuState m{};m.hostTick=3000;
-            auto& grip=hand?tracking.leftGrip:tracking.rightGrip;
-            tracking.reserved=Transport::HeadTracked|(hand?Transport::LeftTracked:Transport::RightTracked);
-            grip.valid=1;
-            grip.pose.orientation={.70710678f,0,0,.70710678f};
-            auto tick=[&](float z,bool allow=true,unsigned id=256){
-                auto offset=ShopPanel::joint({grip.pose.orientation,{}},316,hand!=0,true);
-                const auto goal=ShopPanel::add(panel.pose.position,SettingsMenu::Rotate(panel.pose.orientation,{.04f,.02f,z}));
-                grip.pose.position={goal.x-offset.x,goal.y-offset.y,goal.z-offset.z};
-                panel.sample(tracking,316,true,true);assert(panel.hand==hand);
-                m.hostTick+=10;panel.write(m);
-                assert(std::abs(m.pointerX-(.5f+.04f/ShopPanel::width))<.0001f);
-                const bool live=input.step(m,id,allow,m.hostTick,true);
-                return live&&m.pointerDown;
-            };
-            assert(!tick(0)&&!tick(.025f)&&tick(.001f)&&!tick(.001f));
-            assert(!tick(.008f)&&tick(0)&&!tick(0)&&!tick(.025f)&&!tick(0,false));
-            assert(!tick(.02f)&&!tick(0,true,512));
-            panel.sample(tracking,316,false,true);assert(panel.hand<0);
+        Session visit;
+        int merchant{},another{};
+        visit.movie(Page::Shop,true,&merchant);visit.begin();
+        assert(!visit.pointer());
+        visit.begin(false,true);const auto serial=visit.pointer();assert(serial);
+        visit.movie(Page::Shop,false,&another);assert(visit.pointer()==serial);
+        visit.movie(Page::Login,true,&another);assert(!visit.pointer());
+        visit.movie(Page::Login,false,&another);assert(!visit.pointer());
+        visit.begin(false,true);assert(visit.pointer());
+        visit.movie(Page::Shop,true,&another);assert(!visit.pointer());
+        visit.begin(false,true);visit.movie(Page::Shop,false,&another);assert(!visit.pointer());
+        puts("PASS trade owner, opt-in, overlaps, replacement, stale close and teardown");
+
+        const auto savedVisit=session.shopVisit.exchange(s.tag);
+        const auto savedTouch=DeviceSurface::shopTouch.exchange(true);
+        Source shop{s.tag,1,ShopPanel::movie,DeviceSurface::Kind::Monitor,1000};
+        assert(DeviceSurface::identify(shop.resource,30,0x701fda,1024,1024,shopMask)==shop.kind);
+        assert(DeviceSurface::identify(shop.resource,30,0x701fda,1024,1024,shopMask|alarmMask)!=shop.kind);
+        assert(!accepts(shop));
+        shop.meshPose=true;
+        const auto head=CameraMath::HorizontalDirection(matrix,matrix);
+        for(float scale:{240.f,316.f,420.f}){
+            assert(ShopPanel::place(head,scale,shop.axes)&&accepts(shop));
+            const auto a=shop.axes;
+            assert(std::abs(a[7]/scale-16*ShopPanel::inch)<.00001f);
+            assert(std::abs(a[11]/scale-9*ShopPanel::inch)<.00001f&&a[2]+a[10]<0);
+            for(float x:{.02f,.5f,.98f})for(float y:{.02f,.5f,.98f}){
+                DeviceSurface::Ray r{};auto tip=matrix;
+                for(int j=0;j<3;++j)r.direction[j]=tip.m[12+j]=a[j]+(2*x-1)*a[4+j]+(1-2*y)*a[8+j];
+                const auto hit=DeviceSurface::board(a,r);
+                const auto finger=project(shop,tip,{0,0,0},scale);
+                assert(hit.valid()&&std::abs(hit.x-x)<.00001f&&std::abs(hit.y-y)<.00001f);
+                assert(std::abs(finger.depth)<.00001f&&std::abs(finger.hit.x-x)<.00001f&&std::abs(finger.hit.y-y)<.00001f);
+            }
         }
-        panel.prepare(frame,tracking,true);assert(panel.pose.position.x==1);
-        frame.mode=1;panel.prepare(frame,tracking,false);assert(!panel.active());
-        puts("PASS world-locked shop, both tracked tips, short lift, owner change, focus, recenter and teardown");
+        shortLift=true;
+        for(int hand:{0,1}){
+            State input;Frame f{shop,2000};
+            auto tap=[&](float z){f.tick+=10;f.tips[hand]={{.5f,.5f,10},z};return input.step(f,f.tick,true);};
+            assert(tap(.04f).hand==hand&&!tap(.001f).down&&tap(.001f).down&&!tap(.001f).down);
+            assert(!tap(.010f).down&&!tap(.001f).down&&tap(.001f).down);
+        }
+        DeviceSurface::shopTouch=false;assert(!accepts(shop));
+        DeviceSurface::shopTouch=savedTouch;session.shopVisit=savedVisit;
+        puts("PASS shop reach, ray and fingertip agreement, both hands, repeat taps and opt-out");
     }
     shortLift=priorLift;
     DeviceSurface::confirmedBoard=priorBoard;

@@ -26,13 +26,14 @@ inline constexpr Reach reach(bool early){
     return early?Reach{7*inch,5*inch,7*inch,8*inch}:Reach{.12f,.08f,.070f,.105f};
 }
 inline std::atomic<unsigned> pulses{};
-inline bool anyEnabled(){return enabled||boardEnabled||panelEnabled||DeviceSurface::computerTouch;}
+inline bool anyEnabled(){return enabled||boardEnabled||panelEnabled||DeviceSurface::computerTouch||DeviceSurface::shopTouch;}
 inline bool keypad(const Source& s){
     return s.tag&&s.wrapper&&s.resource==9622&&s.kind==DeviceSurface::Kind::Monitor&&
         s.meshPose&&!s.displayOnly;
 }
 inline bool accepts(const Source& s){
     if(!DeviceSurface::touchSurface(s))return false;
+    if(s.resource==ShopPanel::movie)return DeviceSurface::shopTouch;
     if(s.resource==9622)return enabled;
     if(s.kind==DeviceSurface::Kind::Board)return boardEnabled;
     if(DeviceSurface::computer(s.resource))return DeviceSurface::computerTouch;
@@ -147,7 +148,7 @@ inline Tip point(const Source& s,Matrix* palette,unsigned count,const Interactio
 // Take up shallow overshoot as a rigid motion, never a stretched finger.
 // Keep raw tracking for taps, drag and lift. Fade out on deep pass-through.
 inline void stopAtGlass(const Source& s,const Tip& tip,Matrix* palette,unsigned palm,float scale){
-    if(!computerStop||!DeviceSurface::computer(s.resource)||!tip.hit.valid()||
+    if(!computerStop||(!DeviceSurface::computer(s.resource)&&s.resource!=ShopPanel::movie)||!tip.hit.valid()||
        !(tip.depth<0&&tip.depth>-.065f&&scale>0&&std::isfinite(scale)))return;
     const auto u=s.axes+4,v=s.axes+8;
     const float normal[]={u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]};

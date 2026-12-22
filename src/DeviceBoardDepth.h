@@ -153,7 +153,7 @@ public:
         for(auto& e:cache)e={};
         next=0;
     }
-    void observe(ID3D11DeviceContext* ctx,unsigned eye){
+    void observe(ID3D11DeviceContext* ctx,unsigned eye,bool* recorded=nullptr){
         if(!ctx||eye>1||!scene.key.tag||!scene.player[eye].a)return;
         auto& s=player[eye];
         if(s.key==scene.key&&s.context==ctx)return;
@@ -170,7 +170,10 @@ public:
         auto& other=player[1-eye];
         if(other.surface==target)other={};
         D3D11_VIEWPORT vp{};
-        if(viewport(ctx,vp))s={scene.key,scene.player[eye],target,vp,ctx};
+        if(viewport(ctx,vp)){
+            s={scene.key,scene.player[eye],target,vp,ctx};
+            if(recorded)*recorded=true;
+        }
     }
     // The overlay transform maps a homogeneous movie position onto a
     // plane in metres. W after projection is eye distance times the

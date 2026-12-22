@@ -146,6 +146,9 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     // delivered pair, including after a dropped frame, without changing the INI.
     const bool capture=p.f8.Poll(captureKey,linked,captureTick,menuShot);
     GamepadBridge::OnPresent(capture);
+#if defined(_M_IX86)
+    ShopDraw::PairScope shopResources;
+#endif
     auto rendered=EngineCamera::OnPresent(p.frame,capture);
     const auto seq=SlowFrame::sourceCamera;
     offer.span.flags=unsigned(rendered.eyeMask)|(unsigned(rendered.mode)<<8)|(unsigned(capture)<<16);
@@ -226,6 +229,14 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     copy.end();
     if(gpuCopy)SlowFrame::gpu.endCopy();
     EngineCamera::DrawScopeLens(p.context.Get(),p.shared.Get(),h,swap);
+#if defined(_M_IX86)
+    if(ShopDraw::watching&&DeviceScreen::session.shopVisit){
+        const auto tag=DeviceScreen::tag(rendered.coverState);
+        if(rendered.mode!=1||rendered.eyeMask!=3||!ShopDraw::watching->draw(
+           p.context.Get(),p.shared.Get(),h,swap,tag,rendered.tracking.id,GetTickCount64()))
+            rendered.coverState&=~DeviceScreen::Mask;
+    }
+#endif
     SlowFrame::Span flush(SlowFrame::Flush,p.frame,seq);
     p.context->Flush();
     flush.end();

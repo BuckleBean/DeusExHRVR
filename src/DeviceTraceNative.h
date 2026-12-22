@@ -145,6 +145,7 @@ inline void observeMovie(void* movie,const Origin& o){
         s.displayOnly=s.resource==alarmMovie&&!(o.flags&16u);
         const auto component=link(movie,0x2f8);
         if(!monitor(component,movie))return;
+        if(s.resource==ShopPanel::movie){observe(s);return;}
         const auto instance=link(link(component,8),8);
         float pos[3],angles[3];
         if(read(instance,0x20,pos,sizeof pos)&&read(instance,0x30,angles,sizeof angles)){
@@ -154,7 +155,7 @@ inline void observeMovie(void* movie,const Origin& o){
     }else if(!read(movie,0x1c0,s.axes,sizeof s.axes)||!(s.axes[3]==1&&s.axes[7]>0&&s.axes[11]>0))return;
     observe(s);
 }
-inline bool monitorTarget(ID3D11DeviceContext* context,unsigned movieId){
+inline bool monitorTarget(ID3D11DeviceContext* context,unsigned movieId,ID3D11Texture2D** shop=nullptr){
     if(!context)return false;
     const auto size=DeviceSurface::textureSize(movieId);
     D3D11_VIEWPORT vp{};UINT count=1;context->RSGetViewports(&count,&vp);
@@ -167,14 +168,16 @@ inline bool monitorTarget(ID3D11DeviceContext* context,unsigned movieId){
     rt->GetResource(resource.GetAddressOf());
     if(!resource||FAILED(resource.As(&texture)))return false;
     D3D11_TEXTURE2D_DESC d{};texture->GetDesc(&d);
-    return d.Width==size&&d.Height==size&&d.Format==DXGI_FORMAT_R8G8B8A8_UNORM;
+    if(d.Width!=size||d.Height!=size||d.Format!=DXGI_FORMAT_R8G8B8A8_UNORM)return false;
+    if(shop&&d.SampleDesc.Count==1&&d.ArraySize==1)*shop=texture.Detach();
+    return true;
 }
 inline unsigned __fastcall movieHook(void* self,void*,unsigned a,unsigned b){
     const auto id=active.load();
     const auto caller=va(_ReturnAddress());
     const bool place=DeviceSurface::enabled&&(caller==0x701fda||caller==0x72d79c);
     const bool status=DeviceStatus::live()&&caller==0x701fda;
-    const bool binding=interfaceBindings.load(std::memory_order_relaxed);
+    const bool binding=interfaceBindings.load(std::memory_order_relaxed)||DeviceScreen::session.shopVisit;
     if(!id&&!place&&!status&&!binding)return originalMovie(self,a,b);
     const auto o=origin(id,self,caller);
     if(place)observeMovie(self,o);
@@ -206,21 +209,21 @@ inline void upload(void* builder,unsigned index,unsigned caller,unsigned id){
     // Invalidate on the first row, including unrelated reuse of the same memory.
     const auto address=key(data);const auto bucket=address%4096;
     Binding record{};record.storage=address;
-    if(index&&owner.wrapper&&owner.visit==id){
+    if((index||(owner.resource==ShopPanel::movie&&DeviceScreen::session.shopVisit))&&owner.wrapper&&owner.visit==id){
         record.o=owner;record.count=index+1;record.source=caller;
         if(!read(data,0,record.values,16*record.count))return;
     }
     if(!TryAcquireSRWLockExclusive(&bindingLock)){++drops;return;}
     bindings[bucket]=record;
     ReleaseSRWLockExclusive(&bindingLock);
-    if(!record.count||!reserve(id,Upload,owner.wrapper^caller,10))return;
+    if(!id||!record.count||!reserve(id,Upload,owner.wrapper^caller,10))return;
     auto r=make(Upload);r.k[0]=owner.wrapper;r.k[1]=owner.resource;r.k[2]=owner.flags;
     r.k[3]=address;r.k[4]=record.count;r.k[5]=caller;r.k[6]=owner.call;
     memcpy(r.v,record.values,sizeof(record.values));emit(id,r);
 }
 inline unsigned __fastcall rowHook(void* self,void*,unsigned index,const void* src){
     const auto result=originalRow(self,index,src);
-    if(const auto id=active.load();id||interfaceBindings.load(std::memory_order_relaxed))
+    if(const auto id=active.load();id||interfaceBindings.load(std::memory_order_relaxed)||DeviceScreen::session.shopVisit)
         upload(self,index,va(_ReturnAddress()),id);
     return result;
 }
@@ -307,6 +310,14 @@ inline unsigned __fastcall surfaceHook(void* self,void*,float* x,float* y,float*
     auto previous=query;
     if(s.tag&&!s.displayOnly&&link(movie,0x2f8)==self&&monitor(self,movie)){
         request.aim=DeviceSurface::pointing(s,GetTickCount64());
+        if(s.resource==ShopPanel::movie){
+            const auto result=originalSurface(self,x,y,distance);
+            if(s.meshPose){
+                const auto h=DeviceSurface::board(s.axes,request.aim.ray);
+                useContact(DeviceSurface::publish(s,request.aim,h,GetTickCount64()),x,y,distance);
+            }
+            return result;
+        }
         if(DeviceSurface::smallDisplay(s.resource)||(DeviceSurface::computerTouch&&DeviceSurface::computer(s.resource)))request.display=s;
         if(request.aim.tag||request.display.tag)request.drawable=link(self,8);
     }

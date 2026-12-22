@@ -36,15 +36,28 @@ inline bool enter(bool firstPerson,bool player,bool dialogue,unsigned reasons,in
     return firstPerson && player && !dialogue && reasons==1u && mode==5;
 }
 
+inline constexpr unsigned shopMask=1u<<unsigned(Page::Shop);
 inline constexpr unsigned alarmMask=1u<<unsigned(Page::Alarm),hackMask=1u<<unsigned(Page::Hacking);
 struct Session {
     std::atomic<void*> owners[unsigned(Page::Count)]{};
     std::atomic<uint32_t> serial{};
     std::atomic<bool> live{},alarmEnabled{},alarmVisit{};
+    // Lock the live trading view to one owner generation. A replacement,
+    // closing page or overlapping device immediately loses input.
+    std::atomic<unsigned> shopVisit{};
+    bool shopOnly()const{
+        if(!owners[unsigned(Page::Shop)].load())return false;
+        for(unsigned i=0;i<unsigned(Page::Count);++i)
+            if(i!=unsigned(Page::Shop)&&owners[i].load())return false;
+        return true;
+    }
     bool blocked(bool allowAlarm)const{
         return owners[unsigned(Page::Shop)].load() || (!allowAlarm&&owners[unsigned(Page::Alarm)].load());
     }
-    bool blocked()const{return blocked(alarmEnabled.load());}
+    bool blocked()const{
+        const auto visit=shopVisit.load();
+        return visit?(visit!=tag(serial.load())||!shopOnly()):blocked(alarmEnabled.load());
+    }
     // A panel may still be present behind its board. Only this specific
     // combination admits a second owner. Never include a shop or other UI.
     bool boardPages(unsigned pages)const{
@@ -64,13 +77,13 @@ struct Session {
         advance();
     }
     uint32_t pointer()const{return live&&!blocked()?tag(serial.load()):0u;}
-    void begin(bool allowAlarm=false){
+    void begin(bool allowAlarm=false,bool shop=false){
         alarmEnabled=allowAlarm;
         alarmVisit=owners[unsigned(Page::Alarm)].load()!=nullptr;
-        advance();live=true;
+        advance();shopVisit=shop?tag(serial.load()):0u;live=true;
     }
     void reset(){
-        live=false;alarmEnabled=false;alarmVisit=false;
+        live=false;alarmEnabled=false;alarmVisit=false;shopVisit=0;
         for(auto& owner:owners)owner=nullptr;
     }
 };

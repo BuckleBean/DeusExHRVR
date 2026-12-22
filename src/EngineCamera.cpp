@@ -108,7 +108,6 @@
 #include "BodyRender.h"
 #include "InteractionCurl.h"
 #include "KeypadTouch.h"
-#include "ShopPanel.h"
 #include "GamepadBridge.h"
 #include "MuzzleQueryDiagnostic.h"
 #include "HandWeaponMotionDiagnostic.h"
@@ -1929,10 +1928,16 @@ struct DeviceRender {
     bool selective{true};
     bool boardDepth{},panelDepth{};
     bool hideOutgoing{};
+    void* shopConversation{};
+    uint64_t shopStart{};
     unsigned sceneCount{};
     unsigned pairs{},incomplete{};
 };
 DeviceRender deviceRender; // stateMutex
+// A shop may open its movie a few updates after the device camera starts.
+// Keep only the identity of a conversation already held at the player's eyes.
+void* tradeOrigin{};
+bool tradeAttempted{};
 std::atomic<bool> deviceHooksReady{};
 // Local patch (level in-game menu): the game stops updating its camera while the
 // GameMenu screen is open, so the VR view freezes at the last head pose. These are
@@ -6225,8 +6230,9 @@ void MenuSampleLocked(unsigned frame,const Transport::RenderInfo& pair,bool anch
 bool DeviceViewLocked(){
     return DeviceScreen::session.live && screenReasons==1u && interactionScreen &&
         requested && referenceValid && !recenterRequested && current.playerInstance &&
-        activeCameraIsPlayer && cameraModeIndex.load()==5 && !conversationCamera &&
-        !holdingPlayerBase && !gameMenuOpen && !readerOpen && !wheelOpen &&
+        activeCameraIsPlayer && cameraModeIndex.load()==5 &&
+        (deviceRender.shopConversation?deviceRender.shopConversation==conversationCamera.load():
+            !conversationCamera&&!holdingPlayerBase) && !gameMenuOpen && !readerOpen && !wheelOpen &&
         !scopeScreen && !immersiveScopeActive && !DeviceScreen::session.blocked();
 }
 bool PausedHandsLocked(){
@@ -6359,6 +6365,7 @@ void EndDeviceViewLocked(){
     }
     DeviceBoardDepth::keepRequested=false;
 #endif
+    DeviceScreen::session.shopVisit=0;
     DeviceSurface::reset(false,deviceRender.hideOutgoing,GetTickCount64());
     KeypadTouch::enabled=false;
     KeypadTouch::hackEnabled=false;
@@ -6381,26 +6388,38 @@ void EndDeviceViewLocked(){
 void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* manager,
                             void* player,const CameraMath::Matrix& native,void* equipped){
     const bool same=player && player==current.playerInstance && uintptr_t(manager)==current.managerAddress;
-    if(entering && deviceHooksReady && !DeviceScreen::session.owners[unsigned(DeviceScreen::Page::Shop)] &&
-       DeviceScreen::enter(firstPerson,same,dialogue,screenReasons,cameraModeIndex.load())){
+    const bool shop=entering&&tradeOrigin&&tradeOrigin==conversationCamera.load()&&
+        DeviceScreen::session.shopOnly()&&same&&screenReasons==1u&&cameraModeIndex.load()==5;
+    if(entering && deviceHooksReady && (shop||(!DeviceScreen::session.owners[unsigned(DeviceScreen::Page::Shop)] &&
+       DeviceScreen::enter(firstPerson,same,dialogue,screenReasons,cameraModeIndex.load())))){
         wchar_t path[MAX_PATH]{};
         const auto size=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,path,nullptr);
         if(size && size<MAX_PATH && GetPrivateProfileIntW(L"VR",L"DeviceLiveView",1,path)){
-            bool alarms=false;
+            if(shop&&!GetPrivateProfileIntW(L"VR",L"DeviceShopTouch",1,path))return;
+            bool alarms=false,canTrade=false;
 #if defined(_M_IX86)
             const bool surfaces=GetPrivateProfileIntW(L"VR",L"DeviceSurface",1,path)!=0;
             const bool trace=DeviceTrace::enabled(path);
             const bool status=GetPrivateProfileIntW(L"VR",L"DeviceStatusLog",0,path)==1;
             const auto hooks=base&&(surfaces||trace||status)?DeviceTrace::install(base):0u;
+            canTrade=surfaces&&hooks==1&&DeviceScreen::session.shopOnly();
             alarms=surfaces&&hooks==1&&GetPrivateProfileIntW(L"VR",L"DeviceAlarmSurface",1,path);
 #endif
             // The alarm movie may precede or follow the camera change.
-            if(DeviceScreen::session.blocked(alarms)){EndDeviceViewLocked();return;}
+            if(shop ? !canTrade : DeviceScreen::session.blocked(alarms)){EndDeviceViewLocked();return;}
             deviceRender={};
+            if(shop){
+                deviceRender.shopConversation=tradeOrigin;
+                deviceRender.shopStart=GetTickCount64();
+                // The displaced dialogue camera can be far from the actor.
+                // The held player base, validated on entry, is used instead.
+                holdingPlayerBase=false;
+                handsFarFromBody=false;
+            }
             deviceRender.hideBorder=GetPrivateProfileIntW(L"VR",L"GameMenuHideBorder",1,path)!=0;
             menuBorderDraws[0]=0;menuBorderDraws[1]=0;
             BeginTrackedPause();
-            DeviceScreen::session.begin(alarms);
+            DeviceScreen::session.begin(alarms,shop);
 #if defined(_M_IX86)
             DeviceSurface::reset(surfaces&&hooks==1);
             TerminalKeyboard::loginPrompts=DeviceSurface::enabled&&GetPrivateProfileIntW(L"VR",L"DeviceLoginPrompts",1,path);
@@ -6416,7 +6435,8 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             KeypadTouch::panelEnabled=touch&&GetPrivateProfileIntW(L"VR",L"DevicePanelTouch",1,path);
             KeypadTouch::mailScroll=DeviceSurface::computerTouch&&GetPrivateProfileIntW(L"VR",L"DeviceMailScroll",1,path);
             KeypadTouch::boardDrag=KeypadTouch::boardEnabled&&GetPrivateProfileIntW(L"VR",L"DeviceBoardDrag",1,path);
-            KeypadTouch::computerStop=DeviceSurface::computerTouch&&GetPrivateProfileIntW(L"VR",L"DeviceComputerGlass",1,path);
+            DeviceSurface::shopTouch=shop&&touch;
+            KeypadTouch::computerStop=(DeviceSurface::computerTouch||DeviceSurface::shopTouch)&&GetPrivateProfileIntW(L"VR",L"DeviceComputerGlass",1,path);
             KeypadTouch::deviceHaptics=touch&&GetPrivateProfileIntW(L"VR",L"DeviceTouchHaptics",1,path);
             KeypadTouch::shortLift=GetPrivateProfileIntW(L"VR",L"DeviceShortLift",1,path)!=0;
             KeypadTouch::earlyPoint=GetPrivateProfileIntW(L"VR",L"DeviceEarlyPoint",1,path)!=0;
@@ -6438,7 +6458,7 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
         }
     }
     if(!DeviceScreen::session.live)return;
-    if(!same || dialogue || !DeviceViewLocked()){EndDeviceViewLocked();return;}
+    if(!same || !DeviceViewLocked()){EndDeviceViewLocked();return;}
     deviceRender.native=native;
     deviceRender.weaponInstance=equipped;
     if(DeviceTrace::live())DeviceTrace::camera(native.m,current.controllerBase.m,current.world.m,current.scale,
@@ -6473,6 +6493,8 @@ void WheelCameraLocked(const Transport::Tracking& live){
     }
     view.tracking=view.presentationTracking=live;
     view.world=CameraMath::HeadWorld(current.controllerBase,reference,live.head,current.scale);
+    if(device&&deviceRender.shopConversation)
+        DeviceSurface::anchorShop(device,view.world,view.scale);
     if(device&&DeviceSurface::enabled)
         DeviceSurface::track(DeviceSurface::controller(device,live,view.world,view.scale));
     view.view=CameraMath::InverseRigid(view.world);
@@ -8263,8 +8285,13 @@ void __fastcall RenderStateHook(void* self,void*) {
     if(DeviceBoardDepth::scene.key.tag){
         const unsigned eye=state[0x5ea]?0:1;
         auto ctx=menuBorderMask.TraceContext();
-        if(DevicePass::category==DevicePass::Hand||DevicePass::category==DevicePass::Body)
-            DeviceBoardDepth::renderer.observe(ctx,eye);
+        if(DevicePass::category==DevicePass::Hand||DevicePass::category==DevicePass::Body){
+            auto& scene=DeviceBoardDepth::scene;
+            bool recorded=false;
+            DeviceBoardDepth::renderer.observe(ctx,eye,&recorded);
+            if(recorded&&scene.key.tag==DeviceScreen::session.shopVisit&&InterfaceRecorder::installClear(ctx))
+                ShopDraw::frame().depth[eye].remember(ctx,scene.key,scene.player[eye]);
+        }
         else if(uiDeviceBoard&&uiSnapshot.boardDepth&&DevicePass::category==DevicePass::Board&&
                 DeviceScreen::session.pointer()==DeviceBoardDepth::scene.key.tag){
             auto& board=DeviceBoardDepth::scene;
@@ -8666,9 +8693,18 @@ void __fastcall UpdateHook(void* self,void*) {
         }
         Transport::Tracking t{};
         RefreshScreenMode();
-        if((enteringDevice&&fromPlayer&&!dialogue)||DeviceScreen::session.live){
+        if(!screen||!requested||recenterRequested||!referenceValid||gameMenuOpen||readerOpen||wheelOpen){
+            tradeOrigin=nullptr;tradeAttempted=false;
+        }else if(enteringDevice){
+            tradeOrigin=holdingPlayerBase&&current.playerInstance?conversationCamera.load():nullptr;
+            tradeAttempted=false;
+        }
+        const bool trade=screen&&tradeOrigin&&tradeOrigin==conversationCamera.load()&&!tradeAttempted&&
+            !DeviceScreen::session.live&&screenReasons==1u&&cameraModeIndex.load()==5&&DeviceScreen::session.shopOnly();
+        if(trade)tradeAttempted=true;
+        if(trade||(enteringDevice&&fromPlayer&&!dialogue)||DeviceScreen::session.live){
             const auto player=active==manager+0x6f0?*reinterpret_cast<void**>(active+0xaa0):nullptr;
-            if(!screen||!player||dialogue||screenReasons!=1u)EndDeviceViewLocked();
+            if(!screen||!player||screenReasons!=1u)EndDeviceViewLocked();
             else{
                 // Resolve the current held instance from this update only. No
                 // old gun pose or muzzle query is valid through a device visit.
@@ -8678,7 +8714,7 @@ void __fastcall UpdateHook(void* self,void*) {
                     if(handle!=0x7fffffffu)
                         held=reinterpret_cast<void*(__cdecl*)(uint32_t)>(VA(0x6082a0))(handle);
                 }
-                UpdateDeviceViewLocked(enteringDevice,fromPlayer,dialogue,self,player,
+                UpdateDeviceViewLocked(enteringDevice||trade,fromPlayer,dialogue,self,player,
                     CameraMath::Load(originalWorld(self)),held);
             }
         }
@@ -9917,6 +9953,11 @@ void __fastcall DrawHook(void* self,void*,uint32_t pass,void* other) {
     }
     if(drawing.active && drawnEyes) {
         lastWorld=drawing;
+#if defined(_M_IX86)
+        if(drawing.deviceTag&&drawing.deviceTag==DeviceScreen::session.shopVisit&&!scopeLensPass)
+            ShopDraw::frame().remember({drawing.deviceTag,drawing.deviceFrame,drawing.tracking.id},
+                drawing.world,drawing.tracking,drawing.scale);
+#endif
         // The lens scope probe's extra replay records the view for its own HUD pieces
         // (PrimitiveHook) but is not an eye of the pair.
         if(scopeLensPass){drawing=previous;drawnEyes=previousEyes;return;}
@@ -10212,6 +10253,22 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
 #if defined(_M_IX86)
     DeviceTrace::Probe probe(primitiveState,isUI,unsigned(snapshot.tracking.id),snapshot.deviceTag,stream!=nullptr);
     InterfaceRecorder::Primitive interfacePrimitive(self,stream?primitiveState:nullptr,isUI);
+    // Device texture primitives can precede the first player scene. Match
+    // the actual producer and bound render target even on that early pass.
+    if(stream&&primitiveState&&DeviceScreen::session.shopVisit&&!scopeLensPass&&
+       (!ShopDraw::watching||!ShopDraw::watching->movie)){
+        if(auto rows=DeviceTrace::link(primitiveState,0x20)){
+            const auto owner=DeviceTrace::lookup(rows,DeviceTrace::active.load()).o;
+            if(owner.resource==ShopPanel::movie&&owner.call==0x701fda){
+                const auto page=DeviceSurface::current(DeviceScreen::session.pointer(),GetTickCount64());
+                ID3D11Texture2D* movie{};
+                if(page.tag&&page.wrapper==owner.wrapper&&page.resource==owner.resource&&
+                   DeviceTrace::monitorTarget(menuBorderMask.TraceContext(),page.resource,&movie)&&movie){
+                    ShopDraw::frame().target(page,movie);
+                }
+            }
+        }
+    }
 #endif
     if(effectsCapture && stream && primitiveState && !*reinterpret_cast<void**>(primitiveState+0x20) && effectCount<effectTrace.size()) {
         auto device=*reinterpret_cast<unsigned char**>(VA(0x12ab940));auto state=*reinterpret_cast<unsigned char**>(device+0x150);
@@ -10278,7 +10335,13 @@ void __fastcall PrimitiveHook(void* self,void*,void* stream,bool backBeforeFront
             // 0x532c70 uses the active target. Confirm the actual viewport
             // and texture before bypassing the HUD transform on the late pass.
             const bool board=kind==DeviceSurface::Kind::Board;
-            const bool monitor=kind==DeviceSurface::Kind::Monitor&&DeviceTrace::monitorTarget(menuBorderMask.TraceContext(),page.resource);
+            // Some movie primitives do not upload a second transform row.
+            // Use the regular device match on the later stereo pass too.
+            ID3D11Texture2D* texture{};
+            const bool needShop=page.resource==ShopPanel::movie&&(!ShopDraw::watching||!ShopDraw::watching->movie);
+            const bool monitor=kind==DeviceSurface::Kind::Monitor&&
+                DeviceTrace::monitorTarget(menuBorderMask.TraceContext(),page.resource,needShop?&texture:nullptr);
+            if(texture)ShopDraw::frame().target(page,texture);
             if(status)status->surface|=board?DeviceStatus::Results::Board:monitor?DeviceStatus::Results::Direct:
                 kind==DeviceSurface::Kind::Monitor?DeviceStatus::Results::WrongTarget:DeviceStatus::Results::OtherMatrix;
             if(board||monitor){
@@ -10621,17 +10684,6 @@ void __cdecl NoteScreen(int index,void* self) {
     bool open=index%2==0;
     if(index>=8){
         const auto page=DeviceScreen::Page((index-8)/2);
-        if(page==DeviceScreen::Page::Shop&&open&&self){
-            wchar_t path[MAX_PATH]{};
-            const auto size=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,path,nullptr);
-            ShopPanel::enabled=false;
-            if(deviceHooksReady&&size&&size<MAX_PATH){
-                ShopPanel::early=GetPrivateProfileIntW(L"VR",L"DeviceEarlyPoint",1,path)!=0;
-                ShopPanel::shortLift=GetPrivateProfileIntW(L"VR",L"DeviceShortLift",1,path)!=0;
-                ShopPanel::haptics=GetPrivateProfileIntW(L"VR",L"DeviceTouchHaptics",1,path)!=0;
-                ShopPanel::enabled=GetPrivateProfileIntW(L"VR",L"DeviceShopTouch",1,path)!=0;
-            }
-        }
         DeviceScreen::session.movie(page,open,self);
         DeviceStatus::event(DeviceStatus::Page,unsigned(frameId.load()),0,unsigned((index-8)/2),open);
         if(DeviceTrace::live())DeviceTrace::page(DeviceScreen::session.serial.load(),(index-8)/2,open,self,DeviceTrace::owners());
@@ -11463,7 +11515,11 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     // Menus/videos can keep presenting while simulation (and camera updates)
     // is paused. Refresh here as well, before the following frame is built.
     RefreshScreenMode();if(screenReasons)current.active=false;
-    if(DeviceScreen::session.live&&!DeviceViewLocked())EndDeviceViewLocked();
+    // Never strand the player looking at the merchant without a usable
+    // screen if this store does not supply a compatible texture or stereo.
+    if(DeviceScreen::session.live&&(!DeviceViewLocked()||
+       (deviceRender.shopConversation&&DeviceSurface::missingShop(deviceRender.shopStart,GetTickCount64()))))
+        EndDeviceViewLocked();
     if(!requested||recenterRequested)shopView={};
     else shopView.screen(screenReasons,uintptr_t(conversationCamera.load()));
     if(screenReasons || !requested || recenterRequested){dialogueState.Reset(conversationCamera.load()!=nullptr);holdingPlayerBase=false;}
@@ -11473,7 +11529,6 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
     if(effectsCapture){SaveEffects(frame);effectCount=0;shaderTrace.End();}effectsCapture=capture;
     if(capture)shaderTrace.Begin(frame+1);
     auto completed=pairInfo;pairInfo={};
-    completed.coverState|=ShopPanel::stamp(screenReasons,completed,gameMenuOpen||wheelOpen||readerOpen||titleMenuActive);
     completed.coverState|=Transport::ApartmentPicture(titleMenuActive,screenReasons,completed.mode,
         completed.eyeMask,gameMenuOpen||wheelOpen||readerOpen);
     if(SlowFrame::live())SlowFrame::sourceCamera=completed.mode==1&&completed.eyeMask==3?SlowFrame::pairCamera:0;
@@ -11604,7 +11659,7 @@ void SetChannel(Transport::Header* header){
 #if defined(_M_IX86)
         DeviceBoardDepth::keepRequested=false;
 #endif
-        DeviceSurface::reset(false);DeviceScreen::session.reset();deviceRender={};
+        DeviceSurface::reset(false);DeviceScreen::session.reset();deviceRender={};tradeOrigin=nullptr;tradeAttempted=false;
         DeviceStatus::follow={};menuPairAnchored=false;
         current.active=false;referenceValid=false;wheelHandsPending=false;wheelHeadPending=false;
         menuLivePending=false;menuOwner=nullptr;HandWheel::Close(GetTickCount64());
