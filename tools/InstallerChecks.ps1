@@ -128,6 +128,62 @@ try {
     Assert-True ($ctx.graphics.Count -eq 2 -and $ctx.graphics.EnableVSync -eq 1 -and $ctx.graphics.StereoMode -eq 0) 'Original graphics not restored'
     foreach($f in $files[1..3]){Assert-True (![IO.File]::Exists((Join-Path $ctx.game $f))) "Stray file $f"}
     'PASS fresh profile bytes, upgrade first snapshot, uninstall, custom INI and settings'
+    foreach($oldRemoval in $false,$true){
+        foreach($existing in $false,$true){
+            Reset-Fixture
+            $proxy=Join-Path $ctx.game $files[0]
+            if($existing){Write-Fixture $proxy 'first proxy'}
+            Invoke-Fixture -Old:$oldRemoval
+            Invoke-Fixture -Remove -Old:$oldRemoval
+            Write-Fixture $proxy 'other tool'
+            $ctx.graphics.AntiAliasingMode=7
+            if(!$Before){
+                $was=Get-Snapshot
+                Invoke-Fixture -Remove
+                Assert-Same $was
+            }
+            Invoke-Fixture
+            Assert-Installed
+            $kept=Join-Path $ctx.backup $files[0]
+            $saved=[IO.File]::Exists($kept) -and [IO.File]::ReadAllText($kept) -eq 'other tool'
+            Invoke-Fixture -Remove
+            $survived=[IO.File]::Exists($proxy) -and [IO.File]::ReadAllText($proxy) -eq 'other tool'
+            $prefs=$ctx.graphics.AntiAliasingMode -eq 7
+            Assert-True ($saved -eq !$Before -and $survived -eq !$Before -and $prefs -eq !$Before) 'SI-01 reinstall outcome'
+            "SI-01 oldRemoval=$oldRemoval previousProxy=$existing savedAtReinstall=$saved restored=$survived preferences=$prefs"
+        }
+    }
+    Reset-Fixture
+    Write-Fixture (Join-Path $ctx.game $files[1]) 'first driver'
+    Invoke-Fixture -Old
+    Invoke-Fixture
+    Invoke-Fixture -Remove
+    Assert-True ([IO.File]::ReadAllText((Join-Path $ctx.game $files[1])) -eq 'first driver') 'Legacy upgrade lost the original'
+    'PASS active v0.9.2 upgrade restores first driver'
+    if(!$Before){
+        Reset-Fixture
+        Invoke-Fixture
+        Invoke-Fixture -Old -Remove
+        $proxy=Join-Path $ctx.game $files[0]
+        Write-Fixture $proxy 'tool after mixed removal'
+        Invoke-Fixture
+        Invoke-Fixture -Remove
+        Assert-True ([IO.File]::ReadAllText($proxy) -eq 'tool after mixed removal') 'Old uninstaller with new backup'
+        Reset-Fixture
+        Invoke-Fixture -Old
+        [IO.File]::Delete((Join-Path $ctx.game $files[1]))
+        $was=Get-Snapshot
+        Assert-Refused {Invoke-Fixture} 'Incomplete legacy'
+        Assert-Same $was
+        Reset-Fixture
+        Invoke-Fixture -Old
+        $proxy=Join-Path $ctx.game $files[0]
+        Write-Fixture $proxy 'unknown proxy'
+        Invoke-Fixture
+        $preserved=@(Get-ChildItem -LiteralPath $ctx.game -Directory -Filter 'DeusExHRVR-previous-*')
+        Assert-True ($preserved.Count -eq 1 -and [IO.File]::ReadAllText((Join-Path $preserved[0].FullName $files[0])) -eq 'unknown proxy') 'Ambiguous legacy file lost'
+        'PASS mixed versions, incomplete legacy refusal and ambiguous file retained'
+    }
     foreach($damage in 'missing','locked','corrupt'){
         Reset-Fixture
         $second=Join-Path $ctx.game $files[1]

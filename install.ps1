@@ -7,6 +7,7 @@ $ErrorActionPreference='Stop'
 $gameRoot=(Resolve-Path -LiteralPath $GameDirectory).ProviderPath
 $backupRoot=Join-Path $gameRoot 'DeusExHRVR-backup'
 $manifestPath=Join-Path $backupRoot 'install.json'
+$retiredPath=Join-Path $backupRoot 'restored.json'
 $regPath='HKCU:\Software\Eidos\Deus Ex: HRDC\Graphics'
 $changes=@{EnableDirectX11=1;StereoMode=1;EnableVSync=0;AntiAliasingMode=0}
 $core=@('d3d11.dll','atidxx32.dll','atiadlxy.dll','DeusExHRVR\DeusExHRVRHost.exe')
@@ -134,6 +135,28 @@ function Test-OriginalFile($entry) {
     return $entry.existed -and (Get-ContentHash $path) -eq $entry.sha256
 }
 
+function Test-LegacyRemoval($record) {
+    # v1 kept install.json after uninstall. A restored host and both AMD files
+    # distinguish that case even if another tool has since supplied d3d11.dll.
+    $original=@{}
+    foreach($entry in $record.files){$original[$entry.path]=Test-OriginalFile $entry}
+    if($original[$core[3]] -and $original[$core[1]] -and $original[$core[2]]){
+        foreach($name in $original.Keys){
+            if(!$original[$name] -and $name -ne 'd3d11.dll'){throw "Uncertain legacy backup. Check $name before continuing."}
+        }
+        return $true
+    }
+    if($record.version -eq 2){return $false}
+    # Do not guess which originals to keep after an incomplete legacy removal.
+    foreach($name in $core){
+        if(![IO.File]::Exists((Join-Path $gameRoot $name))){
+            throw "Incomplete legacy installation. Check $name and keep the backup folder intact."
+        }
+    }
+    if($original[$core[3]]){throw 'The legacy host is already restored. Check the installation and keep the backup folder intact.'}
+    return $false
+}
+
 function Get-PayloadFiles {
     $files=$core
     $shaderRoot=Join-Path $payload 'DeusExHRVR\shaders\dxhr'
@@ -173,8 +196,22 @@ function Invoke-FileChange {
     if([IO.Directory]::Exists($backupRoot) -and ([IO.File]::GetAttributes($backupRoot) -band [IO.FileAttributes]::ReparsePoint)){
         throw 'The backup folder must be a real folder inside this game directory.'
     }
-    if(Test-Path -LiteralPath $manifestPath){$record=Read-Backup}
-    if($Uninstall -and !$record){throw 'No active installation backup found.'}
+    $retired=Test-Path -LiteralPath $retiredPath
+    if(Test-Path -LiteralPath $manifestPath){
+        if($retired){throw 'Both active and restored backup records exist. Keep both for inspection.'}
+        $record=Read-Backup
+        # Even a newer manifest may have been left by the old uninstaller. A
+        # missing host is a reason to check for that history before overwriting.
+        $hostMissing=![IO.File]::Exists((Join-Path $gameRoot $core[3]))
+        if(($record.version -eq 1 -or $hostMissing) -and (Test-LegacyRemoval $record)){
+            $retired=$true
+            $record=$null
+        }
+    }
+    if($Uninstall -and !$record){
+        if($retired){'Already restored. No files or settings changed.'; return}
+        throw 'No active installation backup found.'
+    }
     if(!(Test-Path -LiteralPath $regPath)){throw "Game graphics settings not found. Check the Windows account used to play the game."}
     $graphics=@(Get-GraphicsSnapshot)
     if($Uninstall){
@@ -196,7 +233,10 @@ function Invoke-FileChange {
     $id=[guid]::NewGuid().ToString('N')
     $previous=Join-Path $gameRoot "DeusExHRVR-previous-$id"
     $pending=Join-Path $gameRoot "DeusExHRVR-pending-$id"
-    $keepPrevious=$false
+    # A legacy record has no list of the mod files' own hashes. Keep the outgoing
+    # copies too if the old installer left an ambiguous third-party file in place.
+    $keepPrevious=$record -and ($record.version -eq 1 -or $hostMissing)
+    $newBackup=$false
     $touched=@()
     $graphicsStarted=$false
     $before=@{}
@@ -207,11 +247,19 @@ function Invoke-FileChange {
         Write-CompleteText (Join-Path $previous 'graphics.json') (ConvertTo-Json -InputObject $graphics)
         Assert-GameClosed
         if(!$record){
+            # Publish the first snapshot as a complete directory. Keep retired backups
+            # separate, including those left behind by old uninstallers.
             [void][IO.Directory]::CreateDirectory($pending)
             $entries=foreach($item in $plan){Save-Original $item.path $pending}
             $record=[ordered]@{version=2;gameRoot=$gameRoot;files=@($entries);settings=$graphics}
             Write-CompleteText (Join-Path $pending 'install.json') ($record | ConvertTo-Json -Depth 5)
+            if([IO.Directory]::Exists($backupRoot)){
+                if(!$retired){throw "Existing backup folder has no usable record. Keep it intact and check $backupRoot."}
+                $archive=Join-Path $gameRoot "DeusExHRVR-backup-restored-$id"
+                [IO.Directory]::Move($backupRoot,$archive)
+            }
             [IO.Directory]::Move($pending,$backupRoot)
+            $newBackup=$true
         } elseif(!$Uninstall){
             foreach($item in $plan){
                 if($item.path -in @($record.files.path)){continue}
@@ -227,6 +275,8 @@ function Invoke-FileChange {
         }
         $graphicsStarted=$true
         foreach($s in $settings){Set-GraphicsValue $s}
+        # Only retire the backup after every file and setting was restored.
+        if($Uninstall){[IO.File]::Move($manifestPath,$retiredPath)}
         if(!$Uninstall -and $writeProfile){[IO.File]::WriteAllText($iniTarget,$iniText,[Text.UTF8Encoding]::new($false))}
     } catch {
         $reason=$_.Exception.Message
@@ -241,6 +291,10 @@ function Invoke-FileChange {
                 try {Set-GraphicsValue $s} catch {$failed+=$s.name}
             }
         }
+        if($newBackup -and !$failed.Count){
+            try {[IO.File]::Move($manifestPath,$retiredPath)} catch {$failed+='install.json'}
+        }
+        $keepPrevious=$false
         if($failed.Count){
             $keepPrevious=$true
             throw "Change failed: $reason Recovery needs attention for $($failed -join ', '). Keep $previous and $backupRoot."
@@ -256,6 +310,7 @@ function Invoke-FileChange {
         "Installed native stereo bridge. Original files and settings are in $backupRoot"
         $iniNote
     }
+    if($keepPrevious){"Kept the files present before this legacy operation in $previous."}
 }
 
 Assert-GameClosed
