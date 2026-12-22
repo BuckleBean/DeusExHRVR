@@ -64,7 +64,13 @@ int wmain(int argc,wchar_t** argv) {
             if(FAILED(result)){exits.record(next,HostFailureLog::Texture,result);break;}
             height=desc.height;generation=next;
         }
-        if(!keyed){Sleep(2);continue;}
+        if(!keyed){
+            // After an abandoned picture, keep showing the last copy at the
+            // normal wait cadence until the game publishes a new generation.
+            if(haveFrame){Sleep(10);NativeBridge::Present(nullptr,pair.Get(),height,lastSwap);}
+            else Sleep(2);
+            continue;
+        }
         const auto timingStart=FrameTiming::mark();
         auto& title=ApartmentTiming::input;
         if(title.watch)title.start=FrameTiming::clockTicks();
@@ -78,6 +84,14 @@ int wmain(int argc,wchar_t** argv) {
             // Continue pumping XR from the last complete image if the game stalls.
             // Eligibility expires separately; stale state cannot accept edits.
             if(haveFrame)NativeBridge::Present(nullptr,pair.Get(),height,lastSwap);
+            continue;
+        }
+        if(hr==WAIT_ABANDONED){
+            // The game dropped this picture while still holding it (its ReleaseSync
+            // failed). It keeps the channel and rebuilds the picture under a new
+            // generation after its retry delay. Release ours and wait for that
+            // instead of exiting; a game exit still ends the loop above.
+            keyed.Reset();shared.Reset();
             continue;
         }
         if(hr!=S_OK){exits.record(generation,HostFailureLog::Acquire,hr);break;}
