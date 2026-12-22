@@ -3,6 +3,7 @@
 // does, with the same projection path the game uses for the eyes (scene view from the
 // head camera, then EyeProjection). Runs as 32- and 64-bit.
 #include "ScopeLens.h"
+#include "ScopeLaserBeam.h"
 #include "ScopeState.h"
 #include "WeaponCalibration.h"
 #include "ThrowAim.h"
@@ -41,6 +42,59 @@ Transport::Tracking Tracked(){
 }
 
 int main() {
+    // Simulated x86 draw records. Only the local weapon's two beam strips
+    // may disappear. The cap stays even though it shares the same batch.
+    {
+        using namespace ScopeLaserBeam;
+        Tracker tracker;
+        constexpr uint32_t gun=0x10000,pose=0x20000,render=0x30000,mesh=0x40000,groups=0x50000,batches=0x60000;
+        uint32_t root[16]{1},header[27]{},group[7]{},words[14]{};
+        uint32_t address=mesh;
+        unsigned reads=0;
+        auto read=[&](uintptr_t p,void* dest,size_t bytes){
+            ++reads;
+            const auto copy=[&](const auto& source){
+                if(bytes!=sizeof(source))return false;
+                std::memcpy(dest,&source,bytes);return true;
+            };
+            if(p==pose+16)return copy(root);
+            if(p==render+0x18)return copy(address);
+            if(p==mesh)return copy(header);
+            if(p==words[6])return copy(group);
+            return false;
+        };
+        for(uint32_t key:{0x52b8u,0x72a2u}){
+            const bool silenced=key==0x72a2;
+            auto target=Select(true,true,key,gun);
+            header[0]=0x6873654d;header[3]=silenced?25347:29808;
+            header[21]=groups;header[22]=batches;header[25]=silenced?0x2000b:0x20007;header[26]=silenced?4:5;
+            words[3]=render;words[5]=batches+96;words[6]=groups+64*(silenced?9:5);words[8]=pose;words[13]=4*256+7;
+            group[4]=silenced?25311:29772;group[5]=4;group[6]=8;
+            tracker.Remember(gun,pose,10,root);
+            auto hide=[&]{return tracker.Hide(target,words,10,read);};
+            Check(hide()&&tracker.Hide(target,words,11,read)&&!tracker.Hide(target,words,12,read)&&
+                  !tracker.Hide(target,words,9,read),"lens beam: exact player group and palette within render lifetime");
+            reads=0;
+            bool keep=!tracker.Hide(Select(false,true,key,gun),words,10,read)&&
+                !tracker.Hide(Select(true,false,key,gun),words,10,read)&&
+                !tracker.Hide(Select(true,true,key,gun+1),words,10,read)&&
+                !tracker.Hide(Select(true,true,0x734d,gun),words,10,read)&&
+                !tracker.Hide(target,nullptr,10,read);
+            words[13]=2*256;keep=keep&&!hide(); // contact dot size
+            words[13]=8*256;keep=keep&&!hide(); // emitter cap
+            words[13]=4*256;words[8]=pose+1;keep=keep&&!hide();words[8]=pose;
+            Check(keep&&!reads,"lens beam: off, unscoped, other weapon, missing draw, dot, cap and foreign pose stay untouched");
+            ++root[0];keep=!hide();--root[0];
+            ++group[4];keep=keep&&!hide();--group[4];
+            ++group[5];keep=keep&&!hide();--group[5];
+            ++words[5];keep=keep&&!hide();--words[5];
+            ++words[6];keep=keep&&!hide();--words[6];
+            ++header[3];keep=keep&&!hide();--header[3];
+            address=0;keep=keep&&!hide();address=mesh;
+            tracker.Remember(gun+1,pose,10,root);
+            Check(keep&&!hide(),"lens beam: changed root, mixed ranges, wrong batch/group, bad mesh and recycled palette stay visible");
+        }
+    }
     // 1. Rotation rows back to a quaternion, in all four branches.
     const Transport::Quaternion qs[]={Q(0,0,0,1),Q(.3f,-.2f,.1f,.9f),Q(.9f,.1f,-.2f,.1f),Q(.1f,.95f,.2f,-.1f),Q(-.2f,.1f,.97f,.05f),Q(.5f,.5f,.5f,-.5f)};
     bool all=true;for(auto q:qs)all=all&&SameRotation(ScopeLens::FromRows(CameraMath::Rotation(q)),q);

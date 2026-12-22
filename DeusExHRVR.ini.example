@@ -378,6 +378,9 @@ ScopeLensSteadyShots=1
 ; Accepted in the headset, only with ScopeLens=1: 1 (default) hides the objective markers while the lens
 ; shows; 0 keeps them.
 ScopeLensHideObjectives=1
+; 1 hides the red beam inside the standard and silenced sniper lenses.
+; The laser dot stays visible. Set to 0 and raise the scope again to restore the beam.
+ScopeLensHideLaserBeam=1
 ; 1 (default) keeps the scope markings in the lens with every Crosshair setting
 ; (with 1st person or Both they were hidden while the mod's crosshair showed); 0 = as before.
 ScopeLensKeepMarkings=1

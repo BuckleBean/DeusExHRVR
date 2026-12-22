@@ -74,6 +74,7 @@
 #include "ScreenMode.h"
 #include "ScopeLensProbe.h"
 #include "ScopeLens.h"
+#include "ScopeLaserBeam.h"
 #include "PocketSecretary/BoundaryRuntime.h"
 #include "PocketSecretary/FunctionalRuntime.h"
 #include "ReaderSession.h"
@@ -1885,6 +1886,7 @@ struct Snapshot {
     // Lens scope probe mode 2 (ScopeLens.h): the gun's scope as a third eye, for the
     // probe's extra replay only. Valid while a scoped gun is held outside the scope.
     Transport::Eye scopeEye{};bool scopeValid{};
+    ScopeLaserBeam::Target scopeBeam{};
     // Step 2c: the held gun's eyepiece (radius 0 = not known) and the angle the scope
     // picture covers (ScopeLens::CoverDegrees; scopeLensDegrees without an eyepiece).
     ScopeLens::Window scopeWindow{};float scopeDegrees{};
@@ -2124,6 +2126,8 @@ bool scopeLensOn{};
 std::atomic<bool> scopeLensStyle{true};
 inline bool LensStyle(){return scopeLensOn&&scopeLensStyle.load();}
 std::atomic<bool> scopeLensNearEye{};
+bool scopeLensHideLaserBeam{true}; // UpdateHook, sampled on entering the lens
+ScopeLaserBeam::Tracker scopeBeamTracker;
 // Step 2c ([VR] ScopeLensEyepiece=1, default 1): for a gun whose eyepiece was measured
 // (ScopeLens::FindEyepiece), the lens is the eyepiece's glass, enlarged up to
 // ScopeLensEnlarge times (default 2.5; 1 = true size) as it comes close to the eye.
@@ -6472,7 +6476,7 @@ void WheelCameraLocked(const Transport::Tracking& live){
     if(device&&DeviceSurface::enabled)
         DeviceSurface::track(DeviceSurface::controller(device,live,view.world,view.scale));
     view.view=CameraMath::InverseRigid(view.world);
-    view.scopeValid=false;view.facingArrow=0;view.coverTargetValid=false;
+    view.scopeValid=false;view.scopeBeam={};view.facingArrow=0;view.coverTargetValid=false;
     view.handPointerValid[0]=view.handPointerValid[1]=false;
     // Preserve each scale from the paused manager, just as the game camera
     // update does. Always derive from current, never from the previous eye.
@@ -7984,6 +7988,9 @@ void __cdecl SkeletonHook(void* model,void* bones,uint32_t flags,uint32_t count,
     if(capture){MotionContext(motion,motionDrawPose,1);motion.delta=controllerDelta;motion.count=n;
         for(unsigned i=0;i<n && i<16;i++)motion.before[i]=matrices[i];}
     for(uint32_t i=0;i<n;i++)matrices[i]=CameraMath::MoveSkinMatrix(matrices[i],controllerDelta);
+    // Only the controller weapon owns this palette. Tag it after the final transform.
+    if(scopeLensNearEye.load(std::memory_order_relaxed))
+        scopeBeamTracker.Remember(uintptr_t(motionDrawPose.instance),uintptr_t(data),frameId.load(),matrices[0].m);
     // Placement data for the lens: where this drawn gun puts its eyepiece glass, relative
     // to the muzzle it was drawn from. Reads the palette only; writes nothing to it.
     if(LensStyle()&&scopeLensEyepiece&&scopeLensPlacement&&motionDrawPose.weapon) {
@@ -8517,6 +8524,12 @@ void __fastcall UpdateHook(void* self,void*) {
         {
             const auto before=scopeFrame;
             scopeFrame=scopeControl.Update({scopeEligible,scopeTracked,nativeScope,scopeWeapon,LensStyle(),calibrating,gestureNear,now,scopeToggleAfter});
+            if(scopeFrame.mode==ScopeState::Lens&&before.mode!=ScopeState::Lens){
+                wchar_t path[MAX_PATH]{};
+                const auto length=GetFullPathNameW(L"DeusExHRVR.ini",MAX_PATH,path,nullptr);
+                if(length&&length<MAX_PATH)
+                    scopeLensHideLaserBeam=GetPrivateProfileIntW(L"VR",L"ScopeLensHideLaserBeam",1,path)==1;
+            }
             if(!scopeTracked&&!scopeFrame.held)scopeGesture.Reset();
             if(scopeLensLog&&(before.held!=scopeFrame.held||before.mode!=scopeFrame.mode)) {
                 static unsigned lines{};
@@ -9301,7 +9314,7 @@ void __fastcall UpdateHook(void* self,void*) {
             current.controllerBase=renderBase;
             current.world=CameraMath::HeadWorld(renderBase,reference,t.head,worldScale);
             if(menuFacingLog)LogMenuFacing(now,renderBase,t);
-            current.scopeValid=false;
+            current.scopeValid=false;current.scopeBeam={};
             const bool lensWanted=scopeFrame.mode==ScopeState::Lens; // plan step 5: the one scope result
             // Tracking-loss rule (ScopeState.h): while a dropout is held the gun controller has no pose, so
             // the lens and the full view keep the gun pose of the last tracked frame (scopePoseKept).
@@ -9337,6 +9350,7 @@ void __fastcall UpdateHook(void* self,void*) {
                 current.scopeMarkTan=std::tan(scopeLensDegrees*.5f*3.14159265f/180.f)/std::max(1.f,scopeMagnification.load());
                 // Step 2c: put the lens in the held gun's eyepiece, if it was measured.
                 const uint32_t key=scopePose.weapon?*reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(scopePose.weapon)+0x58):~0u;
+                current.scopeBeam=ScopeLaserBeam::Select(scopeLensHideLaserBeam,lensWanted,key,uintptr_t(scopePose.instance));
                 const auto* eyepiece=scopeLensEyepiece&&lensWanted?ScopeLens::FindEyepiece(key):nullptr;
                 if(scopeLensScreen&&lensWanted&&ScopeLens::IsRocketLauncher(key)) {
                     // The rocket launcher: the floating lens as a rectangle shaped like the game's
@@ -9700,6 +9714,10 @@ void __fastcall ModelDrawHook(void* self,void*,void* device,void* state,void* st
     SlowFrame::Detail::Model cost(twice);
     auto frame=frameId.load();
 #if defined(_M_IX86)
+    // Weapon groups bypass the hand filter below. Only omit the player's
+    // crossed beam strips in the extra replay drawn from the gun camera.
+    if(scopeLensPass&&scopeLensGun&&drawing.active&&drawing.scopeValid&&drawing.scopeBeam.layout&&stream&&
+       scopeBeamTracker.Hide(drawing.scopeBeam,static_cast<const uint32_t*>(self),frame,HandMeshDiagnostic::Read))return;
     if(SlowFrame::Prep::active)
         SlowFrame::Prep::model(uintptr_t(_ReturnAddress())-base+0x400000,stream&&!twice);
     if(ModelFilter::unrelated(self,DiagnosticOptions::hands||FullBodyTrace::sampling(frame))){
@@ -11187,9 +11205,10 @@ void Install() {
         if(!handCalibrated && GetPrivateProfileIntW(L"VR",L"ControllerHandsCalibrate",0,config)!=0)
             handCalibrateArmed.store(1);
     }
+    // The lens also needs model draws when the controller gun has no visible hands.
+    if(enabled&&(controllerHands||(scopeLensOn&&experimentalMotionControls)))InstallHandDrawDiagnostic();
     // Only while the feature is on, so fubar's default build starts no thread.
     if(controllerHands){
-        if(enabled)InstallHandDrawDiagnostic();
         if(HandDrawDiagnostic::hookStatus.load()==1)
             BodyView::configure(GetPrivateProfileIntW(L"VR",L"BodyView",0,config),base);
         FullBodyTrace::configure(HandDrawDiagnostic::hookStatus.load()==1 &&
