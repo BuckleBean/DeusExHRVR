@@ -11,6 +11,7 @@ using DeviceSurface::Sample;
 using CameraMath::Matrix;
 inline std::atomic<bool> enabled{},haptics{},hackEnabled{};
 inline std::atomic<bool> boardEnabled{},panelEnabled{},deviceHaptics{};
+inline std::atomic<bool> shortLift{true};
 inline std::atomic<unsigned> pulses{};
 inline bool anyEnabled(){return enabled||boardEnabled||panelEnabled||DeviceSurface::computerTouch;}
 inline bool keypad(const Source& s){
@@ -145,7 +146,7 @@ struct Action {Sample sample{};int hand{-1};bool down{},clearHack{};};
 struct State {
     Source source{};
     Tip last[2]{};
-    bool armed[2]{},yielded[2]{};
+    bool armed[2]{},yielded[2]{},tapped[2]{};
     int owner{-1};
     enum Phase {Hover,Waiting,Release} phase{};
     Sample pinned{};
@@ -158,7 +159,8 @@ struct State {
         }
         tick=f.tick;
         int first=-1,nearest=-1;
-        constexpr float press=.002f,rearm=.016f,hover=.055f;
+        constexpr float press=.002f,approach=.016f,hover=.055f;
+        const float repeat=shortLift?.008f:approach;
         // Separate pointer ownership from contact. Keep the ray out through
         // a lift, edge crossing or brief loss, without inventing a fingertip.
         const bool full=!keypad(source);
@@ -169,11 +171,15 @@ struct State {
             const auto& t=f.tips[i];
             if(!t.keys(full)||t.depth>hover)yielded[i]=false;
             else if(!allow)yielded[i]=true;
-            if(!allow||!reserved()||!t.keys(full)||t.depth>.08f||yielded[i]){armed[i]=false;last[i]={};continue;}
+            if(!allow||!reserved()||!t.keys(full)||t.depth>.08f||yielded[i]){
+                armed[i]=tapped[i]=false;last[i]={};continue;
+            }
             // A 9 and a Hack sample can have almost identical cursor
             // coordinates. Never carry an approach across the two surfaces.
             if(t.hack!=last[i].hack)armed[i]=false;
-            if(t.depth>=rearm)armed[i]=true;
+            // After a confirmed tap the same finger can lift and press
+            // again without leaving the key. Never repeat while held.
+            if(t.depth>=(tapped[i]?repeat:approach))armed[i]=true;
             if(t.depth<=press){
                 // Keep the same lateral tolerance in world units on a
                 // wide board as on the small keypad. Reject tracking jumps.
@@ -197,7 +203,14 @@ struct State {
                 phase=Hover;owner=-1;return {};
             }
             if(phase==Release){phase=Hover;return {pinned,owner,false};}
-            if(delivered)phase=Release;
+            if(delivered){
+                phase=Release;
+                // The hand can already be lifting when the query arrives.
+                if(f.tips[owner].keys(full)&&f.tips[owner].depth<=.08f){
+                    tapped[owner]=true;
+                    if(f.tips[owner].depth>=repeat)armed[owner]=true;
+                }
+            }
             return {pinned,owner,delivered};
         }
         owner=first>=0?first:nearest;
