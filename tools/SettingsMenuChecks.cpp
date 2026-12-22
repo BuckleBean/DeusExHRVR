@@ -7,6 +7,7 @@
 #include "InteractionDiagnostics.h"
 #include "SettingsPersistence.h"
 #include "QuickBarPersistence.h"
+#include "HostFailureLog.h"
 #include "NativeMenuPointer.h"
 #include "GameMenuPointer.h"
 #include "DeviceSurface.h"
@@ -68,6 +69,32 @@ int wmain(int argc,wchar_t** argv) {
     assert(scale.Configured()==200&&scale.BeginCamera()==200);
     scale.Request(300);assert(scale.BeginCamera()==300); // reversible without restarting
     assert(argc==2);std::filesystem::path out=argv[1];std::filesystem::create_directories(out);
+    {
+        const auto hostIni=std::filesystem::absolute(out/L"host-exit-test.ini");
+        const auto hostLog=std::filesystem::absolute(out/L"host-exit-test.log");
+        {std::ofstream config(hostIni);config<<"[VR]\nRuntimeDiagnosticLog=0\n";}
+        {std::ofstream blank(hostLog);}
+        HostFailureLog::Reporter testExit{456,hostIni.c_str(),hostLog.c_str()};
+        testExit.record(1,HostFailureLog::Adapter);
+        assert(std::filesystem::file_size(hostLog)==0);
+        assert(WritePrivateProfileStringW(L"VR",L"RuntimeDiagnosticLog",L"1",hostIni.c_str()));
+        const char* cases[]={HostFailureLog::Adapter,HostFailureLog::Device,HostFailureLog::Shared,
+            HostFailureLog::Mutex,HostFailureLog::Layout,HostFailureLog::Texture,HostFailureLog::Acquire,HostFailureLog::Release};
+        for(auto why:cases)testExit.record(12,why,E_FAIL);
+        const auto sizeBeforeOff=std::filesystem::file_size(hostLog);
+        assert(WritePrivateProfileStringW(L"VR",L"RuntimeDiagnosticLog",L"0",hostIni.c_str()));
+        testExit.record(13,HostFailureLog::Release,E_FAIL);
+        assert(std::filesystem::file_size(hostLog)==sizeBeforeOff);
+        std::ifstream messages(hostLog);
+        std::string line;
+        for(auto why:cases){
+            assert(std::getline(messages,line)&&line.find("companion exit pid=")!=std::string::npos&&
+                line.find("gamePid=456 generation=12")!=std::string::npos&&line.find(why)!=std::string::npos&&
+                line.find("status=0x80004005")!=std::string::npos);
+        }
+        assert(!std::getline(messages,line));
+        puts("PASS T-2 companion exit log: seven branches, distinct resource and mutex failures, PIDs, status, switch off/on/off");
+    }
     {
         const auto fixture=std::filesystem::absolute(out/L"tilde.ini");
         {std::ofstream f(fixture);f<<"[VR]\nQuickBarAutoHide=0\nOther=89\n";}

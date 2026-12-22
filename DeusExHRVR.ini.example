@@ -944,6 +944,7 @@ HandTakedownLog=0
 ; Also log pickup capture shutdowns and world resets to DeusExHRVR-failures.log.
 ; Include blocked pocket secretary reasons and subsequent refused pickup counts.
 ; Record each failed interaction search and the third failure disabling targeting.
+; Fatal companion transfer errors go to DeusExHRVR-host-exit.log with both process IDs.
 ; Off by default. Save Runtime / controllers in Developer Tools to change live.
 RuntimeDiagnosticLog=0
 ; Developer-only live polling of hand INI settings. Normally read at startup.

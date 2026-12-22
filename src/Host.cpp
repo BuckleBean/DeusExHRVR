@@ -1,4 +1,5 @@
 #include "NativeBridge.h"
+#include "HostFailureLog.h"
 #include "SharedPair.h"
 #include "FrameTiming.h"
 #include "ApartmentTiming.h"
@@ -34,6 +35,7 @@ int wmain(int argc,wchar_t** argv) {
     ComPtr<IDXGIKeyedMutex> keyed;LONG generation=0;UINT height=0;bool fatal=false;
     NativeBridge::SetTrackingChannel(header);
     bool haveFrame=false;bool lastSwap=false;
+    const HostFailureLog::Reporter exits{pid};
     while(WaitForSingleObject(game,0)==WAIT_TIMEOUT&&!fatal) {
         LONG next=header->generation;MemoryBarrier();
         if(next && next!=generation) {
@@ -46,13 +48,20 @@ int wmain(int argc,wchar_t** argv) {
                 ComPtr<IDXGIAdapter1> a;if(factory->EnumAdapters1(i,&a)==DXGI_ERROR_NOT_FOUND)break;
                 DXGI_ADAPTER_DESC1 ad{};if(a&&SUCCEEDED(a->GetDesc1(&ad))&&!memcmp(&ad.AdapterLuid,&desc.adapter,sizeof(LUID))){selected=a;break;}
             }
-            if(!selected)break;
+            if(!selected){exits.record(next,HostFailureLog::Adapter);break;}
             D3D_FEATURE_LEVEL fl;
-            if(FAILED(D3D11CreateDevice(selected.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&dev,&fl,&ctx)))break;
-            if(FAILED(dev->OpenSharedResource(reinterpret_cast<HANDLE>(uintptr_t(desc.sharedHandle)),IID_PPV_ARGS(&shared)))||FAILED(shared.As(&keyed)))break;
+            HRESULT result=D3D11CreateDevice(selected.Get(),D3D_DRIVER_TYPE_UNKNOWN,nullptr,0,nullptr,0,D3D11_SDK_VERSION,&dev,&fl,&ctx);
+            if(FAILED(result)){exits.record(next,HostFailureLog::Device,result);break;}
+            result=dev->OpenSharedResource(reinterpret_cast<HANDLE>(uintptr_t(desc.sharedHandle)),IID_PPV_ARGS(&shared));
+            if(FAILED(result)){exits.record(next,HostFailureLog::Shared,result);break;}
+            result=shared.As(&keyed);
+            if(FAILED(result)){exits.record(next,HostFailureLog::Mutex,result);break;}
             D3D11_TEXTURE2D_DESC td{};shared->GetDesc(&td);
-            if(td.Width!=desc.width||td.Height!=desc.height*2||td.Format!=desc.format||!NativeBridge::ValidatePair(td,desc.height))break;
-            td.MiscFlags=0;if(FAILED(dev->CreateTexture2D(&td,nullptr,&pair)))break;
+            if(td.Width!=desc.width||td.Height!=desc.height*2||td.Format!=desc.format||!NativeBridge::ValidatePair(td,desc.height)){
+                exits.record(next,HostFailureLog::Layout);break;
+            }
+            td.MiscFlags=0;result=dev->CreateTexture2D(&td,nullptr,&pair);
+            if(FAILED(result)){exits.record(next,HostFailureLog::Texture,result);break;}
             height=desc.height;generation=next;
         }
         if(!keyed){Sleep(2);continue;}
@@ -71,7 +80,7 @@ int wmain(int argc,wchar_t** argv) {
             if(haveFrame)NativeBridge::Present(nullptr,pair.Get(),height,lastSwap);
             continue;
         }
-        if(hr!=S_OK)break;
+        if(hr!=S_OK){exits.record(generation,HostFailureLog::Acquire,hr);break;}
         if(header->generation!=generation){keyed->ReleaseSync(0);continue;}
         uint64_t frame=header->frameId;bool swap=header->swapEyes!=0;
         auto rendered=header->rendered;
@@ -79,7 +88,8 @@ int wmain(int argc,wchar_t** argv) {
         const auto captureMode=header->captureMode;
         const auto interfaceTicket=header->interfaceTicket;
         ctx->CopyResource(pair.Get(),shared.Get());ctx->Flush();
-        if(FAILED(keyed->ReleaseSync(0)))break;
+        hr=keyed->ReleaseSync(0);
+        if(FAILED(hr)){exits.record(generation,HostFailureLog::Release,hr);break;}
         // Private snapshot remains stable even while producer writes the next pair.
         NativeBridge::SetSourceFrame(frame,captureMode,interfaceTicket);
         NativeBridge::SetRenderInfo(rendered);

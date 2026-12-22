@@ -616,6 +616,12 @@ is normal. This replaces the single shutdown line in the camera log.
 The game writes these records in the background, up to 256 per launch. No message
 text is included. A log cannot restore a disabled feature.
 
+With `RuntimeDiagnosticLog=1`, a graphics failure that ends the companion's
+transfer loop adds a line to `DeusExHRVR-host-exit.log`. It identifies the
+companion and game processes, texture generation, failed step and any error
+code. The companion reads the saved switch at the failure, even before VR
+starts. A normal game exit or a wait for the next frame adds no line.
+
 **Hand poses / rendering** in the developer settings also controls `HandDiagnosticLog` on Save.
 While enabled, the companion summarizes frames before and during each weapon wheel hold in
 `DeusExHRVR.log` on close. Counts cover reused images, gaps in game frame numbers, incomplete
