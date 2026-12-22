@@ -1,30 +1,34 @@
 #pragma once
+#include "ScopeState.h"
 #include <array>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
 
-// Equipped sniper models. The beam is two crossed strips (4 triangles).
-// Its neighbouring emitter cap and the separate laser contact are kept.
 namespace ScopeLaserBeam {
-struct Layout {
-    uint32_t key,indices,groups,bones,beam,first;
-};
-inline constexpr Layout rifles[]={
-    {0x52b8,29808,7,5,5,29772},
-    {0x72a2,25347,11,4,9,25311}
-};
-inline const Layout* Find(uint32_t key) {
-    for(const auto& r:rifles)if(r.key==key)return &r;
-    return nullptr;
+inline bool Scoped(ScopeState::Mode mode) {
+    return mode==ScopeState::Lens||mode==ScopeState::FullView;
 }
-struct Target {
-    uintptr_t instance{};
-    const Layout* layout{};
-};
-inline Target Select(bool enabled,bool lens,uint32_t key,uintptr_t instance) {
-    if(!enabled||!lens||!instance)return {};
-    return {instance,Find(key)};
+// A lens snapshot is also used for both ordinary eyes. Only its gun replay
+// is magnified. In Full View the actual stereo scene is the scope.
+inline bool Magnified(bool replay,bool gun,bool lensValid,bool immersive) {
+    return replay ? gun&&lensValid&&!immersive : immersive;
+}
+
+// The weapon laserbeam_dx11 library has two colour variants (7756) and
+// one alpha pass (7758). Require a matching beam vertex program (7757/7759).
+// The dot, world lasers, reticle and emitter use different programs.
+inline bool BeamPixel(uint64_t ps) {
+    return ps==0xeb477c4852aea743ull||ps==0x4a9fdf99e45718c1ull||ps==0x296dc38bd843400cull;
+}
+inline bool BeamVertex(uint64_t vs) {
+    switch(vs){
+    case 0x0f1a29a1d4c8e35eull:case 0xfc0fb97b20ec8b4bull:case 0x7aa22a9574392580ull:
+    case 0x9c2b86f2abe261e5ull:case 0x41d33912834ae9eaull:case 0xb1f57974f8efa511ull:
+    case 0x3e868cb153feeed9ull:case 0x7eafd8eb593cd392ull:case 0x555b140bcc34656bull:
+        return true;
+    default:return false;
+    }
 }
 
 // Builder and replay can straddle Present. Match the player's exact palette
@@ -48,30 +52,23 @@ public:
         std::memcpy(tag.root.data(),root,tag.root.size());
     }
 
-    // Same live render, batch, group and pose slots as HandOnlyGeometry.
-    // Follow no pointers until a candidate matches the held weapon's pose.
-    template<class Read>
-    bool Hide(Target target,const uint32_t* words,uint64_t frame,Read read) {
-        if(!target.layout||!target.instance||!words||(words[13]>>8)!=4||!words[8]||!words[3]||!words[5]||!words[6])return false;
+    // Read the shader slots used by RenderStateHook only for four-triangle
+    // draws with the player's exact weapon palette. No weapon or mesh ID list.
+    template<class Read,class Identify>
+    bool Hide(uintptr_t owner,const uint32_t* words,uintptr_t state,uint64_t frame,Read read,Identify identify) {
+        if(!owner||!words||(words[13]>>8)!=4||!words[8]||state<0x10000||state>UINT32_MAX-0x1a0)return false;
         Tag match{};
         {
             std::lock_guard lock(mutex);
-            for(const auto& t:tags)if(t.pose==words[8]&&t.instance==target.instance&&
+            for(const auto& t:tags)if(t.pose==words[8]&&t.instance==owner&&
                 frame>=t.frame&&frame-t.frame<=1){match=t;break;}
         }
-        if(!match.pose)return false;
-        const auto& r=*target.layout;
-        auto copy=[&](uintptr_t base,uint32_t offset,void* out,size_t bytes){
-            return base>=0x10000&&base<=UINT32_MAX-offset&&read(base+offset,out,bytes);
-        };
-        uint32_t mesh{},h[27]{},group[7]{};
+        if(!match.pose||match.pose>UINT32_MAX-80)return false;
         decltype(match.root) root{};
-        return copy(match.pose,16,root.data(),root.size())&&root==match.root&&
-            copy(words[3],0x18,&mesh,sizeof(mesh))&&copy(mesh,0,h,sizeof(h))&&
-            h[0]==0x6873654d&&h[3]==r.indices&&h[25]==(2u<<16|r.groups)&&uint16_t(h[26])==r.bones&&
-            h[21]>=0x10000&&words[6]>=h[21]&&words[6]-h[21]==64*r.beam&&
-            h[22]>=0x10000&&words[5]>=h[22]&&words[5]-h[22]==96&&
-            copy(words[6],0,group,sizeof(group))&&group[4]==r.first&&group[5]==4&&group[6]==8;
+        uint32_t programs[2]{};
+        return read(match.pose+16,root.data(),root.size())&&root==match.root&&
+            read(state+0x198,programs,sizeof(programs))&&programs[0]&&programs[1]&&
+            BeamPixel(identify(programs[0]))&&BeamVertex(identify(programs[1]));
     }
 };
 } // namespace ScopeLaserBeam

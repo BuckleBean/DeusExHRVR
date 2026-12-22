@@ -1043,10 +1043,10 @@ the floating round lens and the rocket launcher's rectangle have no shadow.
 objective markers (the game's objective locators) are hidden while the lens shows and come back
 when you lower the gun. `0` keeps them. Logged in `DeusExHRVR-scope-markings.log` (under
 `ScopeLensLog`).
-`ScopeLensHideLaserBeam=1` (default) hides the red laser beam that can look like a large X
-inside the standard and silenced sniper scopes. The laser dot, crosshairs, beam outside
-the lens and shot direction are unchanged. Set this to `0`, lower the rifle and raise it
-again to restore the beam inside the lens.
+`ScopeLensHideLaserBeam=1` (default) hides your weapon's laser-sight beam in every VR
+scope, including the launcher's rectangular lens and Full View. The laser dot, crosshairs,
+beam outside the scope and shot direction are unchanged. Set this to `0`, lower the
+scope and raise it again to restore the beam.
 `ScopeLensKeepMarkings=1` (default 1): while the lens shows, the scope
 markings are kept whatever the Crosshair setting is. Before, with Crosshair set to 1st person or
 Both, the markings disappeared from the lens whenever the mod's own crosshair showed. `0` = as before.

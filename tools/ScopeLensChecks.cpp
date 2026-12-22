@@ -42,58 +42,59 @@ Transport::Tracking Tracked(){
 }
 
 int main() {
-    // Simulated x86 draw records. Only the local weapon's two beam strips
-    // may disappear. The cap stays even though it shares the same batch.
+    // No weapon key goes into the decision. Simulate the x86 render state
+    // with the beam, dot and world laser programs from the scope captures.
     {
         using namespace ScopeLaserBeam;
+        Check(Scoped(ScopeState::Lens)&&Scoped(ScopeState::FullView)&&
+              !Scoped(ScopeState::None)&&!Scoped(ScopeState::Screen),"scope beam: both VR styles, no flat screen");
+        Check(Magnified(true,true,true,false)&&Magnified(false,false,false,true)&&
+              !Magnified(false,false,true,false)&&!Magnified(true,false,true,false)&&
+              !Magnified(true,true,false,false)&&!Magnified(true,true,true,true),
+              "scope beam: gun replay or full-view stereo only, normal eyes and probes excluded");
         Tracker tracker;
-        constexpr uint32_t gun=0x10000,pose=0x20000,render=0x30000,mesh=0x40000,groups=0x50000,batches=0x60000;
-        uint32_t root[16]{1},header[27]{},group[7]{},words[14]{};
-        uint32_t address=mesh;
+        constexpr uint32_t gun=0x10000,pose=0x20000,state=0x30000;
+        uint32_t root[16]{1},programs[]{0x40000,0x50000},words[14]{};
+        uint64_t ps=0xeb477c4852aea743ull,vs=0x7aa22a9574392580ull;
+        bool readable=true;
         unsigned reads=0;
         auto read=[&](uintptr_t p,void* dest,size_t bytes){
             ++reads;
-            const auto copy=[&](const auto& source){
-                if(bytes!=sizeof(source))return false;
-                std::memcpy(dest,&source,bytes);return true;
-            };
-            if(p==pose+16)return copy(root);
-            if(p==render+0x18)return copy(address);
-            if(p==mesh)return copy(header);
-            if(p==words[6])return copy(group);
+            if(p==pose+16&&bytes==sizeof(root)){std::memcpy(dest,root,bytes);return true;}
+            if(readable&&p==state+0x198&&bytes==sizeof(programs)){std::memcpy(dest,programs,bytes);return true;}
             return false;
         };
-        for(uint32_t key:{0x52b8u,0x72a2u}){
-            const bool silenced=key==0x72a2;
-            auto target=Select(true,true,key,gun);
-            header[0]=0x6873654d;header[3]=silenced?25347:29808;
-            header[21]=groups;header[22]=batches;header[25]=silenced?0x2000b:0x20007;header[26]=silenced?4:5;
-            words[3]=render;words[5]=batches+96;words[6]=groups+64*(silenced?9:5);words[8]=pose;words[13]=4*256+7;
-            group[4]=silenced?25311:29772;group[5]=4;group[6]=8;
-            tracker.Remember(gun,pose,10,root);
-            auto hide=[&]{return tracker.Hide(target,words,10,read);};
-            Check(hide()&&tracker.Hide(target,words,11,read)&&!tracker.Hide(target,words,12,read)&&
-                  !tracker.Hide(target,words,9,read),"lens beam: exact player group and palette within render lifetime");
-            reads=0;
-            bool keep=!tracker.Hide(Select(false,true,key,gun),words,10,read)&&
-                !tracker.Hide(Select(true,false,key,gun),words,10,read)&&
-                !tracker.Hide(Select(true,true,key,gun+1),words,10,read)&&
-                !tracker.Hide(Select(true,true,0x734d,gun),words,10,read)&&
-                !tracker.Hide(target,nullptr,10,read);
-            words[13]=2*256;keep=keep&&!hide(); // contact dot size
-            words[13]=8*256;keep=keep&&!hide(); // emitter cap
-            words[13]=4*256;words[8]=pose+1;keep=keep&&!hide();words[8]=pose;
-            Check(keep&&!reads,"lens beam: off, unscoped, other weapon, missing draw, dot, cap and foreign pose stay untouched");
-            ++root[0];keep=!hide();--root[0];
-            ++group[4];keep=keep&&!hide();--group[4];
-            ++group[5];keep=keep&&!hide();--group[5];
-            ++words[5];keep=keep&&!hide();--words[5];
-            ++words[6];keep=keep&&!hide();--words[6];
-            ++header[3];keep=keep&&!hide();--header[3];
-            address=0;keep=keep&&!hide();address=mesh;
-            tracker.Remember(gun+1,pose,10,root);
-            Check(keep&&!hide(),"lens beam: changed root, mixed ranges, wrong batch/group, bad mesh and recycled palette stay visible");
-        }
+        auto identify=[&](uint32_t id){return id==0x40000?ps:id==0x50000?vs:0ull;};
+        auto hide=[&]{return tracker.Hide(gun,words,state,10,read,identify);};
+        words[8]=pose;words[13]=4*256+7;
+        tracker.Remember(gun,pose,10,root);
+        Check(hide()&&tracker.Hide(gun,words,state,11,read,identify)&&
+              !tracker.Hide(gun,words,state,12,read,identify)&&!tracker.Hide(gun,words,state,9,read,identify),
+              "scope beam: exact player palette within render lifetime");
+        ps=0x4a9fdf99e45718c1ull;bool match=hide();
+        ps=0x296dc38bd843400cull;
+        Check(match&&hide(),"scope beam: both colour variants and alpha");
+        ps=0xa5e7b85cfe191d36ull;bool keep=!hide();
+        ps=0xc57873a9f430ad4cull;keep=keep&&!hide();
+        ps=0xe9d79fba48d40913ull;keep=keep&&!hide();
+        ps=0x56c1354cfbd31726ull;keep=keep&&!hide();
+        ps=0xeb477c4852aea743ull;vs=0x9d8a3a3fb7221791ull;
+        Check(keep&&!hide(),"scope beam: dot and world laser passes and unrelated vertex program kept");
+        vs=0x7aa22a9574392580ull;
+        reads=0;
+        keep=!tracker.Hide(0,words,state,10,read,identify)&&
+             !tracker.Hide(gun+1,words,state,10,read,identify)&&
+             !tracker.Hide(gun,nullptr,state,10,read,identify)&&
+             !tracker.Hide(gun,words,0,10,read,identify);
+        words[13]=2*256;keep=keep&&!hide();
+        words[13]=8*256;keep=keep&&!hide();
+        words[13]=4*256;words[8]=pose+1;keep=keep&&!hide();words[8]=pose;
+        Check(keep&&!reads,"scope beam: disabled, unrelated owner, missing data, dot size, cap and foreign pose forwarded");
+        ++root[12];keep=!hide();--root[12];
+        readable=false;keep=keep&&!hide();readable=true;
+        programs[0]=0;keep=keep&&!hide();programs[0]=0x40000;
+        tracker.Remember(gun+1,pose,10,root);
+        Check(keep&&!hide(),"scope beam: moved, unreadable, incomplete and reused data kept");
     }
     // 1. Rotation rows back to a quaternion, in all four branches.
     const Transport::Quaternion qs[]={Q(0,0,0,1),Q(.3f,-.2f,.1f,.9f),Q(.9f,.1f,-.2f,.1f),Q(.1f,.95f,.2f,-.1f),Q(-.2f,.1f,.97f,.05f),Q(.5f,.5f,.5f,-.5f)};
