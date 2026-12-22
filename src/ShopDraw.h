@@ -14,34 +14,29 @@ struct Depth {
     Key key{};
     Projection p{};
     D3D11_VIEWPORT vp{};
-    DeviceBoardDepth::Surface surface{};
-    ID3D11DeviceContext* context{};
-    ComPtr<ID3D11Resource> source;
     ComPtr<ID3D11Texture2D> copy;
+    ID3D11Device* owner{}; // identity only, kept alive by copy
     ComPtr<ID3D11ShaderResourceView> view;
     bool ready{};
-    void finish(){source.Reset();key={};ready=false;context=nullptr;}
-    void remember(ID3D11DeviceContext* ctx,Key k,Projection projection){
-        if(!ctx||!(std::abs(projection.a-.1f)<.001f&&projection.b<0))return;
-        ComPtr<ID3D11DepthStencilView> ds;
-        ctx->OMGetRenderTargets(0,nullptr,&ds);
-        if(!surface.view(ds.Get(),0)||surface.mip||!DeviceBoardDepth::viewport(ctx,vp))return;
-        ds->GetResource(source.ReleaseAndGetAddressOf());
-        key=k;p=projection;context=ctx;ready=false;
-    }
-    void save(ID3D11DeviceContext* ctx){
-        if(!source||ctx!=context)return;
+    void finish(){key={};ready=false;}
+    // Capture once at the first hand colour draw, after the eye's depth
+    // pass and before any UI mask reset or reuse by the other eye.
+    void capture(ID3D11DeviceContext* ctx,unsigned eye){
+        const auto k=DeviceBoardDepth::scene.key;
+        if(!k.tag||k.tag!=DeviceScreen::session.shopVisit||ready)return;
+        ComPtr<ID3D11Resource> source;
+        unsigned slice{};
+        if(!DeviceBoardDepth::renderer.playerColor(ctx,eye,p,vp,source.GetAddressOf(),slice))return;
         ComPtr<ID3D11Texture2D> texture;
         if(FAILED(source.As(&texture)))return;
-        source.Reset();
         D3D11_TEXTURE2D_DESC d{},have{};texture->GetDesc(&d);
-        if(d.SampleDesc.Count!=1||surface.slice>=d.ArraySize||
+        if(d.SampleDesc.Count!=1||slice>=d.ArraySize||
            !(vp.Width>0&&vp.Height>0&&vp.TopLeftX>=0&&vp.TopLeftY>=0&&
              vp.Width+vp.TopLeftX<=d.Width&&vp.Height+vp.TopLeftY<=d.Height))return;
         if(copy)copy->GetDesc(&have);
-        if(!view||have.Width!=d.Width||have.Height!=d.Height){
+        ComPtr<ID3D11Device> dev;ctx->GetDevice(&dev);
+        if(!view||owner!=dev.Get()||have.Width!=d.Width||have.Height!=d.Height){
             view.Reset();copy.Reset();
-            ComPtr<ID3D11Device> dev;ctx->GetDevice(&dev);
             D3D11_TEXTURE2D_DESC t{};
             t.Width=d.Width;t.Height=d.Height;t.Format=DXGI_FORMAT_R24G8_TYPELESS;
             t.SampleDesc.Count=t.ArraySize=t.MipLevels=1;t.BindFlags=D3D11_BIND_SHADER_RESOURCE;
@@ -50,9 +45,10 @@ struct Depth {
             s.Texture2D.MipLevels=1;
             if(FAILED(dev->CreateTexture2D(&t,nullptr,&copy))||
                FAILED(dev->CreateShaderResourceView(copy.Get(),&s,&view)))return;
+            owner=dev.Get();
         }
-        ctx->CopySubresourceRegion(copy.Get(),0,0,0,0,texture.Get(),surface.slice*d.MipLevels,nullptr);
-        ready=true;
+        ctx->CopySubresourceRegion(copy.Get(),0,0,0,0,texture.Get(),slice*d.MipLevels,nullptr);
+        key=k;ready=true;
     }
 };
 struct Constants {
@@ -100,22 +96,17 @@ struct Renderer {
     void target(const DeviceSurface::Source& s,ID3D11Texture2D* acquired){
         movie.Attach(acquired);page=s;
     }
-    // A single depth texture may be reused for the second eye. Preserve
-    // completed hand depth before its first clear. Never change that clear.
-    void clear(ID3D11DeviceContext* ctx,ID3D11DepthStencilView* ds){
-        if(!depth[0].source&&!depth[1].source)return;
-        DeviceBoardDepth::Surface cleared{};
-        if(!cleared.view(ds,0))return;
-        for(auto& d:depth)if(d.source&&d.surface==cleared)d.save(ctx);
+    bool protectedPair()const{
+        return key.tag&&depth[0].ready&&depth[1].ready&&depth[0].key==key&&depth[1].key==key;
     }
     bool draw(ID3D11DeviceContext* ctx,ID3D11Texture2D* pair,UINT h,bool swap,
               unsigned tag,uint64_t pose,uint64_t now){
-        if(!ctx||!pair||!h||!movie||!tag||tag!=DeviceScreen::session.shopVisit||
+        if(!ctx||!pair||!h||!movie||!protectedPair()||tag!=DeviceScreen::session.shopVisit||
            key.tag!=tag||key.tracking!=pose||tracking.id!=pose||page.tag!=tag)return false;
         const auto anchored=DeviceSurface::current(tag,now);
         if(!DeviceSurface::same(page,anchored)||anchored.resource!=ShopPanel::movie)return false;
         ComPtr<ID3D11Device> dev,owner;ctx->GetDevice(&dev);movie->GetDevice(&owner);
-        if(owner.Get()!=dev.Get()||!pipe.init(dev.Get()))return false;
+        if(owner.Get()!=dev.Get()||depth[0].owner!=dev.Get()||depth[1].owner!=dev.Get()||!pipe.init(dev.Get()))return false;
         D3D11_TEXTURE2D_DESC d{};pair->GetDesc(&d);
         if(!d.Width||d.Height<2*h||!(d.BindFlags&D3D11_BIND_RENDER_TARGET))return false;
         ComPtr<ID3D11RenderTargetView> output;
@@ -123,18 +114,15 @@ struct Renderer {
         if(FAILED(dev->CreateRenderTargetView(pair,nullptr,&output))||
            FAILED(dev->CreateShaderResourceView(movie.Get(),nullptr,&image)))return false;
         Constants c[2]{};
-        for(auto& z:depth)if(z.key==key)z.save(ctx);
-        const bool mask=depth[0].ready&&depth[1].ready&&depth[0].key==key&&depth[1].key==key;
         for(unsigned half=0;half<2;half++){
             const unsigned eye=swap?1-half:half;
             auto& k=c[half];
             if(!DeviceSurface::overlay(anchored,world,tracking,eye,scale,k.clip))return false;
-            if(!mask)continue;
             const auto& z=depth[eye];const auto& v=z.vp;
             k.uv[0]=v.Width/d.Width;k.uv[1]=v.Height/h;
             k.uv[2]=v.TopLeftX;k.uv[3]=v.TopLeftY-half*v.Height;
             const float span=v.MaxDepth-v.MinDepth;
-            k.range[0]=v.MinDepth+span*z.p.a;k.range[1]=span*z.p.b/scale;k.range[3]=1;
+            k.range[0]=v.MinDepth+span*z.p.a;k.range[1]=span*z.p.b/scale;
         }
         DrawStateStack saved;saved.Cache(ctx,0);
         ComPtr<ID3D11GeometryShader> gs;ComPtr<ID3D11HullShader> hs;ComPtr<ID3D11DomainShader> ds;
@@ -150,13 +138,12 @@ struct Renderer {
             D3D11_VIEWPORT v{0,float(half*h),float(d.Width),float(h),0,1};
             ctx->RSSetViewports(1,&v);
             ctx->UpdateSubresource(pipe.buffer.Get(),0,nullptr,&c[half],0,0);
-            ID3D11ShaderResourceView* inputs[]={image.Get(),mask?depth[swap?1-half:half].view.Get():nullptr};
+            ID3D11ShaderResourceView* inputs[]={image.Get(),depth[swap?1-half:half].view.Get()};
             ctx->PSSetShaderResources(0,2,inputs);ctx->Draw(4,0);
         }
         ID3D11ShaderResourceView* none[2]{};ctx->PSSetShaderResources(0,2,none);
         ctx->GSSetShader(gs.Get(),nullptr,0);ctx->HSSetShader(hs.Get(),nullptr,0);ctx->DSSetShader(ds.Get(),nullptr,0);
         saved.Restore(ctx);
-        DeviceSurface::shown(page,now);
         return true;
     }
 };

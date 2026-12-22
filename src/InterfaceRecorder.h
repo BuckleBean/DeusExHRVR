@@ -5,7 +5,6 @@
 #include "DevicePass.h"
 #include "DeviceBoardDepth.h"
 #include "ReaderSession.h"
-#include "ShopDraw.h"
 #include <atomic>
 #include <mutex>
 #include <tuple>
@@ -373,7 +372,6 @@ template<unsigned slot>
 inline void STDMETHODCALLTYPE clearCall(Context* c,ID3D11DepthStencilView* v,UINT mask,FLOAT depth,UINT8 stencil){
     auto run=[&]{clearMethods[slot].next(c,v,mask,depth,stencil);};
     if(clearing||internal){run();return;}
-    if(ShopDraw::watching&&(mask&D3D11_CLEAR_DEPTH))ShopDraw::watching->clear(c,v);
     const auto requested=boardClear(c,v,mask,depth,stencil);
     if(watching.load(std::memory_order_acquire)==c){
         std::unique_lock lock(gate,std::try_to_lock);

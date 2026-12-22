@@ -153,7 +153,7 @@ public:
         for(auto& e:cache)e={};
         next=0;
     }
-    void observe(ID3D11DeviceContext* ctx,unsigned eye,bool* recorded=nullptr){
+    void observe(ID3D11DeviceContext* ctx,unsigned eye){
         if(!ctx||eye>1||!scene.key.tag||!scene.player[eye].a)return;
         auto& s=player[eye];
         if(s.key==scene.key&&s.context==ctx)return;
@@ -170,10 +170,31 @@ public:
         auto& other=player[1-eye];
         if(other.surface==target)other={};
         D3D11_VIEWPORT vp{};
-        if(viewport(ctx,vp)){
-            s={scene.key,scene.player[eye],target,vp,ctx};
-            if(recorded)*recorded=true;
-        }
+        if(viewport(ctx,vp))s={scene.key,scene.player[eye],target,vp,ctx};
+    }
+    // On a player colour draw, require the exact depth written by this
+    // eye's preceding geometry pass. It can now have a read-only view.
+    bool playerColor(ID3D11DeviceContext* ctx,unsigned eye,Projection& p,D3D11_VIEWPORT& vp,
+                     ID3D11Resource** resource,unsigned& slice)const{
+        if(!ctx||eye>1||!scene.key.tag)return false;
+        const auto& s=player[eye];
+        if(s.context!=ctx||s.key!=scene.key||s.surface.mip||
+           !(std::abs(s.projection.a-.1f)<.001f&&s.projection.b<0&&std::isfinite(s.projection.b)))return false;
+        ComPtr<ID3D11DepthStencilState> state;
+        ctx->OMGetDepthStencilState(&state,nullptr);
+        if(!state)return false;
+        D3D11_DEPTH_STENCIL_DESC z{};state->GetDesc(&z);
+        if(!z.DepthEnable||z.DepthWriteMask!=D3D11_DEPTH_WRITE_MASK_ZERO||
+           (z.DepthFunc!=D3D11_COMPARISON_EQUAL&&z.DepthFunc!=D3D11_COMPARISON_LESS_EQUAL))return false;
+        ComPtr<ID3D11DepthStencilView> ds;
+        ComPtr<ID3D11RenderTargetView> rt;
+        ctx->OMGetRenderTargets(1,&rt,&ds);
+        if(!ds||!rt||!viewport(ctx,vp)||!compatible(vp,s.viewport))return false;
+        D3D11_DEPTH_STENCIL_VIEW_DESC d{};ds->GetDesc(&d);
+        Surface surface{};
+        if(!surface.view(ds.Get(),d.Flags)||surface!=s.surface)return false;
+        p=s.projection;slice=surface.slice;ds->GetResource(resource);
+        return *resource!=nullptr;
     }
     // The overlay transform maps a homogeneous movie position onto a
     // plane in metres. W after projection is eye distance times the

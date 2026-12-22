@@ -87,6 +87,18 @@ int main(int argc,char** argv) {
             Check(HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,render,false,10,bothDraw),"both-hand draw");
         }
         Check(both==7816 && leftTriangles==3908 && bytes==originalBytes,"both hands complete without shared writes");
+        auto leftWrist=pose.data()+16+101*64;
+        HandOnlyGeometry::Activate(poseAddress,10,plan,leftWrist,true,false,false);
+        both=leftTriangles=0;
+        for(unsigned group: {21u,22u}){
+            drawable[6]=uint32_t(plan->groups)+group*64;drawable[13]=((group==21?6594u:1222u)<<8)|2;
+            Check(HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,render,false,10,bothDraw),"left alone rejected");
+        }
+        bool paired=true;
+        Check(both==3908&&leftTriangles==3908&&HandOnlyGeometry::Match(poseAddress,10,&paired)&&!paired,
+              "left-only device drew extra geometry");
+        *leftWrist^=1;Check(!HandOnlyGeometry::Match(poseAddress,10),"stale left wrist accepted");*leftWrist^=1;
+        HandOnlyGeometry::Activate(poseAddress,10,plan,wrist,true);
         // A deferred draw still owns its tagged plan after the cache switches models.
         auto newer=std::make_shared<HandOnlyGeometry::Plan>();
         newer->render=address(reloadedRender);

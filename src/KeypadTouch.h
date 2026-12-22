@@ -360,6 +360,13 @@ inline Action read(unsigned tag,uint64_t now,bool allow){
     if(tag!=page.tag||tag!=DeviceScreen::session.pointer()||!accepts(page)||!DeviceSurface::recent(page.tick,now)||
        !DeviceSurface::same(page,latest.source)){gesture={};return {};}
     auto frame=latest;
+    if(page.resource==ShopPanel::movie){
+        if(!DeviceSurface::shopReady||!DeviceSurface::recent(DeviceSurface::shopShown,now)){
+            gesture={};return {};
+        }
+        if(!(DeviceSurface::shopHands&Transport::RightTracked))frame.tips[0]={};
+        if(!(DeviceSurface::shopHands&Transport::LeftTracked))frame.tips[1]={};
+    }
     if(!card.live(page,now)){
         for(auto& tip:frame.tips)if(tip.hack)tip={};
     }

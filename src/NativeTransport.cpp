@@ -9,6 +9,7 @@
 #include "RenderPrep.h"
 #if defined(_M_IX86)
 #include "InterfaceRecorder.h"
+#include "ShopDraw.h"
 #endif
 #include "EngineCamera.h"
 #include "GamepadBridge.h"
@@ -162,7 +163,25 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
         timing->pose=rendered.tracking.id;timing->display=rendered.tracking.displayTime;
         timing->mode=rendered.mode;timing->mask=rendered.eyeMask;
     }
-    GamepadBridge::MenuTick(EngineCamera::CurrentScreenReasons());
+#if defined(_M_IX86)
+    // Defer shop input until we know what reached the headset pair.
+    // On a dropped pair also release any outstanding mouse-down.
+    struct TradeInput {
+        unsigned tag;
+        bool drawn{};
+        void finish(bool released){
+            if(!tag)return;
+            const auto* picture=released&&drawn?ShopDraw::watching:nullptr;
+            DeviceSurface::shopPresented(tag,picture?picture->page:DeviceSurface::Source{},
+                picture?picture->tracking.reserved:0u,GetTickCount64());
+            tag=0;
+            GamepadBridge::MenuTick(EngineCamera::CurrentScreenReasons());
+        }
+        ~TradeInput(){finish(false);}
+    } trade{DeviceScreen::session.shopVisit.load()};
+    if(!trade.tag)
+#endif
+        GamepadBridge::MenuTick(EngineCamera::CurrentScreenReasons());
     SessionTrace::heartbeat(p.frame,EngineCamera::CurrentScreenReasons());
     NativeCursorVisibility::Tick(p.header,p.frame);
     if(p.process&&WaitForSingleObject(p.process,0)==WAIT_OBJECT_0){p.Reset();p.retry=GetTickCount64()+5000;}
@@ -230,11 +249,11 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     if(gpuCopy)SlowFrame::gpu.endCopy();
     EngineCamera::DrawScopeLens(p.context.Get(),p.shared.Get(),h,swap);
 #if defined(_M_IX86)
-    if(ShopDraw::watching&&DeviceScreen::session.shopVisit){
+    if(trade.tag){
         const auto tag=DeviceScreen::tag(rendered.coverState);
-        if(rendered.mode!=1||rendered.eyeMask!=3||!ShopDraw::watching->draw(
-           p.context.Get(),p.shared.Get(),h,swap,tag,rendered.tracking.id,GetTickCount64()))
-            rendered.coverState&=~DeviceScreen::Mask;
+        trade.drawn=tag==trade.tag&&rendered.mode==1&&rendered.eyeMask==3&&ShopDraw::watching&&
+            ShopDraw::watching->draw(p.context.Get(),p.shared.Get(),h,swap,tag,rendered.tracking.id,GetTickCount64());
+        if(!trade.drawn)rendered.coverState&=~DeviceScreen::Mask;
     }
 #endif
     SlowFrame::Span flush(SlowFrame::Flush,p.frame,seq);
@@ -253,6 +272,9 @@ void Present(IDXGISwapChain* chain,ID3D11Texture2D* pair,UINT h,bool swap) {
     release.end(DWORD(hr));
     if(timing){timing->released=FrameTiming::clockTicks();timing->release=uint32_t(hr);timing->outcome=FAILED(hr)?2:3;}
     if(FAILED(hr)){Log("Producer ReleaseSync failed=%08lx",hr);p.TextureFailed("ReleaseSync failed");return;}
+#if defined(_M_IX86)
+    trade.finish(true);
+#endif
     if(p.textureFailureTick){
         FailureLog::record("picture","new pair released",p.frame,p.header->generation,GetTickCount64(),p.textureFailureTick);
         p.textureFailureTick=0;

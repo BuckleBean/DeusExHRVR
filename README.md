@@ -726,7 +726,9 @@ separate panel during trading. Dialogue keeps its usual view.
 
 **Tracked hands at devices** (`[VR] DeviceHands=1`, default). Matching
 player views share one tracked pose per frame, including the arms and body
-when enabled. The mod can retry at scene close if the model was unavailable earlier.
+when enabled. If one grip pose is unavailable, you can still use the other
+hand on the screen. Arms and body resume when both grips are available.
+The mod can retry at scene close if the model was unavailable earlier.
 Set `DeviceHands=0` to rely on the game's normal player draw on the next interaction.
 
 **Selective device draws** (`[VR] DeviceSelectiveHands=1`, default). After a
@@ -792,8 +794,10 @@ A short stationary press and release still selects a node or action.
 It stays in place when you turn or lean. Use the same hands, pointer and
 buttons as at a computer. The existing body setting still applies. The
 game handles purchases and confirmations. Set `DeviceShopTouch=0` for the
-original shop view. That view also returns if the player camera or shop
-texture is unavailable. The in-world view needs `FixedDialogueCamera`,
+original shop view. F9 recenters trading without leaving the conversation.
+The panel and touch pause if either eye lacks the hand depth needed to draw
+it safely. After 1.5 seconds without a protected picture the original shop
+view takes over for the visit. The in-world view needs `FixedDialogueCamera`,
 `DeviceLiveView` and `DeviceSurface`.
 
 Each option below defaults to 1 in `[VR]`. Set it to 0 before the next

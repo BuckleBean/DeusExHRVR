@@ -271,7 +271,7 @@ inline std::shared_ptr<const Plan> Prepare(void* model) {
     if(!human)PrepareRideArms(*p,h);
     std::shared_ptr<const Plan> result=p;Publish(result);retryAfter=0;rejectionStage=0;return result;
 }
-struct Tag {bool left{},hidden{},arms{};uintptr_t render{};unsigned witnessBone=130;uintptr_t pose{};uint64_t frame{};std::shared_ptr<const Plan> plan;std::array<unsigned char,64> wrist{};};
+struct Tag {bool left{},hidden{},arms{},right{true};uintptr_t render{};unsigned witnessBone=130;uintptr_t pose{};uint64_t frame{};std::shared_ptr<const Plan> plan;std::array<unsigned char,64> wrist{};};
 inline std::mutex tagMutex;
 inline std::array<Tag,64> tags{};
 inline unsigned cursor{};
@@ -279,12 +279,13 @@ inline void Invalidate(uintptr_t pose) {
     std::lock_guard lock(tagMutex);
     for(auto& t:tags)if(t.pose==pose){t.pose=0;t.plan.reset();}
 }
-inline void Activate(uintptr_t pose,uint64_t frame,std::shared_ptr<const Plan> plan,const void* wrist,bool left=false,bool arms=false) {
+inline void Activate(uintptr_t pose,uint64_t frame,std::shared_ptr<const Plan> plan,const void* wrist,bool left=false,bool arms=false,bool right=true) {
     std::lock_guard lock(tagMutex);
     ModelFilter::history.remember(plan->render);
     for(auto& old:tags)if(old.pose==pose){old.pose=0;old.plan.reset();}
     auto& t=tags[cursor++%tags.size()];
-    t.arms=arms;t.hidden=false;t.witnessBone=130;t.render=plan->render;t.left=left;t.pose=pose;t.frame=frame;t.plan=std::move(plan);std::memcpy(t.wrist.data(),wrist,64);if(DiagnosticOptions::hands)++posesMoved;
+    // A standalone left hand has no right wrist to use as a palette witness.
+    t.arms=arms;t.hidden=false;t.witnessBone=right?130:101;t.right=right;t.render=plan->render;t.left=left;t.pose=pose;t.frame=frame;t.plan=std::move(plan);std::memcpy(t.wrist.data(),wrist,64);if(DiagnosticOptions::hands)++posesMoved;
     if(left)if(DiagnosticOptions::hands)++leftPoses;
 }
 // Suppress only this VR-generated player palette; native third-person draws
@@ -304,7 +305,7 @@ inline bool Witness(const Tag& t) {
 inline std::shared_ptr<const Plan> Match(uintptr_t pose,uint64_t frame,bool* left=nullptr,bool* arms=nullptr) {
     std::lock_guard lock(tagMutex);
     for(const auto& t:tags)if(t.pose==pose && t.plan && frame>=t.frame && frame-t.frame<=1 && Witness(t)) {
-        if(left)*left=t.left;
+        if(left)*left=t.left&&t.right; // BodyRender requires both hands.
         if(arms)*arms=t.arms;
         return t.plan;
     }
@@ -315,7 +316,7 @@ inline std::shared_ptr<const Plan> Match(uintptr_t pose,uint64_t frame,bool* lef
 // the cached plan nor a palette read. Never hold the lock across a draw.
 struct Selection {
     std::shared_ptr<const Plan> plan;
-    bool hidden{},left{},arms{};
+    bool hidden{},left{},arms{},right{true};
 };
 inline Selection SelectTag(uintptr_t pose,uintptr_t render,uint64_t frame,bool stream) {
     if(!pose)return {}; // Empty and invalidated entries also use zero.
@@ -324,14 +325,14 @@ inline Selection SelectTag(uintptr_t pose,uintptr_t render,uint64_t frame,bool s
         if(t.pose!=pose || t.render!=render || frame<t.frame || frame-t.frame>1)continue;
         if(t.hidden)return {{},Witness(t)};
         // A previous frame's tag can still own a different valid plan.
-        if(stream && t.plan && cached.load() && Witness(t))return {t.plan,false,t.left,t.arms};
+        if(stream && t.plan && cached.load() && Witness(t))return {t.plan,false,t.left,t.arms,t.right};
         break;
     }
     return {};
 }
 template<class Draw> inline bool DrawSelected(void* drawable,void* device,void* state,void* stream,bool twice,uint64_t frame,Draw original,bool* missed=nullptr) {
     auto words=static_cast<const uint32_t*>(drawable);
-    const auto [p,hidden,left,arms]=SelectTag(words[8],words[3],frame,stream!=nullptr);
+    const auto [p,hidden,left,arms,right]=SelectTag(words[8],words[3],frame,stream!=nullptr);
     if(missed)*missed=stream && !hidden && !p;
     if(hidden){if(DiagnosticOptions::hands)++hiddenDraws;return true;}
     if(!p){
@@ -366,7 +367,8 @@ template<class Draw> inline bool DrawSelected(void* drawable,void* device,void* 
         original(localDrawable,device,state,stream,twice);
     }
     };
-    drawRuns(p->runs[slot]);if(left){drawRuns(p->leftRuns[slot]);if(DiagnosticOptions::hands)++leftDraws;}
+    if(right)drawRuns(p->runs[slot]);
+    if(left){drawRuns(p->leftRuns[slot]);if(DiagnosticOptions::hands)++leftDraws;}
     if(DiagnosticOptions::hands)++filtered;return true;
 }
 inline void Flush() {

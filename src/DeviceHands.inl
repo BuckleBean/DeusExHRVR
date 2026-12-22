@@ -138,7 +138,7 @@ void complete(void* renderer,bool fromActor=false){
         if(!PausedHandsLocked()){report(handsFarFromBody?Far:Suspended);return;}
         const auto& sample=wheelSample;
         if(sample.frame!=id||!sample.camera.active){report(NoSample);return;}
-        if(!sample.grips.valid||!sample.grips.rightGrip.valid){report(NoGrip);return;}
+        if(!ModelHandAlignment::DeviceGrips(sample.grips,controllerHandsLeft.load())){report(NoGrip);return;}
         // Only CreateHook's camera-matched views can admit a submission.
         // A CCTV, shadow or reflection without the player camera has no tag.
         auto scene=scenes.FindMutable(key);

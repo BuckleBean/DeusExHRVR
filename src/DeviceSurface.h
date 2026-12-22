@@ -262,20 +262,36 @@ inline std::mutex guard;
 inline Source page,alarmBackdrop;
 inline float shopAxes[12]{};
 inline uint64_t shopShown{};
+inline unsigned shopHands{}; // physical tracked grips on the last protected pair
+inline bool shopReady{};
 inline void anchorShop(unsigned tag,const Matrix& head,float scale){
     std::lock_guard lock(guard);
     if(!enabled||!tag||tag!=DeviceScreen::session.shopVisit||shopAxes[3]||!rigid(head.m))return;
     if(ShopPanel::place(head,scale,shopAxes)&&page.resource==ShopPanel::movie)
         memcpy(page.axes,shopAxes,sizeof shopAxes);
 }
-inline void shown(const Source& s,uint64_t now){
-    std::lock_guard lock(guard);
-    if(enabled&&same(s,page)&&s.tag==DeviceScreen::session.pointer()&&s.resource==ShopPanel::movie&&shopAxes[3]){
-        shopShown=now;page.meshPose=true;
-    }
-}
 inline Aim aim;
 inline Sample latest,driven;
+// Authorize contact only after the protected pair has been released to
+// the companion. The last success time is separate from permission so
+// intermittent misses never renew the fallback timer.
+inline void shopPresented(unsigned tag,const Source& s,unsigned hands,uint64_t now){
+    std::lock_guard lock(guard);
+    if(!enabled||!tag||tag!=DeviceScreen::session.shopVisit||tag!=DeviceScreen::session.pointer())return;
+    shopReady=shopAxes[3]&&same(s,page)&&s.resource==ShopPanel::movie&&recent(page.tick,now);
+    if(shopReady)shopShown=now;
+    else{latest={};driven={};}
+    shopHands=shopReady?hands:0;
+    if(page.resource==ShopPanel::movie)page.meshPose=shopReady;
+}
+inline void shopRecenter(){
+    std::lock_guard lock(guard);
+    auto& session=DeviceScreen::session;
+    if(!session.shopVisit||!session.pointer())return;
+    session.advance();session.shopVisit=DeviceScreen::tag(session.serial.load());
+    shopReady=false;shopHands=0;shopShown=0;shopAxes[3]=0;
+    page={};latest={};driven={};aim={};
+}
 // The game can keep issuing the old board for the entire tabbed menu.
 // Carry only geometry from a verified live board, never a pointer or hit.
 struct Outgoing {
@@ -313,7 +329,7 @@ inline void reset(bool on,bool retain=false,uint64_t now=0){
         memcpy(outgoing.rows,page.axes,sizeof outgoing.rows);
         pendingBoard=page.tag;
     }
-    shopAxes[3]=0;shopShown=0;shopTouch=false;
+    shopAxes[3]=0;shopShown=0;shopTouch=false;shopHands=0;shopReady=false;
     page={};alarmBackdrop={};aim={};latest={};driven={};enabled=on;
 }
 inline bool hideOutgoing(const float* rows,uint64_t now){
@@ -336,11 +352,11 @@ inline void observe(const Source& s){
         alarmBackdrop=s;return;
     }
     const bool continuing=same(s,page);
-    if(!continuing){latest={};driven={};confirmedBoard=0;shopShown=0;}
+    if(!continuing){latest={};driven={};confirmedBoard=0;shopReady=false;shopHands=0;}
     if(s.resource==ShopPanel::movie){
         page=s;
         memcpy(page.axes,shopAxes,sizeof shopAxes);
-        page.meshPose=shopAxes[3]&&recent(shopShown,s.tick);
+        page.meshPose=shopReady&&recent(shopShown,s.tick);
         return;
     }
     if(continuing&&page.meshPose&&recent(page.tick,s.tick)){page.tick=s.tick;return;}
@@ -396,7 +412,7 @@ inline unsigned request(unsigned tag,uint64_t now,Sample& sample){
     if(tag!=DeviceScreen::session.pointer())return 0;
     // During the gap between alarm and board, never fall back to a click
     // on the distant inventory plane. Wait for the new native hit.
-    if(DeviceScreen::session.shopVisit&&(!recent(shopShown,now)||page.resource!=ShopPanel::movie))return DeviceScreen::Surface;
+    if(DeviceScreen::session.shopVisit&&(!shopReady||!recent(shopShown,now)||page.resource!=ShopPanel::movie))return DeviceScreen::Surface;
     if(tag!=page.tag)return DeviceScreen::session.alarmVisit?DeviceScreen::Surface:0u;
     if(page.displayOnly)return DeviceScreen::Surface;
     // A miss stays on the native route, never arming the inventory plane.

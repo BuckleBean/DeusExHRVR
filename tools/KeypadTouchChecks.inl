@@ -318,6 +318,16 @@ static void CheckKeypadTouch(){
     puts("PASS deliberate email slides, separate panes, no scroll on press drift, rebound, stale poses or withdrawal");
     puts("PASS email pane swipes and taps, board pan, interrupted presses, computer glass, both hands and three scales");
     {
+        Transport::Tracking grips{};grips.valid=1;
+        assert(!ModelHandAlignment::DeviceGrips(grips,true));
+        grips.leftGrip.valid=1;
+        assert(ModelHandAlignment::DeviceGrips(grips,true)==Transport::LeftTracked);
+        assert(!ModelHandAlignment::DeviceGrips(grips,false));
+        grips.rightGrip.valid=1;
+        assert(ModelHandAlignment::DeviceGrips(grips,true)==(Transport::LeftTracked|Transport::RightTracked));
+        grips.leftGrip.valid=0;
+        assert(ModelHandAlignment::DeviceGrips(grips,true)==Transport::RightTracked);
+        puts("PASS independent device grips, disabled left hand and grip recovery");
         Session visit;
         int merchant{},another{};
         visit.movie(Page::Shop,true,&merchant);visit.begin();

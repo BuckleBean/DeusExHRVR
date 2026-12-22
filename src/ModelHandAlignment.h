@@ -128,6 +128,14 @@ inline bool PhysicalGripTarget(const Transport::Tracking& t,uint64_t now,const M
     for(int j=0;j<3;j++){target.m[4+j]*=-1;target.m[8+j]*=-1;}
     if(!Finite(target))return false;result=target;return true;
 }
+// Device hands are empty. With just one valid physical grip, place its
+// own mesh directly. Mirroring a weapon pose needs both grips and is
+// unnecessary for this case, including in left-handed mode.
+inline unsigned DeviceGrips(const Transport::Tracking& t,bool allowLeft){
+    if(!t.valid)return 0;
+    return (t.rightGrip.valid?Transport::RightTracked:0u)|
+           (allowLeft&&t.leftGrip.valid?Transport::LeftTracked:0u);
+}
 inline bool Invert(const Matrix& m,Matrix& out){
     double a[4][8]{};
     if(!Finite(m))return false;

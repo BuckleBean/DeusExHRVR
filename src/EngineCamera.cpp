@@ -44,6 +44,7 @@
 #if defined(_M_IX86)
 #include "DevicePass.h"
 #include "InterfaceRecorder.h"
+#include "ShopDraw.h"
 #include "DeviceBoardDepth.h"
 #endif
 #include "EngineCamera.h"
@@ -1929,6 +1930,7 @@ struct DeviceRender {
     bool boardDepth{},panelDepth{};
     bool hideOutgoing{};
     void* shopConversation{};
+    bool centerShop{};
     uint64_t shopStart{};
     unsigned sceneCount{};
     unsigned pairs{},incomplete{};
@@ -1938,6 +1940,7 @@ DeviceRender deviceRender; // stateMutex
 // Keep only the identity of a conversation already held at the player's eyes.
 void* tradeOrigin{};
 bool tradeAttempted{};
+std::atomic<unsigned> shopRecenterRequest{};
 std::atomic<bool> deviceHooksReady{};
 // Local patch (level in-game menu): the game stops updating its camera while the
 // GameMenu screen is open, so the VR view freezes at the last head pose. These are
@@ -6235,6 +6238,15 @@ bool DeviceViewLocked(){
             !conversationCamera&&!holdingPlayerBase) && !gameMenuOpen && !readerOpen && !wheelOpen &&
         !scopeScreen && !immersiveScopeActive && !DeviceScreen::session.blocked();
 }
+// F9 normally releases a stuck dialogue. During a verified trade keep
+// this conversation and retire all hits and poses from the old placement.
+void RecenterShopLocked(){
+    if(!deviceRender.shopConversation||!DeviceViewLocked())return;
+    DeviceSurface::shopRecenter();
+    deviceRender.shopStart=GetTickCount64();
+    deviceRender.centerShop=true;
+    ++pauseGeneration;
+}
 bool PausedHandsLocked(){
     return WheelHandsLocked() || (PausedHandModels() &&
         (MenuViewLocked() || (DeviceViewLocked()&&!handsSuspendedByMode&&!handsFarFromBody)));
@@ -6481,7 +6493,7 @@ void WheelCameraLocked(const Transport::Tracking& live){
 #endif
         view.deviceFrame=wheelSample.frame;deviceRender.sceneCount=0;
         view.boardDepth=deviceRender.boardDepth;
-        view.panelDepth=deviceRender.panelDepth;
+        view.panelDepth=deviceRender.panelDepth||deviceRender.shopConversation;
         view.hideDeviceBorder=deviceRender.hideBorder;
         view.originalWorld=deviceRender.native;
     }
@@ -6490,6 +6502,11 @@ void WheelCameraLocked(const Transport::Tracking& live){
         view.menuAnchor=opening?current.tracking.head:anchor;
         if(opening&&levelMenu)view.menuAnchor.orientation=LevelHeading(view.menuAnchor.orientation);
         if(!device&&DiagnosticOptions::hands)++menuLiveFrames;
+    }
+    if(device&&deviceRender.centerShop){
+        reference=recenterPose=LevelReference(live.head);
+        turnPivot.reset(reference);followBody.pause();referenceTick=GetTickCount64();
+        deviceRender.centerShop=false;
     }
     view.tracking=view.presentationTracking=live;
     view.world=CameraMath::HeadWorld(current.controllerBase,reference,live.head,current.scale);
@@ -6889,7 +6906,7 @@ void LeftHandedSummary() {
 bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,uint32_t n) {
     SlowFrame::Span handTime(SlowFrame::Hand,frameId.load(),0,!wheelHandDrawing);
     CameraMath::Matrix target{},leftTarget{};bool leftValid=false;uint32_t gripBits{};
-    unsigned touchTag{};uint64_t touchTick{};
+    unsigned touchTag{},singleGrip{};uint64_t touchTick{};
     const bool wheel=wheelHandDrawing;
 #if defined(_M_IX86)
     BodyView::Input body{};
@@ -6903,11 +6920,16 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
         const auto& tracking=wheel?WheelSampleLocked().grips:current.tracking;
         const auto now=GetTickCount64();
         const bool device=wheel&&DeviceViewLocked()&&wheelSample.camera.active;
+        const auto grips=device?ModelHandAlignment::DeviceGrips(tracking,controllerHandsLeft.load()):0u;
+        if(grips==Transport::LeftTracked||grips==Transport::RightTracked)singleGrip=grips;
         if(!requested || (!device&&(!current.active||screenReasons)) || !referenceValid || current.scale!=handDrawScale ||
-           !ModelHandAlignment::GripTarget(tracking,now,current.controllerBase,reference,current.scale,target)) {
+           (device&&!grips)||
+           !(singleGrip?ModelHandAlignment::PhysicalGripTarget(tracking,now,current.controllerBase,reference,current.scale,
+                    target,singleGrip==Transport::LeftTracked):
+             ModelHandAlignment::GripTarget(tracking,now,current.controllerBase,reference,current.scale,target))) {
             if(DiagnosticOptions::hands)++modelHandNoGrip;return false;
         }
-        if(controllerHandsLeft.load())leftValid=
+        if(!singleGrip&&controllerHandsLeft.load())leftValid=
             ModelHandAlignment::GripTarget(tracking,now,current.controllerBase,reference,current.scale,leftTarget,true);
         gripBits=tracking.reserved;
         if(device&&KeypadTouch::anyEnabled()){touchTag=wheelSample.camera.deviceTag;touchTick=tracking.tick;}
@@ -6935,6 +6957,28 @@ bool TryModelHand(void* model,unsigned char* data,CameraMath::Matrix* palette,ui
     if(!plan || plan->boneCount!=n){if(DiagnosticOptions::hands)++modelHandBadModel;return false;}
     CameraMath::Matrix frame{};ModelHandAlignment::V pivot{};
     InteractionCurl::Definition curl,pinchCurl,leftPinch;
+    if(singleGrip){
+        const bool left=singleGrip==Transport::LeftTracked;
+        const bool solved=left?LeftModelFrame(model,plan,frame,pivot,&curl):
+            NativeModelFrame(model,plan,frame,pivot,&curl);
+        if(!solved||!ModelHandAlignment::RestHand(palette,n,left?plan->leftBones:plan->bones,frame,target,left))
+            return false;
+        if(controllerHandsInteractCurl&&handGripClose&&curl.valid){
+            const float amount=InteractionCurl::GripTarget(left?Transport::LeftGrip(gripBits):Transport::RightGrip(gripBits),false);
+            if(amount>0)InteractionCurl::Apply(palette,n,curl,amount);
+        }
+        if(touchTag){
+            const InteractionCurl::Definition absent{};
+            KeypadTouch::pose(touchTag,touchTick,gripBits&(Transport::HeadTracked|singleGrip),
+                handDrawScale,palette,n,left?absent:curl,left?curl:absent);
+        }
+        // Arm and torso IK require two measured wrists. Never invent an
+        // opposite grip, submit its geometry or give it a touch sample.
+        HandOnlyGeometry::Activate(uintptr_t(data),frameId.load(),plan,palette[left?101:130].m,left,false,!left);
+        if(DiagnosticOptions::hands){++modelHandApplied;++wheelHandPoses;}
+        if(DeviceTrace::live())++DeviceTrace::applied;
+        return true;
+    }
     if(!NativeModelFrame(model,plan,frame,pivot,controllerHandsInteractCurl?&curl:nullptr,controllerHandsInteractCurl?&pinchCurl:nullptr)){if(DiagnosticOptions::hands)++modelHandBadModel;return false;}
     auto pose=wheel?WeaponPose{}:ReadWeaponPose(false,MuzzleQueryDiagnostic::Camera,nullptr,true);
     bool capture=HandWeaponMotionDiagnostic::enabled && HandWeaponMotionDiagnostic::Wanted(0,frameId.load());
@@ -8286,11 +8330,9 @@ void __fastcall RenderStateHook(void* self,void*) {
         const unsigned eye=state[0x5ea]?0:1;
         auto ctx=menuBorderMask.TraceContext();
         if(DevicePass::category==DevicePass::Hand||DevicePass::category==DevicePass::Body){
-            auto& scene=DeviceBoardDepth::scene;
-            bool recorded=false;
-            DeviceBoardDepth::renderer.observe(ctx,eye,&recorded);
-            if(recorded&&scene.key.tag==DeviceScreen::session.shopVisit&&InterfaceRecorder::installClear(ctx))
-                ShopDraw::frame().depth[eye].remember(ctx,scene.key,scene.player[eye]);
+            DeviceBoardDepth::renderer.observe(ctx,eye);
+            if(DevicePass::category==DevicePass::Hand&&DeviceBoardDepth::scene.key.tag==DeviceScreen::session.shopVisit)
+                ShopDraw::frame().depth[eye].capture(ctx,eye);
         }
         else if(uiDeviceBoard&&uiSnapshot.boardDepth&&DevicePass::category==DevicePass::Board&&
                 DeviceScreen::session.pointer()==DeviceBoardDepth::scene.key.tag){
@@ -11641,7 +11683,9 @@ Transport::RenderInfo OnPresent(uint64_t frame,bool capture) {
         FILE* f{};if(!fopen_s(&f,"DeusExHRVR-effects.log","a")){fprintf(f,"lumaSubstitute=%d frame=%llu\n",on,frame);fclose(f);}
     }f12Down=f12;
     if(f6&&!f6Down){requested=!requested;referenceValid=false;current.active=false;}
-    if(f9&&!f9Down){recenterRequested=true;conversationCamera=nullptr;} // F9 also releases a stuck conversation hold
+    if(f9&&!f9Down)Recenter();
+    const auto resetShop=shopRecenterRequest.exchange(0);
+    if(resetShop&&resetShop==DeviceScreen::session.shopVisit)RecenterShopLocked();
     if(HandWheel::active&&(!requested||recenterRequested||!WheelHandsLocked()))HandWheel::Close(GetTickCount64());
     if(HandWheel::tagged&&!HandWheel::active)HandWheel::Expire(GetTickCount64());
     if((f6&&!f6Down)||(f9&&!f9Down)) {
@@ -11735,7 +11779,11 @@ bool RequestDirectSnap(float degrees){
     return directSnapRequest.Queue(degrees,now,reinterpret_cast<uintptr_t>(current.playerInstance),current.managerAddress);
 }
 unsigned MovementDirection(){return unsigned(movementDirection.load());}
-void Recenter(){recenterRequested=true;conversationCamera=nullptr;}
+void Recenter(){
+    const auto visit=DeviceScreen::session.shopVisit.load();
+    if(visit&&DeviceScreen::session.pointer()==visit){shopRecenterRequest=visit;return;}
+    recenterRequested=true;conversationCamera=nullptr;
+}
 bool ThrowMarkerEnabled(){return MarkerOn();}
 unsigned ThrowAimSetting(){return throwAimReady.load()?unsigned(throwAim.load())+1:0;}
 void SetThrowAim(unsigned source){if(throwAimReady.load()&&source<=3)throwAim.store(static_cast<DirectionConfig::Source>(source));}

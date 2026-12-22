@@ -78,6 +78,17 @@ int main(int argc,char** argv) {
             Check(HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,render,false,10,draw),"sleeves remain");
         }
         Check(drawnRight==3908 && drawnLeft==3908,"sleeve drawn");
+        for(bool soloLeft:{false,true}){
+            auto selected=pose.data()+16+(soloLeft?101:130)*64;
+            HandOnlyGeometry::Activate(uintptr_t(pose.data()),10,plan,selected,soloLeft,false,!soloLeft);
+            drawnLeft=drawnRight=0;
+            for(unsigned slot=0;slot<3;slot++){
+                drawable[5]=uint32_t(plan->partBatches[slot]);drawable[6]=uint32_t(plan->groups)+plan->groupIds[slot]*64;
+                drawable[13]=plan->triangleCounts[slot]<<8|2;
+                Check(HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,render,false,10,draw),"single hand rejected");
+            }
+            Check((soloLeft?drawnLeft:drawnRight)==3908&&(soloLeft?drawnRight:drawnLeft)==0,"missing controller drew a hand");
+        }
         HandOnlyGeometry::Invalidate(uintptr_t(pose.data()));
         Check(!HandOnlyGeometry::DrawSelected(drawable,nullptr,nullptr,render,false,10,draw),"native pose filtered");
         // Unsupported-model fallback must hide only the tagged VR palette,
