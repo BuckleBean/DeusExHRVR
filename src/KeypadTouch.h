@@ -12,7 +12,7 @@ using DeviceSurface::Sample;
 using CameraMath::Matrix;
 inline std::atomic<bool> enabled{},haptics{},hackEnabled{};
 inline std::atomic<bool> boardEnabled{},panelEnabled{},deviceHaptics{};
-inline std::atomic<bool> mailScroll{},shopScroll{},boardDrag{},computerStop{};
+inline std::atomic<bool> mailScroll{},shopScroll{},shopCategories{},boardDrag{},computerStop{};
 inline std::atomic<bool> shortLift{true};
 inline std::atomic<bool> earlyPoint{true};
 inline constexpr float inch=.0254f;
@@ -185,32 +185,50 @@ inline bool canSlide(const Source& s){
 }
 // A wheel step can change the selected row. Start measuring only
 // after the normal press, and require several samples of deliberate motion.
-struct VerticalSlide {
+struct Slide {
     Tip mark{};
     uint64_t tick{},lastMove{};
-    float travel{};
-    bool active{};
-    int step(const Tip& tip,const Frame& f){
+    float travel{},across{};
+    bool scrolling{},changedCategory{};
+    int step(const Tip& tip,const Frame& f,int& category){
+        if(changedCategory)return 0; // one category per contact, even on reversal
         if(f.tick<=tick)return 0; // multiple menu updates can share one pose
         tick=f.tick;
         const float height=2*f.source.axes[11]/f.scale;
         const float dy=(tip.hit.y-mark.hit.y)*height;
-        if(!active){
+        if(!scrolling){
             // Accumulate small movements from the last meaningful position.
-            // Reject sideways motion and pushing into or out of the glass.
+            // Measure both axes in inches on the physical panel.
             const float dx=(tip.hit.x-mark.hit.x)*2*f.source.axes[7]/f.scale;
             const float dz=tip.depth-mark.depth;
             const float other=std::max(std::abs(dx),std::abs(dz));
             if(std::max(std::abs(dy),other)<inch/16)return 0;
             mark=tip;
-            if(std::abs(dy)<=other){travel=0;return 0;}
+            if(std::abs(dy)<=other){
+                travel=0;
+                // The shop alone has a horizontal action. Require an inch of
+                // clearly sideways travel. Depth, diagonals and drift cancel it.
+                if(f.source.resource!=ShopPanel::movie||!shopCategories||
+                   std::abs(dx)<=1.5f*std::max(std::abs(dy),std::abs(dz))){
+                    across=0;return 0;
+                }
+                if(!DeviceSurface::recent(lastMove,tick)||dx*across<0)across=0;
+                lastMove=tick;
+                across+=std::clamp(dx,-inch/4,inch/4);
+                if(std::abs(across)>=inch){
+                    changedCategory=true;
+                    category=across<0?1:-1; // drag the next category in from the right
+                }
+                return 0;
+            }
+            across=0;
             if(!DeviceSurface::recent(lastMove,tick)||dy*travel<0)travel=0;
             lastMove=tick;
             // Even a large jump counts for at most a quarter inch. A single
             // pose, a pause or a rebound cannot turn a tap into a scroll.
             travel+=std::clamp(dy,-inch/4,inch/4);
             if(!(std::abs(travel)>=.75f*inch))return 0;
-            active=true;
+            scrolling=true;
         }else{
             constexpr float stride=.5f*inch;
             if(!(std::abs(dy)>=stride))return 0;
@@ -219,14 +237,14 @@ struct VerticalSlide {
         return dy>0?1:-1;
     }
 };
-struct Action {Sample sample{};int hand{-1};bool down{},clearHack{};int wheel{};};
+struct Action {Sample sample{};int hand{-1};bool down{},clearHack{};int wheel{},category{};};
 struct State {
     Source source{};
     Tip last[2]{};
     bool armed[2]{},yielded[2]{},tapped[2]{};
     int owner{-1};
     enum Phase {Hover,Waiting,Release,SlideNext,SlideRelease,Scrolling,BoardHold} phase{};
-    VerticalSlide slide{};
+    Slide slide{};
     bool moved{};
     bool holding()const{return phase==BoardHold||phase==Release||phase==SlideRelease;}
     Sample pinned{};
@@ -327,7 +345,9 @@ struct State {
                 phase=Scrolling;
                 if(!delivered)return {pinned,owner,false};
                 pinned.tick=tick;
-                return {pinned,owner,false,false,slide.step(tip,f)};
+                Action action{pinned,owner};
+                action.wheel=slide.step(tip,f,action.category);
+                return action;
             }
             if(delivered){
                 phase=source.kind==DeviceSurface::Kind::Board&&boardDrag&&!lifted?BoardHold:Release;

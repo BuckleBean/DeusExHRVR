@@ -400,6 +400,45 @@ static void CheckKeypadTouch(){
             assert(!move(1.f).wheel&&move(1.4f).wheel==(swipe?direction:0));
             assert(!move(2.4f,.009f).wheel&&!move(2.4f).down&&move(2.4f).down);
         }
+        const auto priorCategories=shopCategories.exchange(true);
+        for(int hand:{0,1})for(int direction:{-1,1})for(float scale:{240.f,316.f,420.f}){
+            assert(ShopPanel::place(head,scale,shop.axes));
+            for(int mode=0;mode<8;++mode){
+                shopScroll=mode!=1;shopCategories=mode!=2;
+                const auto& src=mode==3?mail:shop;
+                mailScroll=true;
+                State input;Frame f{src,4000};f.scale=scale;
+                int taps=0,steps=0,changes=0;
+                auto move=[&](float x,float y,float z=0.f,bool ack=true){
+                    f.tick+=10;
+                    f.tips[hand]={{.5f+direction*x/32,.5f+y/18,15},z};
+                    const auto a=input.step(f,f.tick,ack);
+                    taps+=a.down;
+                    steps+=a.wheel;
+                    if(a.category){
+                        assert(!a.down&&!a.wheel&&a.hand==hand&&a.sample.hit.x==.5f&&a.sample.hit.y==.5f);
+                        assert(a.category==-direction);
+                        ++changes;
+                    }
+                };
+                move(0,0,.03f);move(0,0);move(0,0,0,false);move(0,0);
+                assert(taps==1&&!steps&&!changes);
+                if(mode==4)for(int j=1;j<=5;++j)move(0,.2f*j); // first vertical step locks out categories
+                if(mode==5)move(4,0); // one jump never suffices
+                if(mode==6)move(0,0,.009f); // after lift
+                if(mode==7)for(int j=1;j<=6;++j)move(.2f*j,.17f*j); // diagonal
+                if(mode<5)for(int j=1;j<=4;++j)move(.2f*j,mode==4?1.f:0.f);
+                assert(!changes);
+                if(mode<5)for(int j=5;j<=12;++j)move(.2f*j,mode==4?1.f:0.f);
+                if(mode==0){
+                    for(int j=10;j>=-10;--j)move(.2f*j,0);
+                    for(int j=1;j<=8;++j)move(0,.2f*j);
+                }
+                assert(taps==1&&changes==(mode==0)&&steps==(mode==4));
+            }
+        }
+        puts("PASS shop categories: both hands and directions, one per contact, diagonal, reversal, lift, vertical lock and opt-outs");
+        shopCategories=priorCategories;
         shopScroll=priorSwipe;mailScroll=priorMail;
         puts("PASS 14 through 30 inch shop placements, immediate taps, independent swipes, both directions and repeat on lift");
         DeviceSurface::shopTouch=false;assert(!accepts(shop));

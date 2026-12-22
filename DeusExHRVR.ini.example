@@ -275,8 +275,10 @@ DeviceComputerGlass=1
 DeviceShopTouch=1
 ; Shop center in inches ahead of you, 14 to 30. Applies next visit.
 DeviceShopDistanceInches=19
-; Slide vertically after tapping a shop list or description. 0 keeps taps only.
+; Slide vertically to scroll, or sideways on the list for categories. 0 keeps taps only.
 DeviceShopScroll=1
+; Set to 0 to disable just category swipes, keeping vertical shop scrolling.
+DeviceShopCategorySwipe=1
 ; Record shop presentation and fallback decisions at the next visit.
 DeviceShopLog=0
 ; Device and shop tap vibration. Keypads have their own switch.

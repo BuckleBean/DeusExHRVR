@@ -1199,8 +1199,13 @@ void MenuTick(unsigned screenReasons) {
     if(!pointer.pointerEligible)menuABTick=0;
     const bool wasDown=cursor.down;
     NativeMenuPointer::Update(pointer,pointer.pointerEligible!=0,now,holdAB,finger,touchTag);
-    if(finger&&touch.wheel&&cursor.engaged&&!cursor.down&&pointer.pointerActive&&
-       device==DeviceScreen::session.pointer()&&GameInForeground())SendWheel(touch.wheel);
+    if(finger&&(touch.wheel||touch.category)&&cursor.engaged&&!cursor.down&&pointer.pointerActive&&
+       device==DeviceScreen::session.pointer()&&GameInForeground()){
+        if(touch.wheel)SendWheel(touch.wheel);
+        else DeviceSurface::requestCategory(sample,touch.hand,touch.category,now);
+    }
+    if(DeviceSurface::categoryTarget&&(!touchReady||!finger||!cursor.engaged||cursor.down||holdAB||
+       !KeypadTouch::shopCategories||!KeypadTouch::shopScroll))DeviceSurface::categoryTarget=0;
     if(finger&&!cursor.engaged)KeypadTouch::gesture={};
     if(finger&&touch.down&&cursor.down&&!wasDown&&(KeypadTouch::keypad(sample.source)?KeypadTouch::haptics:KeypadTouch::deviceHaptics))
         KeypadTouch::pulses.fetch_or(1u<<touch.hand,std::memory_order_relaxed);

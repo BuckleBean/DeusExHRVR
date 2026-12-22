@@ -799,7 +799,10 @@ reopen the shop to use the new distance. The previous position was 17 inches.
 
 A tap still acts immediately. To scroll, keep either fingertip on the list
 or item details and slide up or down about 3/4 inch. Each additional 1/2 inch
-sends another wheel step. Lift to stop. Start on the content you want to scroll
+sends another wheel step. On the item list, swipe left about an inch for
+the next category or right for the previous one. Lift before changing
+categories again. Once scrolling begins, the gesture stays on that axis.
+Start on the content you want to scroll
 because touching a Buy or Sell button still presses it. **Shop touch scrolling**
 on the same settings page switches off just these swipes for the next visit.
 
@@ -824,7 +827,8 @@ device visit to turn off just that part.
 | `DeviceComputerGlass` | Visual hand stop on computer screens with computer touch |
 | `DeviceBoardDrag` | Dragging the hacking grid with board touch |
 | `DeviceShopTouch` | In-world trading with the same hand controls as computers |
-| `DeviceShopScroll` | Vertical fingertip scrolling in shops |
+| `DeviceShopScroll` | Vertical scrolling and category swipes in shops |
+| `DeviceShopCategorySwipe` | Sideways category changes when shop scrolling is on |
 | `DeviceTouchHaptics` | Tap vibration on devices and shops, separate from keypads |
 | `DeviceShortLift` | Shorter lift between taps on all devices, including keypads and Hack buttons. Set to 0 for the original 5/8 inch lift. |
 | `DeviceEarlyPoint` | Earlier pointing and cursor handoff on all touch-enabled devices. Set to 0 for the previous distances. |

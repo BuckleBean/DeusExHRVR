@@ -6476,6 +6476,7 @@ void UpdateDeviceViewLocked(bool entering,bool firstPerson,bool dialogue,void* m
             KeypadTouch::boardDrag=KeypadTouch::boardEnabled&&GetPrivateProfileIntW(L"VR",L"DeviceBoardDrag",1,path);
             DeviceSurface::shopTouch=shop&&touch;
             KeypadTouch::shopScroll=DeviceSurface::shopTouch&&trade.scroll==ShopSettings::Values::on;
+            KeypadTouch::shopCategories=KeypadTouch::shopScroll&&GetPrivateProfileIntW(L"VR",L"DeviceShopCategorySwipe",1,path);
             KeypadTouch::computerStop=(DeviceSurface::computerTouch||DeviceSurface::shopTouch)&&GetPrivateProfileIntW(L"VR",L"DeviceComputerGlass",1,path);
             KeypadTouch::deviceHaptics=touch&&GetPrivateProfileIntW(L"VR",L"DeviceTouchHaptics",1,path);
             KeypadTouch::shortLift=GetPrivateProfileIntW(L"VR",L"DeviceShortLift",1,path)!=0;

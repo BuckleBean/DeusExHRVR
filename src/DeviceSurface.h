@@ -264,6 +264,35 @@ inline float shopAxes[12]{};
 inline uint64_t shopShown{};
 inline unsigned shopHands{}; // physical tracked grips on the last protected pair
 inline bool shopReady{};
+// A single, short-lived request for the game's own shop update. Keep only
+// the visit and numeric movie identity. No movie pointer crosses threads.
+struct CategoryRequest {
+    unsigned tag{},wrapper{},grip{};
+    int direction{};
+    uint64_t tick{};
+};
+inline CategoryRequest pendingCategory; // guard
+inline std::atomic<unsigned> categoryTarget{};
+inline bool categoryLive(const CategoryRequest& r,uint64_t now){
+    return enabled&&shopTouch&&shopReady&&(shopHands&r.grip)&&recent(shopShown,now)&&recent(r.tick,now)&&
+        r.tag&&r.tag==DeviceScreen::session.shopVisit&&r.tag==DeviceScreen::session.pointer()&&
+        page.tag==r.tag&&page.resource==ShopPanel::movie&&page.wrapper==r.wrapper&&page.meshPose&&
+        !page.displayOnly&&recent(page.tick,now);
+}
+inline void requestCategory(const Sample& s,int hand,int direction,uint64_t now){
+    if(!s.finger||s.source.resource!=ShopPanel::movie||hand<0||hand>1||
+       (direction!=1&&direction!=-1))return;
+    std::lock_guard lock(guard);
+    CategoryRequest r{s.source.tag,s.source.wrapper,hand?Transport::LeftTracked:Transport::RightTracked,direction,s.tick};
+    if(!categoryLive(r,now))return;
+    pendingCategory=r;categoryTarget=r.wrapper;
+}
+inline CategoryRequest takeCategory(unsigned wrapper,uint64_t now){
+    std::lock_guard lock(guard);
+    if(!wrapper||categoryTarget!=wrapper)return {};
+    categoryTarget=0;
+    return categoryLive(pendingCategory,now)?pendingCategory:CategoryRequest{};
+}
 inline void anchorShop(unsigned tag,const Matrix& head,float scale,unsigned inches=ShopSettings::defaultInches){
     std::lock_guard lock(guard);
     if(!enabled||!tag||tag!=DeviceScreen::session.shopVisit||shopAxes[3]||!rigid(head.m))return;
@@ -285,6 +314,7 @@ inline const char* shopPresented(unsigned tag,const Source& s,unsigned hands,uin
     if(shopReady)shopShown=now;
     else{latest={};driven={};}
     shopHands=shopReady?hands:0;
+    if(categoryTarget&&!(shopHands&pendingCategory.grip))categoryTarget=0;
     if(page.resource==ShopPanel::movie)page.meshPose=shopReady;
     return failure?failure:"shown";
 }
@@ -293,7 +323,7 @@ inline void shopRecenter(){
     auto& session=DeviceScreen::session;
     if(!session.shopVisit||!session.pointer())return;
     session.advance();session.shopVisit=DeviceScreen::tag(session.serial.load());
-    shopReady=false;shopHands=0;shopShown=0;shopAxes[3]=0;
+    categoryTarget=0;shopReady=false;shopHands=0;shopShown=0;shopAxes[3]=0;
     page={};latest={};driven={};aim={};
 }
 // The game can keep issuing the old board for the entire tabbed menu.
@@ -333,7 +363,7 @@ inline void reset(bool on,bool retain=false,uint64_t now=0){
         memcpy(outgoing.rows,page.axes,sizeof outgoing.rows);
         pendingBoard=page.tag;
     }
-    shopAxes[3]=0;shopShown=0;shopTouch=false;shopHands=0;shopReady=false;
+    categoryTarget=0;shopAxes[3]=0;shopShown=0;shopTouch=false;shopHands=0;shopReady=false;
     page={};alarmBackdrop={};aim={};latest={};driven={};enabled=on;
 }
 inline bool hideOutgoing(const float* rows,uint64_t now){
@@ -356,7 +386,7 @@ inline void observe(const Source& s){
         alarmBackdrop=s;return;
     }
     const bool continuing=same(s,page);
-    if(!continuing){latest={};driven={};confirmedBoard=0;shopReady=false;shopHands=0;}
+    if(!continuing){latest={};driven={};confirmedBoard=0;categoryTarget=0;shopReady=false;shopHands=0;}
     if(s.resource==ShopPanel::movie){
         page=s;
         memcpy(page.axes,shopAxes,sizeof shopAxes);

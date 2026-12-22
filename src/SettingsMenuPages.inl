@@ -193,7 +193,7 @@ void Main(const SettingsMenu::State& s,const Transport::MenuState& game){
                 shop.inches!=s.originalImage.shop.inches,L"NEXT SHOP VISIT");
             swprintf_s(value,L"%u in",unsigned(shop.inches));
             number(MainMinus(3),MainPlus(3),value,true);
-            row(4,L"Shop touch scrolling",L"Tap a list or description, then slide up or down to scroll. Turning this off keeps taps and their vibration.",
+            row(4,L"Shop touch scrolling",L"Slide up or down to scroll. On the item list, swipe left for the next category or right for the previous one. Off keeps taps and vibration.",
                 shop.scroll!=s.originalImage.shop.scroll,L"NEXT SHOP VISIT");
             choice(MainRow(4),shop.scroll==ShopSettings::Values::on?L"ON":L"OFF");
         }

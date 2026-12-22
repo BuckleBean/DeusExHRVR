@@ -15,6 +15,9 @@ static double boxX{},boxY{},boxOpacity=100;
 static double requested=0,current=0;
 static unsigned layouts{},selectable{};
 static bool keypadShown=true,keypadQuery=true;
+static bool shopListening{},shopButtons{},shopList{};
+static double categoryIndex{},categoryCount{};
+static unsigned shopReads{};
 static unsigned keypadReads{};
 static void** detachOnSet{};
 static unsigned* changeDescriptor{};
@@ -25,6 +28,15 @@ static std::string hitPath,action;static Value argument{};
 static Value Bool(bool b){Value v{};v.type=2;*reinterpret_cast<unsigned char*>(&v.data)=b;return v;}
 static bool __fastcall FakeGet(void*,void*,Value* v,const char* path){
     const std::string p=path;*v={};
+    if(p.starts_with("_root.mainShop_mc.")){
+        ++shopReads;
+        if(p=="_root.mainShop_mc.m_isListeningToKeys_bln"){*v=Bool(shopListening);return true;}
+        if(!shopList)return false;
+        if(p=="_root.mainShop_mc.m_currentFocus_mc.m_buttonsEnabled"){*v=Bool(shopButtons);return true;}
+        if(p=="_root.mainShop_mc.m_currentFocus_mc.m_currentCatIndex_num"){*v=Num(categoryIndex);return true;}
+        if(p=="_root.mainShop_mc.m_currentFocus_mc.m_categoriesCount_num"){*v=Num(categoryCount);return true;}
+        Check(false,"unexpected shop query");
+    }
     if(p==std::string(login)+"passwordBox_mc._visible"){*v=Bool(boxVisible);return true;}
     if(p==std::string(login)+"passwordBox_mc._alpha"){*v=Num(boxOpacity);return true;}
     if(p==std::string(login)+"passwordBox_mc._xmouse"){*v=Num(boxX);return boxCoords;}
@@ -250,6 +262,65 @@ static void LoginChecks(void* movie,unsigned char* wrapper,Value mouse){
     loginPrompts=false;s.reset();cursorLease.enabled=false;cursorForeground=&Foreground;
     puts("PASS login prompts: animation, late entry, field focus, X/B clicks, touch, keyboard, lockout, handoff and opt-out");
 }
+static void ShopChecks(void* movie,unsigned char* wrapper,unsigned char* descriptor,const Value& mouse){
+    auto& s=DeviceScreen::session;
+    int owner{};s.reset();s.movie(DeviceScreen::Page::Shop,true,&owner);s.begin(false,true);
+    const auto tag=s.pointer();
+    const auto id=DeviceTrace::key(wrapper);
+    auto& resource=*reinterpret_cast<unsigned*>(descriptor+0x94);
+    auto& link=*reinterpret_cast<void**>(wrapper+0x4c);
+    auto& registration=*reinterpret_cast<void**>(wrapper+0x10);
+    resource=ShopPanel::movie;link=movie;wrapper[0x39]=1;registration=wrapper;
+    DeviceSurface::reset(true);DeviceSurface::shopTouch=true;
+    const auto head=CameraMath::HorizontalDirection({},{});
+    auto post=[&](int step){
+        const auto now=GetTickCount64();
+        DeviceSurface::Source page{tag,id,ShopPanel::movie,DeviceSurface::Kind::Monitor,now};
+        DeviceSurface::observe(page);DeviceSurface::anchorShop(tag,head,316);
+        DeviceSurface::shopPresented(tag,page,Transport::LeftTracked,now);
+        page=DeviceSurface::current(tag,now);
+        DeviceSurface::requestCategory({page,{.5f,.5f,10},now,true},1,step,now);
+        Check(DeviceSurface::categoryTarget==id,"shop queues only numeric movie identity");
+    };
+    cursorForeground=TestForeground;
+    const auto first=enters;
+    auto frame=[&]{return SetImpl(movie,wrapper,0x7305de,inputMode,&mouse,0);};
+    for(int direction:{1,-1}){
+        for(int mode=0;mode<=17;++mode){
+            const auto before=enters,reads=shopReads;
+            post(direction);
+            shopListening=mode!=1;shopButtons=mode!=2;shopList=mode!=3;
+            categoryCount=mode==4?1:4;
+            categoryIndex=mode==4?0:mode==5?(direction>0?3:0):mode==6?1.25:1;
+            if(mode==7)wrapper[0x39]=0;
+            if(mode==8)registration=nullptr;
+            if(mode==9)cursorForeground=TestBackground;
+            if(mode==10)detachOnSet=&link;
+            if(mode==11)changeDescriptor=&resource;
+            if(mode==12)setResult=false;
+            if(mode==13)DeviceSurface::pendingCategory.tick=0;
+            if(mode==14)DeviceSurface::shopHands=Transport::RightTracked;
+            if(mode==15)DeviceSurface::shopReady=false;
+            if(mode==16)DeviceSurface::shopShown=0;
+            if(mode==17)DeviceSurface::shopTouch=false;
+            SetImpl(movie,wrapper,0x72f906,inputMode,&mouse,0);
+            Check(enters==before&&DeviceSurface::categoryTarget==id,"notifications cannot consume a shop swipe");
+            Check(frame()==setResult&&!DeviceSurface::categoryTarget,"frame consumes once and preserves the setter result");
+            Check(enters==before+unsigned(!mode),"only active item list and valid direction can move");
+            if(!mode)Check(action=="_root.mainShop_mc.appContainer_mc.shopWindow_mc.doKeyEvents"&&
+                argument.type==3&&argument.data==(direction>0?39:37),"category uses the shop arrow action");
+            if(mode>=7)Check(shopReads==reads,"no movie query on invalid binding, focus, depth, age or grip");
+            wrapper[0x39]=1;registration=wrapper;link=movie;resource=ShopPanel::movie;
+            cursorForeground=TestForeground;detachOnSet=nullptr;changeDescriptor=nullptr;setResult=true;
+            DeviceSurface::shopTouch=true;frame();
+            Check(enters==before+unsigned(!mode),"failed or consumed swipe never retries");
+        }
+    }
+    post(1);DeviceSurface::shopRecenter();frame();
+    Check(enters==first+2&&!DeviceSurface::categoryTarget,"recenter cancels a queued category step");
+    DeviceSurface::reset(false);s.reset();cursorForeground=Foreground;
+    puts("PASS shop movie category keys, focus, popups, list ends, stale transfers, grip, recenter and setter handoff");
+}
 static void NativeChecks(){
     originalVisibility=(void*)&VisibilityEnd;visibleContinuation=(void*)&VisibilityEnd;
     cursorForeground=&TestForeground;
@@ -368,6 +439,7 @@ static void NativeChecks(){
     e.type=5;Check(EventHook(wrapper,nullptr,&e)==0x1234abcd,"controller/key events forwarded unmodified");
     Check(AdvanceHook(movie,nullptr,.125f,17)==.75f,"advance ABI forwards float return");
     LoginChecks(movie,wrapper,mouse);
+    ShopChecks(movie,wrapper,descriptor,mouse);
 }
 #endif
 int main(){CheckTerminalKeyboard();

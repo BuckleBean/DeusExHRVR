@@ -2,6 +2,7 @@
 #include "TerminalKeyboardPolicy.h"
 #include "DeviceTrace.h"
 #include "TerminalKeyboardPointerState.h"
+#include "DeviceSurface.h"
 #include <windows.h>
 #include <cstring>
 #include <cstdio>
@@ -133,6 +134,27 @@ inline bool LoginMode(void* movie,void* wrapper,unsigned tag,bool notification,c
 }
 inline bool Foreground(){DWORD pid{};GetWindowThreadProcessId(GetForegroundWindow(),&pid);return pid==GetCurrentProcessId();}
 inline bool (*cursorForeground)()=&Foreground;
+// Movie 41780. The arrows at 0x37f18 and 0x37fed call ShopWindow.doKeyEvents.
+// Never send global keys. Buy/Sell and the cart also interpret Left and Right.
+inline void ChangeCategory(void* movie,void* wrapper,const DeviceSurface::CategoryRequest& request){
+    if(!request.tag||!cursorForeground()||!Identify(wrapper,movie,ShopPanel::movie)||!Shown(wrapper))return;
+    double index{},count{};
+    // Only the list has both category fields. Focus changes for the cart and
+    // More Info. Popups disable key listening even if focus stays on the list.
+    if(!Boolean(movie,"_root.mainShop_mc.m_isListeningToKeys_bln")||
+       !Boolean(movie,"_root.mainShop_mc.m_currentFocus_mc.m_buttonsEnabled")||
+       !Number(movie,"_root.mainShop_mc.m_currentFocus_mc.m_currentCatIndex_num",index)||
+       !Number(movie,"_root.mainShop_mc.m_currentFocus_mc.m_categoriesCount_num",count)||
+       index<0||index>=count||floor(index)!=index||floor(count)!=count||
+       index+request.direction<0||index+request.direction>=count)return;
+    {
+        std::lock_guard lock(DeviceSurface::guard);
+        if(!DeviceSurface::categoryLive(request,GetTickCount64()))return;
+    }
+    if(!Identify(wrapper,movie,ShopPanel::movie)||!Shown(wrapper)||!cursorForeground())return;
+    const auto key=Num(request.direction>0?39:37);
+    Call(movie,"_root.mainShop_mc.appContainer_mc.shopWindow_mc.doKeyEvents",&key,1);
+}
 struct MovieApi {
     void* movie;
     bool ready(){return InKeyboard(movie)&&Boolean(movie,"_root.MainAuthentication.loginWindow_mc.m_isKeyboardShown_bln")&&
@@ -170,8 +192,18 @@ struct MovieApi {
 // can repurpose it. Other callers, paths, movies and values pass through.
 inline bool __stdcall SetImpl(void* movie,void* wrapper,uintptr_t caller,const char* path,const Value* value,unsigned mode){
     const auto va=caller-image+0x400000;
-    if(!movieThread&&va==0x7305de&&path&&value&&value->type==2&&!strcmp(path,"_global.isPCMouseKeyboard"))
+    if(va==0x7305de&&path&&value&&value->type==2&&!strcmp(path,inputMode)){
         movieThread=true;
+        // Dispatch once on the live movie thread, after the ordinary setter.
+        // Consume before calling into Scaleform so re-entry cannot repeat it.
+        const auto target=DeviceSurface::categoryTarget.load();
+        if(target&&target==DeviceTrace::key(wrapper)){
+            const auto request=DeviceSurface::takeCategory(target,GetTickCount64());
+            const bool result=originalSet(movie,path,value,mode);
+            if(result)ChangeCategory(movie,wrapper,request);
+            return result;
+        }
+    }
     // Keypads already handle native clicks and Xbox actions. Observe only their
     // visibility, forwarding the original mode/value and every event unchanged.
     if(keypadEnabled&&(va==0x7305de||va==0x72f906||va==0x732066)&&path&&value&&value->type==2&&
