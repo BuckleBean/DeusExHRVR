@@ -78,7 +78,9 @@ function Get-GraphicsSnapshot {
 
 function Set-GraphicsValue($setting) {
     if($setting.existed){
-        New-ItemProperty -LiteralPath $regPath -Name $setting.name -Value $setting.value -PropertyType DWord -Force | Out-Null
+        # PowerShell 7 reads JSON integers as Int64. The registry exposes these
+        # DWORDs as signed Int32, including values with the high bit set.
+        New-ItemProperty -LiteralPath $regPath -Name $setting.name -Value ([int]$setting.value) -PropertyType DWord -Force | Out-Null
     } elseif((Get-Item -LiteralPath $regPath).GetValueNames() -contains $setting.name){
         Remove-ItemProperty -LiteralPath $regPath -Name $setting.name
     }
@@ -132,7 +134,8 @@ function Read-Backup {
     $seen=@{}
     foreach($s in $record.settings){
         if($s.name -isnot [string] -or !$changes.ContainsKey($s.name) -or $seen.ContainsKey($s.name) -or
-           $s.existed -isnot [bool] -or ($s.existed -and $s.value -isnot [int] -and $s.value -isnot [long])){
+           $s.existed -isnot [bool] -or ($s.existed -and (($s.value -isnot [int] -and $s.value -isnot [long]) -or
+           $s.value -lt [int]::MinValue -or $s.value -gt [int]::MaxValue))){
             throw 'Invalid or duplicate graphics setting in the backup record.'
         }
         $seen[$s.name]=$true

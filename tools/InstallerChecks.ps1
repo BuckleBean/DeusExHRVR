@@ -28,7 +28,8 @@ function Get-Item($LiteralPath){
 function New-ItemProperty($LiteralPath,$Name,$Value,$PropertyType,[switch]$Force){
     if($LiteralPath -ne $fakeKey){throw 'Unexpected settings write'}
     if($ctx.failKey -eq $Name){$ctx.failKey=$null;throw "Injected settings failure: $Name"}
-    $ctx.graphics[$Name]=$Value
+    Assert-True ($PropertyType -eq 'DWord') 'Expected a graphics DWORD'
+    $ctx.graphics[$Name]=[int]$Value
 }
 function Remove-ItemProperty($LiteralPath,$Name){
     if($LiteralPath -ne $fakeKey){throw 'Unexpected settings removal'}
@@ -264,6 +265,20 @@ try {
         $was=Get-Snapshot
         Assert-Refused {Invoke-Fixture -Remove} 'graphics setting'
         Assert-Same $was
+        Reset-Fixture
+        $ctx.graphics.StereoMode=-1
+        Invoke-Fixture
+        $valid=[IO.File]::ReadAllText($ctx.manifest)
+        $record=$valid | ConvertFrom-Json
+        ($record.settings | Where-Object {$_.name -eq 'StereoMode'}).value=4294967296
+        Write-Fixture $ctx.manifest ($record | ConvertTo-Json -Depth 5)
+        $was=Get-Snapshot
+        Assert-Refused {Invoke-Fixture -Remove} 'graphics setting'
+        Assert-Same $was
+        Write-Fixture $ctx.manifest $valid
+        Invoke-Fixture -Remove
+        Assert-True ($ctx.graphics.StereoMode -eq -1) 'Signed DWORD lost'
+        'PASS reject oversized graphics value before changes and restore signed DWORD'
         Reset-Fixture
         Invoke-Fixture
         $target=Join-Path $ctx.game $files[3]
